@@ -1,53 +1,53 @@
 {
   "head_sha": "8eafb63714a6b7d558b884a109c44b824554c189",
-  "run_id": "46049263211",
+  "run_id": "46800769192",
   "run_attempt": "1",
   "stage": "summary",
   "status": "in_progress",
-  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46049263211",
-  "updated_at": "2026-11-27T18:59:54.685486+00:00",
+  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46800769192",
+  "updated_at": "2026-12-02T03:37:30.690567+00:00",
   "jobs": [
     {
-      "id": 140676206937,
-      "name": "Windows",
-      "status": "completed",
-      "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46049263211/job/140676206937"
-    },
-    {
-      "id": 140676207350,
+      "id": 143186325513,
       "name": "Android64",
       "status": "completed",
       "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46049263211/job/140676207350"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46800769192/job/143186325513"
     },
     {
-      "id": 140676207472,
+      "id": 143186325974,
+      "name": "Windows",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46800769192/job/143186325974"
+    },
+    {
+      "id": 143186326125,
       "name": "Android32",
       "status": "completed",
       "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46049263211/job/140676207472"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46800769192/job/143186326125"
     },
     {
-      "id": 140689693101,
+      "id": 143196369046,
       "name": "Package Windows and Android",
       "status": "completed",
       "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46049263211/job/140689693101"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46800769192/job/143196369046"
     },
     {
-      "id": 140690106188,
+      "id": 143196839755,
       "name": "Build Windows Installer",
       "status": "completed",
       "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46049263211/job/140690106188"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46800769192/job/143196839755"
     },
     {
-      "id": 140690300022,
+      "id": 143197019924,
       "name": "Create official release",
       "status": "in_progress",
       "conclusion": null,
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46049263211/job/140690300022"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/46800769192/job/143197019924"
     }
   ]
 }

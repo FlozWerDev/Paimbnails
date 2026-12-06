@@ -286,9 +286,9 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
 
     auto* styleCard = kit::makeCard(scrollW, "Estilo del puntero", {120, 210, 255}, styleRows);
 
-    auto* sizeCard = kit::makeCard(scrollW, "Tamano", {255, 200, 100}, {
+    auto* sizeCard = kit::makeCard(scrollW, "Tamaño", {255, 200, 100}, {
         kit::makeSliderRow(innerW,
-            "Tamano del puntero", "Que tan grande se ve sobre la barra.",
+            "Tamaño del puntero", "Que tan grande se ve sobre la barra.",
             cfg.iconScale, 0.10, 1.0,
             [](double v) { return fmt::format("x{:.2f}", v); },
             [this](double v) {

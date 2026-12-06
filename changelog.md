@@ -1,3 +1,60 @@
+# <cy>v1.3.0</c>
+
+![](flozwer.paimbnails2/paim_Paimon.png?height=32) Lanzamiento oficial de <cl>Paimbnails v1.3.0</c> para <cg>Geode 6.0</c> y <cg>Geometry Dash 2.2091</c> en <cg>Windows</c> y <cg>Android</c>. Incluye <cl>Paimon Mods y PaiForge</c>, el sistema de <cl>Collab Points</c>, el nuevo motor de <cl>Tarjetas de Comentarios</c>, <cl>Ideas</c>, <cl>Feedback Studio</c>, <cl>Pause Tools</c>, <cl>Logger Mode</c> y multiples mejoras de rendimiento y estabilidad.
+
+---
+
+## ![](frame:GJ_hammerIcon_001.png?height=18) <cy>Paimon Mods y PaiForge</c>
+
+- <cl>Tienda de Paimon Mods (.pmod)</c>: explora, instala, califica, comenta y actualiza mini-mods directamente dentro del juego. Publica tus creaciones con portada, hasta 3 capturas y etiquetas, y actualiza en sitio conservando valoraciones, descargas, comentarios e imagenes.
+- <cl>Editor de nodos PaiForge</c>: los bloques se mueven libremente por un lienzo con zoom y se conectan a mano arrastrando cables entre sus pines. Cada grupo conectado adopta un color editable y los bloques sueltos quedan en gris; manten pulsado un bloque para ver su descripcion.
+- <cl>265 bloques disponibles</c>: suma 115 bloques nuevos para blur de Paimbnails, miniaturas y sus colores, musica del menu, mascota, bucles (por siempre, contar, hasta), colores, texto, listas, preguntas Si/No, cuentas regresivas, barras de cine, estela del cursor y variables/senales compartidas entre mods.
+- <cl>Bloques de control y PaiLang bidireccional</c>: conecta ajustes con rango, paso y bloqueo directo a los parametros que controlan, y convierte codigo <cg>PaiLang</c> a bloques al pegar, abrir `.pai` o editar en vivo desde el editor.
+- <cl>Seguridad y rendimiento</c>: validacion AST en servidor con lista blanca de bloques, cola de moderacion y cuarentena; en cliente, el kernel reparte un presupuesto de tiempo por frame para ejecutar multiples mods a la vez y corrige crashes por senales, perdida de mods/ajustes al reiniciar GD, navegacion desde niveles y conflictos entre mods.
+
+---
+
+## ![](flozwer.paimbnails2/paim_collab.png?height=18) <cy>Collab Points</c>
+
+- <cl>Creditos por nivel</c>: agrega participantes de cualquier nivel con roles (<cg>Gameplay</c>, <cg>Deco</c>, <cg>Layout</c>, <cg>Efectos</c>, <cg>Verifier</c>, <cg>Host</c>, <cg>Sync</c>), consulta sus perfiles con un toque y actualiza el rate del nivel desde GD.
+- <cl>Escala de Collab Points</c>: <cg>Star Rate (+1)</c>, <cg>Featured (+2)</c>, <co>Epic (+3)</c>, <cp>Legendary (+4)</c> y <cb>Mythic (+5)</c>. El creador que subio el nivel figura como <cy>Host</c> y no suma puntos en su propio nivel.
+- <cl>Estadistica en perfil y explorador</c>: nuevo contador de <cg>Collab Points</c> en perfiles vanilla y redisenados que abre <cl>CollabLevelsPopup</c> con desglose por tier, filtro de rate, busqueda por nombre/autor/rol, 8 modos de ordenamiento y apertura directa en GD.
+- <cl>Permisos y resolucion nativa</c>: solo el creador verificado, moderadores o admins pueden editar la lista; los jugadores y metadatos del nivel se resuelven directamente mediante el buscador nativo de Geometry Dash con respaldo rapido en servidor.
+
+---
+
+## ![](frame:GJ_paintBtn_001.png?height=18) <cy>Fondo de Comentarios (Tarjetas)</c>
+
+- <cl>Motor nuevo</c>: el fondo de comentarios ahora se pide al servidor en lote para cada autor de la lista, tenga o no banner (antes solo aparecia si el jugador tenia banner y su perfil ya estaba en cache). La vista previa del editor, los comentarios y la galeria usan el mismo dibujo, asi que lo que ves es lo que ven los demas.
+- <cl>Editor redisenado</c>: vista previa de un comentario real con tu icono, pestanas <cg>Fondo</c>, <cg>Imagen</c>, <cg>Efectos</c> y <cg>Global</c>, estilos rapidos y boton <cy>Sorprendeme</c>. Avisa antes de salir con cambios sin guardar.
+- <cl>Mas estilos</c>: <cg>degradado</c> (horizontal, vertical o diagonal), <cg>encuadre</c> de la imagen, <cg>tinte</c>, bordes (<cg>contorno</c>, <cg>brillo</c>, <cg>franja</c>) y movimiento (<cg>destello</c>, <cg>pulso</c>).
+- <cl>Funciones globales</c>: <cg>galeria de tarjetas</c> con me gusta y copias, <cg>copiar la tarjeta</c> de un jugador por su nombre y opcion para no compartir la tuya. En tu pantalla eliges si ves las tarjetas de otros, si se animan y el <cg>modo legible</c>, que oscurece fondos claros.
+- <cl>Compatibilidad</c>: el servidor copia la tarjeta a los campos antiguos del perfil para que las versiones anteriores del mod la sigan viendo.
+
+---
+
+## ![](flozwer.paimbnails2/paim_Idea.png?height=18) <cy>Ideas y Feedback Studio</c>
+
+- <cl>Paimon Hub Ideas</c>: nueva seccion comunitaria respaldada en D1 para proponer ideas, responder en hilos, votar con <cg>me gusta</c> y <cg>no me gusta</c> separados y consultar decisiones oficiales.
+- <cl>Feedback Studio</c>: captura la pantalla actual dentro del juego y anota directamente sobre ella con <cg>lapiz</c>, <cg>resaltador</c>, <cg>flecha</c>, <cg>rectangulo</c>, <cg>circulo</c> y <cg>censura</c> antes de enviar tu reporte con imagen al servidor.
+
+---
+
+## ![](frame:GJ_optionsBtn_001.png?height=18) <cy>Interfaz y Utilidades</c>
+
+- <cl>Pause Tools</c>: unifica todas las herramientas de Paimbnails accesibles desde el menu de pausa bajo un solo boton lateral para evitar saturar la barra de pausa.
+- <cl>Logger Mode</c>: visor de logs en tiempo real dentro del juego con filtros (<cg>Todos</c>, <cg>Paimbnails</c>, <cg>Warn+</c>, <cg>Errores</c>) y copia rapida al portapapeles.
+
+---
+
+## ![](frame:GJ_plainBtn_001.png?height=18) <cy>Geode 6.0, Rendimiento y Correcciones</c>
+
+- <cl>Soporte Geode 6.0 y GD 2.2091</c>: actualizacion completa del SDK y bindings para <cg>Windows</c> y <cg>Android</c>, reacoplando el cursor personalizado en `OverlayManager` al recargar texturas y migrando entradas de texto a `CommonFilter::Text` y `CommonFilter::TextEmojis` para soportar acentos, emojis y alfabetos extendidos.
+- <cl>Rendimiento en servidor y cliente</c>: cache en edge/memoria, consultas D1 paralelas y cache de sesiones en el servidor; comprobacion de banners en rankings por lotes de 32 IDs y replicacion en segundo plano de <cg>Profile Music</c> para subidas mas rapidas.
+- <cl>Seguridad y correcciones</c>: sanitizacion de PNG en subidas de banners y endurecimiento de validaciones de red/autorizacion, corregido el error falso al guardar la configuracion de perfil y multiples fixes de compatibilidad, alineacion visual y estabilidad en <cg>Android</c> y <cg>PC</c>.
+
+---
+
 # <cy>v1.2.7</c>
 
 ![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion con <cl>Imagenes de Referencia</c> en el editor, importacion nativa de <cl>SVG</c> y <cl>WebP</c> (con soporte <cg>OpenVector</c>), <cl>Top Foros de Noticias</c>, mejoras de sincronizacion en <cl>Collab Editor</c> y una revision profunda de estabilidad, bindings y crashes en <cg>Windows</c> y <cg>Android</c>.

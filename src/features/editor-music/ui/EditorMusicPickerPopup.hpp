@@ -5,6 +5,7 @@
 // editor toolbar button, or EditorPauseLayer).
 
 #include "../services/EditorMusicPlayer.hpp"
+#include "../../../utils/VisibleRows.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
@@ -43,6 +44,8 @@ private:
     void buildSettingsTab(float contentTop, float contentBottom);
     void rebuildTabContent();
     void rebuildSongsList(bool preserveScroll);
+    void refreshVisibleSongRows();
+    void clearSongRows();
     void scheduleRebuild();
     void scheduleSongsListRebuild(bool preserveScroll);
     void updateSongFilterButtons();
@@ -134,6 +137,10 @@ private:
     CCMenuItemSpriteExtra* m_filterBtn = nullptr;
     CCMenuItemSpriteExtra* m_sortBtn = nullptr;
     cocos2d::CCSize m_songsListSize{};
+    std::vector<std::string> m_songTrackIds;
+    std::unordered_map<std::size_t, cocos2d::CCNode*> m_songRowNodes;
+    paimon::ui::VisibleRowRange m_songRowRange{};
+    bool m_songRowsDirty = false;
     geode::ScrollLayer* m_activeScroll = nullptr;
     float m_scrollTargetY = 0.f;
     bool m_scrollTargetSet = false;

@@ -49,7 +49,7 @@ public:
     }
 };
 
-Ref<DynamicVolumeTickerNode> s_dynamicVolumeTicker = nullptr;
+Ref<DynamicVolumeTickerNode>& s_dynamicVolumeTicker = *new Ref<DynamicVolumeTickerNode>();
 
 } // namespace
 

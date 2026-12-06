@@ -234,7 +234,7 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
     int password = level->m_password.value();
     if (password > 0) {
         // 1 means "free copy"; anything else is the 6 digit code with a leading 1.
-        add(out, FactTab::Level, "Contrasena",
+        add(out, FactTab::Level, "Contraseña",
             password == 1 ? "Copia libre" : fmt::format("{}", password % 1000000), true);
     }
 
@@ -251,7 +251,7 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
     }
     add(out, FactTab::Song, "Cancion", s(level->getSongName()));
     add(out, FactTab::Song, "Archivo", s(level->getAudioFileName()));
-    addNumber(out, FactTab::Song, "Tamano (KB)", level->m_songSize);
+    addNumber(out, FactTab::Song, "Tamaño (KB)", level->m_songSize);
     add(out, FactTab::Song, "Canciones extra", s(level->m_songIDs));
     add(out, FactTab::Song, "SFX", s(level->m_sfxIDs));
 

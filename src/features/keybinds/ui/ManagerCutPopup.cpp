@@ -51,13 +51,11 @@ constexpr KeybindDef kAllKeybinds[] = {
     {"volume-sfx-mod-game",       "Volumen SFX (Juego)",        "Audio",    true,  false},
     {"volume-music-mod-editor",   "Volumen Musica (Editor)",    "Audio",    true,  false},
     {"volume-sfx-mod-editor",     "Volumen SFX (Editor)",       "Audio",    true,  false},
-    // Gameplay (Pause Zoom & Versus)
+    // Gameplay (Pause Zoom)
     {"zoom-in-keybind",           "Pause Zoom: Acercar",        "Gameplay", false, false},
     {"zoom-out-keybind",          "Pause Zoom: Alejar",         "Gameplay", false, false},
     {"zoom-reset-keybind",        "Pause Zoom: Reset",          "Gameplay", false, false},
     {"zoom-toggle-menu-keybind",  "Pause Zoom: Ocultar Menu",   "Gameplay", false, false},
-    {"versus-card-1-keybind",     "Versus: Carta 1",            "Gameplay", false, false},
-    {"versus-card-2-keybind",     "Versus: Carta 2",            "Gameplay", false, false},
     // Editor
     {"editor-color-picker-keybind", "Editor: Color Picker",     "Editor",   false, false},
     {"gif-import-keybind",          "Editor: GIF to Objects",   "Editor",   false, false},
@@ -70,6 +68,14 @@ constexpr KeybindDef kAllKeybinds[] = {
     {"editor-animate-next-key",     "Animate: Frame Siguiente", "Editor",   false, false},
     {"editor-animate-new-frame-key",   "Animate: Nuevo Frame",  "Editor",   false, false},
     {"editor-animate-blank-frame-key", "Animate: Frame Vacio",  "Editor",   false, false},
+    {"collab-room-keybind",         "Collab: Sala / Peers",     "Editor",   false, false},
+    {"collab-chat-keybind",         "Collab: Chat",             "Editor",   false, false},
+    {"collab-mic-keybind",          "Collab: Microfono",        "Editor",   false, false},
+    {"collab-deafen-keybind",       "Collab: Silenciar Voz",    "Editor",   false, false},
+    {"collab-ping-keybind",         "Collab: Ping Cursor",      "Editor",   false, false},
+    {"collab-follow-keybind",       "Collab: Seguir Peer",      "Editor",   false, false},
+    {"collab-presence-keybind",     "Collab: Ver Presencia",    "Editor",   false, false},
+    {"collab-dock-keybind",         "Collab: Barra Superior",   "Editor",   false, false},
 };
 
 constexpr char const* kKeyCats[]     = {"Todos", "General", "Captura", "Audio", "Gameplay", "Editor"};

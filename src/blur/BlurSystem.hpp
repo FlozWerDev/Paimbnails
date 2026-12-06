@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <Geode/utils/cocos.hpp>
 #include "../utils/Shaders.hpp"
@@ -12,8 +12,9 @@
 class BlurSystem {
 public:
     static BlurSystem* getInstance() {
-        static BlurSystem s_instance;
-        return &s_instance;
+        // Heap-leaked so Ref<CCTexture2D/ProgressiveBlurJob> never runs in atexit after Cocos2d/OpenGL teardown.
+        static auto* s_instance = new BlurSystem();
+        return s_instance;
     }
 
     cocos2d::CCSprite* createBlurredSprite(

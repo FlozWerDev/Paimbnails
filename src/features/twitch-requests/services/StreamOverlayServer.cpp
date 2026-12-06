@@ -461,7 +461,7 @@ public:
     }
 };
 
-Ref<StreamOverlayTicker> g_ticker;
+Ref<StreamOverlayTicker>& g_ticker = *new Ref<StreamOverlayTicker>();
 
 } // namespace
 

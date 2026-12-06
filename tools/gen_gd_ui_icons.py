@@ -204,7 +204,12 @@ def gold_part(img, mask):
     fill(img, mask, GOLD_TOP, GOLD_BOTTOM)
     inner = erode(mask, 5 * S)
     paint(img, ImageChops.subtract(inner, ImageChops.offset(inner, -9 * S, -9 * S)), GOLD_SHADE, 0.38)
-    paint(img, ImageChops.subtract(inner, ImageChops.offset(inner, 8 * S, 8 * S)), (255, 255, 255), 0.62)
+    paint(
+        img,
+        ImageChops.subtract(inner, ImageChops.offset(inner, 8 * S, 8 * S)),
+        (255, 255, 255),
+        0.62,
+    )
 
 
 def make_info():

@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/cocos/shaders/CCGLProgram.h>
 #include <string>
@@ -16,7 +17,7 @@ public:
     void update(float dt) override;
 
     // owning container reports whether the pointer is inside the picture.
-    void setHoverSource(cocos2d::CCNode* hitNode) { m_hitNode = hitNode; }
+    void setHoverSource(cocos2d::CCNode* hitNode) { m_hitNode.reset(hitNode); }
 
     // android fallback: pulse the effect for a few seconds.
     void triggerBurst();
@@ -26,7 +27,7 @@ protected:
     bool pointerInside() const;
 
     cocos2d::CCGLProgram* m_program = nullptr;
-    cocos2d::CCNode* m_hitNode = nullptr;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_hitNode;
     std::string m_shaderId;
     float m_intensity = 1.f;
     float m_time = 0.f;

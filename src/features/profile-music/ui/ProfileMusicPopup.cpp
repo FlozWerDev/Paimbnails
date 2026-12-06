@@ -10,7 +10,6 @@
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
-#include "../../../framework/PermissionPolicy.hpp"
 #include <Geode/ui/PopupManager.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
@@ -86,7 +85,8 @@ namespace {
 // best-effort cleanup; fmod-locked preview files are left for later.
         std::error_code iterEc;
         if (std::filesystem::is_directory(destDir, iterEc)) {
-            for (auto const& entry : std::filesystem::directory_iterator(destDir, iterEc)) {
+            for (std::filesystem::directory_iterator paimonDirIt(destDir, iterEc), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(iterEc)) {
+                auto const& entry = *paimonDirIt;
                 std::error_code rmEc;
                 std::filesystem::remove(entry.path(), rmEc);
             }

@@ -63,10 +63,21 @@ public:
     using InviteCb = std::function<void(bool ok, bool online, std::string const& message)>;
     void sendInvite(int accountId, std::string const& fromName, InviteCb cb);
 
+    // release claimed strict layers (-1 = all owned layers; host can release any).
+    void sendReleaseLayers(int layer = -1);
+
+    // ephemeral chat typing indicator.
+    void sendTyping(bool typing);
+
+    // measure round-trip latency and fetch live room stats.
+    using RttCb = std::function<void(bool ok, int rttMs, int serverObjects, size_t serverBytes, int maxObjects, size_t maxRoomBytes)>;
+    void measureRtt(RttCb cb);
+
 private:
     struct PendingStateRequest {
         std::string suffix;
         matjson::Value body;
+        int retries = 0;
     };
 
     void beginStart(std::string baseUrl, std::string roomCode, std::string username,
@@ -82,7 +93,7 @@ private:
     void scheduleRetry(uint64_t gen, int ms);
     void scheduleJoinRetry(uint64_t gen, int ms);
     void scheduleCreateRetry(uint64_t gen, int ms);
-    void dispatchStateJson(std::string channel, std::string suffix, matjson::Value body);
+    void dispatchStateJson(std::string channel, std::string suffix, matjson::Value body, int retryCount = 0);
     void emitError(std::string const& code, std::string const& message);
     std::string apiUrl(std::string const& suffix) const;
 

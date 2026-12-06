@@ -4,10 +4,12 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/GameObject.hpp>
+#include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/ObjectToolbox.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -31,8 +33,9 @@ constexpr unsigned char kAlphaFloor = 96;
 // and paint tracing already covers that size better.
 constexpr float kMinCoverage = 0.12f;
 // direct-accept thresholds per shape (radial, vertical, quarters). past them
-// the best still stays as fallback before the spare.
+// the best still stays as fallback up to kSoftMaxFallback before the spare.
 constexpr std::array<double, 3> kSoftThresholds{0.05, 0.08, 0.08};
+constexpr std::array<double, 3> kSoftMaxFallback{0.12, 0.18, 0.16};
 // deterministic spare: circle-with-blending as glow, block only when this gd
 // build has no circle.
 constexpr int kFallbackGlowCircle = 3637;
@@ -172,6 +175,45 @@ struct SoftMaskSample {
     StampMask mask;
 };
 
+bool usableSoftObject(GameObject* object, int id, bool strict) {
+    if (!usableObject(object, strict)) return false;
+    // 1765 (d_small_ball_02) renders as an X-marker in GD 2.2.
+    if (id == 1765) return false;
+    if (!strict) return true;
+    // Reject two-layer objects with a visible detail sprite (channel 22) or extra
+    // child artwork: soft primitives only tint main color (channel 21) and suppress
+    // automatic outline glow with key 96,1.
+    if (auto* detail = object->m_colorSprite;
+        detail && detail->isVisible() && detail->displayFrame()) {
+        return false;
+    }
+    if (auto* children = object->getChildren()) {
+        for (auto* child : CCArrayExt<CCObject*>(children)) {
+            auto* sp = typeinfo_cast<CCSprite*>(child);
+            if (!sp || !sp->isVisible() || sp == object->m_glowSprite) continue;
+            if (sp->displayFrame()) return false;
+        }
+    }
+    return true;
+}
+
+ccBlendFunc resolveEditorAdditiveBlend(LevelEditorLayer* editor, GameObject* object) {
+    ccBlendFunc blend{GL_SRC_ALPHA, GL_ONE};
+    if (!editor) return blend;
+    if (object) {
+        if (auto* parent = editor->parentForZLayer(
+                static_cast<int>(ZLayer::T1), true, object->m_parentMode, 0)) {
+            if (auto* batch = typeinfo_cast<CCSpriteBatchNode*>(parent)) {
+                return batch->getBlendFunc();
+            }
+        }
+    }
+    if (editor->m_gameBlendingLayerT1) {
+        return editor->m_gameBlendingLayerT1->getBlendFunc();
+    }
+    return blend;
+}
+
 std::vector<SoftMaskSample> drawSoftBatch(
     std::vector<int> const& objectIds,
     std::size_t begin,
@@ -186,22 +228,32 @@ std::vector<SoftMaskSample> drawSoftBatch(
         atlasSide, atlasSide, kCCTexture2DPixelFormat_RGBA8888);
     if (!canvas) return {};
 
+    auto* editor = LevelEditorLayer::get();
     struct DrawnObject {
         int id = 0;
         CCSize content{30.f, 30.f};
     };
     std::vector<DrawnObject> drawn;
     drawn.reserve(end - begin);
-    canvas->beginWithClear(0.f, 0.f, 0.f, 0.f);
+    // Render onto solid black using GD's exact additive blending function so the
+    // measured mask matches what GD actually adds to the framebuffer (including
+    // premultiplied-alpha textures rendered with GL_SRC_ALPHA, GL_ONE).
+    canvas->beginWithClear(0.f, 0.f, 0.f, 1.f);
     for (std::size_t index = begin; index < end; ++index) {
         int const id = objectIds[index];
         auto* object = GameObject::createWithKey(id);
-        if (!usableObject(object, !relaxed)) continue;
+        if (!usableSoftObject(object, id, !relaxed)) continue;
         auto* frame = object->displayFrame();
-        auto* sprite = frame ? CCSprite::createWithSpriteFrame(frame) : nullptr;
+        if (!frame) continue;
+        auto const rectPx = frame->getRectInPixels().size;
+        if (rectPx.width <= 2.f || rectPx.height <= 2.f) continue;
+        auto* sprite = CCSprite::createWithSpriteFrame(frame);
         if (!sprite) continue;
         auto const spriteSize = sprite->getContentSize();
-        if (spriteSize.width < 1.f || spriteSize.height < 1.f) continue;
+        if (spriteSize.width <= 4.f || spriteSize.height <= 4.f ||
+            spriteSize.width >= 512.f || spriteSize.height >= 512.f) {
+            continue;
+        }
 
         std::size_t const slot = drawn.size();
         int const column = static_cast<int>(slot) % atlasCells;
@@ -213,9 +265,13 @@ std::vector<SoftMaskSample> drawSoftBatch(
             (column + 0.5f) * side,
             atlasSide - (row + 0.5f) * side
         });
-        sprite->setBlendFunc({GL_ONE, GL_ZERO});
+        sprite->setColor({255, 255, 255});
+        sprite->setOpacity(255);
+        sprite->setBlendFunc(resolveEditorAdditiveBlend(editor, object));
         sprite->visit();
-        drawn.push_back({id, object->getContentSize()});
+        // Record spriteSize (the quad scaled by keys 128/129 in GD) rather than
+        // object->getContentSize() in case custom hitbox sizing differs.
+        drawn.push_back({id, spriteSize});
     }
     canvas->end();
 
@@ -240,7 +296,7 @@ std::vector<SoftMaskSample> drawSoftBatch(
                 (static_cast<std::size_t>(row * side + y) * stride +
                     column * side + x) * 4;
             mask.coverage[static_cast<std::size_t>(y) * side + x] =
-                pixels[pixel + 3];
+                std::max({pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]});
         }
         samples.push_back({drawn[slot].id, drawn[slot].content, std::move(mask)});
     }
@@ -270,15 +326,21 @@ SoftStampLibrary buildSoftStampLibrary() {
     };
     std::array<Overall, 3> overall;
     std::array<float, side * side> radialTarget{};
+    std::array<float, side * side> radialTargetSq{};
     std::array<float, side * side> verticalTarget{};
+    std::array<float, side * side> verticalTargetSq{};
     std::array<float, side * side> quarterTarget{};
+    std::array<float, side * side> quarterTargetSq{};
     for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
         std::size_t const index = static_cast<std::size_t>(y) * side + x;
         float const u = (x + 0.5f) / side;
         float const v = (y + 0.5f) / side;
         radialTarget[index] = analyticAlpha(AnalyticAlphaKind::RadialGlow, u, v);
+        radialTargetSq[index] = radialTarget[index] * radialTarget[index];
         verticalTarget[index] = analyticAlpha(AnalyticAlphaKind::VerticalGradient, u, v);
+        verticalTargetSq[index] = verticalTarget[index] * verticalTarget[index];
         quarterTarget[index] = analyticAlpha(AnalyticAlphaKind::QuarterGlow, u, v);
+        quarterTargetSq[index] = quarterTarget[index] * quarterTarget[index];
     }
 
     auto install = [&](int kind, int id, int quarter, StampMask mask, CCSize content) {
@@ -290,7 +352,57 @@ SoftStampLibrary buildSoftStampLibrary() {
         stamp.mask = std::move(mask);
     };
 
+    auto validRadialStructure = [&](StampMask const& mask, CCSize const& content) {
+        float const minSide = std::max(1.f, std::min(content.width, content.height));
+        float const maxSide = std::max(content.width, content.height);
+        if (maxSide / minSide > 1.35f) return false;
+        double centerSum = 0., midSum = 0., outerSum = 0., cornerMax = 0.;
+        int centerCount = 0, midCount = 0, outerCount = 0;
+        for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
+            float const a = mask.coverage[static_cast<std::size_t>(y) * side + x] / 255.f;
+            float const dx = (x + 0.5f) / side - 0.5f;
+            float const dy = (y + 0.5f) / side - 0.5f;
+            float const r = 2.f * std::hypot(dx, dy);
+            if (r <= 0.22f) { centerSum += a; ++centerCount; }
+            else if (r >= 0.42f && r <= 0.62f) { midSum += a; ++midCount; }
+            else if (r >= 0.88f && r <= 1.05f) { outerSum += a; ++outerCount; }
+            if ((x < 2 || x >= side - 2) && (y < 2 || y >= side - 2)) {
+                cornerMax = std::max(cornerMax, static_cast<double>(a));
+            }
+        }
+        double const center = centerCount > 0 ? centerSum / centerCount : 0.;
+        double const mid = midCount > 0 ? midSum / midCount : 0.;
+        double const outer = outerCount > 0 ? outerSum / outerCount : 1.;
+        // true radial glow: bright peak at center, smooth monotonic falloff, dark corners.
+        // rejects solid discs (center ~= mid), hollow rings (center < mid), and full blocks.
+        return center >= 0.48 && cornerMax <= 0.15 &&
+            center > mid * 1.12 && mid > outer * 1.15;
+    };
+
+    auto validQuarterStructure = [&](StampMask const& mask, CCSize const& content) {
+        float const minSide = std::max(1.f, std::min(content.width, content.height));
+        float const maxSide = std::max(content.width, content.height);
+        if (maxSide / minSide > 1.35f) return false;
+        double peakSum = 0., midSum = 0., farSum = 0., farMax = 0.;
+        int peakCount = 0, midCount = 0, farCount = 0;
+        for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
+            float const a = mask.coverage[static_cast<std::size_t>(y) * side + x] / 255.f;
+            float const u = (x + 0.5f) / side;
+            float const v = (y + 0.5f) / side;
+            float const r = std::hypot(1.f - u, 1.f - v);
+            if (r <= 0.24f) { peakSum += a; ++peakCount; }
+            else if (r >= 0.45f && r <= 0.68f) { midSum += a; ++midCount; }
+            else if (r >= 0.92f) { farSum += a; ++farCount; farMax = std::max(farMax, static_cast<double>(a)); }
+        }
+        double const peak = peakCount > 0 ? peakSum / peakCount : 0.;
+        double const mid = midCount > 0 ? midSum / midCount : 0.;
+        double const farAvg = farCount > 0 ? farSum / farCount : 1.;
+        return peak >= 0.45 && farMax <= 0.15 &&
+            peak > mid * 1.10 && mid > farAvg * 1.15;
+    };
+
     auto scoreSample = [&](SoftMaskSample const& sample) {
+        bool const radialOk = validRadialStructure(sample.mask, sample.content);
         for (int quarter = 0; quarter < 4; ++quarter) {
             StampMask mask = sample.mask;
             for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
@@ -300,19 +412,31 @@ SoftStampLibrary buildSoftStampLibrary() {
                 if (quarter == 3) { sx = side - 1 - y; sy = x; }
                 mask.coverage[y * side + x] = sample.mask.coverage[sy * side + sx];
             }
-            double radialError = 0., verticalError = 0., quarterError = 0.;
+            bool const quarterOk = validQuarterStructure(mask, sample.content);
+            double radialError = 0., radialErrorSq = 0.;
+            double verticalError = 0., verticalErrorSq = 0.;
+            double quarterError = 0., quarterErrorSq = 0.;
             for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
                 std::size_t const index = static_cast<std::size_t>(y) * side + x;
                 float const alpha = mask.coverage[index] / 255.f;
-                float const radialDelta = alpha - radialTarget[index];
-                float const verticalDelta = alpha - verticalTarget[index];
-                float const quarterDelta = alpha - quarterTarget[index];
-                quarterError += quarterDelta * quarterDelta;
-                radialError += radialDelta * radialDelta;
-                verticalError += verticalDelta * verticalDelta;
+                float const rd1 = alpha - radialTarget[index];
+                float const rd2 = alpha - radialTargetSq[index];
+                float const vd1 = alpha - verticalTarget[index];
+                float const vd2 = alpha - verticalTargetSq[index];
+                float const qd1 = alpha - quarterTarget[index];
+                float const qd2 = alpha - quarterTargetSq[index];
+                radialError += rd1 * rd1;
+                radialErrorSq += rd2 * rd2;
+                verticalError += vd1 * vd1;
+                verticalErrorSq += vd2 * vd2;
+                quarterError += qd1 * qd1;
+                quarterErrorSq += qd2 * qd2;
             }
+            constexpr double invPixels = 1.0 / (side * side);
             std::array<double, 3> const scores{
-                radialError / (side * side), verticalError / (side * side), quarterError / (side * side)};
+                radialOk ? std::min(radialError, radialErrorSq) * invPixels : 1.0,
+                std::min(verticalError, verticalErrorSq) * invPixels,
+                quarterOk ? std::min(quarterError, quarterErrorSq) * invPixels : 1.0};
             for (int kind = 0; kind < 3; ++kind) {
                 if (scores[kind] < errors[kind]) errors[kind] = scores[kind];
                 if (scores[kind] < overall[kind].score) {
@@ -329,10 +453,21 @@ SoftStampLibrary buildSoftStampLibrary() {
     auto nameMatches = [](std::string const& frameName) {
         // the bindings expose the runtime key/frame map, not a fixed glow id.
         // match the actual alpha field, including texture packs and sprite quality.
-        return frameName.find("light") != std::string::npos ||
-            frameName.find("glow") != std::string::npos ||
-            frameName.find("gradient") != std::string::npos ||
-            frameName.find("particle") != std::string::npos;
+        std::string lower;
+        lower.reserve(frameName.size());
+        for (unsigned char ch : frameName) lower.push_back(static_cast<char>(std::tolower(ch)));
+        return lower.find("light") != std::string::npos ||
+            lower.find("glow") != std::string::npos ||
+            lower.find("gradient") != std::string::npos ||
+            lower.find("particle") != std::string::npos ||
+            lower.find("halo") != std::string::npos ||
+            lower.find("bloom") != std::string::npos ||
+            lower.find("fade") != std::string::npos ||
+            lower.find("shine") != std::string::npos ||
+            lower.find("flare") != std::string::npos ||
+            lower.find("soft") != std::string::npos ||
+            lower.find("aura") != std::string::npos ||
+            lower.find("orb") != std::string::npos;
     };
     std::unordered_set<int> considered;
     std::vector<int> namedObjects;
@@ -353,21 +488,27 @@ SoftStampLibrary buildSoftStampLibrary() {
         }
     };
     scanBatches(namedObjects, false);
-    bool const found =
-        best[0].objectId || best[1].objectId || best[3].objectId;
-    // exhaustive second pass over all decoration when the filter found nothing:
-    // frame names lie across texture packs and gd versions, and tint stops filtering here.
-    if (!found) {
+    bool const allStrictFound =
+        best[0].objectId && best[1].objectId && best[3].objectId;
+    // exhaustive tintable second pass whenever any of the 3 soft shapes was
+    // missed by the filename filter (texture packs and gd versions vary).
+    if (!allStrictFound) {
         std::vector<int> remaining;
         remaining.reserve(allObjects.size() - std::min(allObjects.size(), considered.size()));
         for (int id : allObjects) if (!considered.count(id)) remaining.push_back(id);
-        scanBatches(remaining, true);
+        scanBatches(remaining, false);
     }
-    // best stays past the threshold as fallback: a close native still draws
-    // better than the analytic spare.
+    // last-resort relaxed pass (allows untintable decorations) only if nothing
+    // matched even after scanning all tintable decorations.
+    if (!best[0].objectId && !best[1].objectId && !best[3].objectId) {
+        scanBatches(allObjects, true);
+    }
+    // accept the closest native below kSoftMaxFallback; never install a non-glow
+    // sprite as radial glow when a clean native quarter glow is available.
     for (int kind = 0; kind < 3; ++kind) {
         int const slot = kind == 2 ? 3 : kind;
         if (best[slot].objectId || !overall[kind].id) continue;
+        if (overall[kind].score >= kSoftMaxFallback[kind]) continue;
         install(kind, overall[kind].id, overall[kind].quarter,
             std::move(overall[kind].mask), overall[kind].content);
     }
@@ -396,18 +537,24 @@ SoftStampLibrary buildSoftStampLibrary() {
     {
         int fallbackId = 0;
         CCSize fallbackSize{50.f, 50.f};
+        StampMask fallbackMeasuredMask;
         for (int candidate : {kFallbackGlowCircle, kFallbackBlock}) {
             BatchPool const pool;
             auto* object = GameObject::createWithKey(candidate);
             auto* frame = object ? object->displayFrame() : nullptr;
             if (!frame) continue;
+            auto* sprite = CCSprite::createWithSpriteFrame(frame);
+            auto const size = sprite ? sprite->getContentSize() : object->getContentSize();
             fallbackId = candidate;
-            auto const size = object->getContentSize();
             fallbackSize = size.width > 4.f && size.width < 512.f &&
                     size.height > 4.f && size.height < 512.f
                 ? size
                 : (candidate == kFallbackGlowCircle ? CCSize{50.f, 50.f}
                                                    : CCSize{30.f, 30.f});
+            auto samples = drawSoftBatch(std::vector<int>{candidate}, 0, 1, true);
+            if (!samples.empty() && !samples.front().mask.empty()) {
+                fallbackMeasuredMask = std::move(samples.front().mask);
+            }
             break;
         }
         if (fallbackId) {
@@ -423,7 +570,10 @@ SoftStampLibrary buildSoftStampLibrary() {
                 stamp.analyticFallback = true;
                 stamp.mask = std::move(mask);
             };
-            makeFallback(0, analyticRadialGlowMask(), 0.f);
+            // Use the real rendered mask of the fallback object so additive light
+            // conservation stays accurate even if no native radial/quarter glow exists.
+            makeFallback(0, !fallbackMeasuredMask.empty()
+                ? fallbackMeasuredMask : analyticRadialGlowMask(), 0.f);
             auto ramp = analyticVerticalGradientMask();
             auto mirrored = ramp;
             std::reverse(mirrored.coverage.begin(), mirrored.coverage.end());
@@ -445,9 +595,21 @@ SoftStampLibrary buildSoftStampLibrary() {
     }
     bool fallbackUsed = false;
     for (auto const& stamp : best) fallbackUsed = fallbackUsed || stamp.analyticFallback;
-    log::info("[GifImport] Native soft shapes: round={} ({}), vert={} ({}), quarter={} ({}){}",
-        best[0].objectId, errors[0], best[1].objectId, errors[1], best[3].objectId, errors[2],
-        fallbackUsed ? " +repuesto analitico" : "");
+    auto maskMean = [](StampMask const& m) {
+        if (m.empty()) return 0.f;
+        double sum = 0.0;
+        for (auto a : m.coverage) sum += a / 255.0;
+        return static_cast<float>(sum / m.coverage.size());
+    };
+    log::info(
+        "[GifImport] Native soft shapes: round={} ({:.4f}, {:.0f}x{:.0f}, mean={:.3f}{}), "
+        "vert={} ({:.4f}), quarter={} ({:.4f}, {:.0f}x{:.0f}, mean={:.3f}{}){}",
+        best[0].objectId, errors[0], best[0].baseWidth, best[0].baseHeight, maskMean(best[0].mask),
+        best[0].analyticFallback ? " fallback" : "",
+        best[1].objectId, errors[1],
+        best[3].objectId, errors[2], best[3].baseWidth, best[3].baseHeight, maskMean(best[3].mask),
+        best[3].analyticFallback ? " fallback" : "",
+        fallbackUsed ? " +repuesto" : "");
     // caches only when complete (natives + spare): unready gl/toolbox retries
     // on the next process, as before.
     bool complete = best.size() == 7;

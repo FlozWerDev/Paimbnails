@@ -256,7 +256,8 @@ void LevelColors::extractColorsFromCache() {
         std::error_code existsEc;
         if (!std::filesystem::exists(cacheDir, existsEc) || existsEc) return;
 
-        for (auto const& entry : std::filesystem::directory_iterator(cacheDir, ecCache)) {
+        for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ecCache), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ecCache)) {
+            auto const& entry = *paimonDirIt;
             if (processed >= kMaxProcessPerRun) return;
             if (ecCache || !entry.is_regular_file()) continue;
 

@@ -645,7 +645,10 @@ int main(int argc, char** argv) {
                   << std::setw(10) << std::setprecision(4) << psnr
                   << std::setw(9) << edge
                   << std::setw(8) << holes << '\n';
-        if (plan.gradientWash) {
+        if (plan.gradientObjects > 0) {
+            std::cout << std::string(26, ' ') << "  2903 gradients="
+                      << plan.gradientObjects << " anclas=" << plan.anchorObjects << '\n';
+        } else if (plan.gradientWash) {
             std::cout << std::string(26, ' ') << "  wash 2903 arriba="
                       << plan.washTop << " abajo=" << plan.washBottom << '\n';
         }

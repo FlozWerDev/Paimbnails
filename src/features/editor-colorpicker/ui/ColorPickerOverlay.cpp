@@ -178,6 +178,12 @@ bool ColorPickerOverlay::init() {
 }
 
 void ColorPickerOverlay::onExit() {
+    this->unscheduleUpdate();
+    if (auto* dir = CCDirector::get()) {
+        if (auto* td = dir->getTouchDispatcher()) {
+            td->removeDelegate(this);
+        }
+    }
     CCLayer::onExit();
     if (s_instance == this) s_instance = nullptr;
 }

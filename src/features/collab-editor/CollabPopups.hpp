@@ -7,6 +7,7 @@
 #include <Geode/ui/Popup.hpp>
 #include <Geode/binding/UserListDelegate.hpp>
 #include <unordered_map>
+#include <vector>
 
 class GJGameLevel;
 
@@ -28,7 +29,7 @@ std::string defaultDisplayName();
 // close room popups before scene swaps to avoid stale touch priority.
 void closeSessionPopups();
 
-// connect/create a room; setup, connecting, and connected states rebuild in place.
+// connect/create a room; setup, connecting, and connected dashboard rebuild in place.
 class CollabRoomPopup : public PaimonPopup {
 public:
     static CollabRoomPopup* create(GJGameLevel* hostLevel = nullptr);
@@ -51,9 +52,11 @@ private:
     void onGenerate(cocos2d::CCObject*);
     void onCopy(cocos2d::CCObject*);
     void onPaste(cocos2d::CCObject*);
+    void onRecentRoom(cocos2d::CCObject* sender);
     void onAction(cocos2d::CCObject*);
     void onCancel(cocos2d::CCObject*);
     void onLeave(cocos2d::CCObject*);
+    void onResync(cocos2d::CCObject*);
     void onHostOptions(cocos2d::CCObject*);
     void onInvite(cocos2d::CCObject*);
     void onPeers(cocos2d::CCObject*);
@@ -63,6 +66,7 @@ private:
     bool m_joinTab = false;
     std::string m_createCode;
     std::string m_joinCode;
+    std::vector<std::string> m_recentRooms;
 
     cocos2d::CCNode* m_content = nullptr;
     cocos2d::CCNode* m_setupPanel = nullptr;
@@ -71,7 +75,9 @@ private:
     geode::TextInput* m_codeInput = nullptr;
     cocos2d::CCLabelBMFont* m_codeLabel = nullptr;
     cocos2d::CCLabelBMFont* m_statusLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_statsLabel = nullptr;
     cocos2d::CCLabelBMFont* m_peersLabel = nullptr;
+    cocos2d::CCDrawNode* m_connDot = nullptr;
     geode::Ref<GJGameLevel> m_hostLevel;
 };
 
@@ -87,7 +93,6 @@ public:
     void forceReloadList(UserListType) override {}
 
 private:
-    // row snapshot used while filtering without retaining gjuserscore objects.
     struct FriendEntry {
         int accountID = 0;
         std::string name;
@@ -102,6 +107,7 @@ private:
 
     bool init() override;
     void loadFriends();
+    void onRefresh(cocos2d::CCObject*);
     void buildList(cocos2d::CCArray* scores);
     void rebuildRows();
     void setInfo(std::string const& text);
@@ -119,11 +125,14 @@ private:
 class CollabChatPopup : public PaimonPopup {
 public:
     static CollabChatPopup* create();
+    ~CollabChatPopup() override;
 
 private:
     bool init() override;
     void onSend(cocos2d::CCObject*);
     void onMic(cocos2d::CCObject*);
+    void onDeafen(cocos2d::CCObject*);
+    void onJumpCoord(cocos2d::CCObject* sender);
     void refresh(float dt = 0.f);
     void rebuildMessages();
     void tickVoice(float dt);
@@ -133,10 +142,13 @@ private:
     cocos2d::CCLabelBMFont* m_headerLabel = nullptr;
     cocos2d::CCDrawNode* m_statusDot = nullptr;
     cocos2d::CCLabelBMFont* m_speakingLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_typingLabel = nullptr;
     cocos2d::CCLabelBMFont* m_emptyLabel = nullptr;
     ButtonSprite* m_micSprite = nullptr;
+    ButtonSprite* m_deafenSprite = nullptr;
     cocos2d::CCLayerColor* m_micBarFill = nullptr;
     cocos2d::CCLayerColor* m_micBarTrack = nullptr;
+    std::vector<std::pair<float, float>> m_jumpCoords;
     float m_micShown = 0.f;
     int m_connShown = -1;
     uint64_t m_lastRevision = ~0ull;
@@ -149,6 +161,7 @@ public:
 private:
     bool init() override;
     void togglePermission(bool HostPermissions::*field, bool on);
+    void onReleaseLayers(cocos2d::CCObject*);
 
     HostPermissions m_permissions;
 };
@@ -161,12 +174,15 @@ private:
     bool init() override;
     void rebuildList();
     void onProfile(cocos2d::CCObject* sender);
+    void onJump(cocos2d::CCObject* sender);
+    void onFollow(cocos2d::CCObject* sender);
     void onKick(cocos2d::CCObject* sender);
     void refresh(float dt = 0.f);
 
     geode::ScrollLayer* m_scroll = nullptr;
     cocos2d::CCLabelBMFont* m_info = nullptr;
     std::string m_lastPeerSignature;
+    int m_lastFollowId = -1;
 };
 
-}
+} // namespace paimon::collab

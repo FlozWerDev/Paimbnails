@@ -45,12 +45,13 @@ inline bool usesPaintGeometry(ImportMode mode) {
         mode == ImportMode::Svg;
 }
 
-// Every mode except Bloques (pixel), Blur, and Circulos converts raster media
-// from image -> SVG via OpenVector before converting the SVG into GD objects.
+// Every mode except Bloques (pixel), Blur, Circulos, and VertX (2903 gradients)
+// converts raster media from image -> SVG via OpenVector before converting to GD objects.
 inline bool modeUsesSvgConversion(ImportMode mode) {
     return mode != ImportMode::Blocks &&
         mode != ImportMode::Blur &&
-        mode != ImportMode::Circles;
+        mode != ImportMode::Circles &&
+        mode != ImportMode::VertX;
 }
 
 // circles mode draws with the shape, not the grid: gd paints it on another
@@ -192,9 +193,43 @@ inline int sourceResolutionLimit(Options const& options) {
 }
 
 inline bool usesSoftGeometry(ImportMode mode) {
-    return mode == ImportMode::Blur || mode == ImportMode::Vert ||
-        mode == ImportMode::VertX;
+    return mode == ImportMode::Blur || mode == ImportMode::Vert;
 }
+
+inline bool usesGradientMesh(ImportMode mode) {
+    return mode == ImportMode::VertX;
+}
+
+enum class GradientBlendMode : std::uint8_t {
+    Normal = 0,
+    Additive = 1,
+    Multiply = 2,
+    Invert = 3,
+};
+
+inline constexpr std::uint8_t kGradLayerB4 = 2;
+inline constexpr std::uint8_t kGradLayerB3 = 3;
+inline constexpr std::uint8_t kGradLayerB2 = 4;
+inline constexpr std::uint8_t kGradLayerB1 = 5;
+
+struct GradientVertex {
+    float x = 0.f;
+    float y = 0.f;
+};
+
+struct GradientPatch {
+    std::uint32_t bl = 0;
+    std::uint32_t br = 0;
+    std::uint32_t tl = 0;
+    std::uint32_t tr = 0;
+    std::uint16_t topColor = 0;
+    std::uint16_t bottomColor = 0;
+    GradientBlendMode blend = GradientBlendMode::Normal;
+    std::uint8_t triggerLayer = kGradLayerB3;
+    std::uint32_t slot = 0;
+    std::int32_t frame = -1;
+    bool disable = false;
+};
 
 enum class PrimitiveKind {
     Block,
@@ -269,6 +304,13 @@ struct ImportPlan {
     bool gradientWash = false;
     int washTop = -1;
     int washBottom = -1;
+    // vertx 2903 gradient-trigger mesh (Vertex Mode).
+    std::vector<GradientVertex> gradientVertices;
+    std::vector<GradientPatch> gradientPatches;
+    std::vector<float> paletteOpacities;
+    int transparentPaletteIndex = -1;
+    std::size_t gradientObjects = 0;
+    std::size_t anchorObjects = 0;
     std::size_t visualObjects = 0;
     std::size_t triggerObjects = 0;
     std::size_t totalObjects = 0;

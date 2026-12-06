@@ -10,6 +10,7 @@ public:
     ~PaimonShopLayer() override;
 protected:
     bool init() override;
+    void onExit() override;
     void keyBackClicked() override;
 private:
     enum class EmptyKind { Library, NoResults, Error };

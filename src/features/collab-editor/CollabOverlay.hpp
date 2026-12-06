@@ -12,11 +12,22 @@ class LevelEditorLayer;
 
 namespace paimon::collab {
 
-// hud strip docks above the build toolbar; hides with editor ui and playtest.
+// Top-center floating collab dock, edge indicators, voice chips, chat toasts,
+// and in-world peer presence; hides automatically with EditorUI and playtest.
 class CollabEditorOverlay : public cocos2d::CCNode {
 public:
     using cocos2d::CCNode::init;
     static CollabEditorOverlay* create(LevelEditorLayer* editor);
+
+    void toggleDock();
+    bool isDockVisible() const { return m_showDock; }
+    void triggerRoom();
+    void triggerChat();
+    void triggerMic();
+    void triggerDeafen();
+    void triggerPing(bool atCursor = true);
+    void triggerFollow();
+    void triggerPresence();
 
     void onRemoteEdit(int clientId, std::string const& name, cocos2d::CCPoint worldPos, bool isDelete);
     void onChat(ChatMessage const& msg);
@@ -40,6 +51,21 @@ private:
     void refresh(float dt);
     void updatePresence(float dt);
     float overlayZoom() const;
+
+    void rebuildDock();
+    void updateDockState();
+    void layoutHudBar();
+    void applyVisibility();
+
+    void onRoomButton(cocos2d::CCObject*);
+    void onChatButton(cocos2d::CCObject*);
+    void onMicButton(cocos2d::CCObject*);
+    void onDeafenButton(cocos2d::CCObject*);
+    void onPingButton(cocos2d::CCObject*);
+    void onFollowButton(cocos2d::CCObject*);
+    void onEyeButton(cocos2d::CCObject*);
+    void onCollapseButton(cocos2d::CCObject*);
+    void onEdgeJump(cocos2d::CCObject* sender);
 
     cocos2d::CCNode* buildToast(ChatMessage const& msg);
     void showToast(ChatMessage const& msg);
@@ -71,9 +97,9 @@ private:
         geode::Ref<cocos2d::CCNode> ghostRoot;
         geode::Ref<cocos2d::CCDrawNode> trail;
         geode::Ref<cocos2d::CCLabelBMFont> label;
+        geode::Ref<cocos2d::CCLabelBMFont> playBadge;
         std::string lastText;
         std::deque<cocos2d::CCPoint> trailPts;
-        // rendered position chases the network target each frame, smoothing 5 hz presence.
         float x = 0.f;
         float y = 0.f;
         float targetX = 0.f;
@@ -85,8 +111,15 @@ private:
     };
     void clearCameraNode(int clientId);
     void rebuildTrail(CameraOverlay& slot, int clientId);
-    // peer stopped moving: eat the wake point by point instead of leaving it.
     void drainTrails(float dt);
+
+    struct EdgeIndicator {
+        geode::Ref<CCMenuItemSpriteExtra> item;
+        cocos2d::CCLabelBMFont* label = nullptr;
+        std::string lastText;
+    };
+    void updateEdgeIndicators();
+    void clearEdgeIndicators();
 
     struct WorkZoneOverlay {
         geode::Ref<cocos2d::CCDrawNode> draw;
@@ -98,34 +131,56 @@ private:
     void redrawHeatmap();
     void updateStatusBanner();
 
-    // edit flashes tracked by hand: fade action alone leaves stuck squares.
     struct EditFlash {
-        geode::Ref<cocos2d::CCSprite> node;
+        geode::Ref<cocos2d::CCNode> node;
         float age = 0.f;
     };
     void sweepFlashes(float dt);
 
-    // docks chat/banner/voice above the build toolbar; re-runs on toolbar/resize change.
-    void layoutHudBar();
-    float hudRowY() const;
-    // editor ui hidden (hide ui toggle, playtest) => hide our chrome too.
-    void applyVisibility();
-
     LevelEditorLayer* m_editor = nullptr;
+
+    // Top-center floating collab dock
+    cocos2d::CCNode* m_dockRoot = nullptr;
+    cocos2d::extension::CCScale9Sprite* m_dockBg = nullptr;
+    cocos2d::CCMenu* m_controls = nullptr;
+    cocos2d::CCDrawNode* m_rttDot = nullptr;
+    cocos2d::CCLabelBMFont* m_roomPillLabel = nullptr;
+    ButtonSprite* m_roomSpr = nullptr;
+    ButtonSprite* m_chatSpr = nullptr;
+    cocos2d::CCNode* m_unreadBadge = nullptr;
+    cocos2d::CCLabelBMFont* m_unreadLabel = nullptr;
+    ButtonSprite* m_micSpr = nullptr;
+    ButtonSprite* m_deafenSpr = nullptr;
+    ButtonSprite* m_followSpr = nullptr;
+    ButtonSprite* m_eyeSpr = nullptr;
+
+    // Sub-HUD status pill (sync progress / follow / view-only / strict layer)
+    cocos2d::extension::CCScale9Sprite* m_statusBg = nullptr;
     cocos2d::CCLabelBMFont* m_statusBanner = nullptr;
-    cocos2d::CCLayerColor* m_statusBg = nullptr;
-    geode::Ref<cocos2d::CCMenu> m_controls;
-    geode::Ref<cocos2d::CCNode> m_chatButton;
-    geode::Ref<cocos2d::CCNode> m_pingButton;
-    void onPingButton();
+
+    // Edge indicators for off-screen peers
+    cocos2d::CCMenu* m_edgeMenu = nullptr;
+    std::unordered_map<int, EdgeIndicator> m_edges;
+
     geode::ListenerHandle m_uiShowListener;
+    bool m_builtConnected = false;
+    bool m_builtCollapsed = false;
+    bool m_collapsed = false;
+    int m_lastPeerCount = -1;
+    int m_lastRttBucket = -2;
+    int m_lastUnread = -1;
+    bool m_lastMic = false;
+    bool m_lastDeafen = false;
+    bool m_lastFollow = false;
+    bool m_lastEye = true;
+
     int m_lastConnState = -1;
     bool m_lastRecovering = false;
     std::string m_lastStatus;
     bool m_editorUiHidden = false;
+    bool m_showDock = false;
     bool m_hudVisible = true;
     bool m_presenceVisible = true;
-    float m_hudRowY = -1.f;
     cocos2d::CCSize m_hudWin{};
 
     std::unordered_map<int, geode::Ref<cocos2d::CCLabelBMFont>> m_tags;

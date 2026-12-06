@@ -474,7 +474,7 @@ void CustomTransitionLayer::importForObject(int index) {
             command.imagePath = media->manifest; command.objectName = name; command.solidObject = false;
             // a still image keeps the user's clip duration. Animation defaults to its source length.
             if (media->endsMs.size() > 1) command.duration = std::min(30.f - command.startTime, media->duration());
-            owner->refreshDocument(); owner->queuePanel(); owner->status("Medio listo. Arrastralo y anade triggers a su pista.");
+            owner->refreshDocument(); owner->queuePanel(); owner->status("Medio listo. Arrastralo y añade triggers a su pista.");
         });
     });
 }
@@ -614,7 +614,7 @@ void CustomTransitionLayer::rebuildPanel() {
             }); items.push_back(nameRow);
             slider("Posicion X", "Porcentaje horizontal. Tambien puedes arrastrar.", c.fromX * 100.f, 0, 100, [](auto& c, float v) { c.fromX = v / 100.f; }, "%");
             slider("Posicion Y", "0 = abajo; 100 = arriba.", c.fromY * 100.f, 0, 100, [](auto& c, float v) { c.fromY = v / 100.f; }, "%");
-            slider("Tamano", "1 = cubre el lienzo; menor = objeto pequeno.", c.objScale, .05, 4.0, [](auto& c, float v) { c.objScale = v; }, "x");
+            slider("Tamaño", "1 = cubre el lienzo; menor = objeto pequeño.", c.objScale, .05, 4.0, [](auto& c, float v) { c.objScale = v; }, "x");
             slider("Alpha base", "0 = invisible; 255 = opaco. Los triggers lo animan.", c.fromVal, 0, 255, [](auto& c, float v) { c.fromVal = c.toVal = v; });
             if (c.solidObject) items.push_back(kit::makeColorRow(width, "Color del bloque", "Color del objeto sin un trigger de tinte.",
                 {static_cast<GLubyte>(c.r), static_cast<GLubyte>(c.g), static_cast<GLubyte>(c.b)},

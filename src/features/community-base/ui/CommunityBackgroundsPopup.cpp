@@ -3,11 +3,11 @@
 #include "CommunityMinePopup.hpp"
 #include "CommunityWidgets.hpp"
 #include "../services/CommunityClient.hpp"
-#include "../../../managers/ThumbnailAPI.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/PaimonNotification.hpp"
-#include "../../profiles/services/ProfileThumbs.hpp"
+#include "../../comment-cards/services/CommentCardCells.hpp"
+#include "../../comment-cards/services/CommentCardStore.hpp"
 
 #include <memory>
 
@@ -155,33 +155,20 @@ void CommunityBackgroundsPopup::openItem(matjson::Value const& item) {
 }
 
 void useBackgroundForComments(std::string const& id, std::function<void(bool ok)> done) {
-    auto identity = currentIdentity();
-    if (!identity) {
+    if (!currentIdentity()) {
         PaimonNotify::show(tx("Inicia sesion en Geometry Dash.", "Log in to Geometry Dash."), NotificationIcon::Warning);
         if (done) done(false);
         return;
     }
-    int accountID = identity->accountID;
-    // keep every other profile setting: only edit a config that was actually read.
-    ThumbnailAPI::get().downloadProfileConfig(accountID, [id, accountID, done](bool ok, ProfileConfig const& current) {
-        if (!ok) {
-            PaimonNotify::show(tx("No se pudo leer tu perfil. Reintenta.", "Could not read your profile. Try again."), NotificationIcon::Error);
-            if (done) done(false);
-            return;
+    // the comment card keeps its look; only the image changes.
+    commentcards::CommentCardStore::get().useCommunityBackground(id, [done](bool ok, std::string const& error) {
+        if (ok) {
+            commentcards::refreshVisibleCells(commentcards::ownAccountID());
+            PaimonNotify::show(tx("Fondo de comentarios actualizado.", "Comment background updated."), NotificationIcon::Success);
+        } else {
+            PaimonNotify::show(error.c_str(), NotificationIcon::Error);
         }
-        ProfileConfig next = current;
-        next.commentBgType = "community";
-        next.commentBgCommunityId = id;
-        ThumbnailAPI::get().uploadProfileConfig(accountID, next, [done](bool saved, std::string const& msg) {
-            if (saved) {
-                PaimonNotify::show(tx("Fondo de comentarios actualizado.", "Comment background updated."), NotificationIcon::Success);
-                if (done) done(true);
-                return;
-            }
-            if (needsVerification(msg)) promptVerification();
-            PaimonNotify::show(describeError(msg).c_str(), NotificationIcon::Error);
-            if (done) done(false);
-        });
+        if (done) done(ok);
     });
 }
 

@@ -27,7 +27,6 @@
 #include "../features/thumbnails/services/LevelColors.hpp"
 #include "../utils/Localization.hpp"
 #include "../features/moderation/services/PendingQueue.hpp"
-#include "../utils/Assets.hpp"
 #include "../managers/ThumbnailAPI.hpp"
 #include "../utils/LevelMetadata.hpp"
 #include "../utils/ImageConverter.hpp"
@@ -289,36 +288,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
             rightMenu->addChild(btn);
             rightMenu->updateLayout();
         }
-
-        if (!rightMenu->getChildByID("thumbnail-select-button"_spr)) {
-            auto selectSpr = Assets::loadButtonSprite(
-                "pause-select-file",
-                "frame:accountBtn_myLevels_001.png",
-                []() {
-                    if (auto spr = paimon::SpriteHelper::safeCreateWithFrameName("accountBtn_myLevels_001.png")) return spr;
-                    return paimon::SpriteHelper::safeCreateWithFrameName("GJ_button_01.png");
-                }
-            );
-
-            if (selectSpr) {
-                float targetSize = 30.0f;
-                float currentSize = std::max(selectSpr->getContentSize().width, selectSpr->getContentSize().height);
-
-                if (currentSize > 0) selectSpr->setScale(targetSize / currentSize);
-
-                auto selectBtn = CCMenuItemSpriteExtra::create(
-                    selectSpr,
-                    this,
-                    menu_selector(PaimonPauseLayer::onSelectPNGFile)
-                );
-                if (selectBtn) {
-                    selectBtn->setID("thumbnail-select-button"_spr);
-                    rightMenu->addChild(selectBtn);
-                    rightMenu->updateLayout();
-                }
-            }
-        }
-
+        // uploading a local file now lives in the capture preview ("Subir archivo").
     }
 
     bool canUsePauseLayer() {
@@ -703,6 +673,11 @@ class $modify(PaimonPauseLayer, PauseLayer) {
                         );
 
                         if (popup) {
+                            // pick a local image (or video for moderators) instead of this capture.
+                            WeakRef<PaimonPauseLayer> weakPause = self;
+                            popup->setLocalFileAction([weakPause] {
+                                if (auto pause = weakPause.lock()) pause->onSelectPNGFile(nullptr);
+                            });
                             popup->show();
                         }
                     } else {

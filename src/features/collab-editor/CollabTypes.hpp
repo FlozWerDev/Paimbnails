@@ -13,9 +13,9 @@ namespace paimon::collab {
 constexpr char const* kServerBaseUrl = "http://node.akiomae.xyz:4401";
 
 // bump on any wire-incompatible change.
-constexpr uint32_t kProtocolVersion = 11;
+constexpr uint32_t kProtocolVersion = 13;
 
-constexpr size_t kSyncBuckets = 32;
+constexpr size_t kSyncBuckets = 128;
 
 constexpr size_t kMaxCursorAssetBytes = 128 * 1024;
 constexpr size_t kMaxCursorDataLength = ((kMaxCursorAssetBytes + 2) / 3) * 4;
@@ -28,7 +28,7 @@ constexpr size_t kMaxSaveBytesPerRequest = 1'400'000;
 constexpr float kDefaultOpsPerSecond = 500.f;
 
 // fnv-1a over "gid|version|save" in two lanes, xor-aggregated per room to
-// detect divergence. must match objectsynchash() in server.js exactly.
+// detect divergence. must match objectSyncHash() in server.js exactly.
 inline uint32_t fnv1a32(std::string const& s, uint32_t seed) {
     uint32_t h = seed;
     for (unsigned char c : s) {
@@ -38,15 +38,29 @@ inline uint32_t fnv1a32(std::string const& s, uint32_t seed) {
     return h;
 }
 
+// single-pass dual-lane FNV-1a with zero heap allocation.
 inline uint64_t objectSyncHash(std::string const& gid, uint32_t version, std::string const& save) {
-    std::string input;
-    input.reserve(gid.size() + save.size() + 16);
-    input += gid;
-    input += '|';
-    input += std::to_string(version);
-    input += '|';
-    input += save;
-    return (static_cast<uint64_t>(fnv1a32(input, 0x811c9dc5u)) << 32) | fnv1a32(input, 0xcbf29ce4u);
+    uint32_t hA = 0x811c9dc5u;
+    uint32_t hB = 0xcbf29ce4u;
+    auto step = [&](unsigned char c) {
+        hA ^= c;
+        hA *= 16777619u;
+        hB ^= c;
+        hB *= 16777619u;
+    };
+    for (unsigned char c : gid) step(c);
+    step('|');
+    char verBuf[16];
+    int len = 0;
+    uint32_t v = version;
+    do {
+        verBuf[len++] = static_cast<char>('0' + (v % 10u));
+        v /= 10u;
+    } while (v > 0);
+    for (int i = len - 1; i >= 0; --i) step(static_cast<unsigned char>(verBuf[i]));
+    step('|');
+    for (unsigned char c : save) step(c);
+    return (static_cast<uint64_t>(hA) << 32) | hB;
 }
 
 inline size_t syncBucketIndex(std::string const& gid) {
@@ -67,9 +81,28 @@ enum class ConnState {
     Connected,
 };
 
+enum class StatusKind {
+    Idle,
+    Info,
+    Syncing,
+    Warning,
+    Error,
+    LiveFollow,
+};
+
 enum class ConnectMode {
     Create,
     Join,
+};
+
+struct RoomStats {
+    int rttMs = -1;
+    int serverObjects = 0;
+    size_t serverBytes = 0;
+    int maxObjects = 0;
+    size_t maxRoomBytes = 0;
+    uint64_t opsSent = 0;
+    uint64_t opsRecv = 0;
 };
 
 // cosmetic peer data only; permissions remain keyed by clientid.
@@ -99,6 +132,9 @@ struct ChatMessage {
     int from = 0;
     std::string name;
     std::string text;
+    bool hasJump = false;
+    float jumpX = 0.f;
+    float jumpY = 0.f;
 };
 
 inline cocos2d::ccColor3B peerColor(int clientId) {
@@ -118,6 +154,7 @@ struct HostPermissions {
     bool allowColors = false;
     bool viewOnly = false;
     bool strictLayers = false;
+    bool locked = false;
 
     matjson::Value toJson() const {
         return matjson::makeObject({
@@ -127,6 +164,7 @@ struct HostPermissions {
             {"allowColors", allowColors},
             {"viewOnly", viewOnly},
             {"strictLayers", strictLayers},
+            {"locked", locked},
         });
     }
 
@@ -143,6 +181,7 @@ struct HostPermissions {
             }
             out.viewOnly = value.contains("viewOnly") && value["viewOnly"].asBool().unwrapOr(false);
             out.strictLayers = value.contains("strictLayers") && value["strictLayers"].asBool().unwrapOr(false);
+            out.locked = value.contains("locked") && value["locked"].asBool().unwrapOr(false);
         }
         return out;
     }
@@ -180,6 +219,8 @@ struct PeerCamera {
     float cursorX = 0.f;
     float cursorY = 0.f;
     bool cursorVisible = true;
+    int layer = -1;
+    bool playtesting = false;
     float age = 0.f;
 };
 

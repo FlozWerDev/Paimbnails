@@ -977,6 +977,38 @@ void CapturePreviewPopup::onCancelBtn(CCObject* sender) {
     this->onClose(nullptr);
 }
 
+void CapturePreviewPopup::setLocalFileAction(geode::CopyableFunction<void()> action) {
+    m_localFileAction = std::move(action);
+    if (m_localFileBtn || !m_localFileAction || !m_buttonMenu) return;
+
+    WeakRef<CapturePreviewPopup> self = this;
+    m_localFileBtn = paimon::ui::makeButton(
+        Localization::get().getString("preview.local_file").c_str(),
+        [self] {
+            if (auto popup = self.lock()) popup->onLocalFileBtn(popup->m_localFileBtn);
+        },
+        // fixed width keeps it clear of the centered title in every language.
+        paimon::ui::Btn::Cyan, 104.f, 0.55f, "bigFont.fnt");
+    if (!m_localFileBtn) return;
+    m_localFileBtn->setID("local-file-button"_spr);
+    // header row, right side: clear of the centered title and of the info button.
+    // m_buttonMenu is already routed by ccTouchBegan.
+    m_localFileBtn->setAnchorPoint({1.f, 0.5f});
+    m_buttonMenu->addChildAtPosition(m_localFileBtn, Anchor::TopRight, {-40.f, -20.f});
+}
+
+void CapturePreviewPopup::onLocalFileBtn(CCObject* sender) {
+    if (!sender || m_closed || m_recapture.active() || !m_localFileAction) return;
+    auto action = m_localFileAction;
+    // closing reports the capture as cancelled, exactly like the X button.
+    this->onClose(nullptr);
+    // run after this frame so the picker never opens over the closing preview.
+    Loader::get()->queueInMainThread([action = std::move(action)]() mutable {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (action) action();
+    });
+}
+
 void CapturePreviewPopup::onCropBtn(CCObject* sender) {
     if (!sender) return;
     if (!m_buffer || m_width <= 0 || m_height <= 0) return;

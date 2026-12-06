@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <Geode/Geode.hpp>
 #include <Geode/utils/web.hpp>
@@ -8,6 +8,7 @@
 #include <cctype>
 #include <memory>
 #include "../core/BanGate.hpp"
+#include "../core/RuntimeLifecycle.hpp"
 
 // non-blocking web dispatch; callbacks on main thread.
 namespace WebHelper {
@@ -31,6 +32,7 @@ inline void dispatch(
     auto const permit = paimon::ban::authorizeWebRequest(method, url);
     if (!permit) {
         geode::queueInMainThread([cb = std::move(cb)] {
+            if (paimon::isRuntimeShuttingDown()) return;
             if (cb) cb(geode::utils::web::WebResponse{});
         });
         return;
@@ -40,6 +42,7 @@ inline void dispatch(
     auto safeCb = std::make_shared<decltype(cb)>(std::move(cb));
 
     auto handle = geode::async::spawn(std::move(future), [safeCb, permit, method, url](geode::utils::web::WebResponse res) {
+        if (paimon::isRuntimeShuttingDown()) return;
         if (safeCb && *safeCb) {
             if (paimon::ban::authorizeWebRequest(method, url) != permit) {
                 (*safeCb)(geode::utils::web::WebResponse{});
@@ -61,6 +64,7 @@ inline void dispatchOwned(
     auto const permit = paimon::ban::authorizeWebRequest(method, url);
     if (!permit) {
         geode::queueInMainThread([cb = std::move(cb)] {
+            if (paimon::isRuntimeShuttingDown()) return;
             if (cb) cb(geode::utils::web::WebResponse{});
         });
         return;
@@ -68,6 +72,7 @@ inline void dispatchOwned(
     auto future = req.send(normalizeMethod(method), url);
     auto safeCb = std::make_shared<decltype(cb)>(std::move(cb));
     owner.spawn("Paimbnails WebRequest", std::move(future), [safeCb, permit, method, url](geode::utils::web::WebResponse res) {
+        if (paimon::isRuntimeShuttingDown()) return;
         if (safeCb && *safeCb) {
             if (paimon::ban::authorizeWebRequest(method, url) != permit) {
                 (*safeCb)(geode::utils::web::WebResponse{});

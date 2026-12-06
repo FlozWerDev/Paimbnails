@@ -3,6 +3,7 @@
 #include "GlassConfig.hpp"
 #include "GlassDecorator.hpp"
 #include "../../dynamic-ambient/services/AmbientRuntime.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/Settings.hpp"
 
 #include <Geode/loader/GameEvent.hpp>
@@ -19,12 +20,14 @@ namespace {
 class GlassTicker : public CCObject {
 public:
     void tick(float) {
+        if (paimon::isRuntimeShuttingDown()) return;
         GlassCapture::get().trimIdle();
         GlassRuntime::get().refreshMotion();
     }
 
     // runs inside the scheduler, so before the scene is visited and drawn.
     void update(float) override {
+        if (paimon::isRuntimeShuttingDown()) return;
         watchPopups();
     }
 };
@@ -32,23 +35,39 @@ public:
 // after the other update targets, so popups they open this frame count.
 constexpr int kWatcherPriority = 1000;
 
+geode::Ref<GlassTicker>& s_glassTicker = *new geode::Ref<GlassTicker>();
+
 void startTicker() {
-    static GlassTicker* ticker = [] {
-        auto* object = new GlassTicker();
-        auto* scheduler = CCScheduler::get();
-        scheduler->scheduleSelector(
-            schedule_selector(GlassTicker::tick), object, 1.f, false);
-        scheduler->scheduleUpdateForTarget(object, kWatcherPriority, false);
-        return object;
-    }();
-    (void)ticker;
+    if (s_glassTicker || paimon::isRuntimeShuttingDown()) return;
+    auto* scheduler = CCScheduler::get();
+    if (!scheduler) return;
+    auto* object = new GlassTicker();
+    object->autorelease();
+    s_glassTicker = object;
+    scheduler->scheduleSelector(
+        schedule_selector(GlassTicker::tick), s_glassTicker.data(), 1.f, false);
+    scheduler->scheduleUpdateForTarget(s_glassTicker.data(), kWatcherPriority, false);
+}
+
+void stopTicker() {
+    if (!s_glassTicker) return;
+    if (auto* scheduler = CCScheduler::get()) {
+        scheduler->unscheduleSelector(
+            schedule_selector(GlassTicker::tick), s_glassTicker.data());
+        scheduler->unscheduleUpdateForTarget(s_glassTicker.data());
+    }
+    (void)s_glassTicker.take();
 }
 
 } // namespace
 
+void shutdownTicker() {
+    stopTicker();
+}
+
 GlassRuntime& GlassRuntime::get() {
-    static GlassRuntime instance;
-    return instance;
+    static auto* instance = new GlassRuntime();
+    return *instance;
 }
 
 void GlassRuntime::ensureLoaded() {
@@ -72,8 +91,11 @@ void GlassRuntime::reload() {
         // 2.2091 popups can rebuild their content on resize; plates are
         // children of the old background, so decorate the new one.
         m_resizeListener = WindowResizeEvent().listen([](CCSize const&) {
-            if (!GlassRuntime::get().active()) return;
-            Loader::get()->queueInMainThread([] { decorateRunningScene(); });
+            if (paimon::isRuntimeShuttingDown() || !GlassRuntime::get().active()) return;
+            Loader::get()->queueInMainThread([] {
+                if (paimon::isRuntimeShuttingDown()) return;
+                decorateRunningScene();
+            });
         });
     }
 }
@@ -95,6 +117,7 @@ GlassProfile const& GlassRuntime::profile() {
 
 void GlassRuntime::refreshMotion() {
     m_reducedMotion = paimon::settings::smoothui::reducedMotion();
+    m_transparentRows = Mod::get()->getSavedValue<bool>("transparent-list-mode", false);
 }
 
 bool GlassRuntime::allows(GlassScope scope) {
@@ -114,4 +137,8 @@ bool GlassRuntime::allows(GlassScope scope) {
 // has a native show() and no ButtonSprite has loaded the settings yet.
 $on_game(Loaded) {
     (void)paimon::glass::GlassRuntime::get().settings();
+}
+
+$on_game(Exiting) {
+    paimon::glass::shutdownTicker();
 }

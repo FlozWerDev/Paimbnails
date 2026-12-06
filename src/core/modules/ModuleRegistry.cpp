@@ -1,5 +1,6 @@
 #include "ModuleRegistry.hpp"
 #include "../Settings.hpp"
+#include "../../features/crash-reports/services/CrashReporter.hpp"
 #include <Geode/loader/Mod.hpp>
 #include <Geode/utils/string.hpp>
 #include <algorithm>
@@ -164,6 +165,9 @@ bool isEnabled(std::string_view id) {
 void setEnabled(Module const& mod, bool enabled) {
     auto* geodeMod = Mod::get();
     if (!geodeMod) return;
+    if (!enabled && mod.id && std::string_view(mod.id) == "paimbnails.crashreports.system" && paimon::crash::isBetaBuild()) {
+        enabled = true;
+    }
 
     // hot-path caches (cell height, video quality, …) snapshot settings, so any
     // module flip has to invalidate them or the change lands only on restart.

@@ -9,6 +9,7 @@
 #include "../../pet/ui/PetConfigPopup.hpp"
 #include "../../transitions/ui/TransitionConfigPopup.hpp"
 #include "../../profiles/ui/ProfilePicEditorPopup.hpp"
+#include "../../comment-cards/ui/CommentCardStudioPopup.hpp"
 #include "../../menu-music/ui/MenuMusicPopup.hpp"
 #include "../../menu-music/ui/MenuMusicLibraryPopup.hpp"
 #include "../../menu-music/ui/MenuMusicPlaylistsPopup.hpp"
@@ -258,28 +259,29 @@ void PopupRegistry::registerAll() {
         m_entries.push_back(std::move(e));
     }
     {
-        // requires account id and profileconfig, so it is description-only here.
         PopupEntry e;
         e.id = "comment-background";
         e.category = PopupCategory::Profile;
         e.weight = 100;
         e.displayNameByLang["english"] = "Comment Background";
         e.displayNameByLang["spanish"] = "Fondo de Comentarios";
-        e.aliasesByLang["english"]     = {"comments bg", "comments wallpaper", "comment bg"};
-        e.aliasesByLang["spanish"]     = {"fondo comentarios", "fondo de comment", "bg comentarios"};
+        e.aliasesByLang["english"]     = {"comments bg", "comments wallpaper", "comment bg", "comment card", "card gallery"};
+        e.aliasesByLang["spanish"]     = {"fondo comentarios", "fondo de comment", "bg comentarios", "tarjeta de comentarios", "galeria de tarjetas"};
         e.searchPhrasesByLang["english"] = {
-            "change comment background", "customize comments look"
+            "change comment background", "customize comments look", "copy someone's comment background"
         };
         e.searchPhrasesByLang["spanish"] = {
-            "cambiar fondo de comentarios", "personalizar comentarios"
+            "cambiar fondo de comentarios", "personalizar comentarios", "copiar el fondo de comentarios de alguien"
         };
         e.descriptionByLang["english"] =
-            "<cy>Comment Background!</c> Customize the background of your profile comments. "
-            "Open it from your <cy>profile photo editor</c>.";
+            "<cy>Comment Background!</c> Your comment card: color, gradient, thumbnail, banner or a community "
+            "background, with blur, edge and motion. Everyone with Paimbnails sees it, and the <cg>gallery</c> "
+            "lets you like and copy other players' cards.";
         e.descriptionByLang["spanish"] =
-            "<cy>Fondo de Comentarios!</c> Personaliza el fondo de los comentarios. "
-            "Abrelo desde el <cy>editor de foto de perfil</c>.";
-        // no action: requires accountid
+            "<cy>Fondo de Comentarios!</c> Tu tarjeta de comentarios: color, degradado, miniatura, banner o un "
+            "fondo de la comunidad, con desenfoque, borde y movimiento. La ven todos con Paimbnails, y en la "
+            "<cg>galeria</c> puedes dar me gusta y copiar las de otros jugadores.";
+        e.open = [](PaimonGuideChatPopup*) { paimon::commentcards::CommentCardStudioPopup::open(); };
         m_entries.push_back(std::move(e));
     }
     {
@@ -1761,10 +1763,10 @@ void PopupRegistry::registerAll() {
         };
         e.descriptionByLang["english"] =
             "<cy>Death Effects!</c> Custom effects and sounds when you die. "
-            "Open from the pause menu or <cy>Paimon Hub > Gameplay</c>.";
+            "Open from the <cy>Paimbnails</c> button in the pause menu or <cy>Paimon Hub > Gameplay</c>.";
         e.descriptionByLang["spanish"] =
             "<cy>Efectos de Muerte!</c> Efectos y sonidos personalizados al morir. "
-            "Se abre desde el menu de pausa o <cy>Paimon Hub > Gameplay</c>.";
+            "Se abre desde el boton <cy>Paimbnails</c> del menu de pausa o <cy>Paimon Hub > Gameplay</c>.";
         e.open = openDeathEffects();
         m_entries.push_back(std::move(e));
     }

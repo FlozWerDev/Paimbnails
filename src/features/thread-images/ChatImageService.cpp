@@ -462,9 +462,6 @@ void ChatImageService::uploadPrepared(PreparedUpload const& prepared, int thread
                 {"width", std::to_string(prepared.width)},
                 {"height", std::to_string(prepared.height)},
             };
-            if (auto vt = HttpClient::get().getViewerToken(); !vt.empty()) {
-                fields.emplace_back("token", vt);
-            }
 
             HttpClient::get().uploadMultipart(
                 "/api/chat-images/upload",
@@ -817,9 +814,6 @@ void ChatImageService::deleteImage(ChatImageRef const& ref, ActionCallback cb) {
         {"accountID", identity->accountID},
         {"id", ref.id}
     });
-    if (auto vt = HttpClient::get().getViewerToken(); !vt.empty()) {
-        body["token"] = vt;
-    }
 
     HttpClient::get().postWithAuth(
         "/api/chat-images/delete",

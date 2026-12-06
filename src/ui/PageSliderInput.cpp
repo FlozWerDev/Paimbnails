@@ -39,6 +39,11 @@ void PageSliderInput::cancelDrag() {
 
 void PageSliderInput::onExit() {
     cancelDrag();
+    if (auto* dir = CCDirector::get()) {
+        if (auto* td = dir->getTouchDispatcher()) {
+            td->removeDelegate(this);
+        }
+    }
     CCLayer::onExit();
 }
 

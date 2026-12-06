@@ -65,7 +65,7 @@ CCMenuItemSpriteExtra* hit(CCNode* node, CCPoint const& point, int& budget, bool
     }
 
     if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) {
-        if (!item->isEnabled() || !item->getNormalImage()) return nullptr;
+        if (!item->isEnabled() || !paimon::safeNormalImage(item)) return nullptr;
         return pointInNodeBounds(item, point) ? item : nullptr;
     }
 
@@ -201,7 +201,7 @@ struct HoverEntry {
         }
 
         // If another mod (e.g. ButtonSkins) swapped the normal sprite, release the old one cleanly.
-        auto* currentNormal = itemPtr->getNormalImage();
+        auto* currentNormal = paimon::safeNormalImage(itemPtr);
         if (!currentNormal) {
             undoPoseOnNode(nodePtr, applied);
             return false;
@@ -309,7 +309,7 @@ public:
                     auto config = manager.resolve(key);
                     if (!config.enabled) {
                         target = nullptr;
-                    } else if (auto* normal = target->getNormalImage()) {
+                    } else if (auto* normal = paimon::safeNormalImage(target)) {
                         HoverEntry entry;
                         entry.item = target;
                         entry.image = normal;
@@ -341,7 +341,7 @@ public:
     }
 };
 
-Ref<Ticker> ticker;
+Ref<Ticker>& ticker = *new Ref<Ticker>();
 bool listenersRegistered = false;
 
 } // namespace

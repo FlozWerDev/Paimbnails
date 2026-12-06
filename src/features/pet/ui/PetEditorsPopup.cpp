@@ -134,7 +134,7 @@ protected:
         if (!PaimonPopup::init(330.f, 215.f)) return false;
         m_entry = std::move(initial);
         m_onSave = std::move(onSave);
-        setTitle(isNew ? "Anadir dialogo" : "Editar dialogo");
+        setTitle(isNew ? "Añadir dialogo" : "Editar dialogo");
 
         auto content = m_mainLayer->getContentSize();
         float const cx = content.width * 0.5f;
@@ -323,7 +323,7 @@ bool PetDialoguesPopup::init(PetDialogueCategory initialCategory) {
     m_mainLayer->addChild(footerMenu, 10);
 
     float const cx = content.width * 0.5f;
-    auto* addSpr = paimon::ui::makeButtonSprite("+ Anadir", paimon::ui::Btn::Green, 88.f, 0.6f, "bigFont.fnt");
+    auto* addSpr = paimon::ui::makeButtonSprite("+ Añadir", paimon::ui::Btn::Green, 88.f, 0.6f, "bigFont.fnt");
     auto* addBtn = CCMenuItemExt::createSpriteExtra(
         addSpr, [this](CCMenuItemSpriteExtra*) { openEntryEditor(-1); });
     addBtn->setPosition({cx - 115.f, 21.f});
@@ -417,7 +417,7 @@ void PetDialoguesPopup::rebuildList() {
     sc->setContentSize({w, totalH});
 
     if (list.empty()) {
-        auto* empty = CCLabelBMFont::create("No hay dialogos en esta categoria.\nUsa '+ Anadir' para crear uno.", "chatFont.fnt");
+        auto* empty = CCLabelBMFont::create("No hay dialogos en esta categoria.\nUsa '+ Añadir' para crear uno.", "chatFont.fnt");
         empty->setAlignment(kCCTextAlignmentCenter);
         empty->setColor({255, 224, 160});
         empty->setScale(0.55f);
@@ -584,7 +584,7 @@ bool PetAudioGesturesPopup::init(int initialSlot) {
                 p->currentPool().push_back(added);
                 PetManager::get().saveConfig();
                 p->rebuildList();
-                PaimonNotify::show("Audio anadido!", NotificationIcon::Success);
+                PaimonNotify::show("Audio añadido!", NotificationIcon::Success);
             });
         });
     addFileBtn->setPosition({cx - 152.f, 21.f});
@@ -768,7 +768,7 @@ void PetAudioGesturesPopup::openGdSfxPicker() {
             p->currentPool().push_back(chosen);
             PetManager::get().saveConfig();
             p->rebuildList();
-            PaimonNotify::show("SFX de GD anadido!", NotificationIcon::Success);
+            PaimonNotify::show("SFX de GD añadido!", NotificationIcon::Success);
         })) {
         picker->show();
     }

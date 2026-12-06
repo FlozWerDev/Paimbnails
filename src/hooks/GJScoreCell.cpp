@@ -186,10 +186,15 @@ public:
                 pushGameColorLayersBehind(this);
             }
         }
-        if (f->m_profileBg) f->m_profileBg->setVisible(!scoreGradient);
-        if (f->m_darkOverlay) f->m_darkOverlay->setVisible(!scoreGradient);
+        bool const hasBannerBg = (f->m_profileBg != nullptr);
+        if (f->m_profileBg) f->m_profileBg->setVisible(true);
+        if (f->m_darkOverlay) f->m_darkOverlay->setVisible(true);
+        if (hasBannerBg) {
+            if (auto g = getChildByID("paimon-score-gradient"_spr)) g->setVisible(false);
+            if (auto gc = getChildByID("paimon-score-gradient-clip"_spr)) gc->setVisible(false);
+        }
 
-        if (!scoreGradient && paimon::scorecell::gradientEnabled() &&
+        if (!hasBannerBg && !scoreGradient && paimon::scorecell::gradientEnabled() &&
             paimon::modules::isEnabled("paimbnails.leaderboardcells.browser")) {
             addIconGradientBackground(cs);
         } else {
@@ -246,7 +251,11 @@ public:
                         id == "paimon-profile-clip"_spr ||
                         id == "paimon-profile-thumb"_spr ||
                         id == "paimon-score-bg-clipper"_spr ||
-                        id == "paimon-profile-separator"_spr) {
+                        id == "paimon-score-dark-overlay"_spr ||
+                        id == "paimon-profile-separator"_spr ||
+                        id == "paimon-profile-border-top"_spr ||
+                        id == "paimon-profile-border-bottom"_spr ||
+                        id == "paimon-profile-border-right"_spr) {
                         toRemove.push_back(node);
                     }
                 }
@@ -305,15 +314,8 @@ public:
                 return;
             }
 
-            if (bgType == "gradient" && (texture || !gifKey.empty())) {
+            if ((bgType == "gradient" || bgType == "icon-gradient") && (texture || !gifKey.empty())) {
                 bgType = "thumbnail";
-            }
-
-            // gradient owns the background; skip the blurred thumbnail
-            if (paimon::scorecell::scoreGradientEnabled() ||
-                (paimon::scorecell::gradientEnabled() &&
-                 paimon::modules::isEnabled("paimbnails.leaderboardcells.browser"))) {
-                bgType = "none";
             }
 
             if (bgType == "thumbnail") {
@@ -406,7 +408,7 @@ public:
                     auto clipper = paimon::ScissorClipNode::create(stencil);
                     clipper->setContentSize(cs);
                     clipper->setPosition({0,0});
-                    clipper->setZOrder(-2);
+                    clipper->setZOrder(-5);
                     clipper->setID("paimon-score-bg-clipper"_spr);
 
                     CCSize bgSize = bgNode->getContentSize();
@@ -423,11 +425,17 @@ public:
                     this->addChild(clipper);
                     f->m_profileBg = clipper;
 
+                    // Custom banner's blurred backdrop replaces the generic player-color gradient on this cell.
+                    if (auto g = this->getChildByID("paimon-score-gradient"_spr)) g->setVisible(false);
+                    if (auto gc = this->getChildByID("paimon-score-gradient-clip"_spr)) gc->setVisible(false);
+                    if (auto ig = this->getChildByID("paimon-icon-gradient-clip"_spr)) ig->setVisible(false);
+
                     if (darkness > 0.0f) {
-                        auto overlay = CCLayerColor::create({0, 0, 0, static_cast<GLubyte>(darkness * 255)});
+                        auto overlay = CCLayerColor::create({0, 0, 0, static_cast<GLubyte>(std::clamp(darkness, 0.f, 1.f) * 255.f)});
                         overlay->setContentSize(cs);
                         overlay->setPosition({0, 0});
-                        overlay->setZOrder(-1); 
+                        overlay->setZOrder(-4);
+                        overlay->setID("paimon-score-dark-overlay"_spr);
                         this->addChild(overlay);
                         f->m_darkOverlay = overlay;
                     }
@@ -515,7 +523,7 @@ public:
         clip->setAnchorPoint({1,0});
         clip->setPosition({ cs.width, 0.3f });
         clip->setID("paimon-profile-clip"_spr);
-    clip->setZOrder(-1);
+        clip->setZOrder(-2);
 
         mainNode->setPosition(clip->getContentSize() * 0.5f);
         clip->addChild(mainNode);
@@ -546,14 +554,14 @@ public:
         makeBorder({scaledSize.width, borderThickness}, {cs.width, 0.3f - borderThickness}, "paimon-profile-border-bottom"_spr, angle);
         makeBorder({borderThickness, scaledSize.height + borderThickness * 2}, {cs.width, 0.3f - borderThickness}, "paimon-profile-border-right"_spr, 0.f);
 
-    auto sep = CCLayerColor::create(ccc4(0, 0, 0, 50));
-    sep->setScaleX(0.45f);
+        auto sep = CCLayerColor::create(ccc4(0, 0, 0, 50));
+        sep->setScaleX(0.45f);
         sep->ignoreAnchorPointForPosition(false);
         sep->setSkewX(angle * 2);
         sep->setContentSize(scaledSize);
         sep->setAnchorPoint({1,0});
         sep->setPosition({ cs.width - sep->getContentSize().width / 2 - 16.f, 0.3f });
-    sep->setZOrder(-2);
+        sep->setZOrder(-3);
         sep->setID("paimon-profile-separator"_spr);
         this->addChild(sep);
         f->m_profileSeparator = sep;
@@ -616,6 +624,10 @@ public:
                 
                 
                 
+                if (score->isCurrentUser()) {
+                    ProfileThumbs::get().notifyVisible(accountID);
+                }
+
                 showLoadingSpinner();
                 
                 WeakRef<PaimonGJScoreCell> safeRef = this;
@@ -624,9 +636,9 @@ public:
                     auto selfRef = safeRef.lock();
                     auto* self = static_cast<PaimonGJScoreCell*>(selfRef.data());
                     if (!self) return;
+                    self->hideLoadingSpinner();
 
                     if (!success) {
-                        self->hideLoadingSpinner();
                         log::warn("[GJScoreCell] Failed to download profile for account {}", accountID);
                         return;
                     }
@@ -634,32 +646,34 @@ public:
                     if (!texture) {
                         auto cachedEntry = ProfileThumbs::get().getCachedProfile(accountID);
                         if (!cachedEntry.has_value() || cachedEntry->gifKey.empty()) {
-                            self->hideLoadingSpinner();
                             log::warn("[GJScoreCell] No texture and no GIF for account {}", accountID);
                             return;
                         }
                     }
 
-                    Ref<CCTexture2D> safeTex = texture;
-
-                    ThumbnailAPI::get().downloadProfileConfig(accountID, [safeRef, accountID, safeTex](bool success2, ProfileConfig const& config) {
-                        auto selfRef = safeRef.lock();
-                        auto* self = static_cast<PaimonGJScoreCell*>(selfRef.data());
-                        if (!self) return;
-                        self->hideLoadingSpinner();
-
-                        if (safeTex) {
-                            ProfileThumbs::get().cacheProfile(accountID, safeTex, {255,255,255}, {255,255,255}, 0.5f);
-                        }
-                        if (success2) {
-                            ProfileThumbs::get().cacheProfileConfig(accountID, config);
-                        }
-
-                        self->addOrUpdateProfileThumb(safeTex);
-                    });
+                    self->addOrUpdateProfileThumb(texture);
                 });
             }
 
+    }
+
+    void paimonReloadBanner() {
+        if (!this->m_score || this->m_score->m_accountID <= 0) return;
+        int accountID = this->m_score->m_accountID;
+        std::string username = this->m_score->m_userName;
+        if (username.empty()) return;
+
+        ProfileThumbs::get().notifyVisible(accountID);
+        showLoadingSpinner();
+        WeakRef<PaimonGJScoreCell> safeRef = this;
+        ProfileThumbs::get().queueLoad(accountID, username, [safeRef, accountID](bool success, CCTexture2D* texture) {
+            auto selfRef = safeRef.lock();
+            auto* self = static_cast<PaimonGJScoreCell*>(selfRef.data());
+            if (!self) return;
+            self->hideLoadingSpinner();
+            if (!success) return;
+            self->addOrUpdateProfileThumb(texture);
+        });
     }
 
 };
@@ -681,6 +695,22 @@ namespace {
             }
         }
     }
+
+    void refreshBannerRecursive(cocos2d::CCNode* node, int accountID) {
+        if (!node) return;
+        if (auto cell = geode::cast::typeinfo_cast<GJScoreCell*>(node)) {
+            if (cell->m_score && cell->m_score->m_accountID == accountID) {
+                auto paimonCell = static_cast<PaimonGJScoreCell*>(cell);
+                paimonCell->paimonReloadBanner();
+            }
+            return;
+        }
+        if (auto children = node->getChildren()) {
+            for (auto* child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(children)) {
+                refreshBannerRecursive(child, accountID);
+            }
+        }
+    }
 }
 
 void refreshAllCells() {
@@ -688,6 +718,13 @@ void refreshAllCells() {
     auto scene = cocos2d::CCDirector::sharedDirector()->getRunningScene();
     if (!scene) return;
     refreshCellRecursive(scene);
+}
+
+void refreshAccountBanner(int accountID) {
+    if (accountID <= 0 || paimon::isRuntimeShuttingDown()) return;
+    auto scene = cocos2d::CCDirector::sharedDirector()->getRunningScene();
+    if (!scene) return;
+    refreshBannerRecursive(scene, accountID);
 }
 
 } // namespace paimon::scorecell

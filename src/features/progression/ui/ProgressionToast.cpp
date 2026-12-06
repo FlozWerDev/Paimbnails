@@ -1,7 +1,8 @@
 #include "ProgressionToast.hpp"
-#include "TierBadgeNode.hpp"
+#include "BadgeTileNode.hpp"
+#include "ProgressionUI.hpp"
+#include "TierMedalNode.hpp"
 #include "XPBarNode.hpp"
-#include "BadgeIconNode.hpp"
 #include "../data/ProgressionStats.hpp"
 #include "../data/ProgressionTiers.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
@@ -39,41 +40,6 @@ CCLabelBMFont* label(std::string const& text, char const* font, float scale, ccC
 void playNativeAchievementSfx() {
     if (auto* audio = FMODAudioEngine::sharedEngine()) {
         audio->playEffect("achievement_01.ogg");
-    }
-}
-
-void burst(CCNode* parent, CCPoint const& at, ccColor3B color) {
-    if (auto* glow = makeRadialGlow(color, 58.f, 0.78f)) {
-        glow->setPosition(at);
-        glow->setScale(0.15f);
-        glow->runAction(CCSpawn::create(
-            CCEaseSineOut::create(CCScaleTo::create(0.75f, 1.35f)),
-            CCSequence::create(CCFadeTo::create(0.2f, 220), CCFadeTo::create(0.6f, 0), nullptr),
-            nullptr
-        ));
-        glow->runAction(CCSequence::create(
-            CCDelayTime::create(0.85f), CCRemoveSelf::create(), nullptr));
-        parent->addChild(glow, -1);
-    }
-
-    for (int i = 0; i < 8; ++i) {
-        auto* spark = paimon::SpriteHelper::safeCreate("paim_progSpark.png"_spr);
-        if (!spark) break;
-        float const angle = static_cast<float>(i) * 6.2831853f / 8.f;
-        spark->setPosition(at);
-        spark->setScale(0.32f);
-        spark->setColor(color);
-        spark->setBlendFunc({GL_SRC_ALPHA, GL_ONE});
-        spark->runAction(CCSpawn::create(
-            CCEaseSineOut::create(CCMoveBy::create(
-                0.6f, ccp(std::cos(angle) * 44.f, std::sin(angle) * 44.f))),
-            CCScaleTo::create(0.6f, 0.04f),
-            CCFadeTo::create(0.6f, 0),
-            nullptr
-        ));
-        spark->runAction(CCSequence::create(
-            CCDelayTime::create(0.65f), CCRemoveSelf::create(), nullptr));
-        parent->addChild(spark, 3);
     }
 }
 
@@ -162,10 +128,10 @@ void ProgressionToast::buildCard(float width, float height, ccColor3B accent, bo
         m_card->addChild(inset, -2);
     }
 
-    // Subtle accent bottom trim
-    if (auto* div = paimon::ui::makeDivider(width - 28.f, accent, 150)) {
-        div->setPosition({width * 0.5f, 8.f});
-        m_card->addChild(div, -1);
+    // accent strip along the bottom of the well.
+    if (auto* strip = look::pill({width - 22.f, 3.f}, accent, 220)) {
+        strip->setPosition({11.f, 9.f});
+        m_card->addChild(strip, -1);
     }
 }
 
@@ -191,7 +157,7 @@ bool ProgressionToast::initProgress(ProgressDelta const& delta) {
 
     buildCard(278.f, levelUp ? kProgressTallHeight : kProgressHeight, tier.base, false);
 
-    auto* badge = TierBadgeNode::create(delta.fromLevel, 48.f);
+    auto* badge = TierMedalNode::create(delta.fromLevel, 46.f);
     if (badge) {
         badge->setPosition({40.f, m_height * 0.5f});
         badge->playIntro(0.45f);
@@ -251,7 +217,7 @@ bool ProgressionToast::initProgress(ProgressDelta const& delta) {
         bar->setPosition({textX + textW * 0.5f, m_height - 43.f});
         m_card->addChild(bar, 2);
 
-        Ref<TierBadgeNode> badgeRef = badge;
+        Ref<TierMedalNode> badgeRef = badge;
         Ref<CCLabelBMFont> headlineRef = headline;
         // weak: bar is a card child, strong ref back would leak the toast.
         WeakRef<ProgressionToast> weakSelf = this;
@@ -263,7 +229,7 @@ bool ProgressionToast::initProgress(ProgressDelta const& delta) {
                 badgeRef->setLevel(reached);
                 badgeRef->playLevelUp();
                 if (self && self->m_card) {
-                    burst(self->m_card, badgeRef->getPosition(), tierForLevel(reached).accent);
+                    look::burst(self->m_card, badgeRef->getPosition(), tierForLevel(reached).accent);
                 }
             }
             if (headlineRef) {
@@ -306,7 +272,9 @@ bool ProgressionToast::initBadge(BadgeDef const& badge, BadgeContext const& ctx)
 
     buildCard(256.f, kBadgeHeight, accent, true);
 
-    if (auto* icon = BadgeIconNode::create(badge, ctx, 38.f)) {
+    (void)ctx;
+    BadgeState const state{&badge, true, 1.f};
+    if (auto* icon = BadgeTileNode::create(state, 38.f, TileNone)) {
         icon->setPosition({36.f, m_height * 0.5f});
         icon->playUnlock();
         m_card->addChild(icon, 2);

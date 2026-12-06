@@ -60,7 +60,8 @@ struct LastEmission {
     std::vector<int> animations;
 };
 
-std::vector<LastEmission> g_history;
+// Heap-leaked so WeakRef<LevelEditorLayer>/WeakRef<GameObject> never run in atexit.
+std::vector<LastEmission>& g_history = *new std::vector<LastEmission>();
 
 bool hasGroup(GameObject* object, int group) {
     if (!object || group <= 0) return false;

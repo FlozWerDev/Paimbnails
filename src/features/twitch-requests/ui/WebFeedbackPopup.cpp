@@ -98,7 +98,7 @@ bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
     addInfoButton("Feedback del nivel",
         "Marca la captura y manda tu veredicto a quien lo pidio desde la web.\n\n"
         "<cy>Pluma</c> y <cj>Circulo</c> dibujan sobre la imagen; <co>Color</c> cambia de "
-        "tinta y <cy>Deshacer</c> quita la ultima marca. Los emotes se anaden al comentario.\n\n"
+        "tinta y <cy>Deshacer</c> quita la ultima marca. Los emotes se añaden al comentario.\n\n"
         "<cj>Feedback</c> solo guarda nota y porcentaje; <cg>Aceptar</c> y <cr>Rechazar</c> "
         "cierran el pedido. El rechazo necesita un motivo.");
 

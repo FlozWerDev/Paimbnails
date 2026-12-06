@@ -40,8 +40,8 @@ public:
     }
 };
 
-// ref<> keeps the node alive so the scheduler never releases it prematurely
-static Ref<CursorTickerNode> s_cursorTicker = nullptr;
+// ref<> keeps the node alive so the scheduler never releases it prematurely; heap-leaked against atexit teardown
+static Ref<CursorTickerNode>& s_cursorTicker = *new Ref<CursorTickerNode>();
 static bool s_mouseListenerRegistered = false;
 
 void initCursorTicker() {

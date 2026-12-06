@@ -32,14 +32,13 @@ private:
     void onEnterTransitionDidFinish() override;
     void keyBackClicked() override;
 
-    void buildAmbientDecor(cocos2d::CCSize const& winSize);
     void buildChrome();
     void refreshAuthBanner();
     void refreshSummaryStats();
     void loadTop(bool force);
     void rebuildList();
-    cocos2d::CCNode* createServerIconFace(NewsProvider const& provider, int rank);
-    cocos2d::CCNode* createForumRow(NewsProvider const& provider, float width);
+    cocos2d::CCNode* createServerIcon(NewsProvider const& provider);
+    cocos2d::CCNode* createForumRow(NewsProvider const& provider, float width, std::size_t index);
 
     void onBack(cocos2d::CCObject* sender);
     void onRefresh(cocos2d::CCObject* sender);
@@ -52,16 +51,13 @@ private:
     std::unordered_set<std::string> m_pendingVotes;
     std::string m_searchQuery;
 
-    cocos2d::CCNode* m_panel = nullptr;
-    cocos2d::CCNode* m_authBanner = nullptr;
-    geode::NineSlice* m_authBorder = nullptr;
-    cocos2d::CCNode* m_authIconSlot = nullptr;
+    GJListLayer* m_listLayer = nullptr;
+    cocos2d::CCNode* m_authNode = nullptr;
     cocos2d::CCLabelBMFont* m_authLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_authStatsLabel = nullptr;
     CCMenuItemSpriteExtra* m_verifyButton = nullptr;
     CCMenuItemSpriteExtra* m_clearSearchButton = nullptr;
-    cocos2d::CCLabelBMFont* m_panelSummaryLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_footerLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_countLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_emptyLabel = nullptr;
     geode::TextInput* m_searchInput = nullptr;
     geode::ScrollLayer* m_scroll = nullptr;
     geode::LoadingSpinner* m_spinner = nullptr;

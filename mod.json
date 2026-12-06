@@ -4,7 +4,7 @@
     "win": "2.2091",
     "android": "2.2091"
   },
-  "version": "v1.2.7",
+  "version": "v1.3.0",
   "id": "flozwer.paimbnails2",
   "name": "Paimbnails",
   "developer": "FlozWer",
@@ -587,22 +587,6 @@
       "description": "Key to open/close the Paimon settings panel.",
       "default": "Ctrl+P",
       "category": "universal",
-      "allow-in-text-inputs": false
-    },
-    "versus-card-1-keybind": {
-      "type": "keybind",
-      "name": "Play Versus Card 1",
-      "description": "Casts the first card in your Versus hand.",
-      "default": "Q",
-      "category": "gameplay",
-      "allow-in-text-inputs": false
-    },
-    "versus-card-2-keybind": {
-      "type": "keybind",
-      "name": "Play Versus Card 2",
-      "description": "Casts the second card in your Versus hand.",
-      "default": "E",
-      "category": "gameplay",
       "allow-in-text-inputs": false
     },
     "capture-keybind": {
@@ -1593,6 +1577,76 @@
       "min": 0.01,
       "max": 0.5
     },
+    "collab-show-dock": {
+      "type": "bool",
+      "name": "Collab Top Bar",
+      "description": "Show the floating Collab button bar at the top of the editor. Off by default; use the Collab keybinds instead.",
+      "default": false
+    },
+    "collab-room-keybind": {
+      "type": "keybind",
+      "name": "Collab: Room / Peers",
+      "description": "Opens or closes the Collab room popup inside the level editor.",
+      "default": "Ctrl+Shift+C",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
+    "collab-chat-keybind": {
+      "type": "keybind",
+      "name": "Collab: Chat",
+      "description": "Opens the Collab room chat inside the level editor.",
+      "default": "Ctrl+E",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
+    "collab-mic-keybind": {
+      "type": "keybind",
+      "name": "Collab: Toggle Mic",
+      "description": "Toggles your Collab voice chat microphone.",
+      "default": "Ctrl+Shift+V",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
+    "collab-deafen-keybind": {
+      "type": "keybind",
+      "name": "Collab: Toggle Voice Audio",
+      "description": "Mutes or unmutes incoming Collab voice audio.",
+      "default": "Ctrl+Shift+D",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
+    "collab-ping-keybind": {
+      "type": "keybind",
+      "name": "Collab: Ping Cursor",
+      "description": "Sends a Collab attention ping at your cursor position.",
+      "default": "P",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
+    "collab-follow-keybind": {
+      "type": "keybind",
+      "name": "Collab: Follow Peer",
+      "description": "Cycles following a collaborator's camera or stops following.",
+      "default": "F",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
+    "collab-presence-keybind": {
+      "type": "keybind",
+      "name": "Collab: Toggle Presence",
+      "description": "Shows or hides collaborator cursors, selections, and work zones.",
+      "default": "Ctrl+Shift+H",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
+    "collab-dock-keybind": {
+      "type": "keybind",
+      "name": "Collab: Toggle Top Bar",
+      "description": "Shows or hides the floating Collab top bar in the editor.",
+      "default": "Ctrl+Shift+B",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
     "input-scroll-title": {
       "name": "Input Scroll",
       "description": "Scroll the mouse wheel over a numeric text input to change its value one at a time. Hold a modifier for fine 0.10 steps on decimal inputs.",
@@ -1916,8 +1970,8 @@
     "crash-reports-enable": {
       "type": "bool",
       "name": "Send Crash Reports",
-      "description": "When enabled, sends the Geode crash log and matching session log to the Paimbnails server after a crash. Account folder names in common paths are replaced.",
-      "default": false
+      "description": "Enabled by default (mandatory in beta builds, optional in stable releases). Sends the Geode crash log and matching session log to the Paimbnails server after a crash. Account folder names in common paths are replaced.",
+      "default": true
     }
   },
   "dependencies": {
@@ -1943,10 +1997,6 @@
     },
     "kampwski.level_tags": {
       "version": ">=v0.4.0-alpha",
-      "required": false
-    },
-    "dankmeme.globed2": {
-      "version": ">=v2.2.0",
       "required": false
     }
   }

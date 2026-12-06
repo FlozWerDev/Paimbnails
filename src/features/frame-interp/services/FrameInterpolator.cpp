@@ -1,4 +1,5 @@
 #include "../../../utils/FilesystemPath.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "FrameInterpolator.hpp"
 
 #include <Geode/Geode.hpp>
@@ -95,8 +96,9 @@ double latencyLag(int latency) {
 }
 
 FrameInterpolator& FrameInterpolator::get() {
-    static FrameInterpolator instance;
-    return instance;
+    // Heap-leaked so WeakRef/Ref members never run in atexit after GD/WeakRefPool teardown.
+    static auto* instance = new FrameInterpolator();
+    return *instance;
 }
 
 std::filesystem::path FrameInterpolator::configPath() const {
@@ -227,14 +229,14 @@ void FrameInterpolator::reset() {
 }
 
 void FrameInterpolator::onStepped(double stepped, double leftover) {
-    if (!m_config.enabled) return;
+    if (!m_config.enabled || paimon::isRuntimeShuttingDown()) return;
     m_stepped = stepped;
     m_leftover = leftover;
     m_stepPending = true;
 }
 
 bool FrameInterpolator::shouldRun(GJBaseGameLayer* layer) const {
-    if (!layer || !m_config.enabled) return false;
+    if (!layer || !m_config.enabled || paimon::isRuntimeShuttingDown()) return false;
     if (m_config.strength <= 0.001f) return false;
     if (!m_config.camera && !m_config.scenery && !m_config.players && !m_config.movingObjects) {
         return false;

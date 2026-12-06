@@ -335,8 +335,9 @@ CCLayer* findLayerByKey(std::string const& key) {
 }
 
 BeatShaderManager& BeatShaderManager::get() {
-    static BeatShaderManager instance;
-    return instance;
+    // Heap-leaked so Ref/WeakRef<CCNode> never runs in atexit after WeakRefPool teardown.
+    static auto* instance = new BeatShaderManager();
+    return *instance;
 }
 
 BeatShaderConfig BeatShaderManager::getConfig() const {
@@ -392,7 +393,7 @@ std::vector<BeatShaderManager::ShaderEntry> BeatShaderManager::availableShaders(
         {"glitch-beat",       "Glitch",        "Slicing horizontal + chromatico, intensifica con bass."},
         {"wave-beat",         "Wave",          "Distorsion sinusoidal con frecuencia/amplitud reactiva."},
         {"chromatic-beat",    "Chromatic",     "Aberracion cromatica radial que pulsa con beat."},
-        {"pixelate-beat",     "Pixelate",      "Tamano de pixel variable segun bass."},
+        {"pixelate-beat",     "Pixelate",      "Tamaño de pixel variable segun bass."},
         {"shockwave-beat",    "Shockwave",     "Anillos radiales emitidos con cada beat."},
         {"rgb-split-beat",    "RGB Split",     "Separacion fuerte + zoom pulse en cada beat."},
         {"kaleidoscope-beat", "Kaleidoscope",  "Espejo caleidoscopico, segmentos crecen con bass."},

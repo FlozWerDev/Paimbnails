@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Paimon Mods y PaiForge: guia y referencia de bloques | Paimbnails</title>
+<meta name="description" content="Todo sobre Paimon Mods: el editor de nodos PaiForge, cada bloque explicado, ajustes, PaiLang (codigo a bloques), limites, seguridad y como publicar.">
+<meta name="theme-color" content="#060E0F">
+<link rel="canonical" href="https://flozwer.org/paimbnails/pmod">
+<link rel="icon" type="image/png" href="/paimbnails/logo.png">
+<meta property="og:title" content="Paimon Mods y PaiForge | Paimbnails">
+<meta property="og:description" content="Guia completa del editor de mods en bloques de Paimbnails y referencia de los __PMOD_BLOCK_COUNT__ bloques.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://flozwer.org/paimbnails/pmod">
+<meta property="og:image" content="https://flozwer.org/paimbnails/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>__PAPER_STYLES__
+.pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin: 18px 0; }
+.pm-card { border: 1px solid var(--bord); border-radius: 10px; background: var(--panel); padding: 14px 16px; }
+.pm-card h4 { margin: 0 0 6px; font-family: var(--grot); font-size: 15px; color: var(--text); }
+.pm-card p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.6; }
+.pm-code { background: #071112; border: 1px solid var(--bord); border-radius: 9px; padding: 14px 16px; overflow-x: auto; font: 12.5px/1.65 var(--mono); color: #C9F6FF; white-space: pre; }
+.pm-kbd { font: 11.5px var(--mono); border: 1px solid var(--bordhi); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--text); background: var(--cell); }
+.pm-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0 18px; }
+.pm-tools input { flex: 1; min-width: 220px; background: var(--cell); border: 1px solid var(--bordhi); color: var(--text); border-radius: 8px; padding: 9px 12px; font: 14px var(--sans); }
+.pm-tools button { background: var(--cell); border: 1px solid var(--bordhi); color: var(--text); border-radius: 8px; padding: 8px 12px; cursor: pointer; font: 13px var(--sans); }
+.pm-tools button[aria-pressed="true"] { border-color: var(--acc); color: var(--acc); }
+.pm-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+.pm-cats a { font: 12px var(--mono); padding: 4px 9px; border-radius: 99px; border: 1px solid var(--bord); color: var(--muted); text-decoration: none !important; }
+.pm-block { border: 1px solid var(--bord); border-left: 4px solid var(--c, var(--acc)); border-radius: 9px; background: var(--panel); padding: 12px 15px; margin: 10px 0; }
+.pm-block h4 { margin: 0; font-family: var(--grot); font-size: 15.5px; color: var(--text); display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.pm-block .kind { font: 12px var(--mono); color: var(--acc); }
+.pm-block .shape { font: 10.5px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--dim); border: 1px solid var(--bord); border-radius: 4px; padding: 1px 6px; }
+.pm-block p { margin: 6px 0; font-size: 13.5px; color: var(--muted); }
+.pm-block table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 6px; }
+.pm-block td, .pm-block th { border-top: 1px solid var(--rule); padding: 5px 6px; text-align: left; vertical-align: top; color: var(--muted); }
+.pm-block th { font: 10.5px var(--mono); color: var(--dim); text-transform: uppercase; }
+.pm-block code { font: 12px var(--mono); color: var(--acc); }
+.pm-caps { font: 11px var(--mono); color: var(--warn, #FFB34D); }
+.pm-cat-title { margin-top: 34px !important; display: flex; align-items: center; gap: 10px; }
+.pm-cat-title i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; background: var(--c); }
+.pm-svg { width: 100%; max-width: 720px; height: auto; display: block; margin: 16px 0; border: 1px solid var(--bord); border-radius: 12px; background: #0A1314; }
+.pm-count { color: var(--dim); font: 12px var(--mono); }
+</style>
+</head>
+<body class="paper-page">
+<a class="skip-link" href="#paper-content">Saltar al contenido</a>
+<nav class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="/paimbnails"><img class="logo" src="/paimbnails/logo.png" alt="" width="30" height="30" loading="eager"><span>Paimbnails</span></a>
+    <div class="nav-links">
+      <a href="/paimbnails#features">Features</a>
+      <a class="paper-nav-link" href="/paimbnails/papers">Project papers</a>
+      <a href="/paimbnails/guidelines">Guidelines</a>
+      <a href="/paimbnails/pmod" aria-current="page">Paimon Mods</a>
+      <a href="/paimbnails/donate">Donate</a>
+      <a href="https://discord.gg/5N5vpSfZwY" target="_blank" rel="noopener">Discord</a>
+    </div>
+  </div>
+</nav>
+
+<main id="paper-content">
+  <header class="wrap paper-hero">
+    <div>
+      <div class="eyebrow">Paimbnails / recursos / Paimon Mods</div>
+      <h1>Crea mods para Geometry Dash uniendo bloques</h1>
+      <p class="paper-deck">Paimon Mods son mods pequenos que se cargan en caliente dentro de Paimbnails, sin compilar nada. Se construyen en <strong>PaiForge</strong>, un editor de nodos donde mueves bloques libremente y los unes a mano. Esta pagina explica el editor, cada bloque, los ajustes, el lenguaje PaiLang, los limites de seguridad y como publicar.</p>
+      <div class="paper-meta"><span>__PMOD_BLOCK_COUNT__ bloques</span><span>14 categorias</span><span>Codigo &harr; bloques</span></div>
+      <div class="paper-tags"><span>PaiForge</span><span>PaiLang</span><span>Fair Play</span><span>Safe Mode</span><span>Ajustes</span></div>
+    </div>
+    <div class="paper-art">
+      <svg viewBox="0 0 420 260" role="img" aria-label="Ejemplo de dos grupos de bloques conectados">
+        <rect x="20" y="20" width="150" height="38" rx="8" fill="#FF6FB5"/><text x="32" y="44" fill="#fff" font-family="IBM Plex Mono" font-size="12">Al cargar el mod</text>
+        <rect x="20" y="82" width="150" height="52" rx="8" fill="#3A1F2E" stroke="#FF6FB5"/><text x="32" y="104" fill="#fff" font-family="IBM Plex Mono" font-size="12">Mostrar notificacion</text><text x="32" y="122" fill="#9FB0B1" font-family="IBM Plex Mono" font-size="10">texto: &lt;- ajuste</text>
+        <path d="M32 58 C32 70 32 70 32 82" stroke="#FF6FB5" stroke-width="3" fill="none"/>
+        <circle cx="32" cy="58" r="4" fill="#fff"/><circle cx="32" cy="82" r="4" fill="#fff"/>
+        <rect x="230" y="20" width="170" height="38" rx="8" fill="#4FD8FF"/><text x="242" y="44" fill="#06131A" font-family="IBM Plex Mono" font-size="12">Cada 1 segundo</text>
+        <rect x="230" y="82" width="170" height="52" rx="8" fill="#14303A" stroke="#4FD8FF"/><text x="242" y="104" fill="#fff" font-family="IBM Plex Mono" font-size="12">Texto HUD</text><text x="242" y="122" fill="#9FB0B1" font-family="IBM Plex Mono" font-size="10">texto: &lt;- FPS actuales</text>
+        <path d="M242 58 C242 70 242 70 242 82" stroke="#4FD8FF" stroke-width="3" fill="none"/>
+        <rect x="40" y="180" width="140" height="44" rx="8" fill="#3A3214" stroke="#FFC448"/><text x="52" y="206" fill="#FFC448" font-family="IBM Plex Mono" font-size="12">Ajuste: Mensaje</text>
+        <path d="M180 196 C220 196 0 120 20 122" stroke="#FFC448" stroke-width="2" fill="none" stroke-dasharray="4 3"/>
+        <rect x="240" y="180" width="140" height="44" rx="8" fill="#16243A" stroke="#50AFFA"/><text x="252" y="206" fill="#8FD0FF" font-family="IBM Plex Mono" font-size="12">() FPS actuales</text>
+        <path d="M380 202 C420 202 200 125 230 122" stroke="#8FE6FF" stroke-width="2" fill="none"/>
+      </svg>
+      <div class="paper-art-label"><span>Dos grupos conectados, cada uno con su color</span><span>Valores a la derecha &rarr; parametros</span></div>
+    </div>
+  </header>
+
+  <div class="wrap paper-layout">
+    <aside class="paper-toc" aria-label="Contenido">
+      <span class="eyebrow">Contenido</span>
+      <ol>
+        <li><a href="#inicio"><span class="toc-num">01</span>Primeros pasos</a></li>
+        <li><a href="#editor"><span class="toc-num">02</span>El editor PaiForge</a></li>
+        <li><a href="#conexiones"><span class="toc-num">03</span>Conectar bloques</a></li>
+        <li><a href="#tipos"><span class="toc-num">04</span>Tipos de bloque</a></li>
+        <li><a href="#ajustes"><span class="toc-num">05</span>Ajustes (bloques de control)</a></li>
+        <li><a href="#datos"><span class="toc-num">06</span>Datos, variables y mods que colaboran</a></li>
+        <li><a href="#pailang"><span class="toc-num">07</span>PaiLang: codigo &harr; bloques</a></li>
+        <li><a href="#paimbnails"><span class="toc-num">08</span>APIs de Paimbnails</a></li>
+        <li><a href="#limites"><span class="toc-num">09</span>Limites y rendimiento</a></li>
+        <li><a href="#seguridad"><span class="toc-num">10</span>Permisos y seguridad</a></li>
+        <li><a href="#publicar"><span class="toc-num">11</span>Publicar en la tienda</a></li>
+        <li><a href="#ejemplos"><span class="toc-num">12</span>Ejemplos completos</a></li>
+        <li><a href="#referencia"><span class="toc-num">13</span>Referencia de bloques</a></li>
+        <li><a href="#faq"><span class="toc-num">14</span>Problemas frecuentes</a></li>
+      </ol>
+    </aside>
+
+    <article class="paper-body">
+      <section class="paper-section" id="inicio">
+        <div class="eyebrow">01</div>
+        <h2>Primeros pasos</h2>
+        <p>Abre <strong>Paimon Hub &rarr; Paimon Mods &rarr; + PaiForge</strong>. Un mod nuevo empieza con un evento <em>Al cargar el mod</em>. Todo mod funciona igual: un <strong>evento</strong> dice <em>cuando</em> pasa algo y los bloques unidos debajo dicen <em>que</em> hacer.</p>
+        <ol>
+          <li>Elige una categoria en la paleta de la izquierda y toca un bloque para anadirlo. Si tienes un bloque seleccionado y <em>Auto-unir</em> esta activo, el nuevo se une debajo. Tambien puedes arrastrarlo desde la paleta al lienzo.</li>
+          <li>Mantén pulsado cualquier bloque (en la paleta o en el lienzo) para leer que hace, sus parametros y sus permisos.</li>
+          <li>Toca un bloque para editar sus parametros en el panel derecho.</li>
+          <li>Pulsa <strong>Probar</strong>: el mod se compila y se carga al instante. Los bloques que se estan ejecutando brillan en amarillo y los errores se marcan en rojo.</li>
+          <li><strong>Guardar</strong> lo instala en tu juego. <strong>.pmod</strong> lo exporta a un archivo. <strong>Publicar</strong> lo envia a la tienda.</li>
+        </ol>
+        <div class="paper-note"><p><strong>Consejo</strong>Al salir con cambios sin guardar, PaiForge te pregunta si quieres guardarlos. Todo se puede deshacer con <span class="pm-kbd">Ctrl</span>+<span class="pm-kbd">Z</span> o el boton Deshacer (hasta 80 pasos).</p></div>
+      </section>
+
+      <section class="paper-section" id="editor">
+        <div class="eyebrow">02</div>
+        <h2>El editor PaiForge</h2>
+        <p>La pantalla tiene tres zonas: la <strong>paleta</strong> (izquierda), el <strong>lienzo</strong> infinito (centro) y el <strong>panel</strong> de propiedades (derecha, se oculta con el boton <em>Panel</em> para tener mas espacio).</p>
+        <div class="pm-grid">
+          <div class="pm-card"><h4>Mover y hacer zoom</h4><p>Arrastra el fondo para moverte. Rueda del raton o pellizco con dos dedos para el zoom (30%&ndash;220%). <em>Ver todo</em> encuadra el mod completo.</p></div>
+          <div class="pm-card"><h4>Mover bloques</h4><p>Arrastra un bloque a cualquier lugar. Con <em>Iman</em> activo se alinea a una cuadricula de 10 unidades.</p></div>
+          <div class="pm-card"><h4>Buscar</h4><p>Escribe en el buscador de la paleta para encontrar cualquiera de los __PMOD_BLOCK_COUNT__ bloques por nombre, clave o descripcion. <em>Recientes</em> guarda los ultimos usados.</p></div>
+          <div class="pm-card"><h4>Colores de grupo</h4><p>Cada evento y todo lo que ejecuta comparte un color (rosa, celeste, lima, naranja...). Los bloques sueltos son grises: no se ejecutan. Cambia el color de un grupo seleccionando su evento.</p></div>
+          <div class="pm-card"><h4>Plegar</h4><p>Doble toque en un bloque (o el boton <em>Plegar</em>) para ocultar los parametros no conectados y ahorrar espacio.</p></div>
+          <div class="pm-card"><h4>Notas</h4><p><em>+ Nota</em> crea notas de colores para explicar tu mod. Se guardan con el mod pero nunca se ejecutan.</p></div>
+          <div class="pm-card"><h4>Ordenar</h4><p>Coloca todos los bloques automaticamente: eventos en columnas, acciones hacia abajo, valores a la izquierda de su parametro.</p></div>
+          <div class="pm-card"><h4>Consola</h4><p>Muestra el estado del mod en vivo: microsegundos por frame, operaciones, corutinas, mensajes de <em>Escribir en consola del mod</em> y errores del watchdog.</p></div>
+          <div class="pm-card"><h4>Escena</h4><p>Abre el visualizador para colocar assets sobre la pantalla real de GD arrastrandolos. Al volver, los bloques se actualizan.</p></div>
+        </div>
+        <h3>Atajos de teclado</h3>
+        <ul>
+          <li><span class="pm-kbd">Supr</span> / <span class="pm-kbd">Retroceso</span>: borrar el bloque seleccionado (al borrar una accion del medio, la cadena se vuelve a unir).</li>
+          <li><span class="pm-kbd">Ctrl</span>+<span class="pm-kbd">Z</span> deshacer, <span class="pm-kbd">Ctrl</span>+<span class="pm-kbd">Y</span> o <span class="pm-kbd">Ctrl</span>+<span class="pm-kbd">Shift</span>+<span class="pm-kbd">Z</span> rehacer.</li>
+          <li><span class="pm-kbd">Ctrl</span>+<span class="pm-kbd">D</span> duplicar, <span class="pm-kbd">Ctrl</span>+<span class="pm-kbd">S</span> guardar, <span class="pm-kbd">F5</span> probar, <span class="pm-kbd">F</span> ver todo, flechas para moverte.</li>
+        </ul>
+      </section>
+
+      <section class="paper-section" id="conexiones">
+        <div class="eyebrow">03</div>
+        <h2>Conectar bloques</h2>
+        <p>Las uniones se hacen a mano arrastrando un cable entre dos <strong>puntos</strong>. Un punto relleno esta conectado; uno hueco esta libre.</p>
+        <svg class="pm-svg" viewBox="0 0 720 230" role="img" aria-label="Puertos de un bloque">
+          <rect x="60" y="30" width="220" height="110" rx="10" fill="#23162A" stroke="#FF6FB5"/>
+          <rect x="60" y="30" width="220" height="24" rx="10" fill="#FF6FB5"/>
+          <text x="74" y="47" fill="#fff" font-family="IBM Plex Mono" font-size="12">Si ... entonces / si no</text>
+          <text x="74" y="76" fill="#E1E4EE" font-family="IBM Plex Mono" font-size="11">Condicion: &lt;- cooldown listo?</text>
+          <text x="210" y="100" fill="#FFDC8C" font-family="IBM Plex Mono" font-size="11">hacer &gt;</text>
+          <text x="204" y="122" fill="#FFDC8C" font-family="IBM Plex Mono" font-size="11">si no &gt;</text>
+          <circle cx="72" cy="30" r="6" fill="#fff"/><text x="86" y="22" fill="#9FB0B1" font-family="IBM Plex Sans" font-size="12">entrada (arriba)</text>
+          <circle cx="72" cy="140" r="6" fill="#fff"/><text x="86" y="162" fill="#9FB0B1" font-family="IBM Plex Sans" font-size="12">siguiente (abajo)</text>
+          <circle cx="60" cy="72" r="6" fill="#8CE6FF"/><text x="300" y="76" fill="#9FB0B1" font-family="IBM Plex Sans" font-size="12">&larr; parametro (izquierda): recibe un valor</text>
+          <circle cx="280" cy="96" r="6" fill="#FFDC8C"/><circle cx="280" cy="118" r="6" fill="#FFDC8C"/>
+          <text x="300" y="104" fill="#9FB0B1" font-family="IBM Plex Sans" font-size="12">&larr; salidas "hacer" y "si no" (bloques dentro)</text>
+          <rect x="470" y="160" width="190" height="44" rx="10" fill="#14243A" stroke="#50AFFA"/>
+          <text x="484" y="187" fill="#8FD0FF" font-family="IBM Plex Mono" font-size="12">() porcentaje actual</text>
+          <circle cx="660" cy="172" r="6" fill="#8CE6FF"/><text x="470" y="222" fill="#9FB0B1" font-family="IBM Plex Sans" font-size="12">salida de valor (derecha)</text>
+        </svg>
+        <ul>
+          <li><strong>Acciones en orden</strong>: arrastra desde el punto de <em>abajo</em> de un bloque hasta el punto de <em>arriba</em> del siguiente. Si sueltas sobre un bloque, se conecta solo.</li>
+          <li><strong>Dentro de un contenedor</strong> (si, repetir, mientras, por siempre...): arrastra desde <em>hacer &gt;</em> o <em>si no &gt;</em> hasta la primera accion de dentro.</li>
+          <li><strong>Valores</strong> (sensores, logica, matematica, texto, color, ajustes): arrastra su punto <em>derecho</em> hasta el punto <em>izquierdo</em> de un parametro. Un mismo valor puede alimentar varios parametros a la vez.</li>
+          <li><strong>Insertar</strong>: si conectas un bloque donde ya habia otro, el nuevo se mete en medio y la cadena sigue despues.</li>
+          <li><strong>Desconectar</strong>: arrastra desde un punto ya conectado para soltar el cable y llevarlo a otro sitio, o usa <em>Soltar</em>.</li>
+          <li><strong>Crear y conectar</strong>: suelta un cable en un espacio vacio y toca un bloque en la paleta; se crea ahi y queda conectado. La paleta muestra solo los bloques que encajan.</li>
+          <li>PaiForge impide los ciclos (un bloque no puede ejecutarse a si mismo) y los cables que no encajan, y te dice por que.</li>
+        </ul>
+      </section>
+
+      <section class="paper-section" id="tipos">
+        <div class="eyebrow">04</div>
+        <h2>Tipos de bloque</h2>
+        <div class="pm-grid">
+          <div class="pm-card"><h4>^ Evento</h4><p>Inicia un guion cuando pasa algo: cargar el mod, abrir el menu, morir, pulsar una tecla, recibir una senal... Cada evento es el comienzo de un grupo de color.</p></div>
+          <div class="pm-card"><h4>&gt; Accion</h4><p>Hace algo: mostrar un texto, mover un asset, reproducir un sonido, desenfocar la pantalla...</p></div>
+          <div class="pm-card"><h4>[] Contenedor</h4><p>Ejecuta otros bloques dentro: si/si no, repetir, mientras, por siempre, contar con variable, repetir hasta.</p></div>
+          <div class="pm-card"><h4>() Valor</h4><p>Devuelve un numero, texto o color: porcentaje, FPS, aleatorio, onda animada, color arcoiris...</p></div>
+          <div class="pm-card"><h4>&lt;&gt; Condicion</h4><p>Devuelve si/no: comparar, esta en practica, cursor sobre el asset, probabilidad...</p></div>
+          <div class="pm-card"><h4># Ajuste</h4><p>Bloque de control con un valor que eligen tu o el usuario (ver la siguiente seccion).</p></div>
+        </div>
+        <p><strong>Dato del evento</strong>: los bloques <code>sensor.event_text</code> y <code>sensor.event_number</code> devuelven lo que trajo el evento que inicio el guion: la tecla pulsada, la pantalla, el gamemode nuevo, el porcentaje al morir, el ID del nivel de una miniatura, la respuesta de una pregunta Si/No, etc.</p>
+        <p><strong>Corutinas</strong>: cada vez que un evento se dispara se crea una corutina. <em>Esperar segundos</em>, <em>Esperar 1 frame</em> y <em>Esperar hasta que</em> pausan solo esa corutina, nunca el juego. Puede haber hasta 32 a la vez por mod.</p>
+      </section>
+
+      <section class="paper-section" id="ajustes">
+        <div class="eyebrow">05</div>
+        <h2>Ajustes: bloques de control</h2>
+        <p>Un ajuste es un bloque dorado con una salida de valor. <strong>Conectalo a los parametros que debe controlar</strong> y ese valor pasara a ser configurable desde <em>Ajustes del mod</em> en la tienda/lista de mods. No hace falta leerlo con otro bloque: el cable ya es la conexion.</p>
+        <ul>
+          <li><strong>Tipos</strong>: deslizador (minimo, maximo y paso), numero, interruptor si/no, texto, color #RRGGBB y opciones fijas.</li>
+          <li><strong>El usuario puede cambiarlo</strong> (activado): aparece en los ajustes del mod con su nombre, ayuda y rango. Los valores fuera de rango se corrigen solos y los cambios se guardan sin escribir en disco en cada tecla.</li>
+          <li><strong>Bloqueado</strong> (desactivado): el usuario no lo ve ni puede tocarlo; el mod usa siempre tu valor por defecto. Sirve para constantes que solo tu decides, controladas desde un unico bloque.</li>
+          <li><strong>Boton "Ajuste"</strong> junto a cualquier parametro: crea el ajuste adecuado (deslizador con el rango del parametro, interruptor, color u opciones), lo conecta y copia el valor actual.</li>
+          <li>El panel de un ajuste muestra la lista <em>Controla</em> con todos los bloques y parametros a los que llega.</li>
+          <li>El evento <em>Al cambiar un ajuste</em> se dispara cuando el usuario cambia uno; puede filtrarse por clave y el dato del evento es el valor nuevo.</li>
+        </ul>
+      </section>
+
+      <section class="paper-section" id="datos">
+        <div class="eyebrow">06</div>
+        <h2>Datos, variables y mods que colaboran</h2>
+        <ul>
+          <li><strong>Variables</strong> (<code>$nombre</code> en PaiLang): duran mientras el mod esta cargado. Hasta 128 por mod.</li>
+          <li><strong>Listas</strong>: hasta 32 listas de 256 elementos: anadir, insertar, cambiar, quitar, ordenar, mezclar, unir, sumar, elemento aleatorio, lista desde texto.</li>
+          <li><strong>Datos persistentes</strong>: sobreviven al cerrar GD (64 KB por mod).</li>
+          <li><strong>Variables globales</strong> y <strong>senales globales</strong> (permiso <code>mods.bridge</code>): permiten que varios Paimon Mods compartan informacion y se avisen entre si. Un mod de tema puede guardar <code>tema = rosa</code> y otro leerlo; <em>Enviar senal global</em> dispara <em>Al recibir senal global</em> en todos los mods.</li>
+        </ul>
+      </section>
+
+      <section class="paper-section" id="pailang">
+        <div class="eyebrow">07</div>
+        <h2>PaiLang: de bloques a codigo y de codigo a bloques</h2>
+        <p>El boton <strong>Codigo</strong> muestra tu mod como texto PaiLang. Puedes editarlo en cualquier editor y traerlo de vuelta como bloques:</p>
+        <ul>
+          <li><strong>Pegar como bloques</strong>: lee el portapapeles y reemplaza los guiones del mod.</li>
+          <li><strong>Abrir .pai / Guardar .pai</strong>: archivos de texto.</li>
+          <li><strong>Editar en vivo</strong>: PaiForge escribe <code>paimon-mods/live/&lt;id&gt;.pai</code>, abre la carpeta y cada vez que guardas el archivo en tu editor los bloques se actualizan solos. Si hay un error, ves la linea exacta.</li>
+        </ul>
+        <p>Al convertir, los bloques que siguen en el mismo sitio conservan su posicion y color en el lienzo. Las palabras clave existen en espanol e ingles.</p>
+        <pre class="pm-code">// comentario
+mod "Mi mod" {
+  version "1.0.0"
+  categoria "hud"
+  etiquetas ["hud", "fps"]
+
+  ajuste umbral: slider = 50 (label: "Umbral %", min: 0, max: 100, step: 5, desc: "A partir de que % avisar")
+  ajuste secreto: text = "solo yo" (editable: false)
+
+  cuando event.interval(seconds: 1) {
+    $vueltas += 1
+    ui.hud_text(id: "fps", text: "FPS: " .. sensor.fps(), anchor: "top-right", color: "#55F2FF", scale: 0.45)
+    si sensor.percent() &gt;= @umbral y !sensor.is_practice() {
+      ui.notify(text: "Vas por el " .. sensor.percent() .. "%", style: "success")
+    } si_no {
+      paimon.log(message: "todavia no")
+    }
+  }
+
+  cuando event.key_pressed(key: "F6") {
+    repetir 3 {
+      visual.flash(color: color.rainbow(speed: 1, offset: 0), opacity: 0.4, duration: 0.2)
+      control.wait(seconds: 0.25)
+    }
+  }
+}</pre>
+        <h3>Sintaxis</h3>
+        <ul>
+          <li><code>cuando</code>/<code>when</code> + evento: empieza un guion. <code>ajuste</code>/<code>setting</code> declara un bloque de control.</li>
+          <li>Cualquier bloque se escribe <code>clave.del.bloque(parametro: valor, ...)</code>. Los parametros que no escribas usan su valor por defecto. Si un parametro no existe, el error te dice cuales son validos.</li>
+          <li>Azucar: <code>si</code>/<code>if</code> ... <code>si_no</code>/<code>else</code>, <code>repetir</code>/<code>repeat</code> N, <code>mientras</code>/<code>while</code> cond <code>max</code> N, <code>siempre</code>/<code>forever</code>, <code>$var = valor</code>, <code>$var += valor</code>, <code>$var</code> (leer variable), <code>@ajuste</code> (leer ajuste).</li>
+          <li>Operadores (de menor a mayor prioridad): <code>|| o or</code>, <code>&amp;&amp; y and</code>, <code>== != &gt; &gt;= &lt; &lt;=</code>, <code>..</code> (unir texto), <code>+ -</code>, <code>* / %</code>, <code>! no not</code> y <code>-</code> unario. Parentesis para agrupar.</li>
+          <li>Contenedores genericos: <code>control.for_range(var: "i", from: 1, to: 10, step: 1) { ... }</code>.</li>
+          <li>Textos con <code>"comillas"</code> y escapes <code>\n \t \" \\ \uXXXX</code>. Comentarios con <code>//</code>.</li>
+        </ul>
+      </section>
+
+      <section class="paper-section" id="paimbnails">
+        <div class="eyebrow">08</div>
+        <h2>APIs de Paimbnails</h2>
+        <p>La categoria <strong>Paimbnails</strong> da acceso seguro a funciones del propio mod:</p>
+        <ul>
+          <li><strong>Paiblur</strong>: <em>Desenfocar pantalla</em> usa el blur en tiempo real de Paimbnails (intensidad, oscuridad y fundido) detras de tus HUDs. Solo hay un nodo de blur activo aunque varios mods lo pidan (se usa el mas fuerte), asi que no se acumula el coste.</li>
+          <li><strong>Miniaturas</strong>: <em>Mostrar miniatura de nivel</em> coloca la miniatura de un nivel como asset (0 = nivel actual), con blur gaussiano opcional; se carga en segundo plano desde la cache, las miniaturas locales o el servidor. <em>nivel tiene miniatura</em> y <em>color de la miniatura</em> (colores dominantes) permiten temas automaticos. El evento <em>Al mostrarse una miniatura</em> avisa cuando carga un fondo.</li>
+          <li><strong>Mascota</strong>: reacciones (incluye wave, love y celebrate), reacciones completas con dialogo y sonido, decir frases, ocultar el dialogo, nivel de carino y si esta activa.</li>
+          <li><strong>Musica del menu</strong>: siguiente, anterior, pausa y continuar en el reproductor de Paimbnails, nombre de la cancion y evento <em>Al cambiar cancion del menu</em>. No funciona dentro de un nivel.</li>
+          <li><strong>Paimon Hub</strong>: abrir pestanas, copiar al portapapeles y escribir en la consola del mod.</li>
+        </ul>
+      </section>
+
+      <section class="paper-section" id="limites">
+        <div class="eyebrow">09</div>
+        <h2>Limites y rendimiento: muchos mods a la vez</h2>
+        <p>El kernel esta pensado para que puedas tener muchos mods activos sin que GD se congele ni crashee:</p>
+        <div class="table-scroll"><table class="paper-table">
+          <thead><tr><th>Limite</th><th>Valor</th><th>Que pasa al superarlo</th></tr></thead>
+          <tbody>
+            <tr><td>Operaciones por frame y mod</td><td>10.000</td><td>El watchdog detiene ese mod y marca el bloque</td></tr>
+            <tr><td>Tiempo por frame y mod</td><td>1,5 ms</td><td>Igual que arriba</td></tr>
+            <tr><td>Presupuesto de todos los mods juntos</td><td>4 ms por frame</td><td>Los mods restantes reciben su tiempo en el siguiente frame (turnos rotativos), nadie se queda sin ejecutar</td></tr>
+            <tr><td>Bloques por mod</td><td>512 (+256 sueltos)</td><td>No se puede guardar</td></tr>
+            <tr><td>Corutinas por mod</td><td>32</td><td>Los eventos nuevos se descartan (se cuentan en la consola)</td></tr>
+            <tr><td>Repetir / mientras / hasta</td><td>10.000 / 64 / 1.000 vueltas</td><td>El bucle termina</td></tr>
+            <tr><td>Assets</td><td>96 por mod, 600 en total</td><td>Se ignoran los nuevos</td></tr>
+            <tr><td>HUDs, barras, botones, nodos editados</td><td>16, 8, 8 y 32 por mod</td><td>Se ignoran los nuevos (por mod, asi un mod no bloquea a otro)</td></tr>
+            <tr><td>Particulas vivas / textos flotantes</td><td>400 / 48 entre todos</td><td>Se ignoran hasta que desaparezcan otras</td></tr>
+            <tr><td>Sonidos por frame</td><td>8 entre todos</td><td>Se ignoran</td></tr>
+            <tr><td>Senales globales por frame</td><td>64</td><td>Se ignoran</td></tr>
+            <tr><td>Datos persistentes</td><td>64 KB por mod</td><td>No se guardan mas</td></tr>
+          </tbody>
+        </table></div>
+        <p>Otras protecciones: si un bloque falla por un error interno, solo ese mod se detiene y se revierten sus cambios; si dos mods modifican el mismo nodo de GD, al quitar uno el otro sigue aplicado y al quitar ambos el nodo vuelve a su estado original; los mods solo restauran el zoom/posicion de la escena y la velocidad del juego si fueron ellos quienes los cambiaron, para no pisar a otros mods de Geode.</p>
+        <p>La consola de PaiForge avisa si tu mod es pesado (mas de 0,8 ms de media).</p>
+      </section>
+
+      <section class="paper-section" id="seguridad">
+        <div class="eyebrow">10</div>
+        <h2>Permisos y seguridad</h2>
+        <p>Los mods no ejecutan codigo nativo: el kernel compila los bloques a un bytecode con limites. Cada bloque declara un permiso y la tienda muestra los permisos del mod antes de instalarlo.</p>
+        <div class="table-scroll"><table class="paper-table">
+          <thead><tr><th>Permiso</th><th>Permite</th></tr></thead>
+          <tbody>
+            <tr><td><code>ui.overlay</code></td><td>Notificaciones, banners, HUD, popups, subtitulos y navegar entre menus (nunca desde un nivel o el editor)</td></tr>
+            <tr><td><code>ui.menu_button</code></td><td>Botones propios y assets clicables</td></tr>
+            <tr><td><code>scene.assets</code></td><td>Colocar y animar sprites de GD, Geode o PNG propios, y modificar nodos de GD de forma reversible</td></tr>
+            <tr><td><code>visual.fx</code></td><td>Tintes, destellos, zoom de camara, sacudidas, particulas, barras de cine, blur</td></tr>
+            <tr><td><code>audio.play</code> / <code>audio.mix</code></td><td>Reproducir sonidos / cambiar volumen y pitch (se restauran al quitar el mod)</td></tr>
+            <tr><td><code>gameplay.read</code></td><td>Leer el estado del nivel (porcentaje, intentos, posicion...)</td></tr>
+            <tr><td><code>gameplay.sandbox</code></td><td>Cambiar fisicas o velocidad. Activa <strong>Safe Mode</strong>: no se guardan records ni progreso</td></tr>
+            <tr><td><code>storage.local</code></td><td>Datos persistentes propios del mod</td></tr>
+            <tr><td><code>input.hotkey</code></td><td>Teclas seguras (F2-F8, H, J, K, M, N, V, B) fuera de cuadros de texto</td></tr>
+            <tr><td><code>paimon.ecosystem</code></td><td>Mascota, miniaturas, musica del menu y Paimon Hub</td></tr>
+            <tr><td><code>mods.bridge</code></td><td>Variables y senales compartidas con otros Paimon Mods</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>Fair Play</strong>: un mod sin <code>gameplay.sandbox</code> no cambia el juego y es seguro para records. Los moderadores pueden poner un mod en cuarentena; se desactiva solo en todos los juegos.</p>
+      </section>
+
+      <section class="paper-section" id="publicar">
+        <div class="eyebrow">11</div>
+        <h2>Publicar en la tienda</h2>
+        <ol>
+          <li>Verifica tu cuenta de GD en <em>Mi cuenta</em>.</li>
+          <li>Pulsa <strong>Publicar</strong>: nombre, resumen, descripcion, notas de version, categoria y hasta 8 etiquetas.</li>
+          <li>Anade una <strong>portada</strong> y hasta <strong>3 capturas</strong> que muestren tu mod. Se reducen a 1280 px y se envian en WebP.</li>
+          <li>El mod entra como <em>Pendiente</em>; un moderador lo revisa (bloques, permisos e imagenes) y lo aprueba o rechaza con un motivo.</li>
+          <li>Con <em>Permitir remix</em>, otros pueden abrir tus bloques en PaiForge y publicar su version con credito.</li>
+        </ol>
+      </section>
+
+      <section class="paper-section" id="ejemplos">
+        <div class="eyebrow">12</div>
+        <h2>Ejemplos completos</h2>
+        <h3>Contador de intentos con tema de la miniatura</h3>
+        <pre class="pm-code">mod "Tema automatico" {
+  cuando event.attempt_started {
+    ui.hud_text(id: "intento", text: "Intento " .. sensor.event_number(), anchor: "top-left", color: paimon.thumb_color(level_id: 0, which: "a"), scale: 0.5)
+    ui.hud_animate(id: "intento", anim: "pulse")
+  }
+}</pre>
+        <h3>Pregunta al jugador</h3>
+        <pre class="pm-code">mod "Pregunta" {
+  cuando event.menu_opened {
+    ui.ask(title: "Modo cine", message: "Activar barras de cine?", yes: "Si", no: "No", signal: "cine")
+  }
+  cuando event.custom_signal(signal: "cine") {
+    si sensor.event_text() == "yes" {
+      visual.letterbox(size: 0.12, duration: 0.4)
+      paimon.blur_screen(intensity: 3, darkness: 0.2, fade: 0.3)
+    } si_no {
+      visual.letterbox(size: 0, duration: 0.3)
+      paimon.blur_clear(fade: 0.3)
+    }
+  }
+}</pre>
+        <h3>Estrella que sigue al cursor y reacciona al pasar por encima</h3>
+        <pre class="pm-code">mod "Estrella" {
+  cuando event.menu_opened {
+    asset.spawn(id: "star", sprite: "GJ_starsIcon_001.png", layer: "MenuLayer", x: 284, y: 160, scale: 1.2)
+    asset.follow_mouse(target: "star", mode: "follow", strength: 0.12)
+    siempre {
+      si sensor.asset_hovered(id: "star") y control.cooldown_ready(id: "pop", seconds: 0.5) {
+        asset.pulse_once(target: "star", scale: 1.5, duration: 0.25)
+        audio.play_sfx(sound: "gold01.ogg", volume: 0.6, pitch: 1.2)
+      }
+    }
+  }
+}</pre>
+        <h3>Dos mods que colaboran</h3>
+        <pre class="pm-code">// Mod A
+mod "Tema" {
+  cuando event.key_pressed(key: "F7") {
+    data.global_set(key: "tema", value: color.random())
+    control.broadcast_global(signal: "tema_cambiado", value: data.global_get(key: "tema", fallback: "#FFFFFF"))
+  }
+}
+// Mod B
+mod "HUD tematico" {
+  cuando event.global_signal(signal: "tema_cambiado") {
+    ui.hud_text(id: "t", text: "Nuevo tema!", anchor: "top-center", color: sensor.event_text(), scale: 0.5)
+  }
+}</pre>
+      </section>
+
+      <section class="paper-section" id="referencia">
+        <div class="eyebrow">13</div>
+        <h2>Referencia de bloques <span class="pm-count" id="pm-count"></span></h2>
+        <p>Todos los bloques con su clave PaiLang, forma, descripcion, parametros (tipo y valor por defecto) y permisos. Usa el buscador o las categorias.</p>
+        <div class="pm-tools">
+          <input id="pm-search" type="search" placeholder="Buscar bloque (ej. blur, miniatura, lista, color...)" aria-label="Buscar bloque">
+          <button type="button" id="pm-lang" aria-pressed="false">Ver en ingles</button>
+        </div>
+        <div class="pm-cats" id="pm-cats"></div>
+        <div id="pm-ref"></div>
+      </section>
+
+      <section class="paper-section" id="faq">
+        <div class="eyebrow">14</div>
+        <h2>Problemas frecuentes</h2>
+        <ul>
+          <li><strong>Mi bloque no hace nada</strong>: si esta gris, esta suelto. Unelo a un evento desde el punto de abajo del bloque anterior.</li>
+          <li><strong>"Watchdog: exceeded 10,000 opcodes"</strong>: un bucle hace demasiado trabajo en un solo frame. Usa <em>Por siempre</em> (espera 1 frame por vuelta) o anade <em>Esperar 1 frame</em> dentro del bucle.</li>
+          <li><strong>El valor no cambia</strong>: si el parametro tiene un cable, el valor escrito se ignora mientras este conectado; suelta el cable para usar el valor fijo.</li>
+          <li><strong>No puedo navegar a otra pantalla</strong>: <em>Ir a pantalla</em> y <em>Abrir pestana de Paimon Hub</em> no funcionan dentro de un nivel ni del editor, para no romper GD.</li>
+          <li><strong>Un popup no aparece en el nivel</strong>: las alertas y preguntas solo se muestran fuera del nivel o con la pausa abierta.</li>
+          <li><strong>El codigo no se convierte</strong>: el mensaje indica la linea y la columna. Las claves de bloques y parametros estan en esta referencia.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+</main>
+
+<footer class="wrap">
+  <div class="foot">
+    <div>
+      <a class="brand" href="/paimbnails" style="color:var(--muted)"><img class="logo" src="/paimbnails/logo.png" alt="" width="26" height="26" loading="lazy"><span>Paimbnails</span></a>
+      <div class="foot-note">Not affiliated with RobTop Games or HoYoverse. Built for Geometry Dash on Geode.</div>
+    </div>
+    <div class="foot-links">
+      <a href="/paimbnails">Inicio</a>
+      <a class="paper-nav-link" href="/paimbnails/papers">Project papers</a>
+      <a href="/paimbnails/guidelines">Guidelines</a>
+      <a href="/paimbnails/pmod">Paimon Mods</a>
+      <a href="https://discord.gg/5N5vpSfZwY" target="_blank" rel="noopener">Discord</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+  var CATALOG = __PMOD_CATALOG_JSON__;
+  var SHAPES = {
+    hat: ['Evento', 'Event'], command: ['Accion', 'Action'], container: ['Contenedor', 'Container'],
+    reporter: ['Valor', 'Value'], boolean: ['Condicion', 'Condition']
+  };
+  var KINDS = { any: 'cualquiera', number: 'numero', text: 'texto', bool: 'si/no', color: 'color', choice: 'opciones' };
+  var english = false;
+  var ref = document.getElementById('pm-ref');
+  var search = document.getElementById('pm-search');
+  var langBtn = document.getElementById('pm-lang');
+  var cats = document.getElementById('pm-cats');
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function catName(c) { return english ? c.en : c.es; }
+  function render() {
+    var q = (search.value || '').trim().toLowerCase();
+    var html = '';
+    var shown = 0;
+    CATALOG.categories.forEach(function (cat) {
+      var list = CATALOG.blocks.filter(function (b) {
+        if (b.category !== cat.id) return false;
+        if (!q) return true;
+        return (b.kind + ' ' + b.es + ' ' + b.en + ' ' + b.descEs + ' ' + b.descEn).toLowerCase().indexOf(q) >= 0;
+      });
+      if (!list.length) return;
+      shown += list.length;
+      html += '<h3 class="pm-cat-title" id="cat-' + cat.id + '" style="--c:' + cat.color + '"><i></i>' + esc(catName(cat)) + ' <span class="pm-count">' + list.length + '</span></h3>';
+      list.forEach(function (b) {
+        var shape = SHAPES[b.shape] ? SHAPES[b.shape][english ? 1 : 0] : b.shape;
+        html += '<div class="pm-block" style="--c:' + cat.color + '"><h4>' + esc(english ? b.en : b.es) +
+          ' <span class="kind">' + esc(b.kind) + '</span><span class="shape">' + esc(shape) + (b.else ? ' + si no' : '') + '</span></h4>' +
+          '<p>' + esc(english ? b.descEn : b.descEs) + '</p>';
+        if (b.params.length) {
+          html += '<table><thead><tr><th>' + (english ? 'Parameter' : 'Parametro') + '</th><th>' + (english ? 'Type' : 'Tipo') +
+            '</th><th>' + (english ? 'Default' : 'Por defecto') + '</th></tr></thead><tbody>';
+          b.params.forEach(function (p) {
+            var type = english ? p.kind : (KINDS[p.kind] || p.kind);
+            if (p.choices.length) type += ': ' + p.choices.join(', ');
+            html += '<tr><td><code>' + esc(p.name) + '</code> ' + esc(english ? p.en : p.es) + '</td><td>' + esc(type) +
+              '</td><td><code>' + esc(p.default === '' ? '""' : p.default) + '</code></td></tr>';
+          });
+          html += '</tbody></table>';
+        }
+        if (b.caps.length) html += '<div class="pm-caps">' + (english ? 'Permissions: ' : 'Permisos: ') + esc(b.caps.join(', ')) + '</div>';
+        html += '</div>';
+      });
+    });
+    ref.innerHTML = html || '<p>' + (english ? 'No blocks match.' : 'Ningun bloque coincide.') + '</p>';
+    document.getElementById('pm-count').textContent = '(' + shown + ' / ' + CATALOG.blocks.length + ')';
+    cats.innerHTML = CATALOG.categories.map(function (c) {
+      return '<a href="#cat-' + c.id + '" style="border-color:' + c.color + '">' + esc(catName(c)) + '</a>';
+    }).join('');
+  }
+  search.addEventListener('input', render);
+  langBtn.addEventListener('click', function () {
+    english = !english;
+    langBtn.setAttribute('aria-pressed', english ? 'true' : 'false');
+    langBtn.textContent = english ? 'Ver en espanol' : 'Ver en ingles';
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

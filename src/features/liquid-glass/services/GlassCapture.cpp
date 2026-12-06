@@ -53,8 +53,10 @@ void bindUnit0(GLuint texture) {
 } // namespace
 
 GlassCapture& GlassCapture::get() {
-    static GlassCapture instance;
-    return instance;
+    // leaked on purpose: m_blurProgram must not be released by a static
+    // destructor after the gl context is gone.
+    static auto* instance = new GlassCapture();
+    return *instance;
 }
 
 double GlassCapture::now() const {

@@ -14,6 +14,11 @@ inline constexpr char const* collab = "paim_collab.png";
 
 bool hasCustom(char const* preferredPaim);
 
+cocos2d::CCSprite* iconSprite(
+    char const* preferredPaim,
+    std::initializer_list<char const*> fallbacks
+);
+
 CCMenuItemSpriteExtra* circleButton(
     char const* preferredPaim,
     std::initializer_list<char const*> fallbacks,

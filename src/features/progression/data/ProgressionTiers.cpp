@@ -84,6 +84,14 @@ Tier const& tierForLevel(int level) {
     return tierAt(tierIndexForLevel(level));
 }
 
+int tierFirstLevel(int index) {
+    return std::clamp(index, 0, kTierCount - 1) * kLevelsPerTier + 1;
+}
+
+int tierLastLevel(int index) {
+    return std::min(kMaxLevel, (std::clamp(index, 0, kTierCount - 1) + 1) * kLevelsPerTier);
+}
+
 int nextTierLevel(int index) {
     if (index >= kTierCount - 1) return kMaxLevel;
     return (index + 1) * kLevelsPerTier + 1;

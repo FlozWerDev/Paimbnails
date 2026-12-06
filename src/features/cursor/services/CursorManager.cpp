@@ -34,8 +34,8 @@ using namespace cocos2d;
 
 namespace {
 geode::Ref<CCTexture2D>& fallbackCursorTexture() {
-    static geode::Ref<CCTexture2D> s_tex = nullptr;
-    return s_tex;
+    static auto* s_tex = new geode::Ref<CCTexture2D>();
+    return *s_tex;
 }
 
 constexpr int kCursorBaseZOrder = INT_MAX;
@@ -225,8 +225,9 @@ void CursorManager::applyTransitionPreset(int index) {
 }
 
 CursorManager& CursorManager::get() {
-    static CursorManager inst;
-    return inst;
+    // Heap-leaked so Ref<CCNode> never runs in atexit after Cocos2d/OpenGL teardown.
+    static auto* inst = new CursorManager();
+    return *inst;
 }
 
 std::filesystem::path CursorManager::configPath() const {
@@ -637,7 +638,8 @@ std::vector<std::string> CursorManager::getPacks() const {
     auto dir = packsDir();
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec) || ec) return result;
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (entry.is_directory()) {
             result.push_back(paimon::paths::toUtf8(entry.path().filename()));
@@ -661,7 +663,8 @@ std::vector<std::string> CursorManager::getImagesInPack(std::string const& packN
 
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec) || ec) return result;
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file()) continue;
         if (relPathIsImage(entry.path())) {

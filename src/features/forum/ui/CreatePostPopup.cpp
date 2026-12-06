@@ -83,7 +83,7 @@ protected:
 
         WeakRef<NewTagDialog> self = this;
         auto* addBtn = paimon::ui::makeButton(
-            tf("pai.hub.forum.create", "Add", "Anadir").c_str(),
+            tf("pai.hub.forum.create", "Add", "Añadir").c_str(),
             [self] {
                 if (auto p = self.lock()) p->submit();
             },
@@ -298,7 +298,7 @@ bool CreatePostPopup::init(
 
     float const descW = innerW - 16.f;
     m_descInput = TextInput::create(descW / kInputScale,
-        es ? "Anade detalles, consejos o explicacion..." : "Add details, tips, or context...", "chatFont.fnt");
+        es ? "Añade detalles, consejos o explicacion..." : "Add details, tips, or context...", "chatFont.fnt");
     m_descInput->setCommonFilter(CommonFilter::TextEmojis);
     m_descInput->setMaxCharCount(500);
     m_descInput->setScale(kInputScale);

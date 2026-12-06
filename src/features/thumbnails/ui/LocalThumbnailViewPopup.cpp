@@ -37,9 +37,11 @@
 #include "../../../utils/Constants.hpp"
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/HttpUrl.hpp"
 #include "../../../utils/WebHelper.hpp"
 #include "../../../utils/UIBorderHelper.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../core/ModAuthFlow.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../utils/UrlKeyNormalize.hpp"
@@ -291,24 +293,23 @@ void LocalThumbnailViewPopup::onInfo(CCObject*) {
         id, type, format, resStr, creator, date
     );
 
-    m_cachedInfoId = id;
-
-    auto* alert = FLAlertLayer::create(
-        this,
+    // self-delegated quick popup: a managed alert can be carried into the next
+    // scene by PopupManager while this popup dies with the old one, so the
+    // button callback must not reach back into the popup.
+    auto* alert = geode::createQuickPopup(
         "Thumbnail Info",
-        info,
+        std::move(info),
         "OK",
         "Copy ID",
-        340.f
+        340.f,
+        [id](FLAlertLayer*, bool btn2) {
+            if (!btn2 || id == "Unknown" || id.empty()) return;
+            geode::utils::clipboard::write(id);
+            PaimonNotify::show("ID copied to clipboard!", geode::NotificationIcon::Success);
+        },
+        false
     );
     if (alert) PopupManager::get().manage(alert).showInstant();
-}
-
-void LocalThumbnailViewPopup::FLAlert_Clicked(FLAlertLayer*, bool btn2) {
-    if (btn2 && m_cachedInfoId != "Unknown" && !m_cachedInfoId.empty()) {
-        geode::utils::clipboard::write(m_cachedInfoId);
-        PaimonNotify::show("ID copied to clipboard!", geode::NotificationIcon::Success);
-    }
 }
 
 void LocalThumbnailViewPopup::applyRatingLabel() {
@@ -764,8 +765,8 @@ void LocalThumbnailViewPopup::setup(std::pair<int32_t, bool> const& data) {
 
     // outside verification: restore pending moderator suggestions.
     if (verificationCategory < 0) {
-        std::string modCode = geode::Mod::get()->getSavedValue<std::string>("mod-code", "");
-        if (!modCode.empty()) {
+        bool const isMod = paimon::modauth::isVerified() || !HttpClient::get().getModCode().empty();
+        if (isMod) {
             auto pendingItems = PendingQueue::get().list(PendingCategory::Verify);
             for (auto const& item : pendingItems) {
                 if (item.levelID == m_levelID && item.status == PendingStatus::Open && !item.suggestions.empty()) {
@@ -1823,6 +1824,7 @@ void LocalThumbnailViewPopup::onYouTubeBtn(CCObject*) {
 
     auto req = geode::utils::web::WebRequest();
     req.timeout(asp::Duration::fromSecs(10));
+    req.followRedirects(false);
     req.acceptEncoding("gzip, deflate");
     req.header("Accept", "application/json");
 
@@ -1859,12 +1861,24 @@ void LocalThumbnailViewPopup::onYouTubeBtn(CCObject*) {
 
         geode::log::info("[YTLinks] Level {} resolved URL: '{}'", levelID, ytUrl);
 
-        if (!ytUrl.empty()) {
+        auto parsed = paimon::net::parseHttpUrl(ytUrl);
+        bool const validYouTube = parsed
+            && parsed->scheme == "https"
+            && parsed->port == 443
+            && (parsed->host == "youtube.com"
+                || parsed->host == "www.youtube.com"
+                || parsed->host == "m.youtube.com"
+                || parsed->host == "youtu.be");
+
+        if (validYouTube) {
             PaimonNotify::show("Abriendo link de YouTube...", geode::NotificationIcon::Info);
             geode::Loader::get()->queueInMainThread([url = std::string(ytUrl)]() {
                 geode::utils::web::openLinkInBrowser(url);
             });
         } else {
+            if (!ytUrl.empty()) {
+                geode::log::warn("[YTLinks] Rejected untrusted URL for level {}: '{}'", levelID, ytUrl);
+            }
             PaimonNotify::show("No se registro un link de YouTube para este nivel", geode::NotificationIcon::Info);
         }
     });

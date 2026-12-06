@@ -457,7 +457,9 @@ CCMenuItem* locateButton(CustomQuickButton const& def) {
     auto* scene = director ? director->getRunningScene() : nullptr;
     if (!scene) return nullptr;
 
-    static std::unordered_map<std::string, WeakRef<CCMenuItem>> s_resolved;
+    // leaked on purpose: the weakrefs keep the last scene's items in geode's pool;
+    // destroying them statically would free sprites after the gl context is gone.
+    static auto& s_resolved = *new std::unordered_map<std::string, WeakRef<CCMenuItem>>();
     static CCScene* s_resolvedScene = nullptr;
     if (scene != s_resolvedScene) {
         s_resolved.clear();

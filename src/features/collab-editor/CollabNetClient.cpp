@@ -7,6 +7,7 @@
 #include <Geode/Geode.hpp>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 
 using namespace geode::prelude;
 
@@ -529,33 +530,57 @@ void CollabNetClient::scheduleRetry(uint64_t gen, int ms) {
 }
 
 void CollabNetClient::dispatchStateJson(std::string channel, std::string suffix,
-                                        matjson::Value body) {
+                                        matjson::Value body, int retryCount) {
     if (!isOpen()) return;
 
     if (!m_stateRequestsInFlight.insert(channel).second) {
         m_pendingStateRequests.insert_or_assign(
-            channel, PendingStateRequest{std::move(suffix), std::move(body)}
+            channel, PendingStateRequest{std::move(suffix), std::move(body), 0}
         );
         return;
     }
 
     uint64_t gen = m_gen;
     auto lifetime = std::weak_ptr<uint8_t>(m_lifetime);
+    bool const critical = (channel == "set_perms" || channel == "level_settings");
     auto req = web::WebRequest();
-    req.timeout(asp::Duration::fromSecs(6));
+    req.timeout(asp::Duration::fromSecs(critical ? 12 : 6));
     req.header("Content-Type", "application/json");
     req.header("Authorization", "Bearer " + m_sessionToken);
     req.bodyString(body.dump(matjson::NO_INDENTATION));
     WebHelper::dispatch(std::move(req), "POST", apiUrl(suffix),
-        [this, lifetime, gen, channel = std::move(channel)](web::WebResponse) {
+        [this, lifetime, gen, channel, suffix, body, retryCount, critical](web::WebResponse res) mutable {
             if (lifetime.expired() || gen != m_gen) return;
             m_stateRequestsInFlight.erase(channel);
 
             auto pending = m_pendingStateRequests.find(channel);
-            if (pending == m_pendingStateRequests.end() || !isOpen()) return;
-            auto next = std::move(pending->second);
-            m_pendingStateRequests.erase(pending);
-            dispatchStateJson(channel, std::move(next.suffix), std::move(next.body));
+            if (pending != m_pendingStateRequests.end()) {
+                if (!isOpen()) return;
+                auto next = std::move(pending->second);
+                m_pendingStateRequests.erase(pending);
+                dispatchStateJson(std::move(channel), std::move(next.suffix), std::move(next.body), next.retries);
+                return;
+            }
+
+            if (!isOpen()) return;
+            if (critical && res.code() == 409 && m_onMessage) {
+                auto onMessage = m_onMessage;
+                onMessage(matjson::makeObject({
+                    {"t", "error"},
+                    {"code", "not_joined"},
+                    {"message", "Session expired"},
+                }));
+                return;
+            }
+            if (critical && res.code() != 200 && isTransientHttpError(res.code()) && retryCount < 3) {
+                int delayMs = 600 * (retryCount + 1);
+                paimon::scheduleMainThreadDelay(static_cast<float>(delayMs) / 1000.f,
+                    [this, lifetime, gen, channel = std::move(channel), suffix = std::move(suffix),
+                     body = std::move(body), retryCount]() mutable {
+                        if (lifetime.expired() || gen != m_gen || !isOpen()) return;
+                        dispatchStateJson(std::move(channel), std::move(suffix), std::move(body), retryCount + 1);
+                    });
+            }
         });
 }
 
@@ -612,6 +637,8 @@ void CollabNetClient::sendJson(matjson::Value const& value) {
             {"mx", value.contains("mx") ? value["mx"] : matjson::Value(0)},
             {"my", value.contains("my") ? value["my"] : matjson::Value(0)},
             {"mv", value.contains("mv") ? value["mv"] : matjson::Value(true)},
+            {"l", value.contains("l") ? value["l"] : matjson::Value(-1)},
+            {"pt", value.contains("pt") ? value["pt"] : matjson::Value(false)},
         });
         suffix = "/api/camera";
     } else if (t == "workzone") {
@@ -651,12 +678,26 @@ void CollabNetClient::sendJson(matjson::Value const& value) {
             {"target", value.contains("target") ? value["target"] : matjson::Value(0)},
         });
         suffix = "/api/kick";
+    } else if (t == "release_layers") {
+        body = matjson::makeObject({
+            {"room", m_room},
+            {"client", static_cast<int64_t>(m_clientId)},
+            {"layer", value.contains("layer") ? value["layer"] : matjson::Value(-1)},
+        });
+        suffix = "/api/release-layers";
+    } else if (t == "typing") {
+        body = matjson::makeObject({
+            {"room", m_room},
+            {"client", static_cast<int64_t>(m_clientId)},
+            {"typing", value.contains("typing") ? value["typing"] : matjson::Value(false)},
+        });
+        suffix = "/api/typing";
     } else {
         return;
     }
 
     if (t == "select" || t == "camera" || t == "workzone" ||
-        t == "set_perms" || t == "level_settings") {
+        t == "set_perms" || t == "level_settings" || t == "typing") {
         dispatchStateJson(std::move(t), std::move(suffix), std::move(body));
         return;
     }
@@ -781,6 +822,68 @@ void CollabNetClient::sendInvite(int accountId, std::string const& fromName, Inv
                 if (v.contains("error")) message = v["error"]["message"].asString().unwrapOr(message);
             }
             cb(false, false, message);
+        });
+}
+
+void CollabNetClient::sendReleaseLayers(int layer) {
+    sendJson(matjson::makeObject({
+        {"t", "release_layers"},
+        {"layer", static_cast<int64_t>(layer)},
+    }));
+}
+
+void CollabNetClient::sendTyping(bool typing) {
+    sendJson(matjson::makeObject({
+        {"t", "typing"},
+        {"typing", typing},
+    }));
+}
+
+void CollabNetClient::measureRtt(RttCb cb) {
+    if (!isOpen()) {
+        if (cb) cb(false, -1, 0, 0, 0, 0);
+        return;
+    }
+    uint64_t gen = m_gen;
+    auto lifetime = std::weak_ptr<uint8_t>(m_lifetime);
+    auto startedAt = std::chrono::steady_clock::now();
+    int64_t tsMs = std::chrono::duration_cast<std::chrono::milliseconds>(startedAt.time_since_epoch()).count();
+
+    auto body = matjson::makeObject({
+        {"room", m_room},
+        {"client", static_cast<int64_t>(m_clientId)},
+        {"ts", tsMs},
+    });
+    auto req = web::WebRequest();
+    req.timeout(asp::Duration::fromSecs(6));
+    req.header("Content-Type", "application/json");
+    req.header("Authorization", "Bearer " + m_sessionToken);
+    req.bodyString(body.dump(matjson::NO_INDENTATION));
+
+    WebHelper::dispatch(std::move(req), "POST", apiUrl("/api/ping-rtt"),
+        [this, lifetime, gen, startedAt, cb = std::move(cb)](web::WebResponse res) {
+            if (!cb || lifetime.expired() || gen != m_gen) return;
+            if (res.code() != 200) {
+                cb(false, -1, 0, 0, 0, 0);
+                return;
+            }
+            int rttMs = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - startedAt
+                ).count()
+            );
+            int objects = 0;
+            size_t bytes = 0;
+            int maxObjects = 0;
+            size_t maxRoomBytes = 0;
+            if (auto parsed = matjson::parse(res.string().unwrapOr(""))) {
+                auto v = parsed.unwrap();
+                objects = static_cast<int>(v["objects"].asInt().unwrapOr(0));
+                bytes = static_cast<size_t>(std::max<int64_t>(0, v["bytes"].asInt().unwrapOr(0)));
+                maxObjects = static_cast<int>(v["maxObjects"].asInt().unwrapOr(0));
+                maxRoomBytes = static_cast<size_t>(std::max<int64_t>(0, v["maxRoomBytes"].asInt().unwrapOr(0)));
+            }
+            cb(true, rttMs, objects, bytes, maxObjects, maxRoomBytes);
         });
 }
 

@@ -30,18 +30,26 @@ struct FeedbackMeta {
     std::string scene;
 };
 
+struct FeedbackSubmission {
+    std::string category = "bug"; // "bug", "idea", "ui", "other"
+    std::string message;
+    std::vector<uint8_t> imageBytes;
+    std::string imageMime = "image/webp";
+    std::string imageExt = "webp";
+    bool includeImage = true;
+    int annotationsCount = 0;
+    FeedbackMeta meta;
+};
+
 using SubmitCallback = geode::CopyableFunction<void(bool ok, std::string const& message)>;
 
 // player + location info attached to a report.
 FeedbackMeta collectCurrentMeta();
 
-// posts to the worker; on transport/server failure the report is kept in
-// <save>/feedback_outbox so nothing the player wrote is lost.
+// posts to the worker (multipart with annotated screenshot when included, or JSON
+// when text-only); always archives a local copy in <save>/feedback_outbox first.
 void submit(
-    std::string const& message,
-    std::vector<uint8_t> const& annotatedPng,
-    bool hasImage,
-    FeedbackMeta const& meta,
+    FeedbackSubmission const& submission,
     SubmitCallback callback
 );
 

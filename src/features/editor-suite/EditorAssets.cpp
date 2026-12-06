@@ -111,6 +111,13 @@ bool hasCustom(char const* preferredPaim) {
     return tryModSprite(preferredPaim) != nullptr;
 }
 
+CCSprite* iconSprite(
+    char const* preferredPaim,
+    std::initializer_list<char const*> fallbacks
+) {
+    return loadIcon(preferredPaim, fallbacks);
+}
+
 CCMenuItemSpriteExtra* circleButton(
     char const* preferredPaim,
     std::initializer_list<char const*> fallbacks,

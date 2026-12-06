@@ -2,13 +2,11 @@
 #include "../ui/DeathEffectPopup.hpp"
 #include "../visuals/DeathAnimation.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
-#include "../../../framework/HookConventions.hpp"
-#include "../../../utils/PauseMenuNodes.hpp"
+#include "../../pause-tools/PauseTools.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
-#include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/utils/string.hpp>
@@ -61,64 +59,20 @@ CCSprite* createDeathEffectsIcon() {
 
 } // namespace
 
-class $modify(PaimonDeathEffectsPauseLayer, PauseLayer) {
-    static void onModify(auto& self) {
-        paimon::hooks::afterNodeIdsOrLate(self, "PauseLayer::customSetup");
-    }
-
-    $override
-    void customSetup() {
-        PauseLayer::customSetup();
-
-        if (!paimon::modules::isEnabled("paimbnails.deatheffects.gameplay")) return;
-
-        auto* menu = paimon::findPauseButtonMenu(this, "left-button-menu");
-        if (!menu) menu = paimon::findPauseButtonMenu(this, "right-button-menu");
-        if (!menu) {
-            log::warn("[DeathEffects] No suitable menu found in PauseLayer");
-            return;
-        }
-
-        if (!this->getChildByIDRecursive("death-animation-button"_spr)) {
-            if (auto* vfxSpr = createDeathVfxIcon()) {
-                auto* item = CCMenuItemSpriteExtra::create(
-                    vfxSpr, this,
-                    menu_selector(PaimonDeathEffectsPauseLayer::onDeathAnimation)
-                );
-                if (item) {
-                    item->setID("death-animation-button"_spr);
-                    menu->addChild(item);
-                }
-            }
-        }
-
-        if (!this->getChildByIDRecursive("death-effects-button"_spr)) {
-            if (auto* sfxSpr = createDeathEffectsIcon()) {
-                auto* button = CCMenuItemSpriteExtra::create(
-                    sfxSpr,
-                    this,
-                    menu_selector(PaimonDeathEffectsPauseLayer::onDeathEffects)
-                );
-                if (button) {
-                    button->setID("death-effects-button"_spr);
-                    menu->addChild(button);
-                }
-            }
-        }
-
-        menu->updateLayout();
-    }
-
-    void onDeathAnimation(CCObject*) {
-        if (auto popup = paimon::death_effects::DeathAnimationPopup::create()) popup->show();
-    }
-
-    void onDeathEffects(CCObject*) {
-        if (auto* popup = paimon::death_effects::DeathEffectPopup::create()) {
-            popup->show();
-        }
-    }
-};
+// both popups live in the shared Paimbnails pause tools popup.
+$execute {
+    auto enabled = [] { return paimon::modules::isEnabled("paimbnails.deatheffects.gameplay"); };
+    paimon::pause_tools::add({
+        "death-animation", "Death VFX", "VFX Muerte", createDeathVfxIcon,
+        [] { if (auto popup = paimon::death_effects::DeathAnimationPopup::create()) popup->show(); },
+        enabled, 10,
+    });
+    paimon::pause_tools::add({
+        "death-effects", "Death SFX", "SFX Muerte", createDeathEffectsIcon,
+        [] { if (auto* popup = paimon::death_effects::DeathEffectPopup::create()) popup->show(); },
+        enabled, 20,
+    });
+}
 
 class $modify(PaimonDeathEffectsAudioEngine, FMODAudioEngine) {
     $override

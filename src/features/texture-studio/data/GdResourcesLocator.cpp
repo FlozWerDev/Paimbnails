@@ -171,7 +171,8 @@ geode::Result<std::vector<DetectedSheet>> GdResourcesLocator::detectInDirectory(
     plists.reserve(64);
     pngs.reserve(64);
 
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file()) continue;
         auto const& p = entry.path();

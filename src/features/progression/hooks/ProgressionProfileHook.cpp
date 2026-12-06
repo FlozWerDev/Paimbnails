@@ -7,14 +7,12 @@
 #include "../data/ProgressionStats.hpp"
 #include "../data/ProgressionTiers.hpp"
 #include "../services/ProgressionService.hpp"
-#include "../ui/GDProgressBar.hpp"
 #include "../ui/ProgressionPopup.hpp"
-#include "../ui/TierBadgeNode.hpp"
-#include "../../versus/services/VersusClient.hpp"
+#include "../ui/ProgressionUI.hpp"
+#include "../ui/TierMedalNode.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../profiles/services/ProfileIdentityStore.hpp"
-#include "../../profiles/services/VanillaProfileLayout.hpp"
 #include "../../../framework/HookConventions.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
@@ -39,21 +37,11 @@ CCNode* buildLevelChip(BadgeContext const& ctx, float height) {
     chip->setContentSize({width, height});
     chip->setAnchorPoint({0.5f, 0.5f});
 
-    if (auto* panel = geode::NineSlice::create("GJ_square05.png")) {
-        panel->setScaleMultiplier(0.32f);
-        panel->setContentSize({width, height});
-        panel->setAnchorPoint({0.f, 0.5f});
-        panel->setPosition({0.f, height / 2.f});
-        panel->setColor({
-            static_cast<GLubyte>(tier.base.r * 0.48f),
-            static_cast<GLubyte>(tier.base.g * 0.48f),
-            static_cast<GLubyte>(tier.base.b * 0.48f),
-        });
-        panel->setOpacity(235);
+    if (auto* panel = look::pill({width, height}, look::shade(tier.base, 0.45f), 240)) {
         chip->addChild(panel, 0);
     }
 
-    if (auto* badge = TierBadgeNode::create(ctx.level, badgeSize)) {
+    if (auto* badge = TierMedalNode::create(ctx.level, badgeSize, MedalMode::Static)) {
         badge->setPosition({height * 0.14f + badgeSize / 2.f, height / 2.f});
         chip->addChild(badge, 1);
     }
@@ -96,70 +84,27 @@ class $modify(ProgressionProfilePage, ProfilePage) {
         if (score) m_fields->m_username = score->m_userName;
 
         applyLevelChip();
-        if (!this->m_ownProfile && score) topUpVersusExp(score->m_accountID);
-    }
-
-    // versus xp is unpublished: draw now, redraw when the server answers.
-    void topUpVersusExp(int accountId) {
-        if (accountId <= 0) return;
-        if (!paimon::modules::isEnabled("paimbnails.versus.menu")) return;
-
-        auto self = Ref<ProgressionProfilePage>(this);
-        paimon::versus::VersusClient::get().fetchProfile(accountId,
-            [self](bool ok, paimon::versus::ModeProfile const& classic,
-                   paimon::versus::ModeProfile const& platformer) {
-                if (!ok || !self->isRunning()) return;
-                if (classic.xpTotal + platformer.xpTotal == 0) return;
-
-                auto stats = self->m_fields->m_ctx.stats;
-                stats.versusExp = classic.xpTotal + platformer.xpTotal;
-                stats.versusWins = classic.wins + platformer.wins;
-                self->m_fields->m_ctx = makeContext(stats);
-                self->applyLevelChip();
-            });
     }
 
     void applyLevelChip() {
-        // redesign moves the chip to its own header; a stale one may live elsewhere.
+        // Keep the profile header clean in both vanilla and redesigned modes:
+        // the progression level chip lives inside the username identity popup.
         std::string const id = "paimon-level-badge"_spr;
         while (auto* existing = this->getChildByIDRecursive(id)) {
             existing->removeFromParent();
         }
 
-        // the redesigned header keeps the name row clean; the chip lives in the name popup.
-        if (paimon::settings::profiles::redesignEnabled()) {
-            if (auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer, true)) {
-                auto ctx = m_fields->m_ctx;
-                auto username = m_fields->m_username;
-                store->set({
-                    "level", 0,
-                    [ctx](float height) { return buildLevelChip(ctx, height); },
-                    [ctx, username]() {
-                        if (auto* popup = ProgressionPopup::create(ctx, username)) popup->show();
-                    },
-                    ""
-                });
-            }
-            return;
-        }
-
-        auto* menu = typeinfo_cast<CCMenu*>(this->getChildByIDRecursive("username-menu"));
-        if (!menu) return;
-
-        auto* chip = buildLevelChip(m_fields->m_ctx, 15.f);
-        if (!chip) return;
-
-        auto* btn = CCMenuItemSpriteExtra::create(
-            chip, this, menu_selector(ProgressionProfilePage::onLevelChip));
-        if (!btn) return;
-        btn->setID(id);
-        menu->addChild(btn);
-        paimon::profiles::normalizeVanillaUsernameMenu(this->m_mainLayer);
-    }
-
-    void onLevelChip(CCObject*) {
-        if (auto* popup = ProgressionPopup::create(m_fields->m_ctx, m_fields->m_username)) {
-            popup->show();
+        if (auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer, true)) {
+            auto ctx = m_fields->m_ctx;
+            auto username = m_fields->m_username;
+            store->set({
+                "level", 0,
+                [ctx](float height) { return buildLevelChip(ctx, height); },
+                [ctx, username]() {
+                    if (auto* popup = ProgressionPopup::create(ctx, username)) popup->show();
+                },
+                ""
+            });
         }
     }
 };

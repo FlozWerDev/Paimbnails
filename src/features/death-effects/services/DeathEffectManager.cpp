@@ -225,16 +225,10 @@ std::vector<SoundInfo> DeathEffectManager::scanLibrary() {
     std::filesystem::create_directories(libraryDir(), ec);
     if (ec) return sounds;
 
-    for (auto const& entry : std::filesystem::directory_iterator(
-             libraryDir(), std::filesystem::directory_options::skip_permission_denied, ec)) {
-        if (ec) {
-            ec.clear();
-            continue;
-        }
-
+    paimon::paths::forEachDirectoryEntry(libraryDir(), [&](std::filesystem::directory_entry const& entry) {
         std::error_code typeError;
         if (!entry.is_regular_file(typeError) || typeError || !isAudioFile(entry.path())) {
-            continue;
+            return;
         }
 
         SoundInfo info;
@@ -248,7 +242,7 @@ std::vector<SoundInfo> DeathEffectManager::scanLibrary() {
             info.credit = std::move(*credit);
         }
         sounds.push_back(std::move(info));
-    }
+    });
 
     std::sort(sounds.begin(), sounds.end(), [](SoundInfo const& left, SoundInfo const& right) {
         return geode::utils::string::toLower(left.name) <
@@ -293,18 +287,13 @@ FolderImportResult DeathEffectManager::importFolder(
     if (!std::filesystem::is_directory(folder, ec) || ec) return result;
 
     std::vector<std::filesystem::path> files;
-    for (auto const& entry : std::filesystem::recursive_directory_iterator(
-             folder, std::filesystem::directory_options::skip_permission_denied, ec)) {
-        if (ec) {
-            ec.clear();
-            continue;
-        }
+    paimon::paths::forEachRecursiveDirectoryEntry(folder, [&](std::filesystem::directory_entry const& entry) {
         std::error_code typeError;
         if (!entry.is_regular_file(typeError) || typeError || !isAudioFile(entry.path())) {
-            continue;
+            return;
         }
         files.push_back(entry.path());
-    }
+    });
 
     for (auto const& file : files) {
         auto imported = importSound(file);
@@ -330,20 +319,14 @@ void DeathEffectManager::importFolderAsync(
             geode::utils::thread::setName("PaimonDeathSfxImport");
             std::vector<std::filesystem::path> prepared;
             std::size_t skipped = 0;
-            std::error_code walkError;
-            for (auto const& entry : std::filesystem::recursive_directory_iterator(
-                     folder, std::filesystem::directory_options::skip_permission_denied, walkError)) {
-                if (walkError) {
-                    walkError.clear();
-                    continue;
-                }
+            paimon::paths::forEachRecursiveDirectoryEntry(folder, [&](std::filesystem::directory_entry const& entry) {
                 std::error_code typeError;
                 if (!entry.is_regular_file(typeError) || typeError || !isAudioFile(entry.path())) {
-                    continue;
+                    return;
                 }
                 if (pathKey(entry.path().parent_path()) == pathKey(library)) {
                     prepared.push_back(entry.path());
-                    continue;
+                    return;
                 }
                 auto destination = uniqueDestination(library, entry.path().filename());
                 std::error_code copyError;
@@ -351,10 +334,10 @@ void DeathEffectManager::importFolderAsync(
                     entry.path(), destination, std::filesystem::copy_options::none, copyError);
                 if (copyError) {
                     ++skipped;
-                    continue;
+                    return;
                 }
                 prepared.push_back(std::move(destination));
-            }
+            });
 
             Loader::get()->queueInMainThread(
                 [prepared = std::move(prepared), skipped,

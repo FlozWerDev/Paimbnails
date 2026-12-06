@@ -30,7 +30,10 @@ class $modify(PaimonInfoSuiteCommentCell, CommentCell) {
         int id = comment->m_commentID;
         if (id <= 0) return;
 
-        paimon::info::attachIdBadge(this, kBadgeID, fmt::format("#{}", id), 0.36f,
+        auto* badge = paimon::info::attachIdBadge(this, kBadgeID, fmt::format("#{}", id), 0.36f,
             {1.f, 0.f}, {this->getContentSize().width - 5.f, 3.f});
+        if (badge && !m_accountComment) {
+            paimon::info::applyAdaptiveIdBadgeContrast(badge);
+        }
     }
 };

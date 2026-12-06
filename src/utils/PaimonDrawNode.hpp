@@ -258,6 +258,264 @@ public:
         }
     }
 
+    // Fast spike-free filled circle using direct triangle fan (no CCDrawNode miter extrusion).
+    void drawFilledCircle(cocos2d::CCPoint center, float radius,
+                          cocos2d::ccColor4F const& color, unsigned int segments = 32) {
+        if (radius <= 0.f || segments < 6) return;
+        constexpr float kPi = 3.14159265358979323846f;
+        float const step = 2.f * kPi / static_cast<float>(segments);
+        cocos2d::CCPoint prev{ center.x + radius, center.y };
+        for (unsigned int i = 1; i <= segments; ++i) {
+            float const a = step * static_cast<float>(i);
+            cocos2d::CCPoint curr{ center.x + std::cos(a) * radius, center.y + std::sin(a) * radius };
+            drawTriangle(center, prev, curr, color);
+            prev = curr;
+        }
+    }
+
+    // Fast spike-free convex capsule between two points using direct triangle fan.
+    void drawFilledCapsule(cocos2d::CCPoint p1, cocos2d::CCPoint p2, float radius,
+                           cocos2d::ccColor4F const& color, unsigned int capSegs = 12) {
+        radius = std::max(radius, 0.5f);
+        if (capSegs < 6) capSegs = 6;
+        float const dx = p2.x - p1.x;
+        float const dy = p2.y - p1.y;
+        float const len = std::sqrt(dx * dx + dy * dy);
+        if (len < 0.001f) {
+            drawFilledCircle(p1, radius, color, capSegs * 2);
+            return;
+        }
+
+        constexpr float kPi = 3.14159265358979323846f;
+        float const ux = dx / len;
+        float const uy = dy / len;
+        float const nx = -uy;
+        float const ny = ux;
+        float const baseAngle = std::atan2(ny, nx);
+
+        cocos2d::CCPoint const center{ (p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f };
+        std::vector<cocos2d::CCPoint> outline;
+        outline.reserve(capSegs * 2 + 2);
+
+        for (unsigned int i = 0; i <= capSegs; ++i) {
+            float const a = baseAngle - kPi * (static_cast<float>(i) / static_cast<float>(capSegs));
+            outline.emplace_back(p2.x + std::cos(a) * radius, p2.y + std::sin(a) * radius);
+        }
+        float const baseAngleP1 = baseAngle + kPi;
+        for (unsigned int i = 0; i <= capSegs; ++i) {
+            float const a = baseAngleP1 - kPi * (static_cast<float>(i) / static_cast<float>(capSegs));
+            outline.emplace_back(p1.x + std::cos(a) * radius, p1.y + std::sin(a) * radius);
+        }
+
+        for (size_t i = 0; i < outline.size(); ++i) {
+            drawTriangle(center, outline[i], outline[(i + 1) % outline.size()], color);
+        }
+    }
+
+    // Continuous non-overlapping ribbon for semi-transparent strokes (e.g. highlighter).
+    void drawRibbonPolyline(std::vector<cocos2d::CCPoint> const& pts, float radius,
+                            cocos2d::ccColor4F const& color, unsigned int capSegs = 10) {
+        if (pts.empty()) return;
+        radius = std::max(radius, 0.5f);
+        if (pts.size() == 1) {
+            drawFilledCircle(pts.front(), radius, color, capSegs * 2);
+            return;
+        }
+
+        // Deduplicate near-coincident points.
+        std::vector<cocos2d::CCPoint> clean;
+        clean.reserve(pts.size());
+        clean.push_back(pts.front());
+        for (size_t i = 1; i < pts.size(); ++i) {
+            float const dx = pts[i].x - clean.back().x;
+            float const dy = pts[i].y - clean.back().y;
+            if (dx * dx + dy * dy > 0.25f) clean.push_back(pts[i]);
+        }
+        if (clean.size() == 1) {
+            drawFilledCircle(clean.front(), radius, color, capSegs * 2);
+            return;
+        }
+
+        size_t const n = clean.size();
+        std::vector<cocos2d::CCPoint> left(n), right(n);
+        for (size_t i = 0; i < n; ++i) {
+            float tx = 0.f, ty = 0.f;
+            if (i == 0) {
+                tx = clean[1].x - clean[0].x;
+                ty = clean[1].y - clean[0].y;
+            } else if (i == n - 1) {
+                tx = clean[n - 1].x - clean[n - 2].x;
+                ty = clean[n - 1].y - clean[n - 2].y;
+            } else {
+                float dx1 = clean[i].x - clean[i - 1].x;
+                float dy1 = clean[i].y - clean[i - 1].y;
+                float l1 = std::sqrt(dx1 * dx1 + dy1 * dy1);
+                float dx2 = clean[i + 1].x - clean[i].x;
+                float dy2 = clean[i + 1].y - clean[i].y;
+                float l2 = std::sqrt(dx2 * dx2 + dy2 * dy2);
+                if (l1 > 1e-4f) { dx1 /= l1; dy1 /= l1; }
+                if (l2 > 1e-4f) { dx2 /= l2; dy2 /= l2; }
+                tx = dx1 + dx2;
+                ty = dy1 + dy2;
+                if (tx * tx + ty * ty < 1e-4f) { tx = dx2; ty = dy2; }
+            }
+            float const tl = std::max(1e-4f, std::sqrt(tx * tx + ty * ty));
+            float const nx = -ty / tl;
+            float const ny = tx / tl;
+            left[i]  = cocos2d::CCPoint{ clean[i].x + nx * radius, clean[i].y + ny * radius };
+            right[i] = cocos2d::CCPoint{ clean[i].x - nx * radius, clean[i].y - ny * radius };
+        }
+
+        for (size_t i = 0; i + 1 < n; ++i) {
+            drawTriangle(left[i], right[i], right[i + 1], color);
+            drawTriangle(left[i], right[i + 1], left[i + 1], color);
+        }
+
+        // Non-overlapping semicircular end caps.
+        constexpr float kPi = 3.14159265358979323846f;
+        auto drawSemiCap = [&](cocos2d::CCPoint center, cocos2d::CCPoint edgeA, float dirSign) {
+            float const base = std::atan2(edgeA.y - center.y, edgeA.x - center.x);
+            cocos2d::CCPoint prev = edgeA;
+            for (unsigned int i = 1; i <= capSegs; ++i) {
+                float const a = base + dirSign * kPi * (static_cast<float>(i) / static_cast<float>(capSegs));
+                cocos2d::CCPoint curr{ center.x + std::cos(a) * radius, center.y + std::sin(a) * radius };
+                drawTriangle(center, prev, curr, color);
+                prev = curr;
+            }
+        };
+        drawSemiCap(clean.front(), left.front(), +1.f);
+        drawSemiCap(clean.back(), right.back(), +1.f);
+    }
+
+    void drawFilledRect(cocos2d::CCPoint p1, cocos2d::CCPoint p2,
+                        cocos2d::ccColor4F const& color) {
+        float const x0 = std::min(p1.x, p2.x);
+        float const y0 = std::min(p1.y, p2.y);
+        float const x1 = std::max(p1.x, p2.x);
+        float const y1 = std::max(p1.y, p2.y);
+        if (x1 - x0 < 0.1f || y1 - y0 < 0.1f) return;
+        drawTriangle({ x0, y0 }, { x1, y0 }, { x1, y1 }, color);
+        drawTriangle({ x0, y0 }, { x1, y1 }, { x0, y1 }, color);
+    }
+
+    // Non-overlapping 4-bar rectangle outline.
+    void drawRectOutline(cocos2d::CCPoint p1, cocos2d::CCPoint p2, float thickness,
+                         cocos2d::ccColor4F const& color) {
+        float const x0 = std::min(p1.x, p2.x);
+        float const y0 = std::min(p1.y, p2.y);
+        float const x1 = std::max(p1.x, p2.x);
+        float const y1 = std::max(p1.y, p2.y);
+        float const t = std::max(1.f, thickness);
+        float const w = x1 - x0;
+        float const h = y1 - y0;
+        if (w <= t * 2.f || h <= t * 2.f) {
+            drawFilledRect({ x0, y0 }, { x1, y1 }, color);
+            return;
+        }
+        drawFilledRect({ x0, y1 - t }, { x1, y1 }, color);         // top
+        drawFilledRect({ x0, y0 }, { x1, y0 + t }, color);         // bottom
+        drawFilledRect({ x0, y0 + t }, { x0 + t, y1 - t }, color); // left
+        drawFilledRect({ x1 - t, y0 + t }, { x1, y1 - t }, color); // right
+    }
+
+    // Hollow ellipse ring (also used for circles and on-canvas brush cursors).
+    void drawEllipseOutline(cocos2d::CCPoint p1, cocos2d::CCPoint p2, float thickness,
+                            cocos2d::ccColor4F const& color, unsigned int segments = 48) {
+        float const cx = (p1.x + p2.x) * 0.5f;
+        float const cy = (p1.y + p2.y) * 0.5f;
+        float const rx = std::fabs(p2.x - p1.x) * 0.5f;
+        float const ry = std::fabs(p2.y - p1.y) * 0.5f;
+        if (rx < 0.5f && ry < 0.5f) return;
+        float const t = std::max(1.f, thickness);
+        float const outRx = rx + t * 0.5f;
+        float const outRy = ry + t * 0.5f;
+        float const inRx = std::max(0.f, rx - t * 0.5f);
+        float const inRy = std::max(0.f, ry - t * 0.5f);
+        if (segments < 12) segments = 12;
+
+        constexpr float kPi = 3.14159265358979323846f;
+        float const step = 2.f * kPi / static_cast<float>(segments);
+        for (unsigned int i = 0; i < segments; ++i) {
+            float const a0 = step * static_cast<float>(i);
+            float const a1 = step * static_cast<float>(i + 1);
+            float const c0 = std::cos(a0), s0 = std::sin(a0);
+            float const c1 = std::cos(a1), s1 = std::sin(a1);
+            cocos2d::CCPoint o0{ cx + c0 * outRx, cy + s0 * outRy };
+            cocos2d::CCPoint o1{ cx + c1 * outRx, cy + s1 * outRy };
+            cocos2d::CCPoint i0{ cx + c0 * inRx,  cy + s0 * inRy };
+            cocos2d::CCPoint i1{ cx + c1 * inRx,  cy + s1 * inRy };
+            drawTriangle(i0, o0, o1, color);
+            drawTriangle(i0, o1, i1, color);
+        }
+    }
+
+    // Crisp arrow with rounded tail and triangular arrowhead.
+    void drawArrow(cocos2d::CCPoint from, cocos2d::CCPoint to, float thickness,
+                   cocos2d::ccColor4F const& color) {
+        float const dx = to.x - from.x;
+        float const dy = to.y - from.y;
+        float const len = std::sqrt(dx * dx + dy * dy);
+        float const half = std::max(1.f, thickness * 0.5f);
+        if (len < 1.f) {
+            drawFilledCircle(from, half, color, 16);
+            return;
+        }
+        float const ux = dx / len;
+        float const uy = dy / len;
+        float const nx = -uy;
+        float const ny = ux;
+
+        float const headLen = std::clamp(thickness * 3.4f, 8.f, len * 0.55f);
+        float const headHalfW = std::max(half * 2.5f, headLen * 0.52f);
+        cocos2d::CCPoint const base{ to.x - ux * headLen, to.y - uy * headLen };
+
+        if (len > headLen + 0.5f) {
+            // Shaft quad + rounded tail cap (stops cleanly at arrowhead base).
+            cocos2d::CCPoint const sL{ from.x + nx * half, from.y + ny * half };
+            cocos2d::CCPoint const sR{ from.x - nx * half, from.y - ny * half };
+            cocos2d::CCPoint const eL{ base.x + nx * half, base.y + ny * half };
+            cocos2d::CCPoint const eR{ base.x - nx * half, base.y - ny * half };
+            drawTriangle(sL, sR, eR, color);
+            drawTriangle(sL, eR, eL, color);
+            drawFilledCircle(from, half, color, 14);
+        }
+
+        cocos2d::CCPoint const hL{ base.x + nx * headHalfW, base.y + ny * headHalfW };
+        cocos2d::CCPoint const hR{ base.x - nx * headHalfW, base.y - ny * headHalfW };
+        drawTriangle(to, hL, hR, color);
+    }
+
+    // Stylized opaque mosaic/redaction block for censoring private details.
+    void drawCensorBlock(cocos2d::CCPoint p1, cocos2d::CCPoint p2, float tileSize) {
+        float const x0 = std::min(p1.x, p2.x);
+        float const y0 = std::min(p1.y, p2.y);
+        float const x1 = std::max(p1.x, p2.x);
+        float const y1 = std::max(p1.y, p2.y);
+        if (x1 - x0 < 1.f || y1 - y0 < 1.f) return;
+
+        float const step = std::max(6.f, tileSize);
+        int const cols = std::clamp(static_cast<int>(std::ceil((x1 - x0) / step)), 1, 28);
+        int const rows = std::clamp(static_cast<int>(std::ceil((y1 - y0) / step)), 1, 28);
+        float const cw = (x1 - x0) / static_cast<float>(cols);
+        float const ch = (y1 - y0) / static_cast<float>(rows);
+
+        static constexpr cocos2d::ccColor4F kPalette[4] = {
+            { 0.10f, 0.11f, 0.15f, 1.f },
+            { 0.16f, 0.18f, 0.23f, 1.f },
+            { 0.12f, 0.14f, 0.19f, 1.f },
+            { 0.08f, 0.09f, 0.12f, 1.f },
+        };
+
+        for (int r = 0; r < rows; ++r) {
+            for (int c = 0; c < cols; ++c) {
+                int const hash = ((r * 7 + c * 13) ^ (r + c * 3)) & 3;
+                cocos2d::CCPoint const a{ x0 + c * cw, y0 + r * ch };
+                cocos2d::CCPoint const b{ x0 + (c + 1) * cw, y0 + (r + 1) * ch };
+                drawFilledRect(a, b, kPalette[hash]);
+            }
+        }
+    }
+
     void draw() override {
         if (m_nBufferCount == 0 || !m_pBuffer) return;
         m_bDirty = false;

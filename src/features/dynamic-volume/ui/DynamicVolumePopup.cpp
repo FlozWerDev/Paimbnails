@@ -460,7 +460,7 @@ void DynamicVolumePopup::rebuild() {
     } else if (m_cfg.mode != Mode::Custom) {
         items.push_back(kit::makeHint(scrollW,
             "Estos ajustes son parte del modo. Cambia a Personalizado en la "
-            "pestana Basico para editarlos."));
+            "pestaña Basico para editarlos."));
     } else {
         items.push_back(kit::makeCard(scrollW, "Entrada", {255, 140, 220}, {
             kit::makeSliderRow(innerW,
@@ -492,7 +492,7 @@ void DynamicVolumePopup::rebuild() {
                 m_cfg.maxBoostDb, 0.0, 12.0, formatDbCut,
                 [this](double v) { m_cfg.maxBoostDb = static_cast<float>(v); persist(); }),
             kit::makeSliderRow(innerW,
-                "Margen", "Diferencias mas pequenas que esto se dejan tal cual.",
+                "Margen", "Diferencias mas pequeñas que esto se dejan tal cual.",
                 m_cfg.thresholdDb, 0.0, 12.0, formatDbCut,
                 [this](double v) { m_cfg.thresholdDb = static_cast<float>(v); persist(); }),
         }));

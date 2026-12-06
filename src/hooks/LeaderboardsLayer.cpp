@@ -16,6 +16,7 @@
 #include "../utils/PaimonNotification.hpp"
 #include <Geode/utils/cocos.hpp>
 #include <Geode/utils/string.hpp>
+#include <matjson.hpp>
 #include <fstream>
 #include <algorithm>
 #include <memory>
@@ -31,6 +32,8 @@
 #include "../features/transitions/services/TransitionManager.hpp"
 #include "../utils/stb_image.h"
 #include "../utils/ImageLoadHelper.hpp"
+#include "../utils/ImageConverter.hpp"
+#include "../utils/FormatDetect.hpp"
 #include "../core/RuntimeLifecycle.hpp"
 #include "../utils/ThreadTracker.hpp"
 #include "../features/scorecell/ui/LeaderboardLayoutPopup.hpp"
@@ -148,6 +151,52 @@ std::optional<std::vector<uint8_t>> readProfileUploadBytes(
         return std::nullopt;
     }
     return data;
+}
+
+std::vector<uint8_t> downsampleRgbaBilinear(uint8_t const* src, int srcW, int srcH, int dstW, int dstH) {
+    std::vector<uint8_t> dst(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 4);
+    float const scaleX = static_cast<float>(srcW) / static_cast<float>(dstW);
+    float const scaleY = static_cast<float>(srcH) / static_cast<float>(dstH);
+    for (int y = 0; y < dstH; ++y) {
+        float const sy = std::clamp((y + 0.5f) * scaleY - 0.5f, 0.f, static_cast<float>(srcH - 1));
+        int const y0 = static_cast<int>(sy);
+        int const y1 = std::min(y0 + 1, srcH - 1);
+        float const fy = sy - static_cast<float>(y0);
+        for (int x = 0; x < dstW; ++x) {
+            float const sx = std::clamp((x + 0.5f) * scaleX - 0.5f, 0.f, static_cast<float>(srcW - 1));
+            int const x0 = static_cast<int>(sx);
+            int const x1 = std::min(x0 + 1, srcW - 1);
+            float const fx = sx - static_cast<float>(x0);
+            uint8_t const* p00 = src + (static_cast<size_t>(y0) * srcW + x0) * 4;
+            uint8_t const* p10 = src + (static_cast<size_t>(y0) * srcW + x1) * 4;
+            uint8_t const* p01 = src + (static_cast<size_t>(y1) * srcW + x0) * 4;
+            uint8_t const* p11 = src + (static_cast<size_t>(y1) * srcW + x1) * 4;
+            uint8_t* out = dst.data() + (static_cast<size_t>(y) * dstW + x) * 4;
+            for (int c = 0; c < 4; ++c) {
+                float const top = p00[c] + (p10[c] - p00[c]) * fx;
+                float const bot = p01[c] + (p11[c] - p01[c]) * fx;
+                out[c] = static_cast<uint8_t>(std::clamp(top + (bot - top) * fy + 0.5f, 0.f, 255.f));
+            }
+        }
+    }
+    return dst;
+}
+
+std::string formatBannerUploadError(std::string const& rawMsg) {
+    auto brace = rawMsg.find('{');
+    if (brace != std::string::npos) {
+        auto parsed = matjson::parse(rawMsg.substr(brace));
+        if (parsed.isOk()) {
+            auto obj = parsed.unwrap();
+            std::string err = obj["error"].asString().unwrapOr("");
+            std::string details = obj["details"].asString().unwrapOr("");
+            std::string msg = obj["message"].asString().unwrapOr("");
+            if (!details.empty() && !err.empty()) return err + " (" + details + ")";
+            if (!msg.empty()) return msg;
+            if (!err.empty()) return err;
+        }
+    }
+    return rawMsg;
 }
 
 } // namespace
@@ -319,7 +368,7 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
                 }
                 layer->processProfileGIF(path);
             } else {
-                layer->processProfileImage(path);
+                layer->processProfileImage(path, canUploadGIF);
             }
         });
     }
@@ -328,13 +377,20 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
         paimon::ThreadTracker::get().spawn([path]() {
             geode::utils::thread::setName("PaimonProfileGIF");
             // bounded read on the worker: the 10 mb policy is enforced before
-            // touching the main thread (empty file still uploads, as before).
+            // touching the main thread.
             constexpr std::uintmax_t kMaxGifBytes = 10ull * 1024 * 1024;
             auto dataOpt = readProfileUploadBytes(path, kMaxGifBytes,
                 [] { return std::string("Failed to read GIF file"); },
                 [] { return std::string("GIF too large (max 10MB)"); });
             if (!dataOpt) return;
             auto data = std::move(*dataOpt);
+            if (!paimon::format::isGif(data.data(), data.size())) {
+                geode::Loader::get()->queueInMainThread([] {
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    PaimonNotify::show("Selected file is not a valid GIF", NotificationIcon::Error);
+                });
+                return;
+            }
 
             geode::Loader::get()->queueInMainThread([data = std::move(data)]() mutable {
                 if (paimon::isRuntimeShuttingDown()) return;
@@ -348,14 +404,15 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
                 int accountID = accountManager->m_accountID;
                 std::string username = accountManager->m_username;
 
-                PaimonNotify::show(Localization::get().getString("capture.uploading").c_str(), NotificationIcon::Info);
-
                 paimon::showBetaUploadWarningIfNeeded([accountID, data = std::move(data), username]() mutable {
-                    ThumbnailAPI::get().uploadProfileGIF(accountID, data, username, [](bool success, std::string const& msg) {
+                    PaimonNotify::show(Localization::get().getString("capture.uploading").c_str(), NotificationIcon::Info);
+                    ThumbnailAPI::get().uploadProfileGIF(accountID, data, username, [accountID](bool success, std::string const& msg) {
                         if (success) {
+                            ProfileThumbs::get().clearCache(accountID);
+                            paimon::scorecell::refreshAccountBanner(accountID);
                             PaimonNotify::show(Localization::get().getString("capture.upload_success").c_str(), NotificationIcon::Success);
                         } else {
-                            PaimonNotify::show((Localization::get().getString("capture.upload_error") + ": " + msg).c_str(), NotificationIcon::Error);
+                            PaimonNotify::show((Localization::get().getString("capture.upload_error") + ": " + formatBannerUploadError(msg)).c_str(), NotificationIcon::Error);
                         }
                     });
                 });
@@ -363,29 +420,84 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
         });
     }
 
-    void processProfileImage(std::filesystem::path path) {
-        paimon::ThreadTracker::get().spawn([path]() {
+    void processProfileImage(std::filesystem::path path, bool canUploadGIF) {
+        WeakRef<PaimonLeaderboardsLayer> self = this;
+        paimon::ThreadTracker::get().spawn([self, path, canUploadGIF]() {
             geode::utils::thread::setName("PaimonProfileImage");
-            // bounded read on the worker: the 7 mb policy is enforced before
-            // decoding or touching the main thread.
-            constexpr std::uintmax_t kMaxImageBytes = 7ull * 1024 * 1024;
-            auto rawOpt = readProfileUploadBytes(path, kMaxImageBytes,
+            // Read up to 10 MB off the main thread; the image is decoded and
+            // re-encoded into a clean, metadata-free banner <= 7 MB before upload.
+            constexpr std::uintmax_t kMaxInputBytes = 10ull * 1024 * 1024;
+            constexpr size_t kMaxUploadBytes = 7ull * 1024 * 1024;
+            constexpr int kMaxBannerDim = 1280;
+
+            auto rawOpt = readProfileUploadBytes(path, kMaxInputBytes,
                 [] { return Localization::get().getString("profile.image_open_error"); },
-                [] { return std::string("Image too large (max 7MB)"); });
+                [] { return std::string("Image too large (max 10MB)"); });
             if (!rawOpt) return;
             auto rawData = std::move(*rawOpt);
+            if (rawData.empty()) {
+                geode::Loader::get()->queueInMainThread([] {
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    PaimonNotify::show(Localization::get().getString("profile.image_open_error").c_str(), NotificationIcon::Error);
+                });
+                return;
+            }
 
-            int w = 0, h = 0, ch = 0;
-            unsigned char* px = stbi_load_from_memory(rawData.data(), static_cast<int>(rawData.size()), &w, &h, &ch, 4);
+            if (paimon::format::isGif(rawData.data(), rawData.size())) {
+                geode::Loader::get()->queueInMainThread([self, path, canUploadGIF]() {
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    auto layer = self.lock();
+                    if (!layer) return;
+                    if (!canUploadGIF) {
+                        PaimonNotify::show("GIFs are restricted to Mods/Admins/Donators", NotificationIcon::Error);
+                        return;
+                    }
+                    layer->processProfileGIF(path);
+                });
+                return;
+            }
 
-            geode::Loader::get()->queueInMainThread([rawData = std::move(rawData), px, w, h]() mutable {
-                if (paimon::isRuntimeShuttingDown()) {
-                    if (px) stbi_image_free(px);
-                    return;
+            int w = 0, h = 0;
+            ImageLoadHelper::StbDecodeError decodeErr = ImageLoadHelper::StbDecodeError::None;
+            auto decoded = ImageLoadHelper::decodeRGBAFromMemory(rawData.data(), rawData.size(), w, h, &decodeErr);
+
+            std::vector<uint8_t> rgbaPixels;
+            std::vector<uint8_t> uploadData;
+            if (decoded && w > 0 && h > 0) {
+                if (w > kMaxBannerDim || h > kMaxBannerDim) {
+                    float const ratio = std::min(
+                        static_cast<float>(kMaxBannerDim) / static_cast<float>(w),
+                        static_cast<float>(kMaxBannerDim) / static_cast<float>(h)
+                    );
+                    int const dstW = std::max(1, static_cast<int>(w * ratio + 0.5f));
+                    int const dstH = std::max(1, static_cast<int>(h * ratio + 0.5f));
+                    rgbaPixels = downsampleRgbaBilinear(decoded.get(), w, h, dstW, dstH);
+                    w = dstW;
+                    h = dstH;
+                } else {
+                    size_t const byteCount = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+                    rgbaPixels.assign(decoded.get(), decoded.get() + byteCount);
                 }
+                decoded.reset();
+
+                // Re-encode into a clean, metadata-free PNG (falls back to clean JPEG if > 7MB).
+                std::vector<uint8_t> cleanPng;
+                if (ImageConverter::rgbaToPngBuffer(rgbaPixels.data(), static_cast<uint32_t>(w), static_cast<uint32_t>(h), cleanPng)
+                    && cleanPng.size() <= kMaxUploadBytes) {
+                    uploadData = std::move(cleanPng);
+                } else {
+                    std::vector<uint8_t> cleanJpg;
+                    if (ImageConverter::rgbaToJpegBuffer(rgbaPixels.data(), static_cast<uint32_t>(w), static_cast<uint32_t>(h), cleanJpg, 90)
+                        && cleanJpg.size() <= kMaxUploadBytes) {
+                        uploadData = std::move(cleanJpg);
+                    }
+                }
+            }
+
+            geode::Loader::get()->queueInMainThread([rawData = std::move(rawData), rgbaPixels = std::move(rgbaPixels), uploadData = std::move(uploadData), w, h]() mutable {
+                if (paimon::isRuntimeShuttingDown()) return;
                 auto* accountManager = GJAccountManager::get();
                 if (!accountManager) {
-                    if (px) stbi_image_free(px);
                     PaimonNotify::show("Account manager unavailable", NotificationIcon::Error);
                     return;
                 }
@@ -394,15 +506,12 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
                 std::string username = accountManager->m_username;
 
                 CCTexture2D* texture = nullptr;
-                if (px) {
-                    if (w > 0 && h > 0) {
-                        auto img = ImageLoadHelper::createFromRGBA(px, w, h, false);
-                        if (img.success) {
-                            texture = img.texture;
-                            texture->autorelease();
-                        }
+                if (!rgbaPixels.empty() && w > 0 && h > 0) {
+                    auto img = ImageLoadHelper::createFromRGBA(rgbaPixels.data(), w, h, false);
+                    if (img.success) {
+                        texture = img.texture;
+                        texture->autorelease();
                     }
-                    stbi_image_free(px);
                 }
 
                 if (!texture) {
@@ -411,6 +520,28 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
                         image->release();
                         PaimonNotify::show("Failed to decode image", NotificationIcon::Error);
                         return;
+                    }
+                    int const cw = image->getWidth();
+                    int const ch = image->getHeight();
+                    if (uploadData.empty() && cw > 0 && ch > 0 && image->getData() && image->getBitsPerComponent() == 8) {
+                        std::vector<uint8_t> fallbackPng;
+                        if (image->hasAlpha()) {
+                            ImageConverter::rgbaToPngBuffer(image->getData(), static_cast<uint32_t>(cw), static_cast<uint32_t>(ch), fallbackPng);
+                        } else {
+                            size_t const n = static_cast<size_t>(cw) * static_cast<size_t>(ch);
+                            std::vector<uint8_t> rgba(n * 4);
+                            uint8_t const* src = image->getData();
+                            for (size_t i = 0; i < n; ++i) {
+                                rgba[i * 4 + 0] = src[i * 3 + 0];
+                                rgba[i * 4 + 1] = src[i * 3 + 1];
+                                rgba[i * 4 + 2] = src[i * 3 + 2];
+                                rgba[i * 4 + 3] = 255;
+                            }
+                            ImageConverter::rgbaToPngBuffer(rgba.data(), static_cast<uint32_t>(cw), static_cast<uint32_t>(ch), fallbackPng);
+                        }
+                        if (!fallbackPng.empty() && fallbackPng.size() <= kMaxUploadBytes) {
+                            uploadData = std::move(fallbackPng);
+                        }
                     }
                     auto* tex = new CCTexture2D();
                     if (!tex->initWithImage(image)) {
@@ -424,18 +555,28 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
                     texture = tex;
                 }
 
-                auto popup = ProfilePreviewPopup::create(rawData, username, texture, [rawData, accountID, username]() {
+                if (uploadData.empty()) {
+                    if (rawData.size() > kMaxUploadBytes) {
+                        PaimonNotify::show("Image too large (max 7MB)", NotificationIcon::Error);
+                        return;
+                    }
+                    uploadData = std::move(rawData);
+                }
+
+                auto popup = ProfilePreviewPopup::create(uploadData, username, texture, [uploadData, accountID, username]() {
                     PaimonNotify::show(Localization::get().getString("capture.uploading").c_str(), NotificationIcon::Info);
-                    ThumbnailAPI::get().uploadProfile(accountID, rawData, username, [](bool success, std::string const& msg) {
+                    ThumbnailAPI::get().uploadProfile(accountID, uploadData, username, [accountID](bool success, std::string const& msg) {
                         if (success) {
                             bool isPending = (msg.find("pending") != std::string::npos || msg.find("verification") != std::string::npos);
                             if (isPending) {
                                 PaimonNotify::show("Background submitted! Pending moderator verification.", NotificationIcon::Warning);
                             } else {
+                                ProfileThumbs::get().clearCache(accountID);
+                                paimon::scorecell::refreshAccountBanner(accountID);
                                 PaimonNotify::show(Localization::get().getString("capture.upload_success").c_str(), NotificationIcon::Success);
                             }
                         } else {
-                            PaimonNotify::show((Localization::get().getString("capture.upload_error") + ": " + msg).c_str(), NotificationIcon::Error);
+                            PaimonNotify::show((Localization::get().getString("capture.upload_error") + ": " + formatBannerUploadError(msg)).c_str(), NotificationIcon::Error);
                         }
                     });
                 });

@@ -10,6 +10,7 @@
 #include "../features/cursor/services/CursorManager.hpp"
 #endif
 #include "../features/editor-colorpicker/ui/ColorPickerOverlay.hpp"
+#include "../features/liquid-glass/services/GlassRuntime.hpp"
 #include "../features/pet/services/PetManager.hpp"
 #include "../features/quick-hub/services/QuickHubButtonCapture.hpp"
 #include "../features/rtx/services/RTXRenderer.hpp"
@@ -197,8 +198,6 @@ class $modify(CaptureTouchView, CCEGLViewProtocol) {
 
 #if defined(GEODE_IS_MOBILE)
         if (num <= 0 || !ids || !xs || !ys) return;
-        if (!PetManager::get().config().enabled ||
-            !PetManager::get().config().enableClickInteraction) return;
 
         auto* dir = CCDirector::get();
         auto* glView = dir ? dir->getOpenGLView() : nullptr;
@@ -206,13 +205,20 @@ class $modify(CaptureTouchView, CCEGLViewProtocol) {
         auto const frame = glView ? glView->getFrameSize() : CCSizeZero;
         if (win.width <= 0.f || win.height <= 0.f || frame.width <= 0.f || frame.height <= 0.f) return;
 
-        for (int i = 0; i < num; ++i) {
-            // Convert top-left raw screen pixels into Cocos2d bottom-left design coordinates.
-            CCPoint const glPt{
+        // Convert top-left raw screen pixels into Cocos2d bottom-left design coordinates.
+        auto const toDesign = [&](int i) {
+            return CCPoint{
                 (xs[i] / frame.width) * win.width,
                 ((frame.height - ys[i]) / frame.height) * win.height
             };
-            PetManager::get().registerClick(glPt);
+        };
+        // Liquid Glass buttons bloom from the finger that pressed them.
+        paimon::glass::GlassRuntime::get().noteTouch(toDesign(0));
+
+        if (!PetManager::get().config().enabled ||
+            !PetManager::get().config().enableClickInteraction) return;
+        for (int i = 0; i < num; ++i) {
+            PetManager::get().registerClick(toDesign(i));
         }
 #endif
     }

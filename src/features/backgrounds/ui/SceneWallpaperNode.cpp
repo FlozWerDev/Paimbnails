@@ -356,7 +356,8 @@ void savePosterAsync(std::string key, std::vector<uint8_t> rgba, int width, int 
 
         constexpr size_t kMaxPosters = 24;
         std::vector<std::filesystem::directory_entry> files;
-        for (auto const& entry : std::filesystem::directory_iterator(posterFolder(), ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(posterFolder(), ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (entry.is_regular_file(ec) && entry.path().extension() == ".png") files.push_back(entry);
         }
         if (files.size() <= kMaxPosters) return;

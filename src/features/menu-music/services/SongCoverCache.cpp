@@ -319,8 +319,9 @@ struct ThumbnailBatchState {
 } // namespace
 
 SongCoverCache& SongCoverCache::get() {
-    static SongCoverCache instance;
-    return instance;
+    // Heap-leaked so Ref<CCNode> never runs in atexit after Cocos2d teardown.
+    static auto* instance = new SongCoverCache();
+    return *instance;
 }
 
 double SongCoverCache::nowSeconds() const {

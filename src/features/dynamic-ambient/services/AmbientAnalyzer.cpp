@@ -72,8 +72,10 @@ CCScene const* findOwningNonTransitionScene(CCNode const* node) {
 } // namespace
 
 AmbientAnalyzer& AmbientAnalyzer::get() {
-    static AmbientAnalyzer instance;
-    return instance;
+    // leaked on purpose: m_downsampleProgram must not be released by a static
+    // destructor after the gl context is gone.
+    static auto* instance = new AmbientAnalyzer();
+    return *instance;
 }
 
 double AmbientAnalyzer::nowSeconds() const {

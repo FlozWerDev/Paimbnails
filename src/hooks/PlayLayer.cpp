@@ -2,7 +2,6 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/CCNode.hpp>
 #include <Geode/modify/CCCircleWave.hpp>
-#include <Geode/modify/CCLayerGradient.hpp>
 #include <Geode/modify/CCParticleBatchNode.hpp>
 #include <Geode/modify/CCParticleSystem.hpp>
 #include <Geode/modify/CCParticleSystemQuad.hpp>
@@ -189,8 +188,8 @@ namespace {
     class PauseZoomManager {
     public:
         static PauseZoomManager& get() {
-            static PauseZoomManager instance;
-            return instance;
+            static auto* instance = new PauseZoomManager();
+            return *instance;
         }
 
         void onPause() {
@@ -579,7 +578,14 @@ namespace paimon {
 class $modify(PaimonPerformanceBaseGameLayer, GJBaseGameLayer) {
     void updateGradientLayers() {
         if (paimon::gameplayperf::isOptionActive(
-                paimon::gameplayperf::kGradientsModuleId)) return;
+                paimon::gameplayperf::kGradientsModuleId)) {
+            if (m_gradientLayers) {
+                for (auto [_, gradient] : CCDictionaryExt<int, GJGradientLayer>(m_gradientLayers)) {
+                    if (gradient) gradient->setVisible(false);
+                }
+            }
+            return;
+        }
         GJBaseGameLayer::updateGradientLayers();
     }
 
@@ -587,14 +593,6 @@ class $modify(PaimonPerformanceBaseGameLayer, GJBaseGameLayer) {
         if (paimon::gameplayperf::isOptionActive(
                 paimon::gameplayperf::kShadersModuleId)) return;
         GJBaseGameLayer::updateShaderLayer(dt);
-    }
-};
-
-class $modify(PaimonPerformanceGradientLayer, CCLayerGradient) {
-    void visit() {
-        if (paimon::gameplayperf::isOptionActive(
-                paimon::gameplayperf::kGradientsModuleId)) return;
-        CCLayerGradient::visit();
     }
 };
 
@@ -1245,7 +1243,7 @@ public:
     }
 };
 
-static Ref<PauseZoomTickerNode> s_pauseZoomTicker = nullptr;
+static Ref<PauseZoomTickerNode>& s_pauseZoomTicker = *new Ref<PauseZoomTickerNode>();
 
 static void ensurePauseZoomTicker() {
     if (s_pauseZoomTicker) return;

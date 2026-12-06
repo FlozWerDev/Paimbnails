@@ -186,9 +186,6 @@ ExpReport computeExp(PlayerStats const& stats) {
     int64_t const masteryCount = stats.classicInfo.counted() + stats.platformerInfo.counted();
     set(7, ExpSource::Mastery, mastery, masteryCount);
 
-    // only source the game doesn't publish; zero without a queued duel.
-    set(8, ExpSource::Versus, stats.versusExp, stats.versusWins);
-
     return report;
 }
 
@@ -230,7 +227,6 @@ char const* sourceId(ExpSource source) {
         case ExpSource::Demons:        return "demons";
         case ExpSource::CreatorPoints: return "creator-points";
         case ExpSource::Mastery:       return "mastery";
-        case ExpSource::Versus:        return "versus";
     }
     return "stars";
 }
@@ -245,7 +241,6 @@ char const* sourceIconFrame(ExpSource source) {
         case ExpSource::Demons:        return "GJ_demonIcon_001.png";
         case ExpSource::CreatorPoints: return "GJ_pointsIcon_001.png";
         case ExpSource::Mastery:       return "GJ_completesIcon_001.png";
-        case ExpSource::Versus:        return "GJ_starBtn_001.png";
     }
     return "GJ_starsIcon_001.png";
 }

@@ -28,8 +28,8 @@ using namespace cocos2d;
 
 namespace {
 geode::Ref<CCTexture2D>& whiteTrailTexture() {
-    static geode::Ref<CCTexture2D> s_whiteTrailTex = nullptr;
-    return s_whiteTrailTex;
+    static auto* s_whiteTrailTex = new geode::Ref<CCTexture2D>();
+    return *s_whiteTrailTex;
 }
 
 constexpr int kPetHostZOrder = std::numeric_limits<int>::max() - 4096;
@@ -83,8 +83,9 @@ bool sceneMatchesAnyLayer(CCScene* scene, std::vector<std::string> const& layerO
 
 
 PetManager& PetManager::get() {
-    static PetManager inst;
-    return inst;
+    // Heap-leaked so Ref<CCNode/CCTexture2D> never runs in atexit after Cocos2d/OpenGL teardown.
+    static auto* inst = new PetManager();
+    return *inst;
 }
 
 PetManager::~PetManager() {
@@ -476,7 +477,8 @@ std::vector<std::string> PetManager::getGalleryImages() const {
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec) || ec) return result;
 
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file()) continue;
         auto ext = paimon::paths::toUtf8(entry.path().extension());
@@ -682,7 +684,8 @@ std::vector<std::string> PetManager::getAudioLibraryFiles() const {
     auto dir = audioDir();
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec) || ec) return out;
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file()) continue;
         auto ext = geode::utils::string::toLower(paimon::paths::toUtf8(entry.path().extension()));

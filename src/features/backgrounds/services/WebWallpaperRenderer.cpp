@@ -15,6 +15,10 @@
 #include <string_view>
 #include <thread>
 
+#ifdef PAIM_USE_GEODE
+#include <Geode/loader/Log.hpp>
+#endif
+
 #ifdef _WIN32
 #include <wrl.h>
 #include <dxgi1_2.h>
@@ -206,8 +210,24 @@ struct WebWallpaperRenderer::Impl {
                                 if (!local) arguments->put_Cancel(TRUE);
                                 return S_OK;
                             }).Get(), &token);
-                        // Block outbound subresource network requests (fetch/XHR/images/scripts) from local HTML wallpapers.
-                        browser->view->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+                        // Block outbound subresource network requests (including service/shared workers) from local HTML wallpapers.
+                        ComPtr<ICoreWebView2_22> view22;
+                        if (FAILED(browser->view.As(&view22)) || !view22 ||
+                            FAILED(view22->AddWebResourceRequestedFilterWithRequestSourceKinds(
+                                L"*",
+                                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL))) {
+#ifdef PAIM_USE_GEODE
+                            geode::log::warn(
+                                "[WebWallpaperRenderer] ICoreWebView2_22 unavailable or failed to install worker network filter; refusing to load web wallpaper");
+#else
+                            std::fprintf(stderr,
+                                "[WebWallpaperRenderer] ICoreWebView2_22 unavailable or failed to install worker network filter; refusing to load web wallpaper\n");
+#endif
+                            fail("Actualiza Microsoft Edge WebView2 Runtime para bloquear peticiones de red en fondos Web.");
+                            wake();
+                            return S_OK;
+                        }
                         browser->view->add_WebResourceRequested(Microsoft::WRL::Callback<ICoreWebView2WebResourceRequestedEventHandler>(
                             [envPtr](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* arguments) -> HRESULT {
                                 ComPtr<ICoreWebView2WebResourceRequest> req;

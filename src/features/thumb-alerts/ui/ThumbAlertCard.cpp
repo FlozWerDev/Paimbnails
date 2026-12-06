@@ -435,7 +435,7 @@ void ThumbAlertCard::buildContent() {
     }
 
     auto const credit = m_item.uploader.empty()
-        ? std::string(tr("Thumbnail added", "Miniatura anadida"))
+        ? std::string(tr("Thumbnail added", "Miniatura añadida"))
         : fmt::format("{} {}", tr("Thumbnail by", "Miniatura de"), m_item.uploader);
     auto* who = CCLabelBMFont::create(credit.c_str(), "chatFont.fnt");
     who->setAnchorPoint({0.f, 0.5f});

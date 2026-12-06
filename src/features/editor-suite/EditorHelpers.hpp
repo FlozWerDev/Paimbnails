@@ -4,6 +4,8 @@
 #include <Geode/binding/CCTextInputNode.hpp>
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
+#include <functional>
+#include <initializer_list>
 #include <string>
 
 namespace paimon::editor {
@@ -19,6 +21,15 @@ void addToolbarButton(
     cocos2d::CCMenuItem* button,
     std::string const& fallbackMenuID,
     cocos2d::CCPoint fallbackPosition
+);
+// appends a styled button to EditorPauseLayer's right-side settings-menu (falling back to info-menu).
+CCMenuItemSpriteExtra* addPauseSideButton(
+    cocos2d::CCLayer* pauseLayer,
+    std::string const& buttonID,
+    char const* labelText,
+    char const* preferredPaim,
+    std::initializer_list<char const*> fallbackIcons,
+    std::function<void()> onClick
 );
 void focusCameraOnPoint(LevelEditorLayer* lel, cocos2d::CCPoint objectSpace);
 

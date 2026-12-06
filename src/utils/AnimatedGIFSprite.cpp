@@ -735,13 +735,23 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
         try {
             if (task.isData) {
                 if (!GIFDecoder::isGIF(task.data.data(), task.data.size())) {
-                    Loader::get()->queueInMainThread([cb = task.callback]() { if (cb) cb(nullptr); });
+                    if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
+                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                            if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
+                            if (cb) cb(nullptr);
+                        });
+                    }
                     continue;
                 }
 
                 auto gifResult = decode(task.data.data(), task.data.size());
                 if (gifResult.frames.empty()) {
-                    Loader::get()->queueInMainThread([cb = task.callback]() { if (cb) cb(nullptr); });
+                    if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
+                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                            if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
+                            if (cb) cb(nullptr);
+                        });
+                    }
                     continue;
                 }
 
@@ -760,8 +770,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                                                   canvasW = static_cast<int>(gifResult.width),
                                                   canvasH = static_cast<int>(gifResult.height),
                                                   cb = task.callback]() mutable {
-                    if (s_shutdownMode.load(std::memory_order_acquire)) {
-                        if (cb) cb(nullptr);
+                    if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                         return;
                     }
                     if (pendingFrames.empty()) {
@@ -804,8 +813,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                 DiskCacheEntry cachedEntry;
                 if (loadFromDiskCache(task.path, cachedEntry)) {
                     Loader::get()->queueInMainThread([path = task.path, cachedEntry = std::move(cachedEntry), cb = task.callback]() mutable {
-                        if (s_shutdownMode.load(std::memory_order_acquire)) {
-                            if (cb) cb(nullptr);
+                        if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                             return;
                         }
                         auto ret = new AnimatedGIFSprite();
@@ -852,18 +860,33 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
 
                 auto data = readGifFile(task.path);
                 if (data.empty()) {
-                    Loader::get()->queueInMainThread([cb = task.callback]() { if (cb) cb(nullptr); });
+                    if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
+                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                            if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
+                            if (cb) cb(nullptr);
+                        });
+                    }
                     continue;
                 }
 
                 if (!GIFDecoder::isGIF(data.data(), data.size())) {
-                    Loader::get()->queueInMainThread([cb = task.callback]() { if (cb) cb(nullptr); });
+                    if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
+                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                            if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
+                            if (cb) cb(nullptr);
+                        });
+                    }
                     continue;
                 }
 
                 auto gifResult = decode(data.data(), data.size());
                 if (gifResult.frames.empty()) {
-                    Loader::get()->queueInMainThread([cb = task.callback]() { if (cb) cb(nullptr); });
+                    if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
+                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                            if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
+                            if (cb) cb(nullptr);
+                        });
+                    }
                     continue;
                 }
 
@@ -894,8 +917,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                                                   canvasW = static_cast<int>(gifResult.width),
                                                   canvasH = static_cast<int>(gifResult.height),
                                                   cb = task.callback]() mutable {
-                    if (s_shutdownMode.load(std::memory_order_acquire)) {
-                        if (cb) cb(nullptr);
+                    if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                         return;
                     }
                     if (pendingFrames.empty()) {

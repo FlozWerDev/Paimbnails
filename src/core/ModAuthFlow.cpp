@@ -574,12 +574,16 @@ class AccountSessionPopup final : public PaimonPopup {
         if (m_flow) m_flow->cancel();
         refreshUI();
         WeakRef<AccountSessionPopup> self = this;
-        logout([self](bool) {
+        logout([self](bool ok) {
             auto popup = self.lock();
             if (!popup) return;
             popup->m_loggingOut = false;
             popup->refreshUI();
-            PaimonNotify::show("Sesion cerrada y revocada.", NotificationIcon::Info);
+            if (ok) {
+                PaimonNotify::show("Sesion cerrada y revocada.", NotificationIcon::Info);
+            } else {
+                PaimonNotify::show("Sesion cerrada localmente (no se pudo confirmar con el servidor).", NotificationIcon::Warning);
+            }
         });
     }
 

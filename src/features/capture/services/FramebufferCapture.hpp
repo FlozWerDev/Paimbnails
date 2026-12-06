@@ -76,14 +76,15 @@ private:
         int height;
     };
 
-    static CaptureRequest s_request;
+    // Heap-leaked so Ref/WeakRef callbacks never run in atexit after WeakRefPool teardown.
+    static CaptureRequest& s_request;
     // kept outside s_request while cpu processing is in flight so cancellation
     // can still complete the caller exactly once.
-    static geode::CopyableFunction<void(bool, cocos2d::CCTexture2D*, std::shared_ptr<uint8_t>, int, int)>
+    static geode::CopyableFunction<void(bool, cocos2d::CCTexture2D*, std::shared_ptr<uint8_t>, int, int)>&
         s_processingCallback;
     // supersede detection uses the g_generation counter captured in the worker
     // lambda; no separate generation member is kept.
-    static std::vector<DeferredCallback> s_deferredCallbacks;
+    static std::vector<DeferredCallback>& s_deferredCallbacks;
     static bool s_isCapturing;
     static int  s_captureW;
     static int  s_captureH;

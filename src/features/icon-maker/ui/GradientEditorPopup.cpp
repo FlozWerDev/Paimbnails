@@ -209,7 +209,7 @@ void GradientEditorPopup::rebuildBody() {
                 refreshPreview();
                 notifyChanged();
             }));
-        rows.push_back(kit::makeSliderRow(bodyW, "Tamano del circulo", nullptr,
+        rows.push_back(kit::makeSliderRow(bodyW, "Tamaño del circulo", nullptr,
             m_spec.radius, 0.05, 2.0,
             [](double v) { return fmt::format("{:.2f}", v); },
             [this](double v) {

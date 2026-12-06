@@ -1,4 +1,5 @@
 #include "../utils/FilesystemPath.hpp"
+#include "../core/RuntimeLifecycle.hpp"
 #include <Geode/modify/LevelCell.hpp>
 #include <Geode/binding/BoomListView.hpp>
 #include <Geode/binding/DailyLevelNode.hpp>
@@ -789,7 +790,9 @@ class $modify(PaimonLevelCell, LevelCell) {
             for (auto* child : CCArrayExt<CCNode*>(children)) {
                 if (child) {
                     std::string_view id = child->getID();
-                    if (id.find("paimon") != std::string_view::npos) {
+                    // Liquid Glass plates belong to the glass material, not the thumbnail.
+                    if (id.find("paimon") != std::string_view::npos &&
+                        id.find("paimon-glass-node") == std::string_view::npos) {
                         toRemove.push_back(child);
                     }
                 }
@@ -3180,7 +3183,9 @@ return;
         WeakRef<PaimonLevelCell> safeRef = this;
         fields->m_invalidationListenerId = ThumbnailLoader::get().addInvalidationListener(
             [safeRef](int invalidLevelID) {
-                auto* self = static_cast<PaimonLevelCell*>(safeRef.lock().data());
+                if (paimon::isRuntimeShuttingDown()) return;
+                auto locked = safeRef.lock();
+                auto* self = static_cast<PaimonLevelCell*>(locked.data());
                 if (!self || !self->getParent()) return;
                 self->handleRemoteThumbnailInvalidation(invalidLevelID);
             }

@@ -88,7 +88,9 @@ struct AmbientProgram {
 };
 
 AmbientProgram& ambientProgram() {
-    static AmbientProgram prog;
+    // leaked on purpose: the program must not be released by a static
+    // destructor after the gl context is gone.
+    static auto& prog = *new AmbientProgram();
     return prog;
 }
 

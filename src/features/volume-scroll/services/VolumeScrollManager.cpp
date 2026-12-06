@@ -167,8 +167,9 @@ float fitScale(CCSprite* spr, float maxExtent) {
 
 
 VolumeScrollManager& VolumeScrollManager::get() {
-    static VolumeScrollManager s_instance;
-    return s_instance;
+    // Heap-leaked so Ref<CCNode/CCSprite> members never run in atexit after Cocos2d teardown.
+    static auto* s_instance = new VolumeScrollManager();
+    return *s_instance;
 }
 
 void VolumeScrollManager::init() {

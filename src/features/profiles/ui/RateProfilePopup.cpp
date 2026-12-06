@@ -1,4 +1,5 @@
 #include "RateProfilePopup.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/PaimonLoadingOverlay.hpp"
@@ -378,9 +379,11 @@ void RateProfilePopup::onSubmit(CCObject* sender) {
 
     WeakRef<RateProfilePopup> self = this;
     Ref<PaimonLoadingOverlay> spinnerRef = spinner;
-    HttpClient::get().post("/api/profile-ratings/vote", body, [self, spinnerRef, btn](bool success, std::string const& msg) {
+    WeakRef<CCMenuItemSpriteExtra> btnRef = btn;
+    HttpClient::get().post("/api/profile-ratings/vote", body, [self, spinnerRef, btnRef](bool success, std::string const& msg) {
+        if (paimon::isRuntimeShuttingDown()) return;
         auto popup = self.lock();
-        if (!popup) return;
+        if (!popup || !popup->getParent()) return;
 
         if (spinnerRef) spinnerRef->dismiss();
 
@@ -389,7 +392,7 @@ void RateProfilePopup::onSubmit(CCObject* sender) {
             if (parsed.isOk()) {
                 auto root = parsed.unwrap();
                 if (root["error"].isString()) {
-                    if (btn) btn->setEnabled(true);
+                    if (auto liveBtn = btnRef.lock()) liveBtn->setEnabled(true);
                     PaimonNotify::show(root["error"].asString().unwrapOr("Unknown error"), NotificationIcon::Error);
                     return;
                 }
@@ -407,7 +410,7 @@ void RateProfilePopup::onSubmit(CCObject* sender) {
             PaimonNotify::show("Rating submitted!", NotificationIcon::Success);
             popup->onClose(nullptr);
         } else {
-            if (btn) btn->setEnabled(true);
+            if (auto liveBtn = btnRef.lock()) liveBtn->setEnabled(true);
             std::string errorMsg = "Failed to submit rating";
             if (!msg.empty()) {
                 auto parsed = matjson::parse(msg);

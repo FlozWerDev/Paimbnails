@@ -144,27 +144,29 @@ void PaimonHubLayer::buildGDShell() {
 
     std::vector<std::string> tabNames = {
         tr("pai.hub.tab.home", "Inicio"),
-        tr("pai.hub.tab.forum", "Forum")
+        tr("pai.hub.tab.forum", "Forum"),
+        tr("pai.hub.tab.ideas", "Ideas"),
+        tr("pai.hub.tab.mods", "Mods")
     };
     auto tabBar = CCMenu::create();
     tabBar->setID("paimon-hub-tab-bar"_spr);
-    tabBar->setPosition({cx + 24.f, top - 20.f});
-    tabBar->setContentSize({140.f, 24.f});
+    tabBar->setPosition({cx + 6.f, top - 20.f});
+    tabBar->setContentSize({250.f, 24.f});
     tabBar->setAnchorPoint({0.5f, 0.5f});
     tabBar->setLayout(
         RowLayout::create()
-            ->setGap(8.f)
+            ->setGap(5.f)
             ->setAutoScale(false)
             ->setAxisAlignment(AxisAlignment::Center)
     );
     this->addChild(tabBar, 10);
 
     m_tabBtns.clear();
-    static char const* kTabIds[] = {"home-tab-btn"_spr, "forum-tab-btn"_spr};
-    for (int i = 0; i < 2; i++) {
+    static char const* kTabIds[] = {"home-tab-btn"_spr, "forum-tab-btn"_spr, "ideas-tab-btn"_spr, "mods-tab-btn"_spr};
+    for (int i = 0; i < 4; i++) {
         auto spr = ButtonSprite::create(tabNames[i].c_str(), "bigFont.fnt", "GJ_button_04.png", .8f);
         auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(PaimonHubLayer::onTabSwitch));
-        setItemScale(btn, 0.38f);
+        setItemScale(btn, 0.36f);
         btn->setTag(i);
         btn->setID(kTabIds[i]);
         tabBar->addChild(btn);
@@ -198,9 +200,13 @@ void PaimonHubLayer::buildGDShell() {
     };
     addTab(m_homeTab, m_homeMenu, "home-tab"_spr, "home-menu"_spr, true);
     addTab(m_forumTab, m_forumMenu, "forum-tab"_spr, "forum-menu"_spr, false);
+    addTab(m_ideasTab, m_ideasMenu, "ideas-tab"_spr, "ideas-menu"_spr, false);
+    addTab(m_modsTab, m_modsMenu, "mods-tab"_spr, "mods-menu"_spr, false);
 
     gdBuildHome();
     buildForumTab();
+    buildIdeasTab();
+    buildModsTab();
     switchTab(0);
 
     {
@@ -688,7 +694,7 @@ std::vector<GDTourStep> makeTourSteps(CCSize winSize) {
     return {
         {{kPanelL, kPanelB, panelW, kPanelH},
          tr("pai.hub.gd.tour1.title", "Nuevo Paimon Hub"),
-         tr("pai.hub.gd.tour1.body", "Este es el hub con estilo GD.\nTe enseno lo basico en 5 pasos.")},
+         tr("pai.hub.gd.tour1.body", "Este es el hub con estilo GD.\nTe enseño lo basico en 5 pasos.")},
         {{cx - 187.f, 62.f, 374.f, 152.f},
          tr("pai.hub.gd.tour2.title", "Categorias"),
          tr("pai.hub.gd.tour2.body", "Todas las funciones del mod,\nagrupadas en tarjetas.\nToca una y elige la accion.")},
@@ -697,7 +703,7 @@ std::vector<GDTourStep> makeTourSteps(CCSize winSize) {
          tr("pai.hub.gd.tour3.body", "Escribe cualquier ajuste y\nabrelo directo, sin navegar\npor menus.")},
         {{cx - 40.f, winSize.height - 32.f, 150.f, 24.f},
          tr("pai.hub.gd.tour4.title", "Foro Comunitario"),
-         tr("pai.hub.gd.tour4.body", "Explora el foro de la comunidad\ny publica ideas desde la pestana superior.")},
+         tr("pai.hub.gd.tour4.body", "Explora el foro de la comunidad\ny publica ideas desde la pestaña superior.")},
         {{kPanelL + 9.f, kHintBarY - 3.f, winSize.width - 30.f - 21.f - 76.f + 6.f, kHintBarH + 6.f},
          tr("pai.hub.gd.tour5.title", "Barra de ayuda"),
          tr("pai.hub.gd.tour5.body", "Aqui salen consejos segun donde\nestes. Con 'UI: Clasica' arriba\nvuelves al estilo original.")},

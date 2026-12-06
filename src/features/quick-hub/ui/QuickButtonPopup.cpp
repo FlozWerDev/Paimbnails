@@ -186,14 +186,14 @@ bool QuickButtonPopup::init() {
     s_instance = this;
 
     m_editing = QuickHubManager::get().getCustomButton(m_candidate.id).has_value();
-    this->setTitle(m_editing ? "Editar boton rapido" : "Anadir al Quick Hub");
+    this->setTitle(m_editing ? "Editar boton rapido" : "Añadir al Quick Hub");
     this->addCorners();
-    this->addInfoButton(m_editing ? "Editar boton rapido" : "Anadir al Quick Hub",
+    this->addInfoButton(m_editing ? "Editar boton rapido" : "Añadir al Quick Hub",
         "Define como se ve y suena un acceso del Quick Hub.\n\n"
         "Elige <cy>icono</c>, <cj>forma</c> y <co>color</c>; opcionalmente una <cg>imagen</c> "
         "propia y un <cg>sonido</c>. La tarjeta de abajo muestra a que boton del juego "
         "apunta el acceso.\n\n"
-        "<cg>Guardar</c> lo anade a la rueda si cabe.");
+        "<cg>Guardar</c> lo añade a la rueda si cabe.");
 
     namespace ui = paimon::ui;
 
@@ -538,7 +538,7 @@ void QuickButtonPopup::onSave(CCObject*) {
     if (m_onSaved) m_onSaved(m_candidate.id);
 
     PaimonNotify::show(
-        m_editing ? "Boton actualizado!" : "Boton anadido al Quick Hub!",
+        m_editing ? "Boton actualizado!" : "Boton añadido al Quick Hub!",
         NotificationIcon::Success);
     this->keyBackClicked();
 }

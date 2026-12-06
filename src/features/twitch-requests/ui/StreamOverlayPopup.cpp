@@ -207,7 +207,7 @@ bool StreamOverlayPopup::init() {
     items.push_back(kit::makeCard(width, "Composicion y movimiento", {120, 255, 155}, {
         kit::makeSelectRow(
             inner,
-            "Diseno", "Tarjetas, lateral, cinta, banner, esquina...",
+            "Diseño", "Tarjetas, lateral, cinta, banner, esquina...",
             streamOverlayLayoutNames(), static_cast<int>(m_config.layout),
             [this](int index) {
                 this->apply([index](StreamOverlayConfig& config) {
@@ -227,7 +227,7 @@ bool StreamOverlayPopup::init() {
         ),
         kit::makeSliderRow(
             inner,
-            "Escala", "Tamano general dentro de la Browser Source.",
+            "Escala", "Tamaño general dentro de la Browser Source.",
             m_config.scale, .5, 1.6,
             [](double value) { return fmt::format("{:.0f}%", value * 100.0); },
             [this](double value) {

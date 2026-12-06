@@ -1,5 +1,6 @@
 #include "XPBarNode.hpp"
-#include "GDProgressBar.hpp"
+#include "ProgressBarNode.hpp"
+#include "ProgressionUI.hpp"
 #include "../data/ProgressionStats.hpp"
 
 #include <algorithm>
@@ -12,8 +13,10 @@ namespace paimon::progression {
 
 namespace {
 
+constexpr size_t kMaxSegments = 12;
+
 int64_t lerpExp(int64_t from, int64_t to, float t) {
-    return from + static_cast<int64_t>(std::llround((to - from) * static_cast<double>(t)));
+    return from + static_cast<int64_t>(std::llround(static_cast<double>(to - from) * t));
 }
 
 } // namespace
@@ -31,26 +34,15 @@ XPBarNode* XPBarNode::create(float width, float height) {
 bool XPBarNode::init(float width, float height) {
     if (!CCNode::init()) return false;
 
-    m_width = width;
     m_height = height;
     this->setContentSize({width, height});
     this->setAnchorPoint({0.5f, 0.5f});
 
-    m_bar = GDProgressBar::create(width, height);
+    m_bar = ProgressBarNode::create(width, height);
     if (m_bar) {
         m_bar->setPosition({width / 2.f, height / 2.f});
-        this->addChild(m_bar, 0);
+        this->addChild(m_bar);
     }
-
-    m_label = CCLabelBMFont::create("", "bigFont.fnt");
-    if (m_label) {
-        m_label->setScale(std::clamp(height * 0.021f, 0.24f, 0.34f));
-        m_label->setPosition({width / 2.f, height / 2.f});
-        m_label->setColor({255, 255, 255});
-        this->addChild(m_label, 2);
-    }
-
-    this->scheduleUpdate();
     return true;
 }
 
@@ -63,71 +55,78 @@ void XPBarNode::setLevelUpCallback(std::function<void(int)> callback) {
 }
 
 void XPBarNode::setExp(int64_t exp) {
+    stopTicking();
     m_queue.clear();
     m_segment = 0;
-    m_segmentTime = 0.f;
     m_exp = exp;
-    applyExp(exp, levelForExp(exp));
+    apply(exp, levelForExp(exp));
 }
 
 void XPBarNode::animateTo(int64_t exp, float duration) {
-    if (duration <= 0.f || exp <= m_exp) {
+    if (duration <= 0.f || exp <= m_exp || !look::motion()) {
+        int const before = levelForExp(m_exp);
         setExp(exp);
+        int const after = levelForExp(exp);
+        if (after > before && m_onLevelUp) m_onLevelUp(after);
         return;
     }
 
-    int64_t const from = m_exp;
     m_queue.clear();
     m_segment = 0;
     m_segmentTime = 0.f;
 
-    // one segment per level crossed, weighted by gain share.
-    int64_t cursor = from;
-    int64_t const span = exp - from;
-    while (cursor < exp) {
+    int64_t cursor = m_exp;
+    int64_t const span = exp - m_exp;
+    while (cursor < exp && m_queue.size() < kMaxSegments) {
         int const level = levelForExp(cursor);
-        int64_t const boundary = expForLevel(level + 1);
-        int64_t const stop = (level >= kMaxLevel) ? exp : std::min(exp, boundary);
-        float const share = span > 0 ? static_cast<float>(stop - cursor) / static_cast<float>(span) : 1.f;
-        m_queue.push_back({cursor, stop, std::max(0.18f, duration * share)});
+        int64_t const stop = level >= kMaxLevel ? exp : std::min(exp, expForLevel(level + 1));
+        float const share = static_cast<float>(stop - cursor) / static_cast<float>(std::max<int64_t>(1, span));
+        m_queue.push_back({cursor, stop, std::max(0.18f, look::seconds(duration) * share)});
         cursor = stop;
-        if (m_queue.size() > 12) break;
     }
-    if (m_queue.empty()) setExp(exp);
+    // a huge jump gets folded into the last segment instead of dozens of tiny ones.
+    if (cursor < exp && !m_queue.empty()) m_queue.back().to = exp;
+
+    if (!m_ticking) {
+        this->scheduleUpdate();
+        m_ticking = true;
+    }
 }
 
-void XPBarNode::applyExp(int64_t exp, int level) {
+void XPBarNode::apply(int64_t exp, int level) {
+    if (!m_bar) return;
     int64_t const base = expForLevel(level);
     int64_t const span = expSpanOfLevel(level);
     float const progress = span > 0
         ? std::clamp(static_cast<float>(exp - base) / static_cast<float>(span), 0.f, 1.f)
         : 1.f;
 
-    if (m_bar) m_bar->setProgress(progress);
+    m_bar->setProgress(progress);
+    m_bar->setText(span > 0
+        ? fmt::format("{} / {} XP", formatCount(exp - base), formatCount(span))
+        : std::string("MAX"));
+}
 
-    if (m_label) {
-        m_label->setString(fmt::format(
-            "{} / {} XP",
-            formatCount(exp - base),
-            span > 0 ? formatCount(span) : std::string("MAX")
-        ).c_str());
-        float const baseScale = std::clamp(m_height * 0.021f, 0.24f, 0.34f);
-        m_label->limitLabelWidth(std::max(10.f, m_width - 14.f), baseScale, 0.16f);
-    }
+void XPBarNode::stopTicking() {
+    if (!m_ticking) return;
+    this->unscheduleUpdate();
+    m_ticking = false;
 }
 
 void XPBarNode::update(float dt) {
-    if (m_segment >= m_queue.size()) return;
+    if (m_segment >= m_queue.size()) {
+        stopTicking();
+        return;
+    }
 
-    auto const& segment = m_queue[m_segment];
+    auto const segment = m_queue[m_segment];
     m_segmentTime = std::min(m_segmentTime + dt, segment.duration);
     float const t = segment.duration > 0.f ? m_segmentTime / segment.duration : 1.f;
     float const eased = 1.f - std::pow(1.f - t, 3.f);
 
     int const level = levelForExp(segment.from);
-    int64_t const current = lerpExp(segment.from, segment.to, eased);
-    applyExp(current, level);
-    m_exp = current;
+    m_exp = lerpExp(segment.from, segment.to, eased);
+    apply(std::min(m_exp, level >= kMaxLevel ? m_exp : expForLevel(level + 1) - 1), level);
 
     if (m_segmentTime < segment.duration) return;
 
@@ -137,26 +136,19 @@ void XPBarNode::update(float dt) {
 
     int const reached = levelForExp(segment.to);
     if (reached > level) {
-        flashLevelUp();
+        if (m_bar) m_bar->flash();
+        // the callback may tear the toast down; nothing after it touches members.
+        if (m_segment >= m_queue.size()) {
+            apply(m_exp, reached);
+            stopTicking();
+        }
         if (m_onLevelUp) m_onLevelUp(reached);
+        return;
     }
-    if (m_segment >= m_queue.size()) applyExp(m_exp, reached);
-}
-
-void XPBarNode::flashLevelUp() {
-    auto* flash = GDProgressBar::makeCapsule();
-    if (!flash) return;
-
-    float const s = std::max(0.1f, m_height / 20.f);
-    flash->setContentSize({m_width / s, 20.f});
-    flash->setScale(s);
-    flash->setPosition({m_width / 2.f, m_height / 2.f});
-    flash->runAction(CCSequence::create(
-        CCFadeTo::create(0.35f, 0),
-        CCRemoveSelf::create(),
-        nullptr
-    ));
-    this->addChild(flash, 3);
+    if (m_segment >= m_queue.size()) {
+        apply(m_exp, reached);
+        stopTicking();
+    }
 }
 
 } // namespace paimon::progression

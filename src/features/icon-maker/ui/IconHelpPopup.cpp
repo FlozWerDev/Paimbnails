@@ -106,7 +106,7 @@ std::vector<Entry> entriesFor(IconHelpPopup::Topic topic) {
                                "estiran y el tirador de arriba la gira.",
                  ui::kAccentShape},
                 {"5. Un tema y listo", "Si solo quieres cambiarle el color, en "
-                                       "la pestana Icono hay temas que pintan "
+                                       "la pestaña Icono hay temas que pintan "
                                        "el icono entero de una vez.",
                  ui::kAccentProject},
             };

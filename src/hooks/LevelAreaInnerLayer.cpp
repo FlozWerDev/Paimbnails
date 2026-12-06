@@ -246,7 +246,7 @@ class $modify(InfoBtnHookFLAlertLayer, FLAlertLayer) {
             auto winSize = CCDirector::get()->getWinSize();
             
             // icon fallback chain
-            CCSprite* iconSpr = CCSprite::create("paim_ui_showThumb.png"_spr);
+            CCSprite* iconSpr = CCSprite::create("paim_ui_viewThumb.png"_spr);
             if (!paimon::SpriteHelper::isValidSprite(iconSpr)) iconSpr = nullptr;
             if (!iconSpr) iconSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_plusBtn_001.png");
             if (!iconSpr) iconSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");

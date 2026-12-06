@@ -240,26 +240,10 @@ std::size_t MenuMusicLibrary::importFolder(const std::filesystem::path& folder, 
             files.push_back(entry.path());
         }
     };
-    auto collectEntries = [&](auto first, auto last) {
-        for (auto it = first; it != last; ++it) {
-            if (ec) {
-                ec.clear();
-                continue;
-            }
-            collect(*it);
-        }
-    };
-
     if (recursive) {
-        collectEntries(
-            std::filesystem::recursive_directory_iterator(
-                folder, std::filesystem::directory_options::skip_permission_denied, ec),
-            std::filesystem::recursive_directory_iterator{});
+        paimon::paths::forEachRecursiveDirectoryEntry(folder, collect);
     } else {
-        collectEntries(
-            std::filesystem::directory_iterator(
-                folder, std::filesystem::directory_options::skip_permission_denied, ec),
-            std::filesystem::directory_iterator{});
+        paimon::paths::forEachDirectoryEntry(folder, collect);
     }
 
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(

@@ -134,7 +134,7 @@ void MusicTagsPopup::musicBrowserClosed(MusicBrowser* browser) {
     if (auto ref = m_browser.lock()) {
         if (typeinfo_cast<MusicBrowser*>(ref.data()) == browser) m_browser = nullptr;
     }
-    MenuMusicLibrary::get().syncDownloadedSongs();
+    MenuMusicLibrary::get().syncDownloadedSongsAsync();
 }
 
 void MusicTagsPopup::onExit() {

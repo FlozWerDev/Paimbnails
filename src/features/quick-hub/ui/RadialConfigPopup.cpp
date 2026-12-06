@@ -76,8 +76,8 @@ bool RadialConfigPopup::init() {
     this->addCorners();
     this->addInfoButton("Configurar Quick Hub",
         "Arma tu rueda radial de accesos rapidos.\n\n"
-        "<cy>Activos</c> es lo que sale en la rueda; <cj>Anadir</c> lista lo disponible. "
-        "Usa las flechas para ordenar, el <co>+</c> para anadir y la papelera para quitar. "
+        "<cy>Activos</c> es lo que sale en la rueda; <cj>Añadir</c> lista lo disponible. "
+        "Usa las flechas para ordenar, el <co>+</c> para añadir y la papelera para quitar. "
 #if defined(GEODE_IS_MOBILE)
         "Manten pulsado en cualquier boton del juego para crear un acceso.\n\n"
         "Elige el <cy>gesto en Gestos (Manager Cut)</c> y la <cy>duracion</c> de la pulsacion. "
@@ -94,11 +94,11 @@ bool RadialConfigPopup::init() {
 
 #if defined(GEODE_IS_MOBILE)
     auto* subtitle = ui::makeText(
-        "Manten pulsado un boton del juego para anadirlo o abre Gestos.",
+        "Manten pulsado un boton del juego para añadirlo o abre Gestos.",
         size.width - 60.f, 0.5f, ui::palette::muted, kCCTextAlignmentCenter);
 #else
     auto* subtitle = ui::makeText(
-        "Click derecho en cualquier boton del juego para anadirlo aqui.",
+        "Click derecho en cualquier boton del juego para añadirlo aqui.",
         size.width - 60.f, 0.5f, ui::palette::muted, kCCTextAlignmentCenter);
 #endif
     subtitle->setPosition({size.width / 2.f, size.height - 38.f});
@@ -168,7 +168,7 @@ bool RadialConfigPopup::init() {
     buttonRow->setPosition({kListX, 226.f});
     m_mainLayer->addChild(buttonRow, 2);
 
-    auto* tabs = paimon::configkit::makeTabBar(kListW, {"Activos", "Anadir"}, m_tab,
+    auto* tabs = paimon::configkit::makeTabBar(kListW, {"Activos", "Añadir"}, m_tab,
         [this](int index) { this->setTab(index); });
     tabs->setPosition({kListX, kListY + kListH + 6.f});
     m_mainLayer->addChild(tabs, 2);
@@ -266,6 +266,11 @@ void RadialConfigPopup::rebuildPreview() {
 
 void RadialConfigPopup::rebuildList() {
     auto* content = m_scrollLayer->m_contentLayer;
+    static int s_lastTab = -1;
+    bool tabChanged = (s_lastTab != m_tab) || (content->getChildrenCount() == 0);
+    s_lastTab = m_tab;
+    float prevMinY = std::min(0.f, m_scrollLayer->getContentSize().height - content->getContentSize().height);
+    float savedFromTop = std::max(0.f, content->getPositionY() - prevMinY);
     content->removeAllChildren();
 
     auto allOpts = QuickHubManager::get().getAllRadialOptions();
@@ -287,7 +292,7 @@ void RadialConfigPopup::rebuildList() {
 
     if (rows.empty()) {
         auto* empty = CCLabelBMFont::create(
-            m_tab == 0 ? "Anade botones desde la otra pestana"
+            m_tab == 0 ? "Añade botones desde la otra pestaña"
                        : "Todo esta ya en la rueda",
             "chatFont.fnt");
         empty->setColor({150, 155, 170});
@@ -408,7 +413,12 @@ void RadialConfigPopup::rebuildList() {
         yPos -= kRowGap;
     }
 
-    m_scrollLayer->moveToTop();
+    if (tabChanged) {
+        m_scrollLayer->moveToTop();
+    } else {
+        float newMinY = std::min(0.f, kListH - contentH);
+        content->setPositionY(std::clamp(newMinY + savedFromTop, newMinY, 0.f));
+    }
 }
 
 void RadialConfigPopup::onMoveUp(int idx) {

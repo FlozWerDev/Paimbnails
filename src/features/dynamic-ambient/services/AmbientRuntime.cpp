@@ -26,20 +26,35 @@ public:
 // Same late priority tier as GlassTicker so popups opened this frame are caught before draw.
 constexpr int kWatcherPriority = 1001;
 
+geode::Ref<AmbientTicker>& s_ambientTicker = *new geode::Ref<AmbientTicker>();
+
 void startTicker() {
-    static AmbientTicker* ticker = [] {
-        auto* object = new AmbientTicker();
-        CCScheduler::get()->scheduleUpdateForTarget(object, kWatcherPriority, false);
-        return object;
-    }();
-    (void)ticker;
+    if (s_ambientTicker || paimon::isRuntimeShuttingDown()) return;
+    auto* scheduler = CCScheduler::get();
+    if (!scheduler) return;
+    auto* object = new AmbientTicker();
+    object->autorelease();
+    s_ambientTicker = object;
+    scheduler->scheduleUpdateForTarget(s_ambientTicker.data(), kWatcherPriority, false);
+}
+
+void stopTicker() {
+    if (!s_ambientTicker) return;
+    if (auto* scheduler = CCScheduler::get()) {
+        scheduler->unscheduleUpdateForTarget(s_ambientTicker.data());
+    }
+    (void)s_ambientTicker.take();
 }
 
 } // namespace
 
+void shutdownTicker() {
+    stopTicker();
+}
+
 AmbientRuntime& AmbientRuntime::get() {
-    static AmbientRuntime instance;
-    return instance;
+    static auto* instance = new AmbientRuntime();
+    return *instance;
 }
 
 void AmbientRuntime::ensureLoaded() {
@@ -59,8 +74,11 @@ void AmbientRuntime::reload() {
     if (first) {
         startTicker();
         m_resizeListener = WindowResizeEvent().listen([](CCSize const&) {
-            if (!AmbientRuntime::get().active()) return;
-            Loader::get()->queueInMainThread([] { decorateRunningScene(); });
+            if (paimon::isRuntimeShuttingDown() || !AmbientRuntime::get().active()) return;
+            Loader::get()->queueInMainThread([] {
+                if (paimon::isRuntimeShuttingDown()) return;
+                decorateRunningScene();
+            });
         });
     }
 }
@@ -114,4 +132,8 @@ void AmbientRuntime::forceDisable() {
 
 $on_game(Loaded) {
     (void)paimon::ambient::AmbientRuntime::get().settings();
+}
+
+$on_game(Exiting) {
+    paimon::ambient::shutdownTicker();
 }

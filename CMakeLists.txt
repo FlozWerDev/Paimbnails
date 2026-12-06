@@ -12,7 +12,7 @@ endif()
 
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Paimbnails VERSION 1.2.7)
+project(Paimbnails VERSION 1.3.0)
 
 # Allow Clang on Windows runners where MSVC STL is newer than the installed LLVM Clang.
 if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")

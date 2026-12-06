@@ -23,8 +23,10 @@ constexpr int kPlaceholderTag = 0x5401;
 } // namespace
 
 ShopImages& ShopImages::get() {
-    static ShopImages instance;
-    return instance;
+    // leaked on purpose: cached textures must not be released by a static
+    // destructor after the gl context is gone.
+    static auto* instance = new ShopImages();
+    return *instance;
 }
 
 CCTexture2D* ShopImages::fetch(std::string const& url, Callback cb) {

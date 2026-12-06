@@ -13,6 +13,7 @@
 #include "../features/translator/ui/TranslateButton.hpp"
 #include "../features/translator/ui/TranslateToggle.hpp"
 #include "../framework/HookConventions.hpp"
+#include "LevelCommentCell.hpp"
 #include "../utils/Localization.hpp"
 #include <algorithm>
 #include <cmath>
@@ -168,6 +169,13 @@ private:
     void positionTranslateButton() {
         auto button = m_fields->button;
         if (!button) return;
+
+        // Level comments are laid out cohesively by LevelCommentCell so the
+        // translate button never collides with the level ID pill or percentage.
+        if (!paimon::levelcomments::isProfileComment(this)) {
+            paimon::levelcomments::applyLayout(this);
+            return;
+        }
 
         auto const cellSize = this->getContentSize();
         auto const half = button->getScaledContentSize() * .5f;

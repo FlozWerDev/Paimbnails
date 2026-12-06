@@ -47,12 +47,27 @@ enum class GlassGlyph : std::uint8_t {
 // Pill: full capsule (long buttons, tabs, slider grooves, scrollbars).
 // SpriteMask: follows the host CCSprite's alpha silhouette and preserves its
 // inner icon while turning its body into refracting Liquid Glass.
+// IconCircle / IconTile: a geometric glass circle / rounded tile over the
+// art box of a GD icon button (see kGlassIconArt); only its baked icon stays.
 enum class GlassShape : std::uint8_t {
     Auto = 0,
     Circle = 1,
     RoundedSquare = 2,
     Pill = 3,
     SpriteMask = 4,
+    IconCircle = 5,
+    IconTile = 6,
+};
+
+// Where a GD icon button's art sits in its trimmed frame, as fractions of
+// the frame, in image orientation (top = first row). The rest is the baked
+// drop shadow below and right of the art.
+struct GlassArtBox {
+    float left = 0.f;
+    float top = 0.f;
+    float right = 0.f;
+    float bottom = 0.f;
+    bool operator==(GlassArtBox const&) const = default;
 };
 
 // Rendering treatment when GlassShape::SpriteMask is active (passed via u_spriteOpts.w):
@@ -237,7 +252,131 @@ struct GlassButtonSpec {
     // True when empty solid glass expects child icon/label nodes on top;
     // if none exist at runtime, GlassDecorator falls back to SpriteMask.
     bool requiresOverlayChild = false;
+    // Set by GlassDecorator when that fallback happened, so a later rescan
+    // looks again once the child exists.
+    bool overlayFallback = false;
+    // IconCircle / IconTile: the art box, and a second body hue (0..1) for
+    // art whose body has two colours (the main menu crosses), or -1.
+    GlassArtBox art{};
+    float secondBodyHue = -1.f;
 };
+
+enum class GlassArtShape : std::uint8_t { Circle, Tile, Cross };
+
+struct GlassIconArt {
+    char const* frame; // normalized base name
+    GlassArtShape shape;
+    // art box insets in 1/1000 of the frame: left, top, right, bottom.
+    std::uint16_t left, top, right, bottom;
+};
+
+// GD 2.2 icon buttons whose art is a green circle, a square tile or the main
+// menu cross with an icon on top, measured from the vanilla UHD sheets.
+// Texture packs keep the names; their art box may differ by a pixel or two.
+inline constexpr GlassIconArt kGlassIconArt[] = {
+    {"gj_achbtn_001", GlassArtShape::Circle, 10, 15, 40, 69},
+    {"gj_audiooffbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_audioonbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_autooffbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_autoonbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_backbtn_001", GlassArtShape::Circle, 10, 10, 20, 35},
+    {"gj_bonusbtn_001", GlassArtShape::Tile, 8, 8, 55, 55},
+    {"gj_bpmoffbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_bpmonbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_challengebtn_001", GlassArtShape::Tile, 8, 8, 55, 55},
+    {"gj_chatbtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_createbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_createlinesbtn_001", GlassArtShape::Circle, 8, 8, 17, 29},
+    {"gj_creatorbtn_001", GlassArtShape::Cross, 4, 4, 56, 56},
+    {"gj_dailybtn_001", GlassArtShape::Tile, 8, 8, 55, 55},
+    {"gj_deleteserverbtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_deletesongbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_deselbtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_dislikebtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_duplicatebtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_duplicatelockedbtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_editbtn_001", GlassArtShape::Circle, 7, 3, 26, 45},
+    {"gj_editmodebtn_001", GlassArtShape::Circle, 11, 16, 22, 38},
+    {"gj_eventbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_exportbtn_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"gj_featuredbtn_001", GlassArtShape::Tile, 8, 8, 55, 55},
+    {"gj_garagebtn_001", GlassArtShape::Cross, 11, 4, 56, 56},
+    {"gj_gauntletsbtn_001", GlassArtShape::Tile, 8, 8, 55, 55},
+    {"gj_getsonginfobtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_gkbtn_001", GlassArtShape::Circle, 5, 15, 41, 64},
+    {"gj_helpbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_highscorebtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_importbtn_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"gj_levelleaderboardbtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_like2btn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_likebtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_linkbtn_001", GlassArtShape::Circle, 17, 17, 34, 58},
+    {"gj_listsbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_managebackupbtn_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"gj_mapbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_mappacksbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_menubtn_001", GlassArtShape::Circle, 8, 12, 33, 57},
+    {"gj_musicoffbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_musiconbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_optionsbtn02_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_optionsbtn_001", GlassArtShape::Circle, 5, 15, 41, 64},
+    {"gj_orderupbtn_001", GlassArtShape::Circle, 10, 10, 20, 35},
+    {"gj_pathsbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_pauseeditorbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_playbtn2_001", GlassArtShape::Circle, 10, 3, 26, 45},
+    {"gj_playbtn_001", GlassArtShape::Cross, 5, 5, 53, 53},
+    {"gj_playeditorbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_practicebtn_001", GlassArtShape::Circle, 8, 12, 33, 57},
+    {"gj_redobtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_replaybtn_001", GlassArtShape::Circle, 8, 12, 33, 57},
+    {"gj_replayfullbtn_001", GlassArtShape::Circle, 12, 12, 33, 57},
+    {"gj_reportbtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_rotationcontrolbtn01_001", GlassArtShape::Circle, 26, 17, 34, 59},
+    {"gj_savedbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_searchbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_sharebtn_001", GlassArtShape::Circle, 7, 3, 26, 45},
+    {"gj_starbtn_001", GlassArtShape::Circle, 16, 11, 22, 38},
+    {"gj_statsbtn_001", GlassArtShape::Circle, 5, 15, 41, 64},
+    {"gj_stopeditorbtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_undobtn_001", GlassArtShape::Circle, 13, 7, 27, 46},
+    {"gj_versusbtn_001", GlassArtShape::Tile, 8, 5, 55, 55},
+    {"gj_viewlevelsbtn_001", GlassArtShape::Circle, 11, 16, 22, 38},
+    {"gj_viewlistsbtn_001", GlassArtShape::Circle, 11, 16, 22, 38},
+    {"gj_weeklybtn_001", GlassArtShape::Tile, 8, 8, 53, 55},
+    {"sidebtn_chat_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_config_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_damageon_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_death_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_grid_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_hide_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_marker_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_options_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_platui_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_practiceui_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_quests_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_search_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    {"sidebtn_time_001", GlassArtShape::Circle, 19, 9, 38, 65},
+    // rounded squares (search filter, colour HSV, deselect).
+    {"gj_findbtn_001", GlassArtShape::Tile, 23, 15, 31, 53},
+    {"gj_hsvbtn_001", GlassArtShape::Tile, 23, 15, 31, 53},
+    {"gj_deselbtn2_001", GlassArtShape::Tile, 23, 15, 31, 53},
+};
+
+// The icon plate a frame becomes: a glass circle for round buttons and the
+// crosses, a rounded tile for the creator tiles. Cyan is the crosses' second
+// body colour.
+inline std::optional<GlassButtonSpec> classifyIconArt(std::string_view base) {
+    for (auto const& entry : kGlassIconArt) {
+        if (base != entry.frame) continue;
+        GlassButtonSpec spec;
+        spec.match = true;
+        spec.shape = entry.shape == GlassArtShape::Tile ? GlassShape::IconTile : GlassShape::IconCircle;
+        spec.art = {entry.left / 1000.f, entry.top / 1000.f, entry.right / 1000.f, entry.bottom / 1000.f};
+        spec.secondBodyHue = entry.shape == GlassArtShape::Cross ? 0.48f : -1.f;
+        return spec;
+    }
+    return std::nullopt;
+}
 
 // Map Geode BasedButtonSprite base textures (e.g. "baseCircle_Medium_Green.png")
 // to their clean shape and semantic glass tint.
@@ -433,6 +572,7 @@ inline GlassButtonSpec classifyUiButtonFrame(std::string_view frameName, std::st
     // contour-matched Liquid Glass preserving their inner icon or baked tab label.
     bool const inUiSheet = isGlassUiSheet(sheetOrTexture);
     if (inUiSheet) {
+        if (auto icon = classifyIconArt(raw)) return *icon;
         if (raw.find("_tab_on") != std::string::npos) {
             return {true, GlassShape::SpriteMask, GlassGlyph::None, GlassColor{70, 205, 255}, false, GlassSpriteStyle::Tab, false};
         }

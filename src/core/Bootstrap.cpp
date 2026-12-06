@@ -1,6 +1,5 @@
 #include "../features/custom-hover/CustomHover.hpp"
 #include <Geode/Geode.hpp>
-#include "../features/versus/VersusInit.hpp"
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
 #include "../features/transitions/services/TransitionManager.hpp"
 #if defined(GEODE_IS_DESKTOP)
@@ -93,8 +92,6 @@ void bootstrap() {
 
     paimon::blur::BlurDiskCache::get().init();
     paimon::gd::GDRobTopCache::get().init();
-
-    paimon::versus::init();
 
     LayerBackgroundManager::get().migrateFromLegacy();
     LayerBackgroundManager::get().migrateToGlobalMusic();

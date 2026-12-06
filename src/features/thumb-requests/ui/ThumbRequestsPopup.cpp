@@ -1,4 +1,5 @@
 #include "ThumbRequestsPopup.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 
 #include "../services/RequestFeed.hpp"
 #include "../../twitch-requests/services/TwitchLevelOpen.hpp"
@@ -157,7 +158,8 @@ void ThumbRequestsPopup::reload() {
         filterQuery(m_filter),
         [self = WeakRef<ThumbRequestsPopup>(this), generation](
             bool ok, std::vector<Request> const& requests) {
-            auto* popup = self.lock().data();
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto popup = self.lock();
             if (!popup || !popup->getParent()) return;
             if (popup->m_generation != generation) return;
             popup->m_loading = false;

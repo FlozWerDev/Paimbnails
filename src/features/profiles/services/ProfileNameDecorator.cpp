@@ -1,5 +1,6 @@
 #include "ProfileNameDecorator.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include <algorithm>
 #include <cmath>
 
 using namespace geode::prelude;
@@ -75,6 +76,9 @@ std::vector<CCSprite*> collectLetters(CCLabelBMFont* label) {
         if (!node || isExtra(node) || node->getTag() < 0 || !node->isVisible()) continue;
         if (auto* spr = typeinfo_cast<CCSprite*>(node)) out.push_back(spr);
     }
+    std::sort(out.begin(), out.end(), [](CCSprite* a, CCSprite* b) {
+        return a->getTag() < b->getTag();
+    });
     return out;
 }
 
@@ -119,6 +123,7 @@ public:
     PicNameConfig m_cfg;
     float m_time = 0.f;
     std::vector<CCPoint> m_basePos;
+    std::vector<int> m_baseTags;
 
     static NameAnimAction* create(PicNameConfig const& cfg) {
         auto* action = new NameAnimAction();
@@ -126,6 +131,47 @@ public:
         action->setTag(kAnimActionTag);
         action->autorelease();
         return action;
+    }
+
+    void captureBasePositions(CCLabelBMFont* label) {
+        m_basePos.clear();
+        m_baseTags.clear();
+        if (!label) return;
+        auto letters = collectLetters(label);
+        m_basePos.reserve(letters.size());
+        m_baseTags.reserve(letters.size());
+        for (auto* letter : letters) {
+            m_basePos.push_back(letter->getPosition());
+            m_baseTags.push_back(letter->getTag());
+        }
+    }
+
+    void restoreBasePositions(CCLabelBMFont* label) {
+        if (!label || m_basePos.empty() || !movesLetters(m_cfg)) return;
+        auto letters = collectLetters(label);
+        if (letters.size() != m_basePos.size()) return;
+        for (size_t i = 0; i < letters.size(); ++i) {
+            if (letters[i]->getTag() == m_baseTags[i]) {
+                letters[i]->setPosition(m_basePos[i]);
+            }
+        }
+        if (m_cfg.glow || m_cfg.outline) syncExtras(label, letters);
+    }
+
+    void startWithTarget(CCNode* target) override {
+        CCAction::startWithTarget(target);
+        if (auto* label = typeinfo_cast<CCLabelBMFont*>(target)) {
+            captureBasePositions(label);
+        }
+    }
+
+    void stop() override {
+        if (!paimon::isRuntimeShuttingDown()) {
+            if (auto* label = typeinfo_cast<CCLabelBMFont*>(getTarget())) {
+                restoreBasePositions(label);
+            }
+        }
+        CCAction::stop();
     }
 
     bool isDone() override { return false; }
@@ -138,13 +184,29 @@ public:
         auto letters = collectLetters(label);
         int count = static_cast<int>(letters.size());
         // string changes rebuild letter sprites; resync base offsets.
-        if (count != static_cast<int>(m_basePos.size())) {
+        bool needsResync = count != static_cast<int>(m_basePos.size());
+        if (!needsResync) {
+            for (int i = 0; i < count; ++i) {
+                if (letters[i]->getTag() != m_baseTags[i]) {
+                    needsResync = true;
+                    break;
+                }
+            }
+        }
+        if (needsResync) {
             m_basePos.clear();
-            for (auto* letter : letters) m_basePos.push_back(letter->getPosition());
+            m_baseTags.clear();
+            m_basePos.reserve(count);
+            m_baseTags.reserve(count);
+            for (auto* letter : letters) {
+                m_basePos.push_back(letter->getPosition());
+                m_baseTags.push_back(letter->getTag());
+            }
         }
         if (count == 0) return;
 
-        m_time += dt * std::max(m_cfg.gradSpeed, 0.05f);
+        float const safeDt = std::clamp(dt, 0.f, 0.05f);
+        m_time += safeDt * std::max(m_cfg.gradSpeed, 0.05f);
         float ltime = m_time * std::max(m_cfg.letterSpeed, 0.05f);
 
         for (int i = 0; i < count; i++) {
@@ -223,6 +285,9 @@ CCLabelBMFont* applyStatic(CCLabelBMFont* label, PicNameConfig const& cfg) {
 void decorate(CCLabelBMFont* label, PicNameConfig const& cfg) {
     if (!label) return;
 
+    if (auto* existing = dynamic_cast<NameAnimAction*>(label->getActionByTag(kAnimActionTag))) {
+        existing->restoreBasePositions(label);
+    }
     label->stopActionByTag(kAnimActionTag);
     if (!cfg.enabled) {
         removeExtras(label);

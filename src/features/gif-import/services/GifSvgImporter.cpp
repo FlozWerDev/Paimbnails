@@ -1578,8 +1578,12 @@ struct FittedEllipse {
     double maxErr = 1e30;
 };
 
-std::optional<FittedEllipse> tryFitEllipse(std::vector<Pt> const& poly, double maxTol) {
-    if (poly.size() < 8) return std::nullopt;
+std::optional<FittedEllipse> tryFitEllipse(
+    std::vector<Pt> const& poly,
+    double maxTol,
+    std::size_t minVerts = 8
+) {
+    if (poly.size() < minVerts) return std::nullopt;
     double area = std::abs(polygonSignedArea(poly));
     if (area < 4.0) return std::nullopt;
 
@@ -1886,7 +1890,40 @@ std::vector<Tri> triangulatePolygon(std::vector<Pt> const& pts) {
         }
     }
 
-    // Delaunay-like edge flipping on internal diagonals to eliminate thin slivers.
+    // Weld coincident vertices (e.g. hole-bridging cuts from mergeHolesIntoOuter) so
+    // Delaunay edge flipping and downstream quad/cluster merging work seamlessly across bridges
+    // (equivalent to Constrained Delaunay Triangulation without artificial bridge slivers!).
+    if (tris.size() >= 2) {
+        std::vector<int> canon(static_cast<std::size_t>(n));
+        std::unordered_map<PtKey, int, PtKeyHash> seenPt;
+        seenPt.reserve(static_cast<std::size_t>(n));
+        bool anyWelded = false;
+        for (int i = 0; i < n; ++i) {
+            PtKey pk = quantPt(pts[static_cast<std::size_t>(i)]);
+            auto [it, inserted] = seenPt.emplace(pk, i);
+            if (!inserted && ptDistSq(pts[static_cast<std::size_t>(i)], pts[static_cast<std::size_t>(it->second)]) < 1e-6) {
+                canon[static_cast<std::size_t>(i)] = it->second;
+                anyWelded = true;
+            } else {
+                canon[static_cast<std::size_t>(i)] = i;
+            }
+        }
+        if (anyWelded) {
+            std::vector<Tri> welded;
+            welded.reserve(tris.size());
+            for (auto t : tris) {
+                t.a = canon[static_cast<std::size_t>(t.a)];
+                t.b = canon[static_cast<std::size_t>(t.b)];
+                t.c = canon[static_cast<std::size_t>(t.c)];
+                if (t.a != t.b && t.b != t.c && t.c != t.a) {
+                    welded.push_back(t);
+                }
+            }
+            tris = std::move(welded);
+        }
+    }
+
+    // Delaunay-like edge flipping on internal diagonals to eliminate thin slivers and obtuse splits.
     auto edgeKey = [](int u, int v) -> std::uint64_t {
         if (u > v) std::swap(u, v);
         return (static_cast<std::uint64_t>(u) << 32) | static_cast<std::uint32_t>(v);
@@ -1898,7 +1935,7 @@ std::vector<Tri> triangulatePolygon(std::vector<Pt> const& pts) {
         return t.c;
     };
 
-    for (int iter = 0; iter < 6 && tris.size() >= 2; ++iter) {
+    for (int iter = 0; iter < 16 && tris.size() >= 2; ++iter) {
         std::unordered_map<std::uint64_t, std::pair<int, int>> adj;
         adj.reserve(tris.size() * 3);
         for (int ti = 0; ti < static_cast<int>(tris.size()); ++ti) {
@@ -2307,8 +2344,12 @@ struct LayerCoverGrid {
                 Pt p = u + (v - u) * (static_cast<double>(s) / steps);
                 if (inOrig(p)) continue;
                 if (!pointRawSafe(p, myZ, myId)) return false;
-                if (!allowTightRawSameId && !nearOrigEdge(p, 5.5)) {
-                    if (!pointMarginSafe(p, myZ, myId)) return false;
+                int gx = std::clamp(static_cast<int>(std::floor(p.x * toGridX)), 0, w - 1);
+                int gy = std::clamp(static_cast<int>(std::floor(p.y * toGridY)), 0, h - 1);
+                std::size_t idx = static_cast<std::size_t>(gy) * w + static_cast<std::size_t>(gx);
+                if (allowTightRawSameId && rawId[idx] == myId) continue;
+                if (!nearOrigEdge(p, 5.5)) {
+                    if (!cellMarginSafe(gx, gy, myZ, myId)) return false;
                 }
             }
         }
@@ -2330,6 +2371,248 @@ struct LayerCoverGrid {
                 if (!nearOrigEdge(p, 5.5)) {
                     if (!cellMarginSafe(gx, gy, myZ, myId)) return false;
                 }
+            }
+        }
+        return true;
+    }
+
+    inline bool cellStrictlyMarginSafe(int gx, int gy, std::int16_t myZ) const {
+        if (gx <= 0 || gy <= 0 || gx >= w - 1 || gy >= h - 1) return false;
+        std::size_t const row = static_cast<std::size_t>(gy) * w;
+        std::size_t const col = static_cast<std::size_t>(gx);
+        return rawZ[row + col] > myZ &&
+               rawZ[row + col - 1] > myZ &&
+               rawZ[row + col + 1] > myZ &&
+               rawZ[row - static_cast<std::size_t>(w) + col] > myZ &&
+               rawZ[row + static_cast<std::size_t>(w) + col] > myZ;
+    }
+
+    // True iff triangle (a, b, c) is 100% covered by strictly higher-Z layers (rawZ > myZ),
+    // allowing lossless SHRINKING of lower-layer polygons underneath occluding upper layers.
+    bool triangleStrictlyCovered(Pt a, Pt b, Pt c, std::int16_t myZ) const {
+        if (!valid()) return false;
+        if (a.x < 0.0 || a.y < 0.0 || a.x > normW || a.y > normH ||
+            b.x < 0.0 || b.y < 0.0 || b.x > normW || b.y > normH ||
+            c.x < 0.0 || c.y < 0.0 || c.x > normW || c.y > normH) {
+            return false;
+        }
+        if (ptCross(b - a, c - a) < 0.0) std::swap(b, c);
+        auto edgeStrict = [&](Pt u, Pt v) -> bool {
+            int steps = std::max(2, static_cast<int>(std::ceil(ptDist(u, v) * 0.75)));
+            for (int s = 0; s <= steps; ++s) {
+                Pt p = u + (v - u) * (static_cast<double>(s) / steps);
+                int gx = std::clamp(static_cast<int>(std::floor(p.x * toGridX)), 0, w - 1);
+                int gy = std::clamp(static_cast<int>(std::floor(p.y * toGridY)), 0, h - 1);
+                if (!cellStrictlyMarginSafe(gx, gy, myZ)) return false;
+            }
+            return true;
+        };
+        if (!edgeStrict(a, b) || !edgeStrict(b, c) || !edgeStrict(c, a)) return false;
+        int x0 = std::clamp(static_cast<int>(std::floor(std::min({a.x, b.x, c.x}) * toGridX)), 0, w - 1);
+        int x1 = std::clamp(static_cast<int>(std::ceil(std::max({a.x, b.x, c.x}) * toGridX)), 0, w - 1);
+        int y0 = std::clamp(static_cast<int>(std::floor(std::min({a.y, b.y, c.y}) * toGridY)), 0, h - 1);
+        int y1 = std::clamp(static_cast<int>(std::ceil(std::max({a.y, b.y, c.y}) * toGridY)), 0, h - 1);
+        for (int gy = y0; gy <= y1; ++gy) {
+            double py = (static_cast<double>(gy) + 0.5) / toGridY;
+            for (int gx = x0; gx <= x1; ++gx) {
+                Pt p{(static_cast<double>(gx) + 0.5) / toGridX, py};
+                if (!pointInTri(p, a, b, c)) continue;
+                if (!cellStrictlyMarginSafe(gx, gy, myZ)) return false;
+            }
+        }
+        return true;
+    }
+
+    // Verifies that a convex candidate primitive `cand` enclosing a connected cluster of
+    // triangles `clusterTris` (all belonging to region myId at layer myZ) never bleeds onto
+    // lower/same-Z foreign regions beyond `maxExposedTol` (0.0 = strictly lossless!).
+    // Excess pixels inside the SAME region (rawId == myId) overlap freely; excess on strictly
+    // higher layers (rawZ > myZ) gets margin-checked.
+    bool convexClusterSafe(
+        std::vector<Pt> const& cand,
+        std::vector<std::array<Pt, 3>> const& clusterTris,
+        std::int16_t myZ,
+        std::int32_t myId,
+        double maxExposedTol = 0.0
+    ) const {
+        if (!valid() || cand.size() < 3 || clusterTris.empty()) return false;
+        double minX = 1e30, maxX = -1e30, minY = 1e30, maxY = -1e30;
+        for (Pt p : cand) {
+            if (p.x < 0.0 || p.y < 0.0 || p.x > normW || p.y > normH) return false;
+            minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+            minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
+        }
+        BBox clBox;
+        for (auto const& t : clusterTris) {
+            for (Pt p : t) clBox.include(p);
+        }
+        double const expSq = maxExposedTol * maxExposedTol;
+        double const voidTol = std::min(maxExposedTol * 0.65, 0.95);
+        double const voidSq = voidTol * voidTol;
+
+        auto inCluster = [&](Pt p) -> bool {
+            if (!clBox.contains(p)) return false;
+            for (auto const& t : clusterTris) {
+                if (pointInTri(p, t[0], t[1], t[2])) return true;
+            }
+            return false;
+        };
+        auto nearClusterEdge = [&](Pt p, double threshSq) -> bool {
+            for (auto const& t : clusterTris) {
+                if (pointToSegmentDistSq(p, t[0], t[1]) <= threshSq ||
+                    pointToSegmentDistSq(p, t[1], t[2]) <= threshSq ||
+                    pointToSegmentDistSq(p, t[2], t[0]) <= threshSq) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto inConvex = [&](Pt p) -> bool {
+            std::size_t const m = cand.size();
+            for (std::size_t i = 0; i < m; ++i) {
+                Pt a = cand[i], b = cand[(i + 1) % m];
+                if (ptCross(b - a, p - a) < -1e-6) return false;
+            }
+            return true;
+        };
+        auto pointAllowed = [&](Pt p, int gx, int gy, std::size_t idx) -> bool {
+            if (cellRawSafe(idx, myZ, myId)) {
+                if (rawId[idx] == myId) return true;
+                if (nearClusterEdge(p, 5.5)) return true;
+                return cellMarginSafe(gx, gy, myZ, myId);
+            }
+            if (maxExposedTol <= 0.0) return false;
+            double const limSq = (rawZ[idx] < 0) ? voidSq : expSq;
+            return limSq > 0.0 && nearClusterEdge(p, limSq);
+        };
+
+        // Fast reject on candidate corners & perimeter edges first.
+        for (Pt p : cand) {
+            if (inCluster(p)) continue;
+            int gx = std::clamp(static_cast<int>(std::floor(p.x * toGridX)), 0, w - 1);
+            int gy = std::clamp(static_cast<int>(std::floor(p.y * toGridY)), 0, h - 1);
+            std::size_t idx = static_cast<std::size_t>(gy) * w + static_cast<std::size_t>(gx);
+            if (!pointAllowed(p, gx, gy, idx)) return false;
+        }
+        for (std::size_t i = 0; i < cand.size(); ++i) {
+            Pt u = cand[i], v = cand[(i + 1) % cand.size()];
+            int steps = std::max(2, static_cast<int>(std::ceil(ptDist(u, v) * 0.8)));
+            for (int s = 1; s < steps; ++s) {
+                Pt p = u + (v - u) * (static_cast<double>(s) / steps);
+                if (inCluster(p)) continue;
+                int gx = std::clamp(static_cast<int>(std::floor(p.x * toGridX)), 0, w - 1);
+                int gy = std::clamp(static_cast<int>(std::floor(p.y * toGridY)), 0, h - 1);
+                std::size_t idx = static_cast<std::size_t>(gy) * w + static_cast<std::size_t>(gx);
+                if (!pointAllowed(p, gx, gy, idx)) return false;
+            }
+        }
+
+        int x0 = std::clamp(static_cast<int>(std::floor(minX * toGridX)), 0, w - 1);
+        int x1 = std::clamp(static_cast<int>(std::ceil(maxX * toGridX)), 0, w - 1);
+        int y0 = std::clamp(static_cast<int>(std::floor(minY * toGridY)), 0, h - 1);
+        int y1 = std::clamp(static_cast<int>(std::ceil(maxY * toGridY)), 0, h - 1);
+        for (int gy = y0; gy <= y1; ++gy) {
+            double py = (static_cast<double>(gy) + 0.5) / toGridY;
+            std::size_t row = static_cast<std::size_t>(gy) * w;
+            for (int gx = x0; gx <= x1; ++gx) {
+                Pt p{(static_cast<double>(gx) + 0.5) / toGridX, py};
+                if (!inConvex(p)) continue;
+                if (inCluster(p)) continue;
+                std::size_t idx = row + static_cast<std::size_t>(gx);
+                if (!pointAllowed(p, gx, gy, idx)) return false;
+            }
+        }
+        return true;
+    }
+
+    // Verifies that a rotated Ellipse (center, rx, ry, angleRad) enclosing `clusterTris`
+    // stays safely inside (rawId == myId || rawZ > myZ) or within `maxExposedTol` on exposed edges.
+    bool ellipseClusterSafe(
+        Pt center,
+        double rx,
+        double ry,
+        double angleRad,
+        std::vector<std::array<Pt, 3>> const& clusterTris,
+        std::int16_t myZ,
+        std::int32_t myId,
+        double maxExposedTol = 0.0
+    ) const {
+        if (!valid() || rx < 1.2 || ry < 1.2 || clusterTris.empty()) return false;
+        double const cs = std::cos(angleRad), sn = std::sin(angleRad);
+        double const exX = std::hypot(rx * cs, ry * sn);
+        double const exY = std::hypot(rx * sn, ry * cs);
+        if (center.x - exX < 0.0 || center.y - exY < 0.0 ||
+            center.x + exX > normW || center.y + exY > normH) {
+            return false;
+        }
+        BBox clBox;
+        for (auto const& t : clusterTris) {
+            for (Pt p : t) clBox.include(p);
+        }
+        double const expSq = maxExposedTol * maxExposedTol;
+        double const voidTol = std::min(maxExposedTol * 0.65, 0.95);
+        double const voidSq = voidTol * voidTol;
+
+        auto inCluster = [&](Pt p) -> bool {
+            if (!clBox.contains(p)) return false;
+            for (auto const& t : clusterTris) {
+                if (pointInTri(p, t[0], t[1], t[2])) return true;
+            }
+            return false;
+        };
+        auto nearClusterEdge = [&](Pt p, double threshSq) -> bool {
+            for (auto const& t : clusterTris) {
+                if (pointToSegmentDistSq(p, t[0], t[1]) <= threshSq ||
+                    pointToSegmentDistSq(p, t[1], t[2]) <= threshSq ||
+                    pointToSegmentDistSq(p, t[2], t[0]) <= threshSq) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto pointAllowed = [&](Pt p, int gx, int gy, std::size_t idx) -> bool {
+            if (cellRawSafe(idx, myZ, myId)) {
+                if (rawId[idx] == myId) return true;
+                if (nearClusterEdge(p, 5.5)) return true;
+                return cellMarginSafe(gx, gy, myZ, myId);
+            }
+            if (maxExposedTol <= 0.0) return false;
+            double const limSq = (rawZ[idx] < 0) ? voidSq : expSq;
+            return limSq > 0.0 && nearClusterEdge(p, limSq);
+        };
+
+        // Fast perimeter check first.
+        int const perimSteps = std::clamp(static_cast<int>(std::ceil(kPiD * (rx + ry) * 0.7)), 16, 160);
+        for (int s = 0; s < perimSteps; ++s) {
+            double a = (2.0 * kPiD * s) / perimSteps;
+            double lx = rx * std::cos(a), ly = ry * std::sin(a);
+            Pt p{center.x + lx * cs - ly * sn, center.y + lx * sn + ly * cs};
+            if (inCluster(p)) continue;
+            int gx = std::clamp(static_cast<int>(std::floor(p.x * toGridX)), 0, w - 1);
+            int gy = std::clamp(static_cast<int>(std::floor(p.y * toGridY)), 0, h - 1);
+            std::size_t idx = static_cast<std::size_t>(gy) * w + static_cast<std::size_t>(gx);
+            if (!pointAllowed(p, gx, gy, idx)) return false;
+        }
+
+        int x0 = std::clamp(static_cast<int>(std::floor((center.x - exX) * toGridX)), 0, w - 1);
+        int x1 = std::clamp(static_cast<int>(std::ceil((center.x + exX) * toGridX)), 0, w - 1);
+        int y0 = std::clamp(static_cast<int>(std::floor((center.y - exY) * toGridY)), 0, h - 1);
+        int y1 = std::clamp(static_cast<int>(std::ceil((center.y + exY) * toGridY)), 0, h - 1);
+        double const invRx = 1.0 / rx, invRy = 1.0 / ry;
+        for (int gy = y0; gy <= y1; ++gy) {
+            double py = (static_cast<double>(gy) + 0.5) / toGridY;
+            double dy = py - center.y;
+            std::size_t row = static_cast<std::size_t>(gy) * w;
+            for (int gx = x0; gx <= x1; ++gx) {
+                double px = (static_cast<double>(gx) + 0.5) / toGridX;
+                double dx = px - center.x;
+                double u = (dx * cs + dy * sn) * invRx;
+                double v = (-dx * sn + dy * cs) * invRy;
+                if (u * u + v * v > 1.0) continue;
+                Pt p{px, py};
+                if (inCluster(p)) continue;
+                std::size_t idx = row + static_cast<std::size_t>(gx);
+                if (!pointAllowed(p, gx, gy, idx)) return false;
             }
         }
         return true;
@@ -2379,7 +2662,8 @@ struct LayerCoverGrid {
         double radius,
         std::vector<Pt> const& origOuter,
         std::int16_t myZ,
-        std::int32_t myId
+        std::int32_t myId,
+        double maxExposedTol = 0.0
     ) const {
         if (!valid() || radius < 1.0) return false;
         if (center.x - radius < 0.0 || center.y - radius < 0.0 ||
@@ -2389,13 +2673,38 @@ struct LayerCoverGrid {
         double const rSq = radius * radius;
         double const innerRSq = (radius - 2.0) * (radius - 2.0);
         BBox const origBox = polyBBox(origOuter);
+        double const expSq = maxExposedTol * maxExposedTol;
+        double const voidTol = std::min(maxExposedTol * 0.65, 0.95);
+        double const voidSq = voidTol * voidTol;
+        auto nearOuterEdge = [&](Pt p, double threshSq) -> bool {
+            std::size_t const m = origOuter.size();
+            for (std::size_t i = 0; i < m; ++i) {
+                if (pointToSegmentDistSq(p, origOuter[i], origOuter[(i + 1) % m]) <= threshSq) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto cellAllowed = [&](Pt p, int gx, int gy, std::size_t idx, bool checkMargin) -> bool {
+            if (cellRawSafe(idx, myZ, myId)) {
+                if (rawId[idx] == myId) return true;
+                if (!checkMargin) return true;
+                return cellMarginSafe(gx, gy, myZ, myId);
+            }
+            if (maxExposedTol <= 0.0) return false;
+            double const limSq = (rawZ[idx] < 0) ? voidSq : expSq;
+            return limSq > 0.0 && nearOuterEdge(p, limSq);
+        };
         // Perimeter fast check
         int const perimSteps = std::clamp(static_cast<int>(std::ceil(2.0 * kPiD * radius * 0.7)), 16, 180);
         for (int s = 0; s < perimSteps; ++s) {
             double a = 2.0 * kPiD * s / perimSteps;
             Pt p{center.x + radius * std::cos(a), center.y + radius * std::sin(a)};
             if (origBox.contains(p) && pointInPolygon(p, origOuter)) continue;
-            if (!pointRawSafe(p, myZ, myId)) return false;
+            int gx = std::clamp(static_cast<int>(std::floor(p.x * toGridX)), 0, w - 1);
+            int gy = std::clamp(static_cast<int>(std::floor(p.y * toGridY)), 0, h - 1);
+            std::size_t idx = static_cast<std::size_t>(gy) * w + static_cast<std::size_t>(gx);
+            if (!cellAllowed(p, gx, gy, idx, false)) return false;
         }
         int x0 = std::clamp(static_cast<int>(std::floor((center.x - radius) * toGridX)), 0, w - 1);
         int x1 = std::clamp(static_cast<int>(std::ceil((center.x + radius) * toGridX)), 0, w - 1);
@@ -2414,10 +2723,7 @@ struct LayerCoverGrid {
                 Pt p{px, py};
                 if (origBox.contains(p) && pointInPolygon(p, origOuter)) continue;
                 std::size_t idx = row + static_cast<std::size_t>(gx);
-                if (!cellRawSafe(idx, myZ, myId)) return false;
-                if (dSq < innerRSq) {
-                    if (!cellMarginSafe(gx, gy, myZ, myId)) return false;
-                }
+                if (!cellAllowed(p, gx, gy, idx, dSq < innerRSq)) return false;
             }
         }
         return true;
@@ -2532,7 +2838,7 @@ void simplifyCoveredPolygon(
                     double u = ptCross(c - b, d1) / den;
                     if (t > 1e-4 && u > 1e-4) {
                         Pt X = b + d1 * t;
-                        if (ptDist(X, b) <= 85.0 && ptDist(X, c) <= 85.0 &&
+                        if (ptDist(X, b) <= 110.0 && ptDist(X, c) <= 110.0 &&
                             ptCross(X - b, c - b) > 1e-4 &&
                             coverGrid.triangleSafe(b, X, c, myZ, myId, b, c) &&
                             noSelfHit(b, X, c, ib, ic, ia, a, X, true, X, d)) {
@@ -2548,11 +2854,110 @@ void simplifyCoveredPolygon(
             ++i;
         }
 
-        // Move C: Multi-vertex concave bay chord shortcut (v_i -> v_{i+k}, k = 2..7)
+        // Move B2: Multi-vertex convex arc tangent collapse (v_i .. v_{i+k-1}, k = 3..12 -> 1 corner X)!
+        // Collapses strictly convex curved boundaries tucked underneath higher-Z regions in one shot.
+        for (std::size_t i = 0; i < poly.size() && poly.size() > 5; ++i) {
+            std::size_t const n = poly.size();
+            std::size_t const maxK = std::min<std::size_t>(12, n - 3);
+            bool collapsed = false;
+            std::size_t const iPrev = (i + n - 1) % n;
+            Pt a = poly[iPrev], b = poly[i];
+            Pt d1 = b - a;
+            // Require strictly convex chain starting at i.
+            if (ptCross(b - a, poly[(i + 1) % n] - b) <= 1e-4) continue;
+            for (std::size_t k = maxK; k >= 3; --k) {
+                std::size_t const iLast = (i + k - 1) % n;
+                std::size_t const iNext = (i + k) % n;
+                // Every vertex in the chain v_i .. v_{i+k-1} must be a strictly convex turn.
+                bool allConvex = true;
+                for (std::size_t s = 0; s < k; ++s) {
+                    Pt vp = poly[(i + s + n - 1) % n];
+                    Pt vc = poly[(i + s) % n];
+                    Pt vn = poly[(i + s + 1) % n];
+                    if (ptCross(vc - vp, vn - vc) <= 1e-4) { allConvex = false; break; }
+                }
+                if (!allConvex) continue;
+                Pt c = poly[iLast], d = poly[iNext];
+                Pt d2 = c - d;
+                double den = ptCross(d1, d2);
+                if (std::abs(den) <= 1e-5) continue;
+                double t = ptCross(c - b, d2) / den;
+                double u = ptCross(c - b, d1) / den;
+                if (t <= 1e-4 || u <= 1e-4) continue;
+                Pt X = b + d1 * t;
+                if (ptDist(X, b) > 110.0 || ptDist(X, c) > 110.0) continue;
+                if (ptCross(X - b, c - b) <= 1e-4) continue;
+                // Every intermediate vertex v_{i+1}..v_{i+k-2} must lie inside triangle (b, X, c)
+                // so replacing v_i..v_{i+k-1} with X strictly expands poly (P <= P').
+                bool allInCap = true;
+                for (std::size_t s = 1; s + 1 < k; ++s) {
+                    if (!pointInTri(poly[(i + s) % n], b, X, c)) { allInCap = false; break; }
+                }
+                if (!allInCap) continue;
+                if (!coverGrid.triangleSafe(b, X, c, myZ, myId, b, c)) continue;
+                // Verify no non-chain vertex or hole vertex lies inside (b, X, c) and no edge crossings.
+                bool clean = true;
+                for (std::size_t pIdx = 0; pIdx < n && clean; ++pIdx) {
+                    bool inChain = (pIdx == iPrev || pIdx == iNext);
+                    for (std::size_t s = 0; s < k && !inChain; ++s) {
+                        if (pIdx == (i + s) % n) inChain = true;
+                    }
+                    if (!inChain && pointInTri(poly[pIdx], b, X, c)) clean = false;
+                }
+                if (!clean) continue;
+                for (std::size_t e = 0; e < n && clean; ++e) {
+                    std::size_t e2 = (e + 1) % n;
+                    bool touch = (e == iPrev || e2 == iPrev || e == iNext || e2 == iNext);
+                    for (std::size_t s = 0; s < k && !touch; ++s) {
+                        std::size_t vi = (i + s) % n;
+                        if (e == vi || e2 == vi) touch = true;
+                    }
+                    if (touch) continue;
+                    if (segmentsProperlyIntersect(a, X, poly[e], poly[e2]) ||
+                        segmentsProperlyIntersect(X, d, poly[e], poly[e2])) {
+                        clean = false;
+                    }
+                }
+                if (!clean) continue;
+                for (auto const& h : holes) {
+                    for (std::size_t e = 0; e < h.size() && clean; ++e) {
+                        if (pointInTri(h[e], b, X, c) ||
+                            segmentsProperlyIntersect(a, X, h[e], h[(e + 1) % h.size()]) ||
+                            segmentsProperlyIntersect(X, d, h[e], h[(e + 1) % h.size()])) {
+                            clean = false;
+                        }
+                    }
+                    if (!clean) break;
+                }
+                if (!clean) continue;
+
+                std::vector<Pt> rebuilt;
+                rebuilt.reserve(n - (k - 1));
+                for (std::size_t pIdx = 0; pIdx < n; ++pIdx) {
+                    if (pIdx == i) {
+                        rebuilt.push_back(X);
+                        continue;
+                    }
+                    bool drop = false;
+                    for (std::size_t s = 1; s < k; ++s) {
+                        if (pIdx == (i + s) % n) { drop = true; break; }
+                    }
+                    if (!drop) rebuilt.push_back(poly[pIdx]);
+                }
+                poly = std::move(rebuilt);
+                stats.coverVerticesCollapsed += static_cast<int>(k - 1);
+                changed = true;
+                collapsed = true;
+                break;
+            }
+            if (collapsed) break;
+        }
+
+        // Move C: Multi-vertex concave bay chord shortcut (v_i -> v_{i+k}, k = 2..20)
         // Collapses wavy/stepped concave chains underneath higher-Z regions in one shot!
         for (std::size_t i = 0; i < poly.size() && poly.size() > 4; ++i) {
             std::size_t const n = poly.size();
-            std::size_t const maxK = std::min<std::size_t>(7, n - 3);
+            std::size_t const maxK = std::min<std::size_t>(20, n - 3);
             bool collapsed = false;
             for (std::size_t k = maxK; k >= 2; --k) {
                 std::size_t const j = (i + k) % n;
@@ -2642,6 +3047,25 @@ void simplifyCoveredPolygon(
                 break;
             }
             if (collapsed) break;
+        }
+
+        // Move D: Lossless SHRINK of convex ears (a, b, c) that lie 100% strictly underneath
+        // higher-Z layers (rawZ > myZ with safety margin) — huge win on layered/stacked SVGs!
+        for (std::size_t i = 0; i < poly.size() && poly.size() > 3; ) {
+            std::size_t const n = poly.size();
+            std::size_t const ip = (i + n - 1) % n;
+            std::size_t const in = (i + 1) % n;
+            Pt a = poly[ip], b = poly[i], c = poly[in];
+            if (ptCross(b - a, c - b) > 1e-4) {
+                if (coverGrid.triangleStrictlyCovered(a, b, c, myZ) &&
+                    noSelfHit(a, b, c, ip, i, in, a, c, false, {}, {})) {
+                    poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(i));
+                    ++stats.coverVerticesCollapsed;
+                    changed = true;
+                    continue;
+                }
+            }
+            ++i;
         }
 
         if (!changed) break;
@@ -2854,8 +3278,9 @@ void bleedTriangleInternalEdges(
         if (std::abs(den) < 1e-7) return fallback;
         double t = ptCross(l2.p - l1.p, l2.d) / den;
         Pt hit = l1.p + l1.d * t;
-        // Clamp miter spikes on ultra-acute angles.
-        if (ptDist(hit, fallback) > 1.2) return fallback;
+        // Clamp miter displacement smoothly on ultra-acute angles instead of dropping bleed to zero.
+        double const dist = ptDist(hit, fallback);
+        if (dist > 1.5) return fallback + (hit - fallback) * (1.5 / dist);
         return hit;
     };
     Line eAB = makeEdge(a, b, intAB);
@@ -2869,6 +3294,199 @@ void bleedTriangleInternalEdges(
         b = nb;
         c = nc;
     }
+}
+
+// Fits a single minimal-area GD primitive (OBB Block, Skewed Parallelogram Block, or Triangle)
+// enclosing `hull` and passing the caller's exact safety predicate `checkSafe(corners)`.
+template <typename SafeFn>
+bool fitSingleConvexPrimitive(
+    std::vector<Pt> const& hull,
+    double refArea,
+    bool allowBlocks,
+    double seamBleed,
+    double toGrid,
+    std::uint16_t color,
+    std::int16_t layer,
+    SafeFn&& checkSafe,
+    Primitive& outPrim
+) {
+    if (hull.size() < 3) return false;
+
+    double bestArea = 1e30;
+    bool found = false;
+
+    // Collect hull edges sorted by length descending (dominant boundary edges make the tightest frames).
+    struct HullEdge {
+        Pt p{};
+        Pt d{};
+        Pt unit{};
+        double len = 0.0;
+    };
+    std::vector<HullEdge> edges;
+    edges.reserve(hull.size());
+    for (std::size_t i = 0; i < hull.size(); ++i) {
+        Pt d = hull[(i + 1) % hull.size()] - hull[i];
+        double l = std::hypot(d.x, d.y);
+        if (l > 1e-4) edges.push_back({hull[i], d, d * (1.0 / l), l});
+    }
+    if (edges.empty()) return false;
+    std::sort(edges.begin(), edges.end(), [](auto const& a, auto const& b) { return a.len > b.len; });
+
+    // (A) Orthogonal OBBs (AABB + top 12 longest hull edge axes).
+    if (allowBlocks && hull.size() <= 48) {
+        struct BoxCand {
+            double area = 1e30;
+            double cx = 0, cy = 0, w = 0, h = 0, angle = 0, skew = 0;
+            std::vector<Pt> corners;
+        };
+        std::vector<BoxCand> cands;
+        auto evalObb = [&](double ux, double uy) {
+            double vx = -uy, vy = ux;
+            double minU = 1e30, maxU = -1e30, minV = 1e30, maxV = -1e30;
+            for (Pt p : hull) {
+                double pu = p.x * ux + p.y * uy;
+                double pv = p.x * vx + p.y * vy;
+                minU = std::min(minU, pu); maxU = std::max(maxU, pu);
+                minV = std::min(minV, pv); maxV = std::max(maxV, pv);
+            }
+            double bw = maxU - minU, bh = maxV - minV;
+            if (bw < 0.25 || bh < 0.25) return;
+            double area = bw * bh;
+            if (area > std::max(refArea * 4.5, 64.0)) return;
+            double cu = 0.5 * (minU + maxU), cv = 0.5 * (minV + maxV);
+            Pt c{cu * ux + cv * vx, cu * uy + cv * vy};
+            Pt hu{ux * (bw * 0.5), uy * (bw * 0.5)};
+            Pt hv{vx * (bh * 0.5), vy * (bh * 0.5)};
+            std::vector<Pt> box{c - hu - hv, c + hu - hv, c + hu + hv, c - hu + hv};
+            if (polygonSignedArea(box) < 0.0) std::swap(box[1], box[3]);
+            cands.push_back({area, c.x, c.y, bw, bh, std::atan2(uy, ux), 0.0, std::move(box)});
+        };
+        evalObb(1.0, 0.0);
+        std::size_t const obbAxes = std::min<std::size_t>(edges.size(), 12);
+        for (std::size_t i = 0; i < obbAxes; ++i) {
+            evalObb(edges[i].unit.x, edges[i].unit.y);
+        }
+
+        // (B) Skewed Parallelograms from pairs of top 6 longest non-parallel hull edges!
+        std::size_t const skewAxes = std::min<std::size_t>(edges.size(), 6);
+        for (std::size_t i = 0; i < skewAxes; ++i) {
+            for (std::size_t j = i + 1; j < skewAxes; ++j) {
+                Pt uAxis = edges[i].unit;
+                Pt vAxis = edges[j].unit;
+                double det = ptCross(uAxis, vAxis);
+                if (det < 0.0) { vAxis = vAxis * -1.0; det = -det; }
+                if (det < 0.34) continue; // |skew| > ~70 deg
+                double xa = std::atan2(uAxis.y, uAxis.x);
+                double ya = std::atan2(vAxis.y, vAxis.x);
+                double delta = normalizePositiveAngle(ya - xa);
+                double skewDeg = delta * 180.0 / kPiD - 90.0;
+                if (std::abs(skewDeg) > 70.0) continue;
+                double minCu = 1e30, maxCu = -1e30, minCv = 1e30, maxCv = -1e30;
+                for (Pt p : hull) {
+                    double cu = ptCross(p, vAxis) / det;
+                    double cv = ptCross(uAxis, p) / det;
+                    minCu = std::min(minCu, cu); maxCu = std::max(maxCu, cu);
+                    minCv = std::min(minCv, cv); maxCv = std::max(maxCv, cv);
+                }
+                double bw = maxCu - minCu, bv = maxCv - minCv;
+                if (bw < 0.25 || bv < 0.25) continue;
+                double area = bw * bv * det;
+                if (area > std::max(refArea * 4.5, 64.0)) continue;
+                double midCu = 0.5 * (minCu + maxCu), midCv = 0.5 * (minCv + maxCv);
+                Pt ctr = uAxis * midCu + vAxis * midCv;
+                Pt hu = uAxis * (bw * 0.5);
+                Pt hv = vAxis * (bv * 0.5);
+                std::vector<Pt> box{ctr - hu - hv, ctr + hu - hv, ctr + hu + hv, ctr - hu + hv};
+                if (polygonSignedArea(box) < 0.0) std::swap(box[1], box[3]);
+                cands.push_back({area, ctr.x, ctr.y, bw, bv, xa, skewDeg, std::move(box)});
+            }
+        }
+
+        std::sort(cands.begin(), cands.end(), [](auto const& a, auto const& b) {
+            return a.area < b.area;
+        });
+        std::size_t const tries = std::min<std::size_t>(cands.size(), 6);
+        for (std::size_t k = 0; k < tries; ++k) {
+            auto const& o = cands[k];
+            if (o.area >= bestArea) break;
+            if (checkSafe(o.corners)) {
+                bestArea = o.area;
+                outPrim = Primitive{
+                    static_cast<float>(o.cx * toGrid),
+                    static_cast<float>(o.cy * toGrid),
+                    static_cast<float>((o.w + seamBleed) * toGrid),
+                    static_cast<float>((o.h + seamBleed) * toGrid),
+                    static_cast<float>(o.angle * 180.0 / kPiD),
+                    color, PrimitiveKind::Block, layer, 0
+                };
+                outPrim.skew = static_cast<float>(o.skew);
+                found = true;
+                break;
+            }
+        }
+    }
+
+    // (C) Enclosing Triangle from triples among top 8 longest hull edges!
+    if (edges.size() >= 3 && hull.size() <= 32) {
+        auto intersectLines = [](Pt p1, Pt d1, Pt p2, Pt d2, Pt& hit) -> bool {
+            double den = ptCross(d1, d2);
+            if (std::abs(den) < 1e-6) return false;
+            double t = ptCross(p2 - p1, d2) / den;
+            hit = p1 + d1 * t;
+            return std::isfinite(hit.x) && std::isfinite(hit.y);
+        };
+        std::size_t const triEdges = std::min<std::size_t>(edges.size(), 8);
+        struct TriCand {
+            double area = 1e30;
+            Pt t0{}, t1{}, t2{};
+        };
+        std::vector<TriCand> tcands;
+        for (std::size_t i = 0; i < triEdges; ++i) {
+            for (std::size_t j = i + 1; j < triEdges; ++j) {
+                Pt v01{};
+                if (!intersectLines(edges[i].p, edges[i].d, edges[j].p, edges[j].d, v01)) continue;
+                for (std::size_t k = j + 1; k < triEdges; ++k) {
+                    Pt v12{}, v20{};
+                    if (!intersectLines(edges[j].p, edges[j].d, edges[k].p, edges[k].d, v12)) continue;
+                    if (!intersectLines(edges[k].p, edges[k].d, edges[i].p, edges[i].d, v20)) continue;
+                    double area = 0.5 * std::abs(ptCross(v12 - v01, v20 - v01));
+                    if (area < 1.0 || area >= bestArea || area > std::max(refArea * 4.5, 64.0)) continue;
+                    Pt t0 = v01, t1 = v12, t2 = v20;
+                    if (ptCross(t1 - t0, t2 - t0) < 0.0) std::swap(t1, t2);
+                    bool coversAll = true;
+                    for (Pt hp : hull) {
+                        if (!pointInTri(hp, t0, t1, t2)) { coversAll = false; break; }
+                    }
+                    if (!coversAll) continue;
+                    if (triangleBestSkewAbs(t0, t1, t2) > 73.5) continue;
+                    tcands.push_back({area, t0, t1, t2});
+                }
+            }
+        }
+        std::sort(tcands.begin(), tcands.end(), [](auto const& a, auto const& b) {
+            return a.area < b.area;
+        });
+        std::size_t const tries = std::min<std::size_t>(tcands.size(), 4);
+        for (std::size_t k = 0; k < tries; ++k) {
+            auto const& tc = tcands[k];
+            if (tc.area >= bestArea) break;
+            if (!checkSafe({tc.t0, tc.t1, tc.t2})) continue;
+            std::vector<Primitive> tmp;
+            Pt a = tc.t0, b = tc.t1, c = tc.t2;
+            if (seamBleed > 0.0) {
+                bleedTriangleInternalEdges(a, b, c, true, true, true, seamBleed * 0.5);
+            }
+            emitSingleTriangle(tmp, a, b, c, toGrid, color, layer);
+            if (tmp.size() == 1) {
+                bestArea = tc.area;
+                outPrim = tmp.front();
+                found = true;
+                break;
+            }
+        }
+    }
+
+    return found;
 }
 
 void emitPolygonPrimitives(
@@ -2936,112 +3554,25 @@ void emitPolygonPrimitives(
         }
     }
 
-    //    2b) Whole-region lossless cover fitting (1 Block OBB, 1 Triangle, or 1 Circle)
-    //        for ANY hole-free covered polygon (collapses 4..30 triangles into 1 object at 0.00 dB loss!).
+    //    2b) Whole-region lossless cover fitting (1 Block OBB, 1 Skewed Parallelogram, 1 Triangle,
+    //        or 1 Partial-Arc Circle) for ANY hole-free covered polygon (0.00 dB visual loss!).
     if (cleanHoles.empty() && outer.size() >= 4 && coverGrid && coverGrid->valid()) {
         auto hull = convexHullCCW(outer);
+        double const outerArea = std::abs(polygonSignedArea(outer));
 
-        // (i) Try whole-region enclosing Block (AABB + minimum-area rotating-calipers OBB).
-        if (options.mergeParallelograms && hull.size() >= 3 && hull.size() <= 40) {
-            struct ObbCand {
-                double area = 1e30;
-                double cx = 0, cy = 0, w = 0, h = 0, angle = 0;
-                std::vector<Pt> corners;
-            };
-            std::vector<ObbCand> obbs;
-            auto evalAxis = [&](double ux, double uy) {
-                double vx = -uy, vy = ux;
-                double minU = 1e30, maxU = -1e30, minV = 1e30, maxV = -1e30;
-                for (Pt p : hull) {
-                    double pu = p.x * ux + p.y * uy;
-                    double pv = p.x * vx + p.y * vy;
-                    minU = std::min(minU, pu); maxU = std::max(maxU, pu);
-                    minV = std::min(minV, pv); maxV = std::max(maxV, pv);
-                }
-                double bw = maxU - minU, bh = maxV - minV;
-                if (bw < 0.2 || bh < 0.2) return;
-                double cu = 0.5 * (minU + maxU), cv = 0.5 * (minV + maxV);
-                Pt c{cu * ux + cv * vx, cu * uy + cv * vy};
-                Pt hu{ux * (bw * 0.5), uy * (bw * 0.5)};
-                Pt hv{vx * (bh * 0.5), vy * (bh * 0.5)};
-                std::vector<Pt> box{c - hu - hv, c + hu - hv, c + hu + hv, c - hu + hv};
-                if (polygonSignedArea(box) < 0.0) std::swap(box[1], box[3]);
-                obbs.push_back({bw * bh, c.x, c.y, bw, bh, std::atan2(uy, ux), std::move(box)});
-            };
-            evalAxis(1.0, 0.0);
-            for (std::size_t i = 0; i < hull.size(); ++i) {
-                Pt d = hull[(i + 1) % hull.size()] - hull[i];
-                double l = std::hypot(d.x, d.y);
-                if (l > 1e-4) evalAxis(d.x / l, d.y / l);
-            }
-            std::sort(obbs.begin(), obbs.end(), [](auto const& a, auto const& b) {
-                return a.area < b.area;
-            });
-            std::size_t const tries = std::min<std::size_t>(obbs.size(), 4);
-            for (std::size_t k = 0; k < tries; ++k) {
-                auto const& o = obbs[k];
-                if (coverGrid->polygonExcessSafe(o.corners, outer, coverZ, coverId)) {
-                    out.push_back({
-                        static_cast<float>(o.cx * toGrid),
-                        static_cast<float>(o.cy * toGrid),
-                        static_cast<float>(o.w * toGrid),
-                        static_cast<float>(o.h * toGrid),
-                        static_cast<float>(o.angle * 180.0 / kPiD),
-                        color, PrimitiveKind::Block, layer, 0
-                    });
-                    ++stats.parallelogramsMerged;
-                    return;
-                }
-            }
-        }
-
-        // (ii) Try whole-region enclosing Triangle (extend 3 hull edges for compact covered shapes!).
-        if (hull.size() >= 3 && hull.size() <= 10) {
-            std::size_t const hn = hull.size();
-            auto intersectLines = [](Pt p1, Pt d1, Pt p2, Pt d2, Pt& hit) -> bool {
-                double den = ptCross(d1, d2);
-                if (std::abs(den) < 1e-6) return false;
-                double t = ptCross(p2 - p1, d2) / den;
-                hit = p1 + d1 * t;
-                return std::isfinite(hit.x) && std::isfinite(hit.y);
-            };
-            double bestArea = 1e30;
-            bool foundTri = false;
-            Pt bestT0{}, bestT1{}, bestT2{};
-            for (std::size_t i = 0; i < hn; ++i) {
-                Pt pi = hull[i], di = hull[(i + 1) % hn] - hull[i];
-                for (std::size_t j = i + 1; j < hn; ++j) {
-                    Pt pj = hull[j], dj = hull[(j + 1) % hn] - hull[j];
-                    Pt v01{};
-                    if (!intersectLines(pi, di, pj, dj, v01)) continue;
-                    for (std::size_t k = j + 1; k < hn; ++k) {
-                        Pt pk = hull[k], dk = hull[(k + 1) % hn] - hull[k];
-                        Pt v12{}, v20{};
-                        if (!intersectLines(pj, dj, pk, dk, v12)) continue;
-                        if (!intersectLines(pk, dk, pi, di, v20)) continue;
-                        double area = 0.5 * std::abs(ptCross(v12 - v01, v20 - v01));
-                        if (area < 1.0 || area >= bestArea || area > std::abs(polygonSignedArea(outer)) * 4.5) continue;
-                        Pt t0 = v01, t1 = v12, t2 = v20;
-                        if (ptCross(t1 - t0, t2 - t0) < 0.0) std::swap(t1, t2);
-                        // Verify all hull vertices lie inside (t0, t1, t2)
-                        bool coversAll = true;
-                        for (Pt hp : hull) {
-                            if (!pointInTri(hp, t0, t1, t2)) { coversAll = false; break; }
-                        }
-                        if (!coversAll) continue;
-                        if (triangleBestSkewAbs(t0, t1, t2) > 73.5) continue;
-                        if (!coverGrid->polygonExcessSafe({t0, t1, t2}, outer, coverZ, coverId)) continue;
-                        bestArea = area;
-                        bestT0 = t0; bestT1 = t1; bestT2 = t2;
-                        foundTri = true;
-                    }
-                }
-            }
-            if (foundTri) {
-                emitSingleTriangle(out, bestT0, bestT1, bestT2, toGrid, color, layer);
-                ++stats.triPairsCollapsed;
-                return;
-            }
+        // (i) & (ii) Try whole-region enclosing OBB, Skewed Parallelogram, or Triangle!
+        Primitive wholePrim{};
+        if (fitSingleConvexPrimitive(
+                hull, outerArea, options.mergeParallelograms, 0.0,
+                toGrid, color, layer,
+                [&](std::vector<Pt> const& corners) {
+                    return coverGrid->polygonExcessSafe(corners, outer, coverZ, coverId);
+                },
+                wholePrim)) {
+            out.push_back(wholePrim);
+            if (wholePrim.kind == PrimitiveKind::Block) ++stats.parallelogramsMerged;
+            else ++stats.triPairsCollapsed;
+            return;
         }
 
         // (iii) Partial-arc covered Circle fitting (e.g. cheek blush, iris behind eyelid, round buttons!)
@@ -3082,7 +3613,7 @@ void emitPolygonPrimitives(
                     double rSum = 0.0;
                     for (Pt p : exposed) rSum += std::hypot(p.x - cx, p.y - cy);
                     double r = rSum / nExp;
-                    if (r >= 2.5 && r <= 300.0) {
+                    if (r >= 2.5 && r <= 600.0) {
                         double maxArcErr = 0.0;
                         for (Pt p : exposed) {
                             maxArcErr = std::max(maxArcErr, std::abs(std::hypot(p.x - cx, p.y - cy) - r));
@@ -3113,6 +3644,342 @@ void emitPolygonPrimitives(
         }
     }
 
+    //    2c) Exact Rounded Rectangle / Capsule detection (2 Blocks + 4 Circles = 6 objects, or
+    //        1 Block + 2 Circles = 3 objects for capsules -> replaces 20..50 boundary triangles
+    //        with perfectly smooth circular corners!).
+    if (cleanHoles.empty() && options.detectEllipses && options.mergeParallelograms && outer.size() >= 10) {
+        auto const& refPoly = (outerHighRes.size() >= outer.size()) ? outerHighRes : outer;
+        double const polyArea = std::abs(polygonSignedArea(refPoly));
+        if (polyArea >= 64.0) {
+            auto hull = convexHullCCW(refPoly);
+            if (hull.size() >= 8) {
+                // Gather candidate axes: axis-aligned (1,0) + top 6 longest hull edges.
+                std::vector<std::pair<double, Pt>> axes;
+                axes.push_back({1e9, {1.0, 0.0}});
+                for (std::size_t i = 0; i < hull.size(); ++i) {
+                    Pt d = hull[(i + 1) % hull.size()] - hull[i];
+                    double l = std::hypot(d.x, d.y);
+                    if (l > 4.0) axes.push_back({l, d * (1.0 / l)});
+                }
+                std::sort(axes.begin() + 1, axes.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
+                std::size_t const maxAxes = std::min<std::size_t>(axes.size(), 7);
+                for (std::size_t ai = 0; ai < maxAxes; ++ai) {
+                    Pt u = axes[ai].second;
+                    Pt v{-u.y, u.x};
+                    double minU = 1e30, maxU = -1e30, minV = 1e30, maxV = -1e30;
+                    for (Pt p : refPoly) {
+                        double pu = ptDot(p, u), pv = ptDot(p, v);
+                        minU = std::min(minU, pu); maxU = std::max(maxU, pu);
+                        minV = std::min(minV, pv); maxV = std::max(maxV, pv);
+                    }
+                    double bw = maxU - minU, bh = maxV - minV;
+                    double minSide = std::min(bw, bh);
+                    if (minSide < 8.0) continue;
+                    double boxArea = bw * bh;
+                    double cornerCut = boxArea - polyArea;
+                    if (cornerCut <= 2.0) continue;
+                    double r = std::sqrt(cornerCut / (4.0 - kPiD));
+                    r = std::min(r, minSide * 0.5);
+                    if (r < 2.5) continue;
+                    double const hw = bw * 0.5, hh = bh * 0.5;
+                    double const cu = 0.5 * (minU + maxU), cv = 0.5 * (minV + maxV);
+                    Pt const ctr = u * cu + v * cv;
+                    double const ix = std::max(0.0, hw - r);
+                    double const iy = std::max(0.0, hh - r);
+                    double const tol = std::min<double>(options.ellipseTolerance * 0.90, 1.55);
+                    double maxSdfErr = 0.0;
+                    double sumSdfErr = 0.0;
+                    int samples = 0;
+                    bool fits = true;
+                    for (std::size_t pi = 0; pi < refPoly.size(); ++pi) {
+                        Pt pts2[2] = {refPoly[pi], (refPoly[pi] + refPoly[(pi + 1) % refPoly.size()]) * 0.5};
+                        for (Pt p : pts2) {
+                            Pt d = p - ctr;
+                            double qx = std::abs(ptDot(d, u)) - ix;
+                            double qy = std::abs(ptDot(d, v)) - iy;
+                            double outD = std::hypot(std::max(qx, 0.0), std::max(qy, 0.0));
+                            double inD = std::min(std::max(qx, qy), 0.0);
+                            double sdf = std::abs(outD + inD - r);
+                            maxSdfErr = std::max(maxSdfErr, sdf);
+                            sumSdfErr += sdf;
+                            ++samples;
+                            if (maxSdfErr > tol) { fits = false; break; }
+                        }
+                        if (!fits) break;
+                    }
+                    if (!fits || (samples > 0 && sumSdfErr / samples > tol * 0.42)) continue;
+
+                    // Emit Capsule (1 Block + 2 Circles = 3 objs) or Rounded Rect (2 Blocks + 4 Circles = 6 objs)!
+                    float const angDeg = static_cast<float>(std::atan2(u.y, u.x) * 180.0 / kPiD);
+                    bool const capsuleX = (iy <= 0.35);
+                    bool const capsuleY = (ix <= 0.35);
+                    if (capsuleX && capsuleY) {
+                        // Actually a pure circle!
+                        out.push_back({
+                            static_cast<float>(ctr.x * toGrid), static_cast<float>(ctr.y * toGrid),
+                            static_cast<float>(bw * toGrid), static_cast<float>(bh * toGrid),
+                            angDeg, color, PrimitiveKind::Circle, layer, 0
+                        });
+                        ++stats.ellipsesFitted;
+                        return;
+                    }
+                    if (capsuleX) {
+                        out.push_back({
+                            static_cast<float>(ctr.x * toGrid), static_cast<float>(ctr.y * toGrid),
+                            static_cast<float>((ix * 2.0) * toGrid), static_cast<float>(bh * toGrid),
+                            angDeg, color, PrimitiveKind::Block, layer, 0
+                        });
+                        for (double sgn : {-1.0, 1.0}) {
+                            Pt cc = ctr + u * (sgn * ix);
+                            out.push_back({
+                                static_cast<float>(cc.x * toGrid), static_cast<float>(cc.y * toGrid),
+                                static_cast<float>(r * 2.0 * toGrid), static_cast<float>(r * 2.0 * toGrid),
+                                0.f, color, PrimitiveKind::Circle, layer, 0
+                            });
+                        }
+                        stats.ellipsesFitted += 2;
+                        ++stats.parallelogramsMerged;
+                        return;
+                    }
+                    if (capsuleY) {
+                        out.push_back({
+                            static_cast<float>(ctr.x * toGrid), static_cast<float>(ctr.y * toGrid),
+                            static_cast<float>(bw * toGrid), static_cast<float>((iy * 2.0) * toGrid),
+                            angDeg, color, PrimitiveKind::Block, layer, 0
+                        });
+                        for (double sgn : {-1.0, 1.0}) {
+                            Pt cc = ctr + v * (sgn * iy);
+                            out.push_back({
+                                static_cast<float>(cc.x * toGrid), static_cast<float>(cc.y * toGrid),
+                                static_cast<float>(r * 2.0 * toGrid), static_cast<float>(r * 2.0 * toGrid),
+                                0.f, color, PrimitiveKind::Circle, layer, 0
+                            });
+                        }
+                        stats.ellipsesFitted += 2;
+                        ++stats.parallelogramsMerged;
+                        return;
+                    }
+                    // Full Rounded Rectangle (only if strictly cheaper than triangulation: >= 9 vertices -> >= 7 tris).
+                    if (outer.size() >= 9) {
+                        out.push_back({
+                            static_cast<float>(ctr.x * toGrid), static_cast<float>(ctr.y * toGrid),
+                            static_cast<float>(bw * toGrid), static_cast<float>((iy * 2.0) * toGrid),
+                            angDeg, color, PrimitiveKind::Block, layer, 0
+                        });
+                        out.push_back({
+                            static_cast<float>(ctr.x * toGrid), static_cast<float>(ctr.y * toGrid),
+                            static_cast<float>((ix * 2.0) * toGrid), static_cast<float>(bh * toGrid),
+                            angDeg, color, PrimitiveKind::Block, layer, 0
+                        });
+                        for (double su : {-1.0, 1.0}) {
+                            for (double sv : {-1.0, 1.0}) {
+                                Pt cc = ctr + u * (su * ix) + v * (sv * iy);
+                                out.push_back({
+                                    static_cast<float>(cc.x * toGrid), static_cast<float>(cc.y * toGrid),
+                                    static_cast<float>(r * 2.0 * toGrid), static_cast<float>(r * 2.0 * toGrid),
+                                    0.f, color, PrimitiveKind::Circle, layer, 0
+                                });
+                            }
+                        }
+                        stats.ellipsesFitted += 4;
+                        stats.parallelogramsMerged += 2;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    //    2d) Pre-Triangulation Convex Curved Arc -> Circle Chopper!
+    //        Detects smooth convex arcs along ANY polygon boundary (k >= 4 edges -> k-1 >= 3 interior
+    //        vertices), replaces the entire arc with 1 mathematically smooth Circle (ID 3637) verified
+    //        on coverGrid (safe inside own region & under higher-Z cover, sub-pixel on exposed arc),
+    //        and deletes the k-1 arc vertices so the remaining core triangulates with k-2 fewer objects!
+    if (options.detectEllipses && coverGrid && coverGrid->valid() && outer.size() >= 6) {
+        double const arcTol = std::clamp<double>(options.ellipseTolerance * 1.25, 1.0, 2.6);
+        double const arcExpTol = std::clamp<double>(options.quadTolerance * 1.15, 0.65, 1.65);
+        double const origPolyArea = std::abs(polygonSignedArea(outer));
+        int choppedArcs = 0;
+        bool choppedAny = true;
+        while (choppedAny && outer.size() >= 6 && choppedArcs < 16) {
+            choppedAny = false;
+            std::size_t const n = outer.size();
+            std::size_t const maxK = std::min<std::size_t>(n - 3, 64);
+            // Greedy by longest arc k first to maximize triangles eliminated per Circle.
+            for (std::size_t k = maxK; k >= 3 && !choppedAny; --k) {
+                for (std::size_t i = 0; i < n && !choppedAny; ++i) {
+                    Pt p0 = outer[i];
+                    Pt pK = outer[(i + k) % n];
+                    Pt chord = pK - p0;
+                    double chordLenSq = ptDistSq(p0, pK);
+                    if (chordLenSq < 9.0) continue;
+
+                    // Verify every interior vertex is strictly convex, smoothly curved, and bulges outward.
+                    bool arcValid = true;
+                    double maxBulgeSq = 0.0;
+                    double totalTurn = 0.0;
+                    std::vector<Pt> arcPts;
+                    arcPts.reserve(k + 1);
+                    for (std::size_t s = 0; s <= k; ++s) {
+                        arcPts.push_back(outer[(i + s) % n]);
+                    }
+                    for (std::size_t s = 1; s < k; ++s) {
+                        Pt e1 = arcPts[s] - arcPts[s - 1];
+                        Pt e2 = arcPts[s + 1] - arcPts[s];
+                        double l1 = std::hypot(e1.x, e1.y);
+                        double l2 = std::hypot(e2.x, e2.y);
+                        if (l1 < 1e-4 || l2 < 1e-4) { arcValid = false; break; }
+                        if (ptCross(e1, e2) <= 1e-3) { arcValid = false; break; }
+                        double cs = std::clamp(ptDot(e1, e2) / (l1 * l2), -1.0, 1.0);
+                        if (cs < 0.42) { arcValid = false; break; } // turn > ~65 deg
+                        totalTurn += std::acos(cs);
+                        if (ptCross(chord, arcPts[s] - p0) >= -1e-3) { arcValid = false; break; }
+                        maxBulgeSq = std::max(maxBulgeSq, pointToSegmentDistSq(arcPts[s], p0, pK));
+                    }
+                    if (!arcValid || maxBulgeSq < 1.32) continue;
+                    if (k == 3 && totalTurn < 0.60) continue; // ~34 deg minimum sweep for 3-edge arc
+
+                    // Kasa least-squares circle fit on arcPts[0..k].
+                    double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sz = 0, sxz = 0, syz = 0;
+                    double const mPts = static_cast<double>(arcPts.size());
+                    for (Pt p : arcPts) {
+                        double z = p.x * p.x + p.y * p.y;
+                        sx += p.x; sy += p.y;
+                        sxx += p.x * p.x; syy += p.y * p.y; sxy += p.x * p.y;
+                        sz += z; sxz += p.x * z; syz += p.y * z;
+                    }
+                    double A = mPts * sxx - sx * sx;
+                    double B = mPts * sxy - sx * sy;
+                    double C = mPts * syy - sy * sy;
+                    double D = 0.5 * (mPts * sxz - sx * sz);
+                    double E = 0.5 * (mPts * syz - sy * sz);
+                    double det = A * C - B * B;
+                    if (std::abs(det) < 1e-4) continue;
+                    double cx = (D * C - B * E) / det;
+                    double cy = (A * E - B * D) / det;
+                    double rSum = 0.0;
+                    for (Pt p : arcPts) rSum += std::hypot(p.x - cx, p.y - cy);
+                    double r = rSum / mPts;
+                    if (r < 3.0 || r > 900.0) continue;
+                    if (kPiD * r * r > std::max(origPolyArea * 4.0, 640.0)) continue;
+
+                    // Verify every arc vertex lies on the circle within effArcTol AND no single chord
+                    // subtends an excessive sagitta (preventing a long straight edge from pretending to be an arc).
+                    double const effArcTol = (k == 3) ? (arcTol * 0.65) : arcTol;
+                    double maxErr = 0.0, sumErr = 0.0;
+                    bool fitOk = true;
+                    for (std::size_t s = 0; s <= k; ++s) {
+                        double err = std::abs(std::hypot(arcPts[s].x - cx, arcPts[s].y - cy) - r);
+                        maxErr = std::max(maxErr, err);
+                        sumErr += err;
+                        if (err > effArcTol) { fitOk = false; break; }
+                        if (s < k) {
+                            double segL = ptDist(arcPts[s], arcPts[s + 1]);
+                            // Chord sagitta = r - sqrt(r^2 - (L/2)^2); reject huge chords > 0.9*r.
+                            if (segL > r * 0.90) { fitOk = false; break; }
+                        }
+                    }
+                    if (!fitOk || (sumErr / mPts) > effArcTol * 0.50) continue;
+
+                    // Build convex cap fan triangles (CCW) and verify chord doesn't cross polygon or holes.
+                    std::vector<std::array<Pt, 3>> capTris;
+                    capTris.reserve(k - 1);
+                    for (std::size_t s = 1; s < k; ++s) {
+                        Pt ta = arcPts[0], tb = arcPts[s], tc = arcPts[s + 1];
+                        if (ptCross(tb - ta, tc - ta) < 0.0) std::swap(tb, tc);
+                        capTris.push_back({ta, tb, tc});
+                    }
+                    bool geomClean = true;
+                    for (std::size_t e = 0; e < n && geomClean; ++e) {
+                        std::size_t e2 = (e + 1) % n;
+                        bool inArc = false;
+                        for (std::size_t s = 0; s < k; ++s) {
+                            if (e == (i + s) % n) { inArc = true; break; }
+                        }
+                        if (inArc) continue;
+                        if (e != i && e2 != i && e != (i + k) % n && e2 != (i + k) % n) {
+                            if (segmentsProperlyIntersect(p0, pK, outer[e], outer[e2])) {
+                                geomClean = false;
+                                break;
+                            }
+                        }
+                        // Ensure no non-arc vertex lies inside the removed cap.
+                        bool isArcVert = false;
+                        for (std::size_t s = 0; s <= k; ++s) {
+                            if (e == (i + s) % n) { isArcVert = true; break; }
+                        }
+                        if (!isArcVert) {
+                            for (auto const& ct : capTris) {
+                                if (pointInTri(outer[e], ct[0], ct[1], ct[2])) {
+                                    geomClean = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!geomClean) continue;
+                    for (auto const& h : cleanHoles) {
+                        for (std::size_t e = 0; e < h.size() && geomClean; ++e) {
+                            if (segmentsProperlyIntersect(p0, pK, h[e], h[(e + 1) % h.size()])) {
+                                geomClean = false;
+                                break;
+                            }
+                            for (auto const& ct : capTris) {
+                                if (pointInTri(h[e], ct[0], ct[1], ct[2])) {
+                                    geomClean = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!geomClean) break;
+                    }
+                    if (!geomClean) continue;
+
+                    // Verify full 360-deg circle stays inside own region / higher-Z cover / sub-pixel arc!
+                    if (!coverGrid->circleExcessSafe({cx, cy}, r, outer, coverZ, coverId, arcExpTol)) {
+                        continue;
+                    }
+
+                    // Commit: emit 1 Circle and delete the k-1 interior arc vertices!
+                    out.push_back({
+                        static_cast<float>(cx * toGrid),
+                        static_cast<float>(cy * toGrid),
+                        static_cast<float>(r * 2.0 * toGrid),
+                        static_cast<float>(r * 2.0 * toGrid),
+                        0.f, color, PrimitiveKind::Circle, layer, 0
+                    });
+                    ++stats.ellipsesFitted;
+                    ++choppedArcs;
+
+                    std::vector<Pt> nextOuter;
+                    nextOuter.reserve(n - (k - 1));
+                    for (std::size_t vi = 0; vi < n; ++vi) {
+                        bool drop = false;
+                        for (std::size_t s = 1; s < k; ++s) {
+                            if (vi == (i + s) % n) { drop = true; break; }
+                        }
+                        if (!drop) nextOuter.push_back(outer[vi]);
+                    }
+                    outer = std::move(nextOuter);
+                    choppedAny = true;
+                }
+            }
+        }
+        if (choppedArcs > 0) {
+            outer = cleanPolygon(outer, std::clamp(options.simplifyTolerance * 0.45, 0.30, 1.0));
+            if (outer.size() < 3 || std::abs(polygonSignedArea(outer)) < 0.5) return;
+            if (polygonSignedArea(outer) < 0.0) std::reverse(outer.begin(), outer.end());
+            if (cleanHoles.empty() && outer.size() == 4 && options.mergeParallelograms) {
+                if (tryEmitParallelogram(out, outer[0], outer[1], outer[2], outer[3],
+                                         options.quadTolerance, toGrid, color, layer,
+                                         0.0, coverGrid, coverZ, coverId)) {
+                    ++stats.parallelogramsMerged;
+                    return;
+                }
+            }
+        }
+    }
+
     // 3. Merge any remaining holes & triangulate.
     auto merged = mergeHolesIntoOuter(std::move(outer), std::move(cleanHoles));
     auto tris = triangulatePolygon(merged);
@@ -3131,7 +3998,7 @@ void emitPolygonPrimitives(
     };
 
     if (coverGrid && coverGrid->valid() && tris.size() >= 2) {
-        for (int pass = 0; pass < 4 && tris.size() >= 2; ++pass) {
+        for (int pass = 0; pass < 6 && tris.size() >= 2; ++pass) {
             std::unordered_map<std::uint64_t, std::pair<int, int>> mAdj;
             mAdj.reserve(tris.size() * 3);
             for (int ti = 0; ti < static_cast<int>(tris.size()); ++ti) {
@@ -3192,7 +4059,7 @@ void emitPolygonPrimitives(
                     double uPar = ptCross(cc - b, d1) / den;
                     if (t <= 1e-4 || uPar <= 1e-4) continue;
                     Pt X = b + d1 * t;
-                    if (ptDist(X, b) > 85.0 || ptDist(X, cc) > 85.0) continue;
+                    if (ptDist(X, b) > 110.0 || ptDist(X, cc) > 110.0) continue;
                     double excess = 0.5 * ptCross(X - b, cc - b);
                     if (excess <= 1e-4 || excess >= best.excess) continue;
                     if (triangleBestSkewAbs(a, X, d) > 73.5) continue;
@@ -3225,6 +4092,126 @@ void emitPolygonPrimitives(
                 if (!dead[ti]) nextTris.push_back(tris[ti]);
             }
             tris = std::move(nextTris);
+        }
+    }
+
+    // 3b2. Lossless Parallelogram-Seeking Diagonal Flips (Allium-inspired):
+    //      Before building final adjacency, flip internal diagonals of convex quads whenever
+    //      the flip strictly increases the count of parallelogram-mergeable adjacent pairs
+    //      without creating obtuse >74-deg split triangles (0.00 dB visual change!).
+    if (options.mergeParallelograms && tris.size() >= 3) {
+        double const flipParTol = options.quadTolerance * 1.35;
+        auto isQuadParallelogram = [&](Pt a, Pt b, Pt c, Pt d) -> bool {
+            if (ptCross(b - a, c - b) <= 1e-5 || ptCross(c - b, d - c) <= 1e-5 ||
+                ptCross(d - c, a - d) <= 1e-5 || ptCross(a - d, b - a) <= 1e-5) return false;
+            Pt err = (a + c) - (b + d);
+            if (0.25 * std::hypot(err.x, err.y) > flipParTol) return false;
+            Pt u = ((b - a) + (c - d)) * 0.5;
+            Pt v = ((d - a) + (c - b)) * 0.5;
+            if (ptCross(u, v) <= 1e-5) return false;
+            double xa = std::atan2(u.y, u.x), ya = std::atan2(v.y, v.x);
+            double skewDeg = normalizePositiveAngle(ya - xa) * 180.0 / kPiD - 90.0;
+            return std::abs(skewDeg) <= 71.0;
+        };
+        auto pairFormsPar = [&](Tri const& ta, Tri const& tb, int eu, int ev) -> bool {
+            int p = oppVert(ta, eu, ev);
+            int q = oppVert(tb, eu, ev);
+            if (p == q) return false;
+            Pt pu = merged[static_cast<std::size_t>(eu)];
+            Pt pp = merged[static_cast<std::size_t>(p)];
+            Pt pv = merged[static_cast<std::size_t>(ev)];
+            Pt pq = merged[static_cast<std::size_t>(q)];
+            if (ptCross(pp - pu, pv - pu) < 0.0) std::swap(pp, pq);
+            return isQuadParallelogram(pu, pp, pv, pq);
+        };
+        for (int pass = 0; pass < 3; ++pass) {
+            std::unordered_map<std::uint64_t, std::pair<int, int>> fAdj;
+            fAdj.reserve(tris.size() * 3);
+            for (int ti = 0; ti < static_cast<int>(tris.size()); ++ti) {
+                int v[3] = {tris[static_cast<std::size_t>(ti)].a,
+                            tris[static_cast<std::size_t>(ti)].b,
+                            tris[static_cast<std::size_t>(ti)].c};
+                for (int e = 0; e < 3; ++e) {
+                    auto k = edgeKey(v[e], v[(e + 1) % 3]);
+                    auto it = fAdj.find(k);
+                    if (it == fAdj.end()) fAdj[k] = {ti, -1};
+                    else it->second.second = ti;
+                }
+            }
+            bool flippedAny = false;
+            std::vector<std::uint8_t> touched(tris.size(), 0);
+            for (auto const& [k, pair] : fAdj) {
+                int t1 = pair.first, t2 = pair.second;
+                if (t2 < 0 || touched[static_cast<std::size_t>(t1)] || touched[static_cast<std::size_t>(t2)]) continue;
+                int u = static_cast<int>(k >> 32);
+                int v = static_cast<int>(k & 0xffffffffu);
+                int p = oppVert(tris[static_cast<std::size_t>(t1)], u, v);
+                int q = oppVert(tris[static_cast<std::size_t>(t2)], u, v);
+                if (p == q) continue;
+                if (ptCross(merged[static_cast<std::size_t>(p)] - merged[static_cast<std::size_t>(u)],
+                            merged[static_cast<std::size_t>(v)] - merged[static_cast<std::size_t>(u)]) < 0.0) {
+                    std::swap(p, q);
+                }
+                Pt pu = merged[static_cast<std::size_t>(u)];
+                Pt pp = merged[static_cast<std::size_t>(p)];
+                Pt pv = merged[static_cast<std::size_t>(v)];
+                Pt pq = merged[static_cast<std::size_t>(q)];
+                if (ptCross(pp - pu, pv - pp) <= 1e-5 || ptCross(pv - pp, pq - pv) <= 1e-5 ||
+                    ptCross(pq - pv, pu - pq) <= 1e-5 || ptCross(pu - pq, pp - pu) <= 1e-5) {
+                    continue;
+                }
+                // Don't break an existing parallelogram between t1 and t2!
+                if (isQuadParallelogram(pu, pp, pv, pq)) continue;
+                // Never introduce an obtuse >74-deg split or ultra-thin sliver!
+                int oldSplits = (triNeedsObtuseSplit(pu, pp, pv) ? 1 : 0) +
+                                (triNeedsObtuseSplit(pu, pv, pq) ? 1 : 0);
+                int newSplits = (triNeedsObtuseSplit(pu, pp, pq) ? 1 : 0) +
+                                (triNeedsObtuseSplit(pp, pv, pq) ? 1 : 0);
+                if (newSplits > oldSplits) continue;
+                if (std::min(triMinAngleCos(pu, pp, pq), triMinAngleCos(pp, pv, pq)) < 0.06) continue;
+
+                // Score adjacent parallelogram matches on the 4 perimeter edges of quad (u,p,v,q) before vs after.
+                auto otherTri = [&](int a, int b) -> int {
+                    auto it = fAdj.find(edgeKey(a, b));
+                    if (it == fAdj.end() || it->second.second < 0) return -1;
+                    int x = it->second.first, y = it->second.second;
+                    if (x != t1 && x != t2) return x;
+                    if (y != t1 && y != t2) return y;
+                    return -1;
+                };
+                Tri oldT1 = {u, p, v}, oldT2 = {u, v, q};
+                Tri newT1 = {u, p, q}, newT2 = {p, v, q};
+                int nUP = otherTri(u, p), nPV = otherTri(p, v), nVQ = otherTri(v, q), nQU = otherTri(q, u);
+                int scoreOld = 0, scoreNew = 0;
+                if (nUP >= 0) {
+                    if (pairFormsPar(oldT1, tris[static_cast<std::size_t>(nUP)], u, p)) ++scoreOld;
+                    if (pairFormsPar(newT1, tris[static_cast<std::size_t>(nUP)], u, p)) ++scoreNew;
+                }
+                if (nPV >= 0) {
+                    if (pairFormsPar(oldT1, tris[static_cast<std::size_t>(nPV)], p, v)) ++scoreOld;
+                    if (pairFormsPar(newT2, tris[static_cast<std::size_t>(nPV)], p, v)) ++scoreNew;
+                }
+                if (nVQ >= 0) {
+                    if (pairFormsPar(oldT2, tris[static_cast<std::size_t>(nVQ)], v, q)) ++scoreOld;
+                    if (pairFormsPar(newT2, tris[static_cast<std::size_t>(nVQ)], v, q)) ++scoreNew;
+                }
+                if (nQU >= 0) {
+                    if (pairFormsPar(oldT2, tris[static_cast<std::size_t>(nQU)], q, u)) ++scoreOld;
+                    if (pairFormsPar(newT1, tris[static_cast<std::size_t>(nQU)], q, u)) ++scoreNew;
+                }
+                if (scoreNew > scoreOld) {
+                    tris[static_cast<std::size_t>(t1)] = newT1;
+                    tris[static_cast<std::size_t>(t2)] = newT2;
+                    touched[static_cast<std::size_t>(t1)] = 1;
+                    touched[static_cast<std::size_t>(t2)] = 1;
+                    if (nUP >= 0) touched[static_cast<std::size_t>(nUP)] = 1;
+                    if (nPV >= 0) touched[static_cast<std::size_t>(nPV)] = 1;
+                    if (nVQ >= 0) touched[static_cast<std::size_t>(nVQ)] = 1;
+                    if (nQU >= 0) touched[static_cast<std::size_t>(nQU)] = 1;
+                    flippedAny = true;
+                }
+            }
+            if (!flippedAny) break;
         }
     }
 
@@ -3264,6 +4251,113 @@ void emitPolygonPrimitives(
             triNbrs[static_cast<std::size_t>(pair.second)].push_back({pair.first, k});
         }
 
+        // 3c) Lossless Multi-Triangle Connected-Cluster Collapsing (3..28 triangles -> 1 Primitive)!
+        //     Grows connected clusters of triangles and fits 1 minimal OBB, Skewed Parallelogram,
+        //     or Enclosing Triangle whose excess stays strictly inside (rawId == myId || rawZ > myZ).
+        //     Works on BOTH covered under-layers AND exposed top-layer interior lobes (0.00 dB loss!).
+        if (coverGrid && coverGrid->valid() && tris.size() >= 3) {
+            std::vector<double> triArea(tris.size(), 0.0);
+            std::vector<std::array<Pt, 3>> triPts(tris.size());
+            for (std::size_t ti = 0; ti < tris.size(); ++ti) {
+                Pt a = merged[static_cast<std::size_t>(tris[ti].a)];
+                Pt b = merged[static_cast<std::size_t>(tris[ti].b)];
+                Pt c = merged[static_cast<std::size_t>(tris[ti].c)];
+                if (ptCross(b - a, c - a) < 0.0) std::swap(b, c);
+                triPts[ti] = {a, b, c};
+                triArea[ti] = 0.5 * std::abs(ptCross(b - a, c - a));
+            }
+            std::vector<int> seedOrder(tris.size());
+            std::iota(seedOrder.begin(), seedOrder.end(), 0);
+            std::sort(seedOrder.begin(), seedOrder.end(), [&](int a, int b) {
+                return triArea[static_cast<std::size_t>(a)] > triArea[static_cast<std::size_t>(b)];
+            });
+
+            std::vector<std::uint8_t> inCl(tris.size(), 0);
+            std::vector<int> cluster;
+            std::vector<std::array<Pt, 3>> clTris;
+            std::vector<Pt> clVerts;
+
+            for (int seed : seedOrder) {
+                if (consumed[static_cast<std::size_t>(seed)]) continue;
+                cluster.clear();
+                clTris.clear();
+                clVerts.clear();
+                cluster.push_back(seed);
+                inCl[static_cast<std::size_t>(seed)] = 1;
+                clTris.push_back(triPts[static_cast<std::size_t>(seed)]);
+                for (Pt p : triPts[static_cast<std::size_t>(seed)]) clVerts.push_back(p);
+                double clArea = triArea[static_cast<std::size_t>(seed)];
+                Primitive bestPrim{};
+                bool hasBest = false;
+
+                while (cluster.size() < 28) {
+                    // Collect unique adjacent unconsumed neighbor triangles.
+                    std::vector<std::pair<double, int>> nbrCands;
+                    for (int tid : cluster) {
+                        for (auto const& [nb, k] : triNbrs[static_cast<std::size_t>(tid)]) {
+                            if (consumed[static_cast<std::size_t>(nb)] || inCl[static_cast<std::size_t>(nb)]) continue;
+                            bool dup = false;
+                            for (auto const& nc : nbrCands) {
+                                if (nc.second == nb) { dup = true; break; }
+                            }
+                            if (dup) continue;
+                            std::vector<Pt> trialPts = clVerts;
+                            for (Pt p : triPts[static_cast<std::size_t>(nb)]) trialPts.push_back(p);
+                            auto h = convexHullCCW(trialPts);
+                            double hArea = std::abs(polygonSignedArea(h));
+                            double ratio = hArea / std::max(clArea + triArea[static_cast<std::size_t>(nb)], 1e-3);
+                            nbrCands.push_back({ratio, nb});
+                        }
+                    }
+                    if (nbrCands.empty()) break;
+                    std::sort(nbrCands.begin(), nbrCands.end(), [](auto const& a, auto const& b) {
+                        return a.first < b.first;
+                    });
+
+                    bool grew = false;
+                    std::size_t const maxTries = std::min<std::size_t>(nbrCands.size(), 4);
+                    for (std::size_t ci = 0; ci < maxTries; ++ci) {
+                        int nb = nbrCands[ci].second;
+                        clTris.push_back(triPts[static_cast<std::size_t>(nb)]);
+                        std::vector<Pt> trialPts = clVerts;
+                        for (Pt p : triPts[static_cast<std::size_t>(nb)]) trialPts.push_back(p);
+                        auto h = convexHullCCW(trialPts);
+                        double trialArea = clArea + triArea[static_cast<std::size_t>(nb)];
+                        Primitive candPrim{};
+                        bool ok = fitSingleConvexPrimitive(
+                            h, trialArea, options.mergeParallelograms,
+                            options.internalSeamBleed * 0.35,
+                            toGrid, color, layer,
+                            [&](std::vector<Pt> const& corners) {
+                                return coverGrid->convexClusterSafe(corners, clTris, coverZ, coverId);
+                            },
+                            candPrim);
+                        if (ok) {
+                            cluster.push_back(nb);
+                            inCl[static_cast<std::size_t>(nb)] = 1;
+                            clVerts = std::move(trialPts);
+                            clArea = trialArea;
+                            bestPrim = candPrim;
+                            hasBest = true;
+                            grew = true;
+                            break;
+                        }
+                        clTris.pop_back();
+                    }
+                    if (!grew) break;
+                }
+
+                for (int tid : cluster) inCl[static_cast<std::size_t>(tid)] = 0;
+                if (hasBest && cluster.size() >= 3) {
+                    out.push_back(bestPrim);
+                    for (int tid : cluster) consumed[static_cast<std::size_t>(tid)] = 1;
+                    int saved = static_cast<int>(cluster.size()) - 1;
+                    if (bestPrim.kind == PrimitiveKind::Block) stats.parallelogramsMerged += saved;
+                    else stats.triPairsCollapsed += saved;
+                }
+            }
+        }
+
         // 4a0) Chordal-Axis Ribbon-Chain Skewed Block Fitter!
         //      Walks maximal degree-2 sleeve chains in the triangulation dual graph (thin strokes
         //      whose perpendicular ribbon thickness <= 16u, regardless of diagonal length!)
@@ -3288,13 +4382,14 @@ void emitPolygonPrimitives(
                 return 1e30;
             };
             auto isSleeveTri = [&](int ti) -> bool {
+                if (consumed[static_cast<std::size_t>(ti)]) return false;
                 auto const& nb = triNbrs[static_cast<std::size_t>(ti)];
                 if (nb.size() != 2) return false;
-                return triRibbonWidth(ti) <= 18.0;
+                return triRibbonWidth(ti) <= 32.0;
             };
 
             std::vector<std::uint8_t> visitedSleeve(tris.size(), 0);
-            double const maxRibbonTol = std::min<double>(options.quadTolerance * 0.95, 0.72);
+            double const maxRibbonTol = std::min<double>(options.quadTolerance * 1.05, 1.25);
 
             for (int seed = 0; seed < static_cast<int>(tris.size()); ++seed) {
                 if (visitedSleeve[static_cast<std::size_t>(seed)] || !isSleeveTri(seed)) continue;
@@ -3347,6 +4442,7 @@ void emitPolygonPrimitives(
 
                 cur = startTri;
                 prev = entryNbr;
+                int exitNbr = -1;
                 while (true) {
                     if (visitedSleeve[static_cast<std::size_t>(cur)]) break;
                     visitedSleeve[static_cast<std::size_t>(cur)] = 1;
@@ -3361,9 +4457,40 @@ void emitPolygonPrimitives(
                     } else {
                         crossEdges.push_back({ek.second, ek.first});
                     }
-                    if (!isSleeveTri(next) || visitedSleeve[static_cast<std::size_t>(next)]) break;
+                    if (!isSleeveTri(next) || visitedSleeve[static_cast<std::size_t>(next)]) {
+                        exitNbr = next;
+                        break;
+                    }
                     prev = cur;
                     cur = next;
+                }
+
+                // Absorb degree-1 end-cap tip triangles at either end of open sleeve chains
+                // so tapered stroke tips can collapse directly into 1 tapered Triangle or Block!
+                if (!isLoop && crossEdges.size() == chainTris.size() + 1) {
+                    if (entryNbr >= 0 && !consumed[static_cast<std::size_t>(entryNbr)] &&
+                        !visitedSleeve[static_cast<std::size_t>(entryNbr)] &&
+                        triNbrs[static_cast<std::size_t>(entryNbr)].size() == 1) {
+                        int tip = oppVert(tris[static_cast<std::size_t>(entryNbr)],
+                                          crossEdges.front().first, crossEdges.front().second);
+                        if (tip >= 0) {
+                            visitedSleeve[static_cast<std::size_t>(entryNbr)] = 1;
+                            chainTris.insert(chainTris.begin(), entryNbr);
+                            crossEdges.insert(crossEdges.begin(), {tip, tip});
+                        }
+                    }
+                    if (exitNbr >= 0 && exitNbr != entryNbr &&
+                        !consumed[static_cast<std::size_t>(exitNbr)] &&
+                        !visitedSleeve[static_cast<std::size_t>(exitNbr)] &&
+                        triNbrs[static_cast<std::size_t>(exitNbr)].size() == 1) {
+                        int tip = oppVert(tris[static_cast<std::size_t>(exitNbr)],
+                                          crossEdges.back().first, crossEdges.back().second);
+                        if (tip >= 0) {
+                            visitedSleeve[static_cast<std::size_t>(exitNbr)] = 1;
+                            chainTris.push_back(exitNbr);
+                            crossEdges.push_back({tip, tip});
+                        }
+                    }
                 }
 
                 std::size_t const m = chainTris.size();
@@ -3423,17 +4550,89 @@ void emitPolygonPrimitives(
                     }
                     double devL = 0.5 * (lMax - lMin);
                     double devR = 0.5 * (rMax - rMin);
-                    if (std::max(devL, devR) > maxRibbonTol) return false;
-
-                    double lSide = 0.5 * (lMin + lMax);
-                    double rSide = 0.5 * (rMin + rMax);
-                    double bh = std::abs(rSide - lSide);
-                    if (bh < 0.7 || bh > 18.0) return false;
 
                     auto stripHull = convexHullCCW(allPts);
                     if (stripHull.size() < 3) return false;
 
-                    // Evaluate candidate v-axes: (1) slanted average end-cap, (2) perpendicular rectangle!
+                    // If the ribbon tapers smoothly (straight converging left & right sides!),
+                    // try fitting 1 SINGLE TRIANGLE instead of failing the parallel-sides check!
+                    if (std::max(devL, devR) > maxRibbonTol) {
+                        if (leftPts.size() >= 2 && rightPts.size() >= 2 && (hi - lo) >= 2) {
+                            Pt la = leftPts.front(), lb = leftPts.back();
+                            Pt ra = rightPts.front(), rb = rightPts.back();
+                            double maxSideErr = 0.0;
+                            for (Pt p : leftPts) maxSideErr = std::max(maxSideErr, std::sqrt(pointToSegmentDistSq(p, la, lb)));
+                            for (Pt p : rightPts) maxSideErr = std::max(maxSideErr, std::sqrt(pointToSegmentDistSq(p, ra, rb)));
+                            if (maxSideErr <= maxRibbonTol) {
+                                Pt d1 = lb - la, d2 = rb - ra;
+                                double den = ptCross(d1, d2);
+                                if (std::abs(den) > 1e-4) {
+                                    double t = ptCross(ra - la, d2) / den;
+                                    Pt apex = la + d1 * t;
+                                    // Pick wider base (start vs end) opposite the apex.
+                                    double dStart = ptDist(la, ra), dEnd = ptDist(lb, rb);
+                                    Pt b0 = (dStart >= dEnd) ? la : lb;
+                                    Pt b1 = (dStart >= dEnd) ? ra : rb;
+                                    if (ptCross(b1 - b0, apex - b0) < 0.0) std::swap(b0, b1);
+                                    double triArea = 0.5 * ptCross(b1 - b0, apex - b0);
+                                    double hullArea = std::abs(polygonSignedArea(stripHull));
+                                    if (triArea >= 1.0 && triArea <= hullArea * 1.48 &&
+                                        triangleBestSkewAbs(b0, b1, apex) <= 73.5) {
+                                        // Verify all points lie inside (with small tolerance) and triangle edges fit ribbon!
+                                        bool coversPts = true;
+                                        for (Pt p : allPts) {
+                                            double d = std::min({
+                                                pointToSegmentDistSq(p, b0, b1),
+                                                pointToSegmentDistSq(p, b1, apex),
+                                                pointToSegmentDistSq(p, apex, b0)
+                                            });
+                                            if (!pointInTri(p, b0, b1, apex) && d > maxRibbonTol * maxRibbonTol) {
+                                                coversPts = false;
+                                                break;
+                                            }
+                                        }
+                                        if (coversPts) {
+                                            // Check triangle boundary stays within maxRibbonTol of stripHull or cover-safe.
+                                            double const maxDevSq = (maxRibbonTol * 1.05) * (maxRibbonTol * 1.05);
+                                            BBox const hBox = polyBBox(stripHull);
+                                            auto triEdgeFits = [&](Pt u, Pt v) -> bool {
+                                                int steps = std::max(3, static_cast<int>(std::ceil(ptDist(u, v) * 0.7)));
+                                                for (int s = 0; s <= steps; ++s) {
+                                                    Pt p = u + (v - u) * (static_cast<double>(s) / steps);
+                                                    if (p.x < -0.5 || p.y < -0.5 || p.x > coverGrid->normW + 0.5 || p.y > coverGrid->normH + 0.5) return false;
+                                                    if (hBox.contains(p) && pointInPolygon(p, stripHull)) continue;
+                                                    double bestD = 1e30;
+                                                    for (std::size_t ei = 0; ei < stripHull.size(); ++ei) {
+                                                        bestD = std::min(bestD, pointToSegmentDistSq(p, stripHull[ei], stripHull[(ei + 1) % stripHull.size()]));
+                                                    }
+                                                    if (bestD <= maxDevSq) continue;
+                                                    if (coverGrid && coverGrid->valid() && coverGrid->pointRawSafe(p, coverZ, coverId)) continue;
+                                                    return false;
+                                                }
+                                                return true;
+                                            };
+                                            if (!coverGrid || (triEdgeFits(b0, b1) && triEdgeFits(b1, apex) && triEdgeFits(apex, b0))) {
+                                                std::vector<Primitive> tmp;
+                                                emitSingleTriangle(tmp, b0, b1, apex, toGrid, color, layer);
+                                                if (tmp.size() == 1) {
+                                                    outPrim = tmp.front();
+                                                    return true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        return false;
+                    }
+
+                    double lSide = 0.5 * (lMin + lMax);
+                    double rSide = 0.5 * (rMin + rMax);
+                    double bh = std::abs(rSide - lSide);
+                    if (bh < 0.7 || bh > 32.0) return false;
+
+                    // Evaluate candidate v-axes: average end-cap, start cap, end cap, and perpendicular!
                     double signN = (rSide >= lSide) ? 1.0 : -1.0;
                     Pt vNorm = nBase * signN;
                     std::vector<Pt> vCands;
@@ -3448,6 +4647,14 @@ void emitPolygonPrimitives(
                             cv = cv * (1.0 / cl);
                             if (ptDot(cv, vNorm) > 0.40) vCands.push_back(cv);
                         }
+                    }
+                    if (lStart > 0.5) {
+                        Pt cs = eStart * (1.0 / lStart);
+                        if (ptDot(cs, vNorm) > 0.40) vCands.push_back(cs);
+                    }
+                    if (lEnd > 0.5) {
+                        Pt ce = eEnd * (1.0 / lEnd);
+                        if (ptDot(ce, vNorm) > 0.40) vCands.push_back(ce);
                     }
                     vCands.push_back(vNorm);
 
@@ -3506,29 +4713,481 @@ void emitPolygonPrimitives(
                     return found;
                 };
 
-                // Greedily advance along the chain taking the LONGEST valid Block run each step!
-                std::size_t pos = 0;
-                while (pos + 2 <= m) {
-                    std::size_t bestHi = 0;
-                    Primitive bestPrim{};
-                    std::size_t const maxSpan = std::min<std::size_t>(m - pos, 20);
-                    for (std::size_t span = maxSpan; span >= 2; --span) {
-                        Primitive cand{};
-                        if (fitSubChain(pos, pos + span, cand)) {
-                            bestHi = pos + span;
-                            bestPrim = cand;
-                            break;
+                // Allium-inspired local-width enclosing OBB Stroke Block fitter for curved ribbon spans
+                // [lo .. hi) (hi - lo >= 3). Guarantees 100% coverage of all triangles in [lo..hi) with
+                // zero gaps and strictly verified sub-pixel boundary safety on coverGrid!
+                double const strokeExpTol = std::min<double>(options.quadTolerance * 1.05, 1.20);
+                auto fitStrokeBlock = [&](std::size_t lo, std::size_t hi, Primitive& outPrim) -> bool {
+                    if (!coverGrid || !coverGrid->valid() || hi - lo < 3) return false;
+                    Pt c0 = (merged[static_cast<std::size_t>(crossEdges[lo].first)] +
+                             merged[static_cast<std::size_t>(crossEdges[lo].second)]) * 0.5;
+                    Pt c1 = (merged[static_cast<std::size_t>(crossEdges[hi].first)] +
+                             merged[static_cast<std::size_t>(crossEdges[hi].second)]) * 0.5;
+                    Pt dir = c1 - c0;
+                    double len = std::hypot(dir.x, dir.y);
+                    if (len < 1.5) return false;
+                    Pt uHat = dir * (1.0 / len);
+                    Pt nHat{-uHat.y, uHat.x};
+
+                    std::vector<std::array<Pt, 3>> subTris;
+                    subTris.reserve(hi - lo);
+                    double minU = 1e30, maxU = -1e30, minV = 1e30, maxV = -1e30;
+                    double subArea = 0.0;
+                    for (std::size_t k = lo; k < hi; ++k) {
+                        auto const& tr = tris[static_cast<std::size_t>(chainTris[k])];
+                        Pt a = merged[static_cast<std::size_t>(tr.a)];
+                        Pt b = merged[static_cast<std::size_t>(tr.b)];
+                        Pt c = merged[static_cast<std::size_t>(tr.c)];
+                        if (ptCross(b - a, c - a) < 0.0) std::swap(b, c);
+                        subTris.push_back({a, b, c});
+                        subArea += 0.5 * std::abs(ptCross(b - a, c - a));
+                        for (Pt p : {a, b, c}) {
+                            double pu = ptDot(p, uHat), pv = ptDot(p, nHat);
+                            minU = std::min(minU, pu); maxU = std::max(maxU, pu);
+                            minV = std::min(minV, pv); maxV = std::max(maxV, pv);
                         }
                     }
-                    if (bestHi > pos) {
-                        out.push_back(bestPrim);
-                        for (std::size_t k = pos; k < bestHi; ++k) {
-                            consumed[static_cast<std::size_t>(chainTris[k])] = 1;
+                    double bw = maxU - minU, bh = maxV - minV;
+                    if (bw < 0.5 || bh < 0.5 || bw * bh > std::max(subArea * 2.4, 36.0)) return false;
+                    Pt ctr = uHat * (0.5 * (minU + maxU)) + nHat * (0.5 * (minV + maxV));
+                    Pt hu = uHat * (bw * 0.5), hv = nHat * (bh * 0.5);
+                    std::vector<Pt> box{ctr - hu - hv, ctr + hu - hv, ctr + hu + hv, ctr - hu + hv};
+                    if (polygonSignedArea(box) < 0.0) std::swap(box[1], box[3]);
+                    if (!coverGrid->convexClusterSafe(box, subTris, coverZ, coverId, strokeExpTol)) return false;
+                    outPrim = Primitive{
+                        static_cast<float>(ctr.x * toGrid),
+                        static_cast<float>(ctr.y * toGrid),
+                        static_cast<float>((bw + options.internalSeamBleed * 0.35) * toGrid),
+                        static_cast<float>((bh + options.internalSeamBleed * 0.20) * toGrid),
+                        static_cast<float>(std::atan2(uHat.y, uHat.x) * 180.0 / kPiD),
+                        color, PrimitiveKind::Block, layer, 0
+                    };
+                    return true;
+                };
+
+                // Exact Dynamic Programming over the sleeve chain [0..m] to find the global minimum
+                // object count combining straight Blocks, tapered Triangles, and curved stroke Blocks!
+                struct DpStep {
+                    int cost = 1000000;
+                    int prev = -1;
+                    bool isPrim = false;
+                    Primitive prim{};
+                };
+                std::vector<DpStep> dp(m + 1);
+                dp[0].cost = 0;
+                for (std::size_t i = 0; i < m; ++i) {
+                    if (dp[i].cost >= 1000000) continue;
+                    // Option 0: leave triangle i unconsumed for later exact matching / emission (cost +1).
+                    if (dp[i].cost + 1 < dp[i + 1].cost) {
+                        dp[i + 1] = {dp[i].cost + 1, static_cast<int>(i), false, {}};
+                    }
+                    // Option 1: collapse sub-chain [i .. i + span) into 1 primitive (cost +1).
+                    std::size_t const maxSpan = std::min<std::size_t>(m - i, 20);
+                    for (std::size_t span = maxSpan; span >= 2; --span) {
+                        std::size_t const j = i + span;
+                        if (dp[i].cost + 1 >= dp[j].cost) continue;
+                        Primitive cand{};
+                        bool ok = fitSubChain(i, j, cand);
+                        if (!ok && span >= 3) ok = fitStrokeBlock(i, j, cand);
+                        if (ok) {
+                            dp[j] = {dp[i].cost + 1, static_cast<int>(i), true, cand};
+                            // Once the longest span from i achieves dp[i]+1 at j, shorter spans can
+                            // still unlock better transitions at earlier indices, so keep scanning.
                         }
-                        stats.parallelogramsMerged += static_cast<int>(bestHi - pos) - 1;
-                        pos = bestHi;
-                    } else {
-                        ++pos;
+                    }
+                }
+
+                // Backtrack optimal segmentation and commit only collapsed spans (span >= 2)!
+                if (dp[m].cost < static_cast<int>(m)) {
+                    int curIdx = static_cast<int>(m);
+                    while (curIdx > 0) {
+                        auto const& st = dp[static_cast<std::size_t>(curIdx)];
+                        if (st.prev < 0) break;
+                        if (st.isPrim) {
+                            out.push_back(st.prim);
+                            for (int k = st.prev; k < curIdx; ++k) {
+                                consumed[static_cast<std::size_t>(chainTris[static_cast<std::size_t>(k)])] = 1;
+                            }
+                            int saved = (curIdx - st.prev) - 1;
+                            if (st.prim.kind == PrimitiveKind::Block) stats.parallelogramsMerged += saved;
+                            else stats.triPairsCollapsed += saved;
+                        }
+                        curIdx = st.prev;
+                    }
+                }
+            }
+        }
+
+        // 4a-sub) Sub-pixel Multi-Triangle Cluster Collapsing (3..20 triangles -> 1 Block,
+        //         Skewed Parallelogram, Enclosing Triangle, or Fitted Circle/Ellipse)!
+        //         Allows up to ~0.14px exposed deviation (smaller than quadTolerance, strictly tighter
+        //         on void silhouettes) while overlapping freely inside rawId==myId and rawZ>myZ.
+        if (coverGrid && coverGrid->valid() && tris.size() >= 3) {
+            double const subExpTol = std::min<double>(options.quadTolerance * 0.92, 1.05);
+            std::vector<double> triArea(tris.size(), 0.0);
+            std::vector<std::array<Pt, 3>> triPts(tris.size());
+            std::size_t remainCount = 0;
+            for (std::size_t ti = 0; ti < tris.size(); ++ti) {
+                if (!consumed[ti]) ++remainCount;
+                Pt a = merged[static_cast<std::size_t>(tris[ti].a)];
+                Pt b = merged[static_cast<std::size_t>(tris[ti].b)];
+                Pt c = merged[static_cast<std::size_t>(tris[ti].c)];
+                if (ptCross(b - a, c - a) < 0.0) std::swap(b, c);
+                triPts[ti] = {a, b, c};
+                triArea[ti] = 0.5 * std::abs(ptCross(b - a, c - a));
+            }
+            if (remainCount >= 3) {
+                std::vector<int> seedOrder;
+                seedOrder.reserve(remainCount);
+                for (int ti = 0; ti < static_cast<int>(tris.size()); ++ti) {
+                    if (!consumed[static_cast<std::size_t>(ti)]) seedOrder.push_back(ti);
+                }
+                std::sort(seedOrder.begin(), seedOrder.end(), [&](int a, int b) {
+                    return triArea[static_cast<std::size_t>(a)] > triArea[static_cast<std::size_t>(b)];
+                });
+
+                auto tryFitClusterEllipse = [&](
+                    std::vector<Pt> const& hull,
+                    std::vector<std::array<Pt, 3>> const& clTris,
+                    double clArea,
+                    Primitive& outPrim
+                ) -> bool {
+                    if (!options.detectEllipses || hull.size() < 5 || clTris.size() < 4) return false;
+                    // Try exact moment-based ellipse fit on the cluster hull (supports rotated ellipses!).
+                    if (auto ell = tryFitEllipse(hull, std::max<double>(options.ellipseTolerance, subExpTol * 1.6), 5)) {
+                        double ellArea = kPiD * ell->rx * ell->ry;
+                        if (ellArea <= std::max(clArea * 2.2, 48.0) &&
+                            coverGrid->ellipseClusterSafe(
+                                ell->center, ell->rx, ell->ry, ell->angleRad,
+                                clTris, coverZ, coverId, subExpTol)) {
+                            outPrim = Primitive{
+                                static_cast<float>(ell->center.x * toGrid),
+                                static_cast<float>(ell->center.y * toGrid),
+                                static_cast<float>(ell->rx * 2.0 * toGrid),
+                                static_cast<float>(ell->ry * 2.0 * toGrid),
+                                static_cast<float>(ell->angleRad * 180.0 / kPiD),
+                                color, PrimitiveKind::Circle, layer, 0
+                            };
+                            return true;
+                        }
+                    }
+                    // Also try Kasa circle fit on outer (exposed) hull vertices for partial curved lobes!
+                    std::vector<Pt> expPts;
+                    expPts.reserve(hull.size());
+                    for (std::size_t hi = 0; hi < hull.size(); ++hi) {
+                        Pt prev = hull[(hi + hull.size() - 1) % hull.size()];
+                        Pt cur = hull[hi];
+                        Pt next = hull[(hi + 1) % hull.size()];
+                        Pt tang = next - prev;
+                        double tl = std::hypot(tang.x, tang.y);
+                        if (tl < 1e-5) continue;
+                        Pt outN{tang.y / tl, -tang.x / tl};
+                        if (!coverGrid->pointRawSafe(cur + outN * 2.0, coverZ, coverId)) {
+                            expPts.push_back(cur);
+                        }
+                    }
+                    if (expPts.size() >= 4) {
+                        double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sz = 0, sxz = 0, syz = 0;
+                        double nExp = static_cast<double>(expPts.size());
+                        for (Pt p : expPts) {
+                            double z = p.x * p.x + p.y * p.y;
+                            sx += p.x; sy += p.y;
+                            sxx += p.x * p.x; syy += p.y * p.y; sxy += p.x * p.y;
+                            sz += z; sxz += p.x * z; syz += p.y * z;
+                        }
+                        double A = nExp * sxx - sx * sx;
+                        double B = nExp * sxy - sx * sy;
+                        double C = nExp * syy - sy * sy;
+                        double D = 0.5 * (nExp * sxz - sx * sz);
+                        double E = 0.5 * (nExp * syz - sy * sz);
+                        double det = A * C - B * B;
+                        if (std::abs(det) > 1e-4) {
+                            double cx = (D * C - B * E) / det;
+                            double cy = (A * E - B * D) / det;
+                            double rSum = 0.0;
+                            for (Pt p : expPts) rSum += std::hypot(p.x - cx, p.y - cy);
+                            double r = rSum / nExp;
+                            if (r >= 3.0 && r <= 400.0 && kPiD * r * r <= std::max(clArea * 3.2, 64.0)) {
+                                double maxArcErr = 0.0;
+                                for (Pt p : expPts) maxArcErr = std::max(maxArcErr, std::abs(std::hypot(p.x - cx, p.y - cy) - r));
+                                bool coversAll = true;
+                                for (Pt p : hull) {
+                                    if (std::hypot(p.x - cx, p.y - cy) > r + subExpTol) { coversAll = false; break; }
+                                }
+                                if (maxArcErr <= std::max(subExpTol * 1.4, 0.04 * r) && coversAll &&
+                                    coverGrid->ellipseClusterSafe({cx, cy}, r, r, 0.0, clTris, coverZ, coverId, subExpTol)) {
+                                    outPrim = Primitive{
+                                        static_cast<float>(cx * toGrid),
+                                        static_cast<float>(cy * toGrid),
+                                        static_cast<float>(r * 2.0 * toGrid),
+                                        static_cast<float>(r * 2.0 * toGrid),
+                                        0.f, color, PrimitiveKind::Circle, layer, 0
+                                    };
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    return false;
+                };
+
+                // 4a-hm) Hertel-Mehlhorn Convex Partition + Convex Ellipse + 2-Primitive Bisection!
+                //        Merges unconsumed adjacent triangles into maximal convex polygons directly
+                //        (so curved 5..16-gon lobes don't stall at size==2!), then collapses each
+                //        convex m-gon into 1 Circle/Ellipse, 1 Block/Triangle, OR 2 overlapping
+                //        primitives via chord bisection (replacing 4..10 triangles with 2 objects!).
+                {
+                    struct ConvPiece {
+                        std::vector<int> verts; // CCW vertex indices into `merged`
+                        std::vector<int> tids;
+                    };
+                    std::vector<std::uint8_t> hmUsed(tris.size(), 0);
+                    std::vector<ConvPiece> pieces;
+                    auto isConvexVerts = [&](std::vector<int> const& v) -> bool {
+                        std::size_t const vn = v.size();
+                        if (vn < 3) return false;
+                        for (std::size_t i = 0; i < vn; ++i) {
+                            Pt a = merged[static_cast<std::size_t>(v[i])];
+                            Pt b = merged[static_cast<std::size_t>(v[(i + 1) % vn])];
+                            Pt c = merged[static_cast<std::size_t>(v[(i + 2) % vn])];
+                            if (ptCross(b - a, c - b) <= 1e-4) return false;
+                        }
+                        return true;
+                    };
+                    for (int seed : seedOrder) {
+                        if (consumed[static_cast<std::size_t>(seed)] || hmUsed[static_cast<std::size_t>(seed)]) continue;
+                        auto const& st = tris[static_cast<std::size_t>(seed)];
+                        std::vector<int> polyV{st.a, st.b, st.c};
+                        if (ptCross(merged[static_cast<std::size_t>(st.b)] - merged[static_cast<std::size_t>(st.a)],
+                                    merged[static_cast<std::size_t>(st.c)] - merged[static_cast<std::size_t>(st.a)]) < 0.0) {
+                            std::swap(polyV[1], polyV[2]);
+                        }
+                        ConvPiece cp{std::move(polyV), {seed}};
+                        hmUsed[static_cast<std::size_t>(seed)] = 1;
+
+                        bool mergedAny = true;
+                        while (mergedAny && cp.tids.size() < 24) {
+                            mergedAny = false;
+                            std::size_t const vn = cp.verts.size();
+                            for (std::size_t ei = 0; ei < vn; ++ei) {
+                                int u = cp.verts[ei];
+                                int v = cp.verts[(ei + 1) % vn];
+                                auto it = adj.find(edgeKey(u, v));
+                                if (it == adj.end() || it->second.second < 0) continue;
+                                int nb = -1;
+                                for (int cand : {it->second.first, it->second.second}) {
+                                    if (!consumed[static_cast<std::size_t>(cand)] && !hmUsed[static_cast<std::size_t>(cand)]) {
+                                        nb = cand;
+                                        break;
+                                    }
+                                }
+                                if (nb < 0) continue;
+                                int w = oppVert(tris[static_cast<std::size_t>(nb)], u, v);
+                                // Check if inserting w between u and v keeps cp.verts strictly convex!
+                                Pt pu = merged[static_cast<std::size_t>(u)];
+                                Pt pv = merged[static_cast<std::size_t>(v)];
+                                Pt pw = merged[static_cast<std::size_t>(w)];
+                                Pt pPrev = merged[static_cast<std::size_t>(cp.verts[(ei + vn - 1) % vn])];
+                                Pt pNext = merged[static_cast<std::size_t>(cp.verts[(ei + 2) % vn])];
+                                if (ptCross(pu - pPrev, pw - pu) <= 1e-4 ||
+                                    ptCross(pw - pu, pv - pw) <= 1e-4 ||
+                                    ptCross(pv - pw, pNext - pv) <= 1e-4) {
+                                    continue;
+                                }
+                                std::vector<int> trial = cp.verts;
+                                trial.insert(trial.begin() + static_cast<std::ptrdiff_t>(ei + 1), w);
+                                if (!isConvexVerts(trial)) continue;
+                                cp.verts = std::move(trial);
+                                cp.tids.push_back(nb);
+                                hmUsed[static_cast<std::size_t>(nb)] = 1;
+                                mergedAny = true;
+                                break;
+                            }
+                        }
+                        if (cp.tids.size() >= 3) pieces.push_back(std::move(cp));
+                    }
+
+                    for (auto const& cp : pieces) {
+                        std::vector<Pt> hull;
+                        hull.reserve(cp.verts.size());
+                        for (int vi : cp.verts) hull.push_back(merged[static_cast<std::size_t>(vi)]);
+                        std::vector<std::array<Pt, 3>> cpTris;
+                        cpTris.reserve(cp.tids.size());
+                        double cpArea = 0.0;
+                        for (int tid : cp.tids) {
+                            cpTris.push_back(triPts[static_cast<std::size_t>(tid)]);
+                            cpArea += triArea[static_cast<std::size_t>(tid)];
+                        }
+
+                        // (1) Try 1 Circle / Rotated Ellipse for curved convex lobes (>= 4 tris)!
+                        Primitive prim1{};
+                        if (cp.tids.size() >= 4 && tryFitClusterEllipse(hull, cpTris, cpArea, prim1)) {
+                            out.push_back(prim1);
+                            for (int tid : cp.tids) consumed[static_cast<std::size_t>(tid)] = 1;
+                            ++stats.ellipsesFitted;
+                            continue;
+                        }
+                        // (2) Try 1 Block / Skewed Parallelogram / Triangle!
+                        if (fitSingleConvexPrimitive(
+                                hull, cpArea, options.mergeParallelograms,
+                                options.internalSeamBleed * 0.30,
+                                toGrid, color, layer,
+                                [&](std::vector<Pt> const& corners) {
+                                    return coverGrid->convexClusterSafe(corners, cpTris, coverZ, coverId, subExpTol);
+                                },
+                                prim1)) {
+                            out.push_back(prim1);
+                            for (int tid : cp.tids) consumed[static_cast<std::size_t>(tid)] = 1;
+                            int saved = static_cast<int>(cp.tids.size()) - 1;
+                            if (prim1.kind == PrimitiveKind::Block) stats.parallelogramsMerged += saved;
+                            else stats.triPairsCollapsed += saved;
+                            continue;
+                        }
+                        // (3) For convex m-gons with >= 4 triangles (m >= 6): try 2-Primitive Bisection!
+                        //     Splits C into two convex halves H1 & H2 along a chord; both halves
+                        //     overlap freely across the split chord inside rawId==myId -> 4..10 tris -> 2 objs!
+                        std::size_t const vn = hull.size();
+                        if (cp.tids.size() >= 4 && vn >= 6) {
+                            bool bisected = false;
+                            std::size_t const step = std::max<std::size_t>(1, vn / 4);
+                            for (std::size_t i = 0; i < vn / 2 && !bisected; i += step) {
+                                std::size_t const j = (i + vn / 2) % vn;
+                                std::vector<Pt> h1, h2;
+                                for (std::size_t k = i;; k = (k + 1) % vn) {
+                                    h1.push_back(hull[k]);
+                                    if (k == j) break;
+                                }
+                                for (std::size_t k = j;; k = (k + 1) % vn) {
+                                    h2.push_back(hull[k]);
+                                    if (k == i) break;
+                                }
+                                if (h1.size() < 3 || h2.size() < 3) continue;
+                                auto fanTris = [](std::vector<Pt> const& poly) {
+                                    std::vector<std::array<Pt, 3>> ft;
+                                    for (std::size_t k = 1; k + 1 < poly.size(); ++k) {
+                                        Pt a = poly[0], b = poly[k], c = poly[k + 1];
+                                        if (ptCross(b - a, c - a) < 0.0) std::swap(b, c);
+                                        ft.push_back({a, b, c});
+                                    }
+                                    return ft;
+                                };
+                                auto ft1 = fanTris(h1);
+                                auto ft2 = fanTris(h2);
+                                double a1 = std::abs(polygonSignedArea(h1));
+                                double a2 = std::abs(polygonSignedArea(h2));
+                                Primitive p1{}, p2{};
+                                if (fitSingleConvexPrimitive(
+                                        h1, a1, options.mergeParallelograms,
+                                        options.internalSeamBleed * 0.30,
+                                        toGrid, color, layer,
+                                        [&](std::vector<Pt> const& corners) {
+                                            return coverGrid->convexClusterSafe(corners, ft1, coverZ, coverId, subExpTol);
+                                        },
+                                        p1) &&
+                                    fitSingleConvexPrimitive(
+                                        h2, a2, options.mergeParallelograms,
+                                        options.internalSeamBleed * 0.30,
+                                        toGrid, color, layer,
+                                        [&](std::vector<Pt> const& corners) {
+                                            return coverGrid->convexClusterSafe(corners, ft2, coverZ, coverId, subExpTol);
+                                        },
+                                        p2)) {
+                                    out.push_back(p1);
+                                    out.push_back(p2);
+                                    for (int tid : cp.tids) consumed[static_cast<std::size_t>(tid)] = 1;
+                                    stats.parallelogramsMerged += static_cast<int>(cp.tids.size()) - 2;
+                                    bisected = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                std::vector<std::uint8_t> inCl(tris.size(), 0);
+                std::vector<int> cluster;
+                std::vector<std::array<Pt, 3>> clTris;
+                std::vector<Pt> clVerts;
+
+                for (int seed : seedOrder) {
+                    if (consumed[static_cast<std::size_t>(seed)]) continue;
+                    cluster.clear();
+                    clTris.clear();
+                    clVerts.clear();
+                    cluster.push_back(seed);
+                    inCl[static_cast<std::size_t>(seed)] = 1;
+                    clTris.push_back(triPts[static_cast<std::size_t>(seed)]);
+                    for (Pt p : triPts[static_cast<std::size_t>(seed)]) clVerts.push_back(p);
+                    double clArea = triArea[static_cast<std::size_t>(seed)];
+                    Primitive bestPrim{};
+                    bool hasBest = false;
+
+                    while (cluster.size() < 20) {
+                        std::vector<std::pair<double, int>> nbrCands;
+                        for (int tid : cluster) {
+                            for (auto const& [nb, k] : triNbrs[static_cast<std::size_t>(tid)]) {
+                                if (consumed[static_cast<std::size_t>(nb)] || inCl[static_cast<std::size_t>(nb)]) continue;
+                                bool dup = false;
+                                for (auto const& nc : nbrCands) {
+                                    if (nc.second == nb) { dup = true; break; }
+                                }
+                                if (dup) continue;
+                                std::vector<Pt> trialPts = clVerts;
+                                for (Pt p : triPts[static_cast<std::size_t>(nb)]) trialPts.push_back(p);
+                                auto h = convexHullCCW(trialPts);
+                                double hArea = std::abs(polygonSignedArea(h));
+                                double ratio = hArea / std::max(clArea + triArea[static_cast<std::size_t>(nb)], 1e-3);
+                                nbrCands.push_back({ratio, nb});
+                            }
+                        }
+                        if (nbrCands.empty()) break;
+                        std::sort(nbrCands.begin(), nbrCands.end(), [](auto const& a, auto const& b) {
+                            return a.first < b.first;
+                        });
+
+                        bool grew = false;
+                        std::size_t const maxTries = std::min<std::size_t>(nbrCands.size(), 3);
+                        for (std::size_t ci = 0; ci < maxTries; ++ci) {
+                            int nb = nbrCands[ci].second;
+                            clTris.push_back(triPts[static_cast<std::size_t>(nb)]);
+                            std::vector<Pt> trialPts = clVerts;
+                            for (Pt p : triPts[static_cast<std::size_t>(nb)]) trialPts.push_back(p);
+                            auto h = convexHullCCW(trialPts);
+                            double trialArea = clArea + triArea[static_cast<std::size_t>(nb)];
+                            Primitive candPrim{};
+                            bool ok = fitSingleConvexPrimitive(
+                                h, trialArea, options.mergeParallelograms,
+                                options.internalSeamBleed * 0.30,
+                                toGrid, color, layer,
+                                [&](std::vector<Pt> const& corners) {
+                                    return coverGrid->convexClusterSafe(corners, clTris, coverZ, coverId, subExpTol);
+                                },
+                                candPrim);
+                            if (!ok && clTris.size() >= 4) {
+                                ok = tryFitClusterEllipse(h, clTris, trialArea, candPrim);
+                            }
+                            if (ok) {
+                                cluster.push_back(nb);
+                                inCl[static_cast<std::size_t>(nb)] = 1;
+                                clVerts = std::move(trialPts);
+                                clArea = trialArea;
+                                bestPrim = candPrim;
+                                hasBest = true;
+                                grew = true;
+                                break;
+                            }
+                            clTris.pop_back();
+                        }
+                        if (!grew) break;
+                    }
+
+                    for (int tid : cluster) inCl[static_cast<std::size_t>(tid)] = 0;
+                    if (hasBest && cluster.size() >= 3) {
+                        out.push_back(bestPrim);
+                        for (int tid : cluster) consumed[static_cast<std::size_t>(tid)] = 1;
+                        int saved = static_cast<int>(cluster.size()) - 1;
+                        if (bestPrim.kind == PrimitiveKind::Circle) ++stats.ellipsesFitted;
+                        else if (bestPrim.kind == PrimitiveKind::Block) stats.parallelogramsMerged += saved;
+                        else stats.triPairsCollapsed += saved;
                     }
                 }
             }
@@ -3667,16 +5326,17 @@ void emitPolygonPrimitives(
             }
         }
 
-        struct QuadCand {
+        // 4b + 4c + 4d Unified Exact Maximum-Cardinality Matching on the Triangle Dual Graph!
+        // Pre-validate every mergeable adjacent triangle pair (tight parallelogram, outer-aligned
+        // ribbon trapezoid, or lossless cover-verified parallelogram) into one graph, then compute
+        // maximum-cardinality matching (Karp-Sipser degree-1 leaf reduction + augmenting paths)
+        // so we NEVER leave isolated stranded triangles in chains!
+        struct ValidQuadEdge {
             int t1 = 0, t2 = 0;
-            Pt p0, p1, p2, p3;
-            bool int01 = false, int12 = false, int23 = false, int30 = false;
-            double err = 0.0;
-            double tol = 0.0;
+            Primitive prim{};
+            double weight = 0.0;
         };
-        std::vector<QuadCand> tightCands;
-        std::vector<QuadCand> ribbonCands;
-        std::vector<QuadCand> coverCands;
+        std::vector<ValidQuadEdge> validEdges;
         for (auto const& [k, pair] : adj) {
             if (pair.second < 0) continue;
             if (consumed[static_cast<std::size_t>(pair.first)] || consumed[static_cast<std::size_t>(pair.second)]) continue;
@@ -3705,109 +5365,257 @@ void emitPolygonPrimitives(
             double tol = options.quadTolerance * (intSides >= 2 ? 1.45 : (intSides == 1 ? 1.20 : 1.0));
             Pt errVec = (pu + pv) - (pp + pq);
             double err = 0.25 * std::hypot(errVec.x, errVec.y);
-            if (err <= tol) {
-                tightCands.push_back({pair.first, pair.second, pu, pp, pv, pq, i01, i12, i23, i30, err, tol});
-            } else {
-                if (coverGrid && coverGrid->valid() && intSides >= 1) {
-                    ribbonCands.push_back({pair.first, pair.second, pu, pp, pv, pq, i01, i12, i23, i30, err, tol});
-                }
-                if (coverGrid && coverGrid->valid() && err <= 22.0) {
-                    coverCands.push_back({pair.first, pair.second, pu, pp, pv, pq, i01, i12, i23, i30, err, tol});
-                }
-            }
-        }
-        std::sort(tightCands.begin(), tightCands.end(), [](auto const& a, auto const& b) {
-            return a.err < b.err;
-        });
-        for (auto const& c : tightCands) {
-            if (consumed[static_cast<std::size_t>(c.t1)] || consumed[static_cast<std::size_t>(c.t2)]) continue;
-            if (tryEmitParallelogram(out, c.p0, c.p1, c.p2, c.p3,
-                                     c.tol, toGrid, color, layer,
-                                     options.internalSeamBleed * 0.4)) {
-                consumed[static_cast<std::size_t>(c.t1)] = 1;
-                consumed[static_cast<std::size_t>(c.t2)] = 1;
-                ++stats.parallelogramsMerged;
-            }
-        }
 
-        // 4c) Outer-edge-aligned Ribbon Trapezoid -> 1 Block (tucks slanted internal ends into same ribbon!)
-        if (coverGrid && coverGrid->valid() && !ribbonCands.empty()) {
-            std::sort(ribbonCands.begin(), ribbonCands.end(), [](auto const& a, auto const& b) {
-                return a.err < b.err;
-            });
-            for (auto const& c : ribbonCands) {
-                if (consumed[static_cast<std::size_t>(c.t1)] || consumed[static_cast<std::size_t>(c.t2)]) continue;
-                // Identify the two opposite outer edges (either 0-1 & 2-3, or 1-2 & 3-0).
-                bool pairAOuter = !c.int01 && !c.int23 && (c.int12 || c.int30);
-                bool pairBOuter = !c.int12 && !c.int30 && (c.int01 || c.int23);
-                if (!pairAOuter && !pairBOuter) continue;
-                Pt e1 = pairAOuter ? (c.p1 - c.p0) : (c.p2 - c.p1);
-                Pt e2 = pairAOuter ? (c.p2 - c.p3) : (c.p3 - c.p0);
-                Pt axis = e1 + e2;
-                double aLen = std::hypot(axis.x, axis.y);
-                if (aLen < 1.0) continue;
-                Pt uHat = axis * (1.0 / aLen);
-                Pt nHat{-uHat.y, uHat.x};
-                Pt qPts[4] = {c.p0, c.p1, c.p2, c.p3};
-                double minU = 1e30, maxU = -1e30, minV = 1e30, maxV = -1e30;
-                for (Pt p : qPts) {
-                    double pu = ptDot(p, uHat), pv = ptDot(p, nHat);
-                    minU = std::min(minU, pu); maxU = std::max(maxU, pu);
-                    minV = std::min(minV, pv); maxV = std::max(maxV, pv);
-                }
-                // Verify both outer edges hug minV / maxV tightly (zero outward bloat across ribbon width!).
-                Pt oA0 = pairAOuter ? c.p0 : c.p1;
-                Pt oA1 = pairAOuter ? c.p1 : c.p2;
-                Pt oB0 = pairAOuter ? c.p3 : c.p0;
-                Pt oB1 = pairAOuter ? c.p2 : c.p3;
-                double vA0 = ptDot(oA0, nHat), vA1 = ptDot(oA1, nHat);
-                double vB0 = ptDot(oB0, nHat), vB1 = ptDot(oB1, nHat);
-                double devA = std::min(std::max(std::abs(vA0 - minV), std::abs(vA1 - minV)),
-                                       std::max(std::abs(vA0 - maxV), std::abs(vA1 - maxV)));
-                double devB = std::min(std::max(std::abs(vB0 - minV), std::abs(vB1 - minV)),
-                                       std::max(std::abs(vB0 - maxV), std::abs(vB1 - maxV)));
-                if (std::max(devA, devB) > std::min<double>(options.quadTolerance * 0.90, 0.72)) continue;
-                double bw = maxU - minU, bh = maxV - minV;
-                if (bw < 1.0 || bh < 0.6) continue;
-                double cu = 0.5 * (minU + maxU), cv = 0.5 * (minV + maxV);
-                Pt ctr{cu * uHat.x + cv * nHat.x, cu * uHat.y + cv * nHat.y};
-                Pt hu = uHat * (bw * 0.5), hv = nHat * (bh * 0.5);
-                std::vector<Pt> box{ctr - hu - hv, ctr + hu - hv, ctr + hu + hv, ctr - hu + hv};
-                if (polygonSignedArea(box) < 0.0) std::swap(box[1], box[3]);
-                if (!coverGrid->ribbonBoxFits(box, {c.p0, c.p1, c.p2, c.p3},
-                                              std::min<double>(options.quadTolerance * 0.85, 0.68),
-                                              coverZ, coverId)) {
-                    continue;
-                }
-                out.push_back({
-                    static_cast<float>(ctr.x * toGrid),
-                    static_cast<float>(ctr.y * toGrid),
-                    static_cast<float>((bw + options.internalSeamBleed * 0.4) * toGrid),
-                    static_cast<float>((bh + options.internalSeamBleed * 0.2) * toGrid),
-                    static_cast<float>(std::atan2(uHat.y, uHat.x) * 180.0 / kPiD),
-                    color, PrimitiveKind::Block, layer, 0
-                });
-                consumed[static_cast<std::size_t>(c.t1)] = 1;
-                consumed[static_cast<std::size_t>(c.t2)] = 1;
-                ++stats.parallelogramsMerged;
+            std::vector<Primitive> tmp;
+            if (err <= tol && tryEmitParallelogram(tmp, pu, pp, pv, pq, tol, toGrid, color, layer,
+                                                   options.internalSeamBleed * 0.4)) {
+                validEdges.push_back({pair.first, pair.second, tmp.front(), 3000.0 - err});
+                continue;
             }
-        }
-
-        // 4d) Lossless cover-verified enclosing Blocks on remaining covered quads!
-        if (coverGrid && coverGrid->valid() && !coverCands.empty()) {
-            std::sort(coverCands.begin(), coverCands.end(), [](auto const& a, auto const& b) {
-                return a.err < b.err;
-            });
-            for (auto const& c : coverCands) {
-                if (consumed[static_cast<std::size_t>(c.t1)] || consumed[static_cast<std::size_t>(c.t2)]) continue;
-                if (tryEmitParallelogram(out, c.p0, c.p1, c.p2, c.p3,
-                                         c.tol, toGrid, color, layer,
+            if (coverGrid && coverGrid->valid() && intSides >= 1) {
+                bool pairAOuter = !i01 && !i23 && (i12 || i30);
+                bool pairBOuter = !i12 && !i30 && (i01 || i23);
+                if (pairAOuter || pairBOuter) {
+                    Pt e1 = pairAOuter ? (pp - pu) : (pv - pp);
+                    Pt e2 = pairAOuter ? (pv - pq) : (pq - pu);
+                    Pt axis = e1 + e2;
+                    double aLen = std::hypot(axis.x, axis.y);
+                    if (aLen >= 1.0) {
+                        Pt uHat = axis * (1.0 / aLen);
+                        Pt nHat{-uHat.y, uHat.x};
+                        Pt qPts[4] = {pu, pp, pv, pq};
+                        double minU = 1e30, maxU = -1e30, minV = 1e30, maxV = -1e30;
+                        for (Pt pt : qPts) {
+                            double pu2 = ptDot(pt, uHat), pv2 = ptDot(pt, nHat);
+                            minU = std::min(minU, pu2); maxU = std::max(maxU, pu2);
+                            minV = std::min(minV, pv2); maxV = std::max(maxV, pv2);
+                        }
+                        Pt oA0 = pairAOuter ? pu : pp;
+                        Pt oA1 = pairAOuter ? pp : pv;
+                        Pt oB0 = pairAOuter ? pq : pu;
+                        Pt oB1 = pairAOuter ? pv : pq;
+                        double vA0 = ptDot(oA0, nHat), vA1 = ptDot(oA1, nHat);
+                        double vB0 = ptDot(oB0, nHat), vB1 = ptDot(oB1, nHat);
+                        double devA = std::min(std::max(std::abs(vA0 - minV), std::abs(vA1 - minV)),
+                                               std::max(std::abs(vA0 - maxV), std::abs(vA1 - maxV)));
+                        double devB = std::min(std::max(std::abs(vB0 - minV), std::abs(vB1 - minV)),
+                                               std::max(std::abs(vB0 - maxV), std::abs(vB1 - maxV)));
+                        double bw = maxU - minU, bh = maxV - minV;
+                        if (std::max(devA, devB) <= std::min<double>(options.quadTolerance * 0.90, 0.72) &&
+                            bw >= 1.0 && bh >= 0.6) {
+                            double cu = 0.5 * (minU + maxU), cv = 0.5 * (minV + maxV);
+                            Pt ctr{cu * uHat.x + cv * nHat.x, cu * uHat.y + cv * nHat.y};
+                            Pt hu = uHat * (bw * 0.5), hv = nHat * (bh * 0.5);
+                            std::vector<Pt> box{ctr - hu - hv, ctr + hu - hv, ctr + hu + hv, ctr - hu + hv};
+                            if (polygonSignedArea(box) < 0.0) std::swap(box[1], box[3]);
+                            if (coverGrid->ribbonBoxFits(box, {pu, pp, pv, pq},
+                                                         std::min<double>(options.quadTolerance * 0.85, 0.68),
+                                                         coverZ, coverId)) {
+                                Primitive rPrim{
+                                    static_cast<float>(ctr.x * toGrid),
+                                    static_cast<float>(ctr.y * toGrid),
+                                    static_cast<float>((bw + options.internalSeamBleed * 0.4) * toGrid),
+                                    static_cast<float>((bh + options.internalSeamBleed * 0.2) * toGrid),
+                                    static_cast<float>(std::atan2(uHat.y, uHat.x) * 180.0 / kPiD),
+                                    color, PrimitiveKind::Block, layer, 0
+                                };
+                                validEdges.push_back({pair.first, pair.second, rPrim, 2000.0 - err});
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            if (coverGrid && coverGrid->valid() && err <= 24.0) {
+                if (tryEmitParallelogram(tmp, pu, pp, pv, pq, tol, toGrid, color, layer,
                                          options.internalSeamBleed * 0.4,
                                          coverGrid, coverZ, coverId)) {
-                    consumed[static_cast<std::size_t>(c.t1)] = 1;
-                    consumed[static_cast<std::size_t>(c.t2)] = 1;
-                    ++stats.parallelogramsMerged;
+                    validEdges.push_back({pair.first, pair.second, tmp.front(), 1000.0 - err});
+                    continue;
                 }
+            }
+            // 4e) Sub-pixel / Cover-Verified 2-Tri -> 1-Tri Wedge/Curve Collapse inside exact matching!
+            if (coverGrid && coverGrid->valid()) {
+                double const triCapTol = std::min<double>(options.quadTolerance * 0.85, 0.58);
+                Pt qp[4] = {pu, pp, pv, pq};
+                double bestCap = 1e30;
+                Primitive bestTri{};
+                bool foundTri = false;
+                std::vector<std::array<Pt, 3>> pairTris;
+                Pt t1a = merged[static_cast<std::size_t>(tris[static_cast<std::size_t>(pair.first)].a)];
+                Pt t1b = merged[static_cast<std::size_t>(tris[static_cast<std::size_t>(pair.first)].b)];
+                Pt t1c = merged[static_cast<std::size_t>(tris[static_cast<std::size_t>(pair.first)].c)];
+                if (ptCross(t1b - t1a, t1c - t1a) < 0.0) std::swap(t1b, t1c);
+                Pt t2a = merged[static_cast<std::size_t>(tris[static_cast<std::size_t>(pair.second)].a)];
+                Pt t2b = merged[static_cast<std::size_t>(tris[static_cast<std::size_t>(pair.second)].b)];
+                Pt t2c = merged[static_cast<std::size_t>(tris[static_cast<std::size_t>(pair.second)].c)];
+                if (ptCross(t2b - t2a, t2c - t2a) < 0.0) std::swap(t2b, t2c);
+                pairTris.push_back({t1a, t1b, t1c});
+                pairTris.push_back({t2a, t2b, t2c});
+
+                for (int side = 0; side < 4; ++side) {
+                    Pt a = qp[side], b = qp[(side + 1) % 4], cc = qp[(side + 2) % 4], d = qp[(side + 3) % 4];
+                    Pt d1 = b - a, d2 = cc - d;
+                    double den = ptCross(d1, d2);
+                    if (std::abs(den) < 1e-5) continue;
+                    double t = ptCross(cc - b, d2) / den;
+                    double uPar = ptCross(cc - b, d1) / den;
+                    if (t <= 1e-4 || uPar <= 1e-4) continue;
+                    Pt X = b + d1 * t;
+                    if (ptDist(X, b) > 90.0 || ptDist(X, cc) > 90.0) continue;
+                    double capArea = 0.5 * ptCross(X - b, cc - b);
+                    if (capArea <= 1e-4 || capArea >= bestCap) continue;
+                    if (triangleBestSkewAbs(a, X, d) > 73.5) continue;
+                    Pt triC0 = a, triC1 = X, triC2 = d;
+                    if (ptCross(triC1 - triC0, triC2 - triC0) < 0.0) std::swap(triC1, triC2);
+                    if (!coverGrid->convexClusterSafe({triC0, triC1, triC2}, pairTris, coverZ, coverId, triCapTol)) continue;
+                    // Bleed edges that border own region / higher-Z cover to prevent sub-pixel diagonal cracks.
+                    auto edgeSafeToBleed = [&](Pt u, Pt v) -> bool {
+                        Pt dEdge = v - u;
+                        double l = std::hypot(dEdge.x, dEdge.y);
+                        if (l < 1e-4) return false;
+                        Pt outN{dEdge.y / l, -dEdge.x / l};
+                        Pt m = (u + v) * 0.5;
+                        return coverGrid->pointRawSafe(m + outN * 0.8, coverZ, coverId);
+                    };
+                    Pt b0 = triC0, b1 = triC1, b2 = triC2;
+                    bleedTriangleInternalEdges(
+                        b0, b1, b2,
+                        edgeSafeToBleed(triC0, triC1),
+                        edgeSafeToBleed(triC1, triC2),
+                        edgeSafeToBleed(triC2, triC0),
+                        options.internalSeamBleed * 0.65);
+                    tmp.clear();
+                    emitSingleTriangle(tmp, b0, b1, b2, toGrid, color, layer);
+                    if (tmp.size() == 1) {
+                        bestCap = capArea;
+                        bestTri = tmp.front();
+                        foundTri = true;
+                    }
+                }
+                if (foundTri) {
+                    validEdges.push_back({pair.first, pair.second, bestTri, 500.0 - std::min(bestCap, 400.0)});
+                }
+            }
+        }
+
+        if (!validEdges.empty()) {
+            std::size_t const tn = tris.size();
+            // Build adjacency of valid merge edges: node -> list of (neighbor, edgeIdx).
+            std::vector<std::vector<std::pair<int, int>>> gAdj(tn);
+            std::sort(validEdges.begin(), validEdges.end(), [](auto const& a, auto const& b) {
+                return a.weight > b.weight;
+            });
+            for (int ei = 0; ei < static_cast<int>(validEdges.size()); ++ei) {
+                int a = validEdges[static_cast<std::size_t>(ei)].t1;
+                int b = validEdges[static_cast<std::size_t>(ei)].t2;
+                gAdj[static_cast<std::size_t>(a)].push_back({b, ei});
+                gAdj[static_cast<std::size_t>(b)].push_back({a, ei});
+            }
+
+            std::vector<int> matchNode(tn, -1);
+            std::vector<int> matchEdge(tn, -1);
+            std::vector<int> deg(tn, 0);
+            std::queue<int> leaves;
+            for (int u = 0; u < static_cast<int>(tn); ++u) {
+                deg[static_cast<std::size_t>(u)] = static_cast<int>(gAdj[static_cast<std::size_t>(u)].size());
+                if (deg[static_cast<std::size_t>(u)] == 1) leaves.push(u);
+            }
+
+            auto commitMatch = [&](int a, int b, int ei) {
+                matchNode[static_cast<std::size_t>(a)] = b;
+                matchNode[static_cast<std::size_t>(b)] = a;
+                matchEdge[static_cast<std::size_t>(a)] = ei;
+                matchEdge[static_cast<std::size_t>(b)] = ei;
+                for (auto [nb, _] : gAdj[static_cast<std::size_t>(a)]) {
+                    if (matchNode[static_cast<std::size_t>(nb)] < 0 && --deg[static_cast<std::size_t>(nb)] == 1) {
+                        leaves.push(nb);
+                    }
+                }
+                for (auto [nb, _] : gAdj[static_cast<std::size_t>(b)]) {
+                    if (matchNode[static_cast<std::size_t>(nb)] < 0 && --deg[static_cast<std::size_t>(nb)] == 1) {
+                        leaves.push(nb);
+                    }
+                }
+            };
+
+            // Phase 1: Karp-Sipser degree-1 leaf matching (provably optimal on trees/chains!).
+            while (!leaves.empty()) {
+                int u = leaves.front();
+                leaves.pop();
+                if (matchNode[static_cast<std::size_t>(u)] >= 0) continue;
+                int bestNb = -1, bestEi = -1;
+                for (auto [nb, ei] : gAdj[static_cast<std::size_t>(u)]) {
+                    if (matchNode[static_cast<std::size_t>(nb)] < 0) {
+                        bestNb = nb;
+                        bestEi = ei;
+                        break;
+                    }
+                }
+                if (bestNb >= 0) commitMatch(u, bestNb, bestEi);
+            }
+
+            // Phase 2: Highest-weight greedy matching on remaining cycle/branch nodes (re-triggering leaves).
+            for (int ei = 0; ei < static_cast<int>(validEdges.size()); ++ei) {
+                int a = validEdges[static_cast<std::size_t>(ei)].t1;
+                int b = validEdges[static_cast<std::size_t>(ei)].t2;
+                if (matchNode[static_cast<std::size_t>(a)] >= 0 || matchNode[static_cast<std::size_t>(b)] >= 0) continue;
+                commitMatch(a, b, ei);
+                while (!leaves.empty()) {
+                    int u = leaves.front();
+                    leaves.pop();
+                    if (matchNode[static_cast<std::size_t>(u)] >= 0) continue;
+                    for (auto [nb, nei] : gAdj[static_cast<std::size_t>(u)]) {
+                        if (matchNode[static_cast<std::size_t>(nb)] < 0) {
+                            commitMatch(u, nb, nei);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Phase 3: Augmenting-path DFS to strictly increase cardinality on any remaining cycles!
+            std::vector<std::uint8_t> vis(tn, 0);
+            auto tryAugment = [&](auto& self, int u, int depth) -> bool {
+                if (depth > 24) return false;
+                vis[static_cast<std::size_t>(u)] = 1;
+                for (auto [v, ei] : gAdj[static_cast<std::size_t>(u)]) {
+                    if (vis[static_cast<std::size_t>(v)]) continue;
+                    int w = matchNode[static_cast<std::size_t>(v)];
+                    if (w < 0) {
+                        matchNode[static_cast<std::size_t>(u)] = v;
+                        matchNode[static_cast<std::size_t>(v)] = u;
+                        matchEdge[static_cast<std::size_t>(u)] = ei;
+                        matchEdge[static_cast<std::size_t>(v)] = ei;
+                        return true;
+                    }
+                    vis[static_cast<std::size_t>(v)] = 1;
+                    if (!vis[static_cast<std::size_t>(w)] && self(self, w, depth + 1)) {
+                        matchNode[static_cast<std::size_t>(u)] = v;
+                        matchNode[static_cast<std::size_t>(v)] = u;
+                        matchEdge[static_cast<std::size_t>(u)] = ei;
+                        matchEdge[static_cast<std::size_t>(v)] = ei;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for (int u = 0; u < static_cast<int>(tn); ++u) {
+                if (matchNode[static_cast<std::size_t>(u)] >= 0 || gAdj[static_cast<std::size_t>(u)].empty()) continue;
+                std::fill(vis.begin(), vis.end(), 0);
+                tryAugment(tryAugment, u, 0);
+            }
+
+            // Commit all matched pairs!
+            for (int u = 0; u < static_cast<int>(tn); ++u) {
+                int v = matchNode[static_cast<std::size_t>(u)];
+                if (v < 0 || u > v) continue;
+                int ei = matchEdge[static_cast<std::size_t>(u)];
+                if (ei < 0) continue;
+                out.push_back(validEdges[static_cast<std::size_t>(ei)].prim);
+                consumed[static_cast<std::size_t>(u)] = 1;
+                consumed[static_cast<std::size_t>(v)] = 1;
+                ++stats.parallelogramsMerged;
             }
         }
     }
@@ -3868,12 +5676,13 @@ void pruneLowImpactPrimitives(
         double colorImpact = 0.0;
         float maxDelta = 0.f;
         std::uint8_t hasEmptyUnder = 0;
+        std::vector<std::int32_t> underDeps;
     };
 
     int const stripeH = 32;
     int const numStripes = (outH + stripeH - 1) / stripeH;
 
-    for (int pass = 0; pass < 3; ++pass) {
+    for (int pass = 0; pass < 5; ++pass) {
         std::size_t const n = plan.staticObjects.size();
         std::vector<ShapeXform> xforms(n);
         std::vector<int> yMin(n, 1);
@@ -3904,6 +5713,7 @@ void pruneLowImpactPrimitives(
             std::size_t const stripePixels = static_cast<std::size_t>(rows) * outW;
 
             std::vector<std::int32_t> owner(stripePixels, -1);
+            std::vector<std::int32_t> underOwner(stripePixels, -1);
             std::vector<std::int16_t> underColor(stripePixels, -1);
             std::vector<std::int16_t> topColor(stripePixels, -1);
 
@@ -3916,6 +5726,7 @@ void pruneLowImpactPrimitives(
                     [&](int x, int y) {
                         std::size_t const idx = static_cast<std::size_t>(y - rowBegin) * outW + x;
                         if (owner[idx] != id) {
+                            underOwner[idx] = owner[idx];
                             underColor[idx] = topColor[idx];
                             owner[idx] = id;
                             topColor[idx] = col;
@@ -3934,12 +5745,18 @@ void pruneLowImpactPrimitives(
                 if (sl < 0) {
                     sl = static_cast<int>(out.size());
                     slot[static_cast<std::size_t>(oi)] = sl;
-                    out.push_back({static_cast<std::uint32_t>(oi), 0, 0.0, 0.f, 0});
+                    out.push_back({static_cast<std::uint32_t>(oi), 0, 0.0, 0.f, 0, {}});
                 }
                 auto& e = out[static_cast<std::size_t>(sl)];
                 ++e.visPx;
                 int const tc = topColor[idx];
                 int const uc = underColor[idx];
+                int const uo = underOwner[idx];
+                if (uo >= 0 && (e.underDeps.empty() || e.underDeps.back() != uo)) {
+                    if (std::find(e.underDeps.begin(), e.underDeps.end(), uo) == e.underDeps.end()) {
+                        e.underDeps.push_back(uo);
+                    }
+                }
                 float delta = 1.f;
                 if (uc < 0) {
                     e.hasEmptyUnder = 1;
@@ -3955,6 +5772,7 @@ void pruneLowImpactPrimitives(
         std::vector<double> colorImpact(n, 0.0);
         std::vector<float> maxDelta(n, 0.f);
         std::vector<std::uint8_t> hasEmptyUnder(n, 0);
+        std::vector<std::vector<std::int32_t>> underDeps(n);
         for (auto const& entries : stripeResults) {
             for (auto const& e : entries) {
                 std::size_t const oi = e.objIdx;
@@ -3962,50 +5780,77 @@ void pruneLowImpactPrimitives(
                 colorImpact[oi] += e.colorImpact;
                 if (e.maxDelta > maxDelta[oi]) maxDelta[oi] = e.maxDelta;
                 if (e.hasEmptyUnder) hasEmptyUnder[oi] = 1;
+                auto& dst = underDeps[oi];
+                for (std::int32_t uo : e.underDeps) {
+                    if (std::find(dst.begin(), dst.end(), uo) == dst.end()) dst.push_back(uo);
+                }
             }
         }
 
-        std::vector<Primitive> kept;
-        kept.reserve(n);
-        int droppedThisPass = 0;
+        // First: if any objects are 100% occluded (visPx == 0), prune ONLY those in this pass!
+        // Dropping visPx==0 objects together with maxDelta<0.015 objects above them causes
+        // mutual annihilation of overlapping same-color primitives (leaving visible holes!).
+        bool anyZeroVis = false;
         for (std::size_t i = 0; i < n; ++i) {
-            // Never drop the canvas backdrop block at index 0.
-            if (hasBackdrop && i == 0 && plan.staticObjects[i].layer == 0) {
-                kept.push_back(plan.staticObjects[i]);
-                continue;
+            if (hasBackdrop && i == 0 && plan.staticObjects[i].layer == 0) continue;
+            if (visPx[i] == 0) { anyZeroVis = true; break; }
+        }
+
+        std::vector<std::uint8_t> drop(n, 0);
+        std::vector<std::uint8_t> pinned(n, 0);
+        int droppedThisPass = 0;
+
+        if (anyZeroVis) {
+            for (std::size_t i = 0; i < n; ++i) {
+                if (hasBackdrop && i == 0 && plan.staticObjects[i].layer == 0) continue;
+                if (visPx[i] == 0) {
+                    drop[i] = 1;
+                    ++stats.occludedPruned;
+                    ++droppedThisPass;
+                }
             }
-            if (visPx[i] == 0) {
-                ++stats.occludedPruned;
-                ++droppedThisPass;
-                continue;
+        } else {
+            // Walk TOP-DOWN so whenever we drop a redundant/micro object, we pin every object
+            // directly underneath it for this pass (prevents cascading/mutual annihilation!).
+            for (std::size_t i = n; i-- > 0;) {
+                if (hasBackdrop && i == 0 && plan.staticObjects[i].layer == 0) continue;
+                if (pinned[i]) continue;
+                bool redundant = (maxDelta[i] < 0.015f);
+                bool micro = false;
+                if (!redundant) {
+                    double area1000 = static_cast<double>(visPx[i]) * pxToArea1000;
+                    double impact1000 = colorImpact[i] * pxToArea1000;
+                    bool subPixelSpeck = (area1000 < 2.5 && impact1000 < 1.1);
+                    bool lowImpactMicro = (area1000 < options.minVisibleArea &&
+                                           impact1000 < options.minVisualImpact &&
+                                           !(area1000 >= 3.8 && maxDelta[i] > 0.35f));
+                    bool coveredSubPixelSliver = (!hasEmptyUnder[i] &&
+                                                  area1000 < std::max(11.0, static_cast<double>(options.minVisibleArea) * 1.7) &&
+                                                  impact1000 < std::max(2.6, static_cast<double>(options.minVisualImpact) * 1.3) &&
+                                                  !(area1000 >= 4.2 && maxDelta[i] > 0.42f));
+                    micro = subPixelSpeck || lowImpactMicro || coveredSubPixelSliver;
+                }
+                if (redundant || micro) {
+                    drop[i] = 1;
+                    for (std::int32_t uo : underDeps[i]) {
+                        if (uo >= 0 && static_cast<std::size_t>(uo) < n) {
+                            pinned[static_cast<std::size_t>(uo)] = 1;
+                        }
+                    }
+                    if (redundant) ++stats.occludedPruned;
+                    else ++stats.microPruned;
+                    ++droppedThisPass;
+                }
             }
-            // Same color as everything underneath -> 100% redundant!
-            if (maxDelta[i] < 0.015f) {
-                ++stats.occludedPruned;
-                ++droppedThisPass;
-                continue;
-            }
-            double area1000 = static_cast<double>(visPx[i]) * pxToArea1000;
-            double impact1000 = colorImpact[i] * pxToArea1000;
-            // Prune microscopic specks/slivers that add negligible visual signal,
-            // while NEVER opening transparent holes (!hasEmptyUnder) and preserving sharp highlights!
-            bool subPixelSpeck = (area1000 < 2.5 && impact1000 < 1.1);
-            bool lowImpactMicro = (area1000 < options.minVisibleArea &&
-                                   impact1000 < options.minVisualImpact &&
-                                   !(area1000 >= 3.8 && maxDelta[i] > 0.35f));
-            bool coveredSubPixelSliver = (!hasEmptyUnder[i] &&
-                                          area1000 < std::max(11.0, static_cast<double>(options.minVisibleArea) * 1.7) &&
-                                          impact1000 < std::max(2.6, static_cast<double>(options.minVisualImpact) * 1.3) &&
-                                          !(area1000 >= 4.2 && maxDelta[i] > 0.42f));
-            if (subPixelSpeck || lowImpactMicro || coveredSubPixelSliver) {
-                ++stats.microPruned;
-                ++droppedThisPass;
-                continue;
-            }
-            kept.push_back(plan.staticObjects[i]);
+        }
+
+        if (droppedThisPass == 0) break;
+        std::vector<Primitive> kept;
+        kept.reserve(n - static_cast<std::size_t>(droppedThisPass));
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!drop[i]) kept.push_back(plan.staticObjects[i]);
         }
         plan.staticObjects = std::move(kept);
-        if (droppedThisPass == 0) break;
     }
 }
 
@@ -4706,22 +6551,36 @@ SvgBuildResult buildSvgPlanOnce(PreparedSvgDoc const& prep, SvgOptions const& op
             return regions[a].outerArea > regions[b].outerArea;
         });
 
-        // Pack compact Z-layers (1..900) where every touching/contained pair gets strictly ordered Z.
-        std::vector<std::int16_t> zRank(regions.size(), 0);
+        // Assign strictly unique Z-layers (1..940) whenever active regions fit in the GD Z-order
+        // budget! Having unique Z-orders lets lower broad fills expand losslessly across ALL
+        // higher regions (even across thin lineart separators), unlocking massive cover collapse.
+        std::size_t activeRegions = 0;
         for (std::size_t idx : emitOrder) {
-            if (regions[idx].skipped) continue;
-            int z = 1;
-            for (int p : dagParents[idx]) {
-                if (zRank[static_cast<std::size_t>(p)] > 0) {
-                    z = std::max(z, static_cast<int>(zRank[static_cast<std::size_t>(p)]) + 1);
-                }
+            if (!regions[idx].skipped) ++activeRegions;
+        }
+        std::vector<std::int16_t> zRank(regions.size(), 0);
+        if (activeRegions <= 940) {
+            int nextZ = 1;
+            for (std::size_t idx : emitOrder) {
+                if (regions[idx].skipped) continue;
+                zRank[idx] = static_cast<std::int16_t>(nextZ++);
             }
-            for (int nb : regAdj[idx]) {
-                if (zRank[static_cast<std::size_t>(nb)] > 0) {
-                    z = std::max(z, static_cast<int>(zRank[static_cast<std::size_t>(nb)]) + 1);
+        } else {
+            for (std::size_t idx : emitOrder) {
+                if (regions[idx].skipped) continue;
+                int z = 1;
+                for (int p : dagParents[idx]) {
+                    if (zRank[static_cast<std::size_t>(p)] > 0) {
+                        z = std::max(z, static_cast<int>(zRank[static_cast<std::size_t>(p)]) + 1);
+                    }
                 }
+                for (int nb : regAdj[idx]) {
+                    if (zRank[static_cast<std::size_t>(nb)] > 0) {
+                        z = std::max(z, static_cast<int>(zRank[static_cast<std::size_t>(nb)]) + 1);
+                    }
+                }
+                zRank[idx] = static_cast<std::int16_t>(std::min(z, 940));
             }
-            zRank[idx] = static_cast<std::int16_t>(std::min(z, 900));
         }
 
         // Pre-simplify every surviving region's boundary FIRST (flattening & VW simplification

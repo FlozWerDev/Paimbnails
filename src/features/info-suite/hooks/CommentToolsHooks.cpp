@@ -61,9 +61,12 @@ class $modify(PaimonInfoSuiteCommentTools, CommentCell) {
         auto date = paimon::info::estimateCommentDate(comment->m_commentID);
         if (date.empty()) return;
 
-        paimon::info::attachIdBadge(this, kDateBadgeID, fmt::format("~ {}", date), 0.34f,
+        auto* badge = paimon::info::attachIdBadge(this, kDateBadgeID, fmt::format("~ {}", date), 0.34f,
             {1.f, 1.f}, {this->getContentSize().width - 5.f,
                          this->getContentSize().height - 4.f});
+        if (badge && !m_accountComment) {
+            paimon::info::applyAdaptiveIdBadgeContrast(badge);
+        }
     }
 
     // tapping a green player's name does nothing in vanilla, since there is no

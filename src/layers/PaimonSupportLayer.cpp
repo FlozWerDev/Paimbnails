@@ -301,7 +301,8 @@ void PaimonSupportLayer::loadShowcaseThumbnails() {
     std::error_code ec;
     if (!std::filesystem::exists(cachePath, ec)) return;
 
-    for (auto const& entry : std::filesystem::directory_iterator(cachePath, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(cachePath, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file()) continue;
         auto ext = paimon::paths::toUtf8(entry.path().extension());

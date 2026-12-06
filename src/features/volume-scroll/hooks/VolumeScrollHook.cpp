@@ -495,7 +495,7 @@ public:
     }
 };
 
-static Ref<VolumeScrollTickerNode> s_volumeScrollTicker = nullptr;
+static Ref<VolumeScrollTickerNode>& s_volumeScrollTicker = *new Ref<VolumeScrollTickerNode>();
 
 void initVolumeScrollTicker() {
     if (s_volumeScrollTicker) return;

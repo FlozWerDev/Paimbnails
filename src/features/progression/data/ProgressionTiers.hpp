@@ -56,4 +56,8 @@ int tierIndexForLevel(int level);
 // first level of the next tier, or kmaxlevel.
 int nextTierLevel(int index);
 
+// inclusive level range covered by a tier.
+int tierFirstLevel(int index);
+int tierLastLevel(int index);
+
 } // namespace paimon::progression

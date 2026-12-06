@@ -81,8 +81,9 @@ GradientAnimationLayer clampLayer(GradientAnimationLayer layer) {
 } // namespace
 
 GradientAnimationManager& GradientAnimationManager::get() {
-    static GradientAnimationManager instance;
-    return instance;
+    // Heap-leaked so WeakRef<CCGLProgram> never runs in atexit after WeakRefPool teardown.
+    static auto* instance = new GradientAnimationManager();
+    return *instance;
 }
 
 GradientAnimationManager::GradientAnimationManager() {

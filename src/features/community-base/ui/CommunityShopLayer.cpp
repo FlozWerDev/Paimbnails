@@ -7,6 +7,7 @@
 #include "../../global-icon/GlobalIconTypes.hpp"
 #include "../../paimon-shop/data/ShopPreset.hpp"
 #include "../../../ui/PaimonUI.hpp"
+#include "../../../layers/PaimonHubLayer.hpp"
 
 #include <array>
 #include <memory>
@@ -87,6 +88,10 @@ bool CommunityShopLayer::init(std::string const& type) {
         paimon::ui::Btn::Pink, 84.f, 0.4f, "bigFont.fnt");
     suggest->setPosition({size.width - 62.f, size.height - 23.f});
     menu->addChild(suggest);
+    auto* pmodsBtn = paimon::ui::makeButton("Paimon Mods", [] { PaimonHubLayer::openAtTab(3); },
+        paimon::ui::Btn::Green, 100.f, 0.36f, "bigFont.fnt");
+    pmodsBtn->setPosition({size.width - 160.f, size.height - 23.f});
+    menu->addChild(pmodsBtn);
 
     float const rowW = size.width - 52.f;
     float const sortW = 120.f;

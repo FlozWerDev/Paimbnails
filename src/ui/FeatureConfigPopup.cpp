@@ -100,7 +100,7 @@ void buildGeneralGroup(CCNode* c, float w) {
 }
 
 void buildThumbnailLayoutGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Tamano y Fondo de Celda", w));
+    c->addChild(createSectionHeader("Tamaño y Fondo de Celda", w));
 
     c->addChild(createSliderRow("Thumbnail Size",
         static_cast<float>(gset<double>("level-thumb-width")),
@@ -714,7 +714,7 @@ std::unordered_map<std::string, FeatureGroup> const& featureGroupRegistry() {
         {"general",
             {"General", "Idioma, updates y atajos.", &buildGeneralGroup}},
         {"thumbnail-layout",
-            {"Miniaturas - Celda", "Tamano y fondo de las celdas de niveles.", &buildThumbnailLayoutGroup}},
+            {"Miniaturas - Celda", "Tamaño y fondo de las celdas de niveles.", &buildThumbnailLayoutGroup}},
         {"thumbnail-gallery",
             {"Miniaturas - Galeria", "Auto-cycle y transiciones en celda.", &buildThumbnailGalleryGroup}},
         {"thumbnail-hover",

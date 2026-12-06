@@ -160,7 +160,7 @@ std::shared_ptr<SourceAnimation> decodeVideo(
     int const sourceWidth = decoder->getWidth();
     int const sourceHeight = decoder->getHeight();
     if (sourceWidth <= 0 || sourceHeight <= 0) {
-        error = "El video no expone un tamano de imagen valido.";
+        error = "El video no expone un tamaño de imagen valido.";
         return nullptr;
     }
 

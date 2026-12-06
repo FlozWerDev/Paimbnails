@@ -5,7 +5,7 @@
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
 #include "../../../utils/RenderTexture.hpp"
-#include "../../../utils/WebHelper.hpp"
+#include "../../../utils/Utf8Cut.hpp"
 
 #include <Geode/binding/GJAccountManager.hpp>
 #include <Geode/binding/GameManager.hpp>
@@ -58,6 +58,14 @@ std::string timestampForFile() {
     std::ostringstream out;
     out << std::put_time(&tmBuf, "%Y%m%d-%H%M%S");
     return out.str();
+}
+
+std::string normalizeCategory(std::string raw) {
+    geode::utils::string::trimIP(raw);
+    std::transform(raw.begin(), raw.end(), raw.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (raw == "bug" || raw == "idea" || raw == "ui" || raw == "other") return raw;
+    return "in-game";
 }
 
 FeedbackMeta collectMeta() {
@@ -125,7 +133,7 @@ FeedbackShot captureScreen() {
     size_t const bytes = static_cast<size_t>(w) * h * 4;
     auto rgba = std::shared_ptr<uint8_t>(new uint8_t[bytes], std::default_delete<uint8_t[]>());
     std::memcpy(rgba.get(), data.get(), bytes);
-    // readback is bottom-up; the texture + png paths expect top-down rows.
+    // readback is bottom-up; the texture + export paths expect top-down rows.
     flipVerticalInPlace(rgba.get(), w, h);
     forceAlphaOpaque(rgba.get(), bytes);
 
@@ -146,12 +154,15 @@ std::filesystem::path outboxDir() {
 }
 
 void submit(
-    std::string const& message,
-    std::vector<uint8_t> const& annotatedPng,
-    bool hasImage,
-    FeedbackMeta const& meta,
+    FeedbackSubmission const& submission,
     SubmitCallback callback
 ) {
+    std::string const category = normalizeCategory(submission.category);
+    bool const attachImage = submission.includeImage && !submission.imageBytes.empty();
+    std::string const ext = submission.imageExt.empty() ? "webp" : submission.imageExt;
+    std::string const mime = submission.imageMime.empty() ? "image/webp" : submission.imageMime;
+    std::string const modVersion = Mod::get()->getVersion().toVString();
+
     // always archive locally first: a failed post must not eat the report.
     std::filesystem::path dir;
     try {
@@ -159,24 +170,33 @@ void submit(
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         if (!ec) {
-            if (hasImage && !annotatedPng.empty()) {
-                auto res = geode::utils::file::writeBinary(paimon::paths::toSdkPath(dir / "screenshot.png"), annotatedPng);
+            if (attachImage) {
+                auto res = geode::utils::file::writeBinary(
+                    paimon::paths::toSdkPath(dir / ("screenshot." + ext)),
+                    submission.imageBytes
+                );
                 if (res.isErr()) {
                     log::warn("[Feedback] Could not archive screenshot: {}", res.unwrapErr());
                 }
             }
             matjson::Value json = matjson::makeObject({
-                {"message", message},
-                {"username", meta.username},
-                {"accountID", meta.accountID},
-                {"levelName", meta.levelName},
-                {"levelID", meta.levelID},
-                {"scene", meta.scene},
-                {"hasImage", hasImage},
-                {"modVersion", Mod::get()->getVersion().toVString()},
+                {"category", category},
+                {"message", submission.message},
+                {"username", submission.meta.username},
+                {"accountID", submission.meta.accountID},
+                {"levelName", submission.meta.levelName},
+                {"levelID", submission.meta.levelID},
+                {"scene", submission.meta.scene},
+                {"hasImage", attachImage},
+                {"imageFormat", attachImage ? ext : std::string()},
+                {"annotationsCount", submission.annotationsCount},
+                {"modVersion", modVersion},
                 {"createdAt", timestampForFile()},
             });
-            auto res = geode::utils::file::writeString(paimon::paths::toSdkPath(dir / "feedback.json"), json.dump(4));
+            auto res = geode::utils::file::writeString(
+                paimon::paths::toSdkPath(dir / "feedback.json"),
+                json.dump(4)
+            );
             if (res.isErr()) {
                 log::warn("[Feedback] Could not archive report: {}", res.unwrapErr());
                 dir.clear();
@@ -189,41 +209,86 @@ void submit(
         dir.clear();
     }
 
-    std::string const url = HttpClient::get().getServerURL() + "/api/feedback";
+    std::string const scene = submission.meta.scene.empty() ? "mod" : submission.meta.scene;
+    std::string title = submission.meta.levelID > 0 && !submission.meta.levelName.empty()
+        ? fmt::format("[{}] {} - {} #{}", category, scene, submission.meta.levelName, submission.meta.levelID)
+        : fmt::format("[{}] Feedback ({})", category, scene);
+    paimon::utf8::clampToLimit(title, 160);
 
-    web::MultipartForm form;
-    form.param("message", message);
-    form.param("username", meta.username);
-    form.param("accountID", std::to_string(meta.accountID));
-    form.param("levelName", meta.levelName);
-    form.param("levelID", std::to_string(meta.levelID));
-    form.param("scene", meta.scene);
-    form.param("modVersion", Mod::get()->getVersion().toVString());
-    if (hasImage && !annotatedPng.empty()) {
-        form.file("image", std::span<uint8_t const>(annotatedPng), "feedback.png", "image/png");
-    }
+    std::string description = submission.message;
+    geode::utils::string::trimIP(description);
+    paimon::utf8::clampToLimit(description, 4000);
 
-    web::WebRequest req;
-    req.timeout(asp::Duration::fromSecs(30));
-    req.acceptEncoding("gzip, deflate");
-    req.header("X-API-Key", HttpClient::get().getApiKey());
-    req.bodyMultipart(form);
+    std::string username = submission.meta.username;
+    geode::utils::string::trimIP(username);
+    paimon::utf8::clampToLimit(username, 40);
+
+    std::string levelName = submission.meta.levelName;
+    paimon::utf8::clampToLimit(levelName, 120);
 
     std::string archivedDir = dir.empty() ? std::string() : paimon::paths::toUtf8(dir);
-    WebHelper::dispatch(std::move(req), "POST", url,
-        [callback = std::move(callback), archivedDir](web::WebResponse res) mutable {
-            if (res.ok()) {
-                if (callback) callback(true, "ok");
-                return;
-            }
-            std::string body = res.string().unwrapOr("");
-            log::warn("[Feedback] Submit failed (HTTP {}): {}", res.code(),
-                body.empty() ? std::string("no body") : body);
-            if (callback) {
-                callback(false, archivedDir);
+    auto handleResult = [callback = std::move(callback), archivedDir](bool ok, std::string const& resp) mutable {
+        if (ok) {
+            auto parsed = matjson::parse(resp);
+            if (parsed.isOk() && parsed.unwrap().isObject() && parsed.unwrap().contains("success")) {
+                ok = parsed.unwrap()["success"].asBool().unwrapOr(true);
             }
         }
-    );
+        if (ok) {
+            if (callback) callback(true, "ok");
+            return;
+        }
+        log::warn("[Feedback] Submit failed: {}",
+            resp.empty() ? std::string("no body") : resp);
+        if (callback) {
+            callback(false, archivedDir);
+        }
+    };
+
+    if (attachImage) {
+        std::vector<std::pair<std::string, std::string>> fields = {
+            {"type", category},
+            {"category", category},
+            {"title", title},
+            {"description", description},
+            {"username", username},
+            {"accountID", std::to_string(submission.meta.accountID)},
+            {"scene", scene},
+            {"levelID", std::to_string(submission.meta.levelID)},
+            {"levelName", levelName},
+            {"modVersion", modVersion},
+            {"annotationsCount", std::to_string(submission.annotationsCount)},
+        };
+        HttpClient::get().uploadMultipart(
+            "/api/feedback/submit",
+            fields,
+            "image",
+            "screenshot." + ext,
+            submission.imageBytes,
+            mime,
+            std::move(handleResult)
+        );
+    } else {
+        matjson::Value payload = matjson::makeObject({
+            {"type", category},
+            {"category", category},
+            {"title", title},
+            {"description", description},
+            {"username", username},
+            {"accountID", submission.meta.accountID},
+            {"scene", scene},
+            {"levelID", submission.meta.levelID},
+            {"levelName", levelName},
+            {"modVersion", modVersion},
+            {"annotationsCount", submission.annotationsCount},
+        });
+        HttpClient::get().postWithoutModCode(
+            "/api/feedback/submit",
+            payload.dump(matjson::NO_INDENTATION),
+            std::move(handleResult),
+            20
+        );
+    }
 }
 
 } // namespace paimon::feedback

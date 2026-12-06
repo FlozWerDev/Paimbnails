@@ -51,11 +51,44 @@ struct GlyphShot {
     GLubyte      opacity = 255;
 };
 
+// decode UTF-8 string into Unicode codepoints so multi-byte characters (ñ, Ñ, accents,
+// emojis) map 1:1 to BMFont glyph slots instead of splitting bytes.
+std::vector<uint32_t> decodeUtf8Codepoints(std::string_view s) {
+    std::vector<uint32_t> out;
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            out.push_back(c);
+            ++i;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+            out.push_back(((c & 0x1Fu) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3Fu));
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+            out.push_back(((c & 0x0Fu) << 12)
+                | ((static_cast<unsigned char>(s[i + 1]) & 0x3Fu) << 6)
+                | (static_cast<unsigned char>(s[i + 2]) & 0x3Fu));
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+            out.push_back(((c & 0x07u) << 18)
+                | ((static_cast<unsigned char>(s[i + 1]) & 0x3Fu) << 12)
+                | ((static_cast<unsigned char>(s[i + 2]) & 0x3Fu) << 6)
+                | (static_cast<unsigned char>(s[i + 3]) & 0x3Fu));
+            i += 4;
+        } else {
+            out.push_back(c);
+            ++i;
+        }
+    }
+    return out;
+}
+
 }
 
 class $modify(SmoothTextInput, CCTextInputNode) {
     struct Fields {
-        std::string           lastText;
+        std::vector<uint32_t> lastCodepoints;
         std::vector<GlyphShot> lastShots;
         bool                  programmatic = false;
     };
@@ -76,17 +109,17 @@ class $modify(SmoothTextInput, CCTextInputNode) {
         return m_textLabel ? m_textLabel->getOpacity() : 255;
     }
 
-    // raw text index to glyph slot; newlines have no sprite.
-    CCSprite* glyphAt(std::string const& text, size_t i) {
-        if (i >= text.size()) return nullptr;
+    // codepoint index to glyph slot; newlines have no sprite.
+    CCSprite* glyphAt(std::vector<uint32_t> const& cps, size_t i) {
+        if (i >= cps.size()) return nullptr;
 
         if (m_textArea && m_textArea->m_label) {
-            if (text[i] == '\n' || text[i] == '\r') return nullptr;
+            if (cps[i] == '\n' || cps[i] == '\r') return nullptr;
             auto* chars = glyphSprites();
             if (!chars) return nullptr;
             size_t slot = 0;
             for (size_t k = 0; k < i; ++k)
-                if (text[k] != '\n' && text[k] != '\r') ++slot;
+                if (cps[k] != '\n' && cps[k] != '\r') ++slot;
             if (slot >= chars->count()) return nullptr;
             return typeinfo_cast<CCSprite*>(chars->objectAtIndex(static_cast<unsigned int>(slot)));
         }
@@ -105,11 +138,11 @@ class $modify(SmoothTextInput, CCTextInputNode) {
     void snapshot() {
         auto& shots = m_fields->lastShots;
         shots.clear();
-        auto const& text = m_fields->lastText;
-        shots.reserve(text.size());
-        for (size_t i = 0; i < text.size(); ++i) {
+        auto const& cps = m_fields->lastCodepoints;
+        shots.reserve(cps.size());
+        for (size_t i = 0; i < cps.size(); ++i) {
             GlyphShot g;
-            if (auto s = glyphAt(text, i)) {
+            if (auto s = glyphAt(cps, i)) {
                 auto parent = s->getParent();
                 g.tex      = s->getTexture();
                 g.rect     = s->getTextureRect();
@@ -227,7 +260,8 @@ class $modify(SmoothTextInput, CCTextInputNode) {
         CCTextInputNode::refreshLabel();
         purgeGhosts();
         settle();
-        m_fields->lastText = m_textField ? m_textField->getString() : "";
+        std::string raw = m_textField ? m_textField->getString() : "";
+        m_fields->lastCodepoints = decodeUtf8Codepoints(raw);
         snapshot();
     }
 
@@ -246,40 +280,40 @@ class $modify(SmoothTextInput, CCTextInputNode) {
         auto cfg = readCfg();
         if (!cfgAnimates(cfg)) { plainRefresh(); return; }
 
-        std::string oldStr = m_fields->lastText;
-        std::string newStr = m_textField ? m_textField->getString() : "";
+        auto oldCps = m_fields->lastCodepoints;
+        auto newCps = decodeUtf8Codepoints(m_textField ? m_textField->getString() : "");
 
-        if (oldStr == newStr) {
+        if (oldCps == newCps) {
             CCTextInputNode::refreshLabel();
             settle();
-            m_fields->lastText = newStr;
+            m_fields->lastCodepoints = std::move(newCps);
             snapshot();
             return;
         }
 
-        // animate only the changed range via common prefix/suffix.
-        size_t bound = std::min(oldStr.size(), newStr.size());
+        // animate only the changed range via common prefix/suffix (by UTF-8 codepoint).
+        size_t bound = std::min(oldCps.size(), newCps.size());
         size_t p = 0;
-        while (p < bound && oldStr[p] == newStr[p]) ++p;
+        while (p < bound && oldCps[p] == newCps[p]) ++p;
         size_t suf = 0;
         while (suf < bound - p &&
-               oldStr[oldStr.size() - 1 - suf] == newStr[newStr.size() - 1 - suf]) ++suf;
+               oldCps[oldCps.size() - 1 - suf] == newCps[newCps.size() - 1 - suf]) ++suf;
 
-        size_t newStart = p, newEnd = newStr.size() - suf;
-        size_t oldStart = p, oldEnd = oldStr.size() - suf;
+        size_t newStart = p, newEnd = newCps.size() - suf;
+        size_t oldStart = p, oldEnd = oldCps.size() - suf;
 
         std::vector<GlyphShot> ghosts;
         for (size_t i = oldStart; i < oldEnd && i < m_fields->lastShots.size(); ++i)
             ghosts.push_back(m_fields->lastShots[i]);
 
         CCTextInputNode::refreshLabel();
-        m_fields->lastText = newStr;
+        m_fields->lastCodepoints = std::move(newCps);
 
         settle();
         snapshot();
 
         for (size_t i = newStart; i < newEnd; ++i)
-            if (auto g = glyphAt(newStr, i)) popIn(g, cfg);
+            if (auto g = glyphAt(m_fields->lastCodepoints, i)) popIn(g, cfg);
 
         ghostOut(ghosts, cfg);
     }

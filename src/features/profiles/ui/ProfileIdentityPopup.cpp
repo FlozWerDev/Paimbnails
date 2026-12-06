@@ -87,7 +87,7 @@ CCMenuItemSpriteExtra* makeRankingButton(std::function<void()> onPress) {
 ProfileIdentityPopup* ProfileIdentityPopup::create(std::string const& username,
         std::vector<IdentityEntry> entries) {
     auto* ret = new ProfileIdentityPopup();
-    if (ret && ret->init(username, std::move(entries))) {
+    if (ret && ret->init(username, std::move(entries), nullptr)) {
         ret->autorelease();
         return ret;
     }
@@ -95,7 +95,20 @@ ProfileIdentityPopup* ProfileIdentityPopup::create(std::string const& username,
     return nullptr;
 }
 
-bool ProfileIdentityPopup::init(std::string const& username, std::vector<IdentityEntry> entries) {
+ProfileIdentityPopup* ProfileIdentityPopup::create(std::string const& username,
+        IdentityStore* store) {
+    if (!store) return nullptr;
+    auto* ret = new ProfileIdentityPopup();
+    if (ret && ret->init(username, store->entries(), store)) {
+        ret->autorelease();
+        return ret;
+    }
+    CC_SAFE_DELETE(ret);
+    return nullptr;
+}
+
+bool ProfileIdentityPopup::init(std::string const& username, std::vector<IdentityEntry> entries,
+        IdentityStore* store) {
     float const rowsH = entries.empty()
         ? 0.f
         : static_cast<float>(entries.size()) * (kRowH + kRowGap) - kRowGap;
@@ -108,8 +121,8 @@ bool ProfileIdentityPopup::init(std::string const& username, std::vector<Identit
 
     this->setTitle(username);
 
-    auto* menu = paimon::ui::makeZeroMenu();
-    m_mainLayer->addChild(menu, 3);
+    m_menu = paimon::ui::makeZeroMenu();
+    m_mainLayer->addChild(m_menu, 3);
 
     float rowTop = content.height - kHeaderH;
     for (auto const& entry : entries) {
@@ -120,38 +133,15 @@ bool ProfileIdentityPopup::init(std::string const& username, std::vector<Identit
             m_mainLayer->addChild(inset, 1);
         }
 
-        float const left = cx - kRowW / 2.f + kRowPad;
+        auto* rowContent = CCNode::create();
+        rowContent->setPosition({0.f, 0.f});
+        m_mainLayer->addChild(rowContent, 2);
 
-        if (entry.buildChip) {
-            if (auto* chip = entry.buildChip(kChipHeight)) {
-                chip->setPosition({left + chip->getContentWidth() / 2.f, rowY});
-                m_mainLayer->addChild(chip, 2);
-            }
-        } else if (!entry.emoteName.empty()) {
-            auto* slot = CCNode::create();
-            slot->setContentSize({kBadgeSize, kBadgeSize});
-            slot->setAnchorPoint({0.f, 0.5f});
-            slot->ignoreAnchorPointForPosition(false);
-            slot->setPosition({left, rowY});
-            m_mainLayer->addChild(slot, 2);
-            loadEmoteInto(slot, entry.emoteName, kBadgeSize);
-
-            auto* label = paimon::ui::makeLabel(loc.getString("profile.identity.badge").c_str(),
-                kRowW - kRowPad * 2.f - kBadgeSize - 8.f, 0.45f, paimon::ui::palette::muted);
-            if (label) {
-                label->setAnchorPoint({0.f, 0.5f});
-                label->setPosition({left + kBadgeSize + 8.f, rowY});
-                m_mainLayer->addChild(label, 2);
-            }
-        }
-
-        if (entry.onOpenRanking) {
-            if (auto* btn = makeRankingButton(entry.onOpenRanking)) {
-                btn->setID("paimon-identity-ranking-btn"_spr);
-                btn->setPosition({cx + kRowW / 2.f - kRowPad - kRankBtnSize / 2.f, rowY});
-                menu->addChild(btn);
-            }
-        }
+        RowSlot slot;
+        slot.content = rowContent;
+        slot.rowY = rowY;
+        populateRow(slot, entry);
+        m_rowSlots[entry.id] = slot;
 
         rowTop -= kRowH + kRowGap;
     }
@@ -166,10 +156,92 @@ bool ProfileIdentityPopup::init(std::string const& username, std::vector<Identit
     if (copyBtn) {
         copyBtn->setPosition({cx, kFooterH / 2.f + 2.f});
         copyBtn->setID("paimon-identity-copy-btn"_spr);
-        menu->addChild(copyBtn);
+        m_menu->addChild(copyBtn);
+    }
+
+    if (store) {
+        m_store = store;
+        WeakRef<ProfileIdentityPopup> selfRef = this;
+        store->setOnChange([selfRef]() {
+            if (paimon::isRuntimeShuttingDown()) return;
+            if (auto self = selfRef.lock()) {
+                self->refreshFromStore();
+            }
+        });
     }
 
     this->setID("profile-identity-popup"_spr);
     paimon::markDynamicPopup(this);
     return true;
+}
+
+void ProfileIdentityPopup::populateRow(RowSlot& slot, IdentityEntry const& entry) {
+    if (!slot.content || !m_mainLayer) return;
+
+    slot.content->removeAllChildrenWithCleanup(true);
+    if (slot.actionBtn) {
+        slot.actionBtn->removeFromParent();
+        slot.actionBtn = nullptr;
+    }
+
+    auto& loc = Localization::get();
+    float const cx = m_mainLayer->getContentSize().width / 2.f;
+    float const left = cx - kRowW / 2.f + kRowPad;
+    float const maxChipW = kRowW - kRowPad * 2.f - (entry.onOpenRanking ? (kRankBtnSize + 8.f) : 0.f);
+
+    if (entry.buildChip) {
+        if (auto* chip = entry.buildChip(kChipHeight)) {
+            float const chipW = chip->getContentWidth();
+            float scale = 1.f;
+            if (chipW > maxChipW && maxChipW > 1.f) {
+                scale = maxChipW / chipW;
+                chip->setScale(scale);
+            }
+            chip->setPosition({left + (chipW * scale) / 2.f, slot.rowY});
+            slot.content->addChild(chip, 2);
+        }
+    } else if (!entry.emoteName.empty()) {
+        auto* emoteSlot = CCNode::create();
+        emoteSlot->setContentSize({kBadgeSize, kBadgeSize});
+        emoteSlot->setAnchorPoint({0.f, 0.5f});
+        emoteSlot->ignoreAnchorPointForPosition(false);
+        emoteSlot->setPosition({left, slot.rowY});
+        slot.content->addChild(emoteSlot, 2);
+        loadEmoteInto(emoteSlot, entry.emoteName, kBadgeSize);
+
+        auto* label = paimon::ui::makeLabel(loc.getString("profile.identity.badge").c_str(),
+            maxChipW - kBadgeSize - 8.f, 0.45f, paimon::ui::palette::muted);
+        if (label) {
+            label->setAnchorPoint({0.f, 0.5f});
+            label->setPosition({left + kBadgeSize + 8.f, slot.rowY});
+            slot.content->addChild(label, 2);
+        }
+    }
+
+    if (entry.onOpenRanking && m_menu) {
+        if (auto* btn = makeRankingButton(entry.onOpenRanking)) {
+            btn->setID(fmt::format("{}-{}", "paimon-identity-ranking-btn"_spr, entry.id));
+            btn->setPosition({cx + kRowW / 2.f - kRowPad - kRankBtnSize / 2.f, slot.rowY});
+            m_menu->addChild(btn);
+            slot.actionBtn = btn;
+        }
+    }
+}
+
+void ProfileIdentityPopup::refreshFromStore() {
+    auto store = m_store.lock();
+    if (!store) return;
+    for (auto const& entry : store->entries()) {
+        auto it = m_rowSlots.find(entry.id);
+        if (it != m_rowSlots.end()) {
+            populateRow(it->second, entry);
+        }
+    }
+}
+
+void ProfileIdentityPopup::onExit() {
+    if (auto store = m_store.lock()) {
+        store->clearOnChange();
+    }
+    PaimonPopup::onExit();
 }

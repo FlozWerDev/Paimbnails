@@ -87,7 +87,8 @@ void wipeDirectoryContents(std::filesystem::path const& dir) {
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec) || ec) return;
 
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         auto name = paimon::paths::toUtf8(entry.path().filename());
         if (shouldPreserveSaveEntry(name)) continue;

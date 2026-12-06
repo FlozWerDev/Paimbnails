@@ -90,7 +90,13 @@ void PaimonShopLayer::open() {
     if (auto* layer = create()) geode::pushSceneWithLayer(layer);
 }
 
-PaimonShopLayer::~PaimonShopLayer() { paimon::ui::detachGeodeTextInput(m_search); }
+PaimonShopLayer::~PaimonShopLayer() = default;
+
+void PaimonShopLayer::onExit() {
+    paimon::ui::detachGeodeTextInputsRecursive(this);
+    m_search = nullptr;
+    CCLayer::onExit();
+}
 
 bool PaimonShopLayer::init() {
     if (!CCLayer::init()) return false;

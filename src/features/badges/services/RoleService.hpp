@@ -42,7 +42,8 @@ struct UserRoles {
     }
 };
 
-// per-username lru+ttl role cache with in-flight coalescing; no server spam from cells.
+// roles come from one /api/roles list loaded at startup; per-username requests are
+// only the fallback for servers without that route or while it keeps failing.
 class RoleService {
 public:
     using Callback = geode::CopyableFunction<void(UserRoles)>;
@@ -55,6 +56,7 @@ public:
     std::optional<UserRoles> lookup(std::string const& username) {
         std::string key = geode::utils::string::toLower(username);
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_directoryReady) return directoryRolesLocked(key);
         auto now = std::chrono::steady_clock::now();
         purgeExpiredLocked(now);
         auto it = m_cache.find(key);
@@ -74,17 +76,51 @@ public:
         ModerationService::get().updateUserStatusCache(username, roles.mod, roles.admin);
     }
 
+    // called after a role change: forget per-user answers and reload the list.
     void clear() {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_cache.clear();
-        m_order.clear();
-        m_orderSet.clear();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_cache.clear();
+            m_order.clear();
+            m_orderSet.clear();
+        }
+        requestDirectory(true);
     }
+
+    // startup: one request for every admin, mod, vip, helper and idea member.
+    void preloadDirectory() { requestDirectory(false); }
 
     // full role set per username on main thread; concurrent requests coalesce.
     void fetch(std::string const& username, Callback cb) {
         if (username.empty()) { dispatch(std::move(cb), {}); return; }
 
+        std::string lowered = geode::utils::string::toLower(username);
+        bool refresh = false;
+        bool waitForDirectory = false;
+        std::optional<UserRoles> answer;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            auto now = std::chrono::steady_clock::now();
+            bool canRetry = now - m_directoryAttemptAt >= DIRECTORY_RETRY;
+            if (m_directoryReady) {
+                answer = directoryRolesLocked(lowered);
+                refresh = now - m_directoryLoadedAt >= DIRECTORY_REFRESH && canRetry;
+            } else if (m_directoryLoading || canRetry) {
+                m_directoryWaiters.emplace_back(username, std::move(cb));
+                waitForDirectory = true;
+            }
+        }
+        if (answer) {
+            if (refresh) requestDirectory(false);
+            dispatch(std::move(cb), *answer);
+            return;
+        }
+        if (waitForDirectory) {
+            requestDirectory(false);
+            return;
+        }
+
+        // list unavailable and recently failed: answer per user, as before /api/roles.
         if (auto cached = lookup(username)) {
             dispatch(std::move(cb), *cached);
             return;
@@ -125,6 +161,16 @@ private:
 
     static constexpr size_t MAX_SIZE = 200;
     static constexpr auto TTL = std::chrono::minutes(30);
+    static constexpr auto DIRECTORY_REFRESH = std::chrono::minutes(30);
+    static constexpr auto DIRECTORY_RETRY = std::chrono::minutes(2);
+
+    // guarded by m_mutex.
+    std::unordered_map<std::string, UserRoles> m_directory;
+    bool m_directoryReady = false;
+    bool m_directoryLoading = false;
+    std::chrono::steady_clock::time_point m_directoryLoadedAt{};
+    std::chrono::steady_clock::time_point m_directoryAttemptAt{};
+    std::vector<std::pair<std::string, Callback>> m_directoryWaiters;
 
     std::mutex m_mutex;
     std::unordered_map<std::string, Entry> m_cache;
@@ -139,6 +185,58 @@ private:
             if (paimon::isRuntimeShuttingDown()) return;
             cb(roles);
         });
+    }
+
+    UserRoles directoryRolesLocked(std::string const& key) const {
+        auto it = m_directory.find(key);
+        return it == m_directory.end() ? UserRoles{} : it->second;
+    }
+
+    // force skips the retry throttle; a request already in flight is never duplicated.
+    void requestDirectory(bool force) {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_directoryLoading) return;
+            auto now = std::chrono::steady_clock::now();
+            if (!force && m_directoryReady && now - m_directoryLoadedAt < DIRECTORY_REFRESH) return;
+            m_directoryLoading = true;
+            m_directoryAttemptAt = now;
+        }
+        HttpClient::get().getRoleDirectory([this](bool ok, HttpClient::RoleDirectory const& list) {
+            onDirectoryLoaded(ok, list);
+        });
+    }
+
+    void onDirectoryLoaded(bool ok, HttpClient::RoleDirectory const& list) {
+        std::unordered_map<std::string, UserRoles> built;
+        if (ok) {
+            for (auto const& name : list.admin)  { auto& r = built[name]; r.admin = r.mod = r.vip = true; }
+            for (auto const& name : list.mod)    { auto& r = built[name]; r.mod = r.vip = true; }
+            for (auto const& name : list.vip)    built[name].vip = true;
+            for (auto const& name : list.helper) built[name].helper = true;
+            for (auto const& name : list.idea)   built[name].idea = true;
+        }
+
+        std::vector<std::pair<std::string, Callback>> waiters;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_directoryLoading = false;
+            if (ok) {
+                m_directory = std::move(built);
+                m_directoryReady = true;
+                m_directoryLoadedAt = std::chrono::steady_clock::now();
+            }
+            waiters = std::move(m_directoryWaiters);
+            m_directoryWaiters.clear();
+        }
+        if (ok) {
+            geode::log::info("[RoleService] role list loaded: {} admin, {} mod, {} vip, {} helper, {} idea",
+                list.admin.size(), list.mod.size(), list.vip.size(), list.helper.size(), list.idea.size());
+        } else {
+            geode::log::warn("[RoleService] role list unavailable; using per-user checks");
+        }
+        // ready: answered from the list. failed: the retry throttle sends them per user.
+        for (auto& [username, cb] : waiters) fetch(username, std::move(cb));
     }
 
     void resolveInflight(std::string const& key, UserRoles roles) {

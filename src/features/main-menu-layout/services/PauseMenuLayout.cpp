@@ -29,17 +29,15 @@ constexpr std::array kActions = {
     PauseAction{"death-markers-button", "Markers", "Marcas"},
     PauseAction{"comments-button", "Comments", "Comentarios"},
     PauseAction{"quests-button", "Quests", "Misiones"},
-    PauseAction{"ignore-damage-button", "No Damage", "Sin dano"},
+    PauseAction{"ignore-damage-button", "No Damage", "Sin daño"},
     PauseAction{"platformer-ui-button", "Controls", "Controles"},
     PauseAction{"options-button", "Options", "Opciones"},
     PauseAction{"hide-pause-menu-button", "Hide", "Ocultar"},
     PauseAction{"speed-modifier-button", "Speed", "Velocidad"},
     PauseAction{"practice-ui-button", "Practice UI", "UI Practica"},
     PauseAction{"thumbnail-capture-button"_spr, "Capture", "Capturar"},
-    PauseAction{"thumbnail-select-button"_spr, "Upload", "Subir"},
-    PauseAction{"paimon-progressbar-config-button"_spr, "Progress", "Progreso"},
-    PauseAction{"death-animation-button"_spr, "Death VFX", "VFX Muerte"},
-    PauseAction{"death-effects-button"_spr, "Death SFX", "SFX Muerte"},
+    // groups progress bar and death effects; local uploads live in the capture preview.
+    PauseAction{"paimbnails-tools-button"_spr, "Paimbnails", "Paimbnails"},
     PauseAction{"web-request-feedback-button"_spr, "Feedback", "Feedback"},
 };
 
@@ -216,7 +214,6 @@ bool isLowerObstacleId(std::string_view id) {
         "startpos-container",
         "bottom-button-menu",
         "coin-container",
-        "versus-pause-menu",
         "show-ui-menu",
     };
     return std::ranges::find(kLowerIds, id) != kLowerIds.end();

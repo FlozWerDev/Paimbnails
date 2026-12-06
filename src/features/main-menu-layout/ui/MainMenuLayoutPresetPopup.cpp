@@ -431,7 +431,7 @@ void MainMenuLayoutPresetPopup::onRenameSlot(CCObject* sender) {
     WeakRef<MainMenuLayoutPresetPopup> self = this;
     auto* popup = RenameSlotPopup::create(preset->name, [self, slotIndex](std::string const& newName) {
         MainMenuLayoutPresetManager::get().renamePreset(slotIndex, newName);
-        if (auto* p = self.lock().data(); p && p->getParent()) {
+        if (auto p = self.lock(); p && p->getParent()) {
             p->refresh();
         }
     });
@@ -453,7 +453,7 @@ void MainMenuLayoutPresetPopup::onDeleteSlot(CCObject* sender) {
         [self, slotIndex](auto*, bool confirmed) {
             if (!confirmed) return;
             MainMenuLayoutPresetManager::get().deletePreset(slotIndex);
-            if (auto* p = self.lock().data(); p && p->getParent()) {
+            if (auto p = self.lock(); p && p->getParent()) {
                 if (p->m_page >= p->totalPageCount()) {
                     p->m_page = std::max(0, p->totalPageCount() - 1);
                 }

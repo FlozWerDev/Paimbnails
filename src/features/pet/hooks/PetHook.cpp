@@ -59,8 +59,8 @@ public:
     }
 };
 
-// ref<> keeps the node alive so the scheduler doesn't free it.
-static Ref<PetTickerNode> s_petTicker = nullptr;
+// ref<> keeps the node alive so the scheduler doesn't free it; heap-leaked against atexit teardown.
+static Ref<PetTickerNode>& s_petTicker = *new Ref<PetTickerNode>();
 
 void shutdownPetTicker() {
     if (!s_petTicker) return;

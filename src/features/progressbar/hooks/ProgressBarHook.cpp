@@ -1,5 +1,7 @@
 #include <Geode/Geode.hpp>
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/ui/NodeEvent.hpp>
@@ -7,7 +9,7 @@
 #include "../services/ProgressBarManager.hpp"
 #include "../ui/ProgressBarConfigPopup.hpp"
 #include "../../gameplay-performance/GameplayPerformance.hpp"
-#include "../../../utils/PauseMenuNodes.hpp"
+#include "../../pause-tools/PauseTools.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 using namespace geode::prelude;
@@ -30,16 +32,27 @@ public:
     }
 
     void update(float) override {
+        if (paimon::isRuntimeShuttingDown()) return;
         if (paimon::gameplayperf::isOptionActive(
                 paimon::gameplayperf::kModVisualsModuleId)) return;
-        if (auto* pl = PlayLayer::get()) {
-            ProgressBarManager::get().applyToPlayLayer(pl, pl->m_isPracticeMode);
+        auto* dir = CCDirector::get();
+        if (!dir || dir->getNextScene()) return;
+        auto* scene = dir->getRunningScene();
+        if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) return;
+        auto* pl = PlayLayer::get();
+        if (!pl) return;
+        auto& mgr = ProgressBarManager::get();
+        if (mgr.attachedPlayLayer() != pl) return;
+        if (!pl->isRunning() || pl->getParent() != scene) {
+            mgr.detachPlayLayer(pl);
+            return;
         }
+        mgr.applyToPlayLayer(pl, pl->m_isPracticeMode);
     }
 };
 
 namespace {
-geode::Ref<ProgressBarTicker> s_progressBarTicker = nullptr;
+geode::Ref<ProgressBarTicker>& s_progressBarTicker = *new geode::Ref<ProgressBarTicker>();
 
 void ensureProgressBarTicker() {
     if (s_progressBarTicker) return;
@@ -56,6 +69,7 @@ void ensureProgressBarTicker() {
 }
 
 void shutdownProgressBarTicker() {
+    ProgressBarManager::get().detachPlayLayer(nullptr);
     if (!s_progressBarTicker) return;
     if (auto* dir = CCDirector::get()) {
         if (auto* sch = dir->getScheduler()) {
@@ -90,6 +104,16 @@ public:
         // priority just above pauselayer (typically -128).
         CCDirector::get()->getTouchDispatcher()
             ->addTargetedDelegate(this, -129, true);
+    }
+
+    void onExit() override {
+        ProgressBarManager::get().endDrag();
+        if (auto* dir = CCDirector::get()) {
+            if (auto* td = dir->getTouchDispatcher()) {
+                td->removeDelegate(this);
+            }
+        }
+        CCLayer::onExit();
     }
 
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
@@ -138,12 +162,10 @@ class $modify(PaimonProgressBarPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
         ensureProgressBarTicker();
-        // reset baseline so it's re-sampled on first enable.
-        ProgressBarManager::get().invalidateBaseline();
-        this->addOnExitCallback([] {
-            auto& mgr = ProgressBarManager::get();
-            mgr.invalidateBaseline();
-            mgr.releaseCustomTextures();
+        // Attach this PlayLayer strictly for its live lifetime (detached on onQuit / onExit).
+        ProgressBarManager::get().attachPlayLayer(this);
+        this->addOnExitCallback([self = this] {
+            ProgressBarManager::get().detachPlayLayer(self);
             return true;
         });
         return true;
@@ -174,13 +196,31 @@ class $modify(PaimonProgressBarPlayLayer, PlayLayer) {
     }
 
     void onQuit() {
-        // baseline and custom textures from this level are no longer valid.
-        auto& mgr = ProgressBarManager::get();
-        mgr.invalidateBaseline();
-        mgr.releaseCustomTextures();
+        // Detach before PlayLayer begins tearing down / transitioning out.
+        ProgressBarManager::get().detachPlayLayer(this);
         PlayLayer::onQuit();
     }
 };
+
+namespace {
+CCSprite* createProgressBarToolIcon() {
+    // valid GD 2.2091 frames wrapped in CircleButtonSprite, like the other pause tools.
+    CCSprite* glyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_timeIcon_001.png");
+    if (!glyph) glyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
+    if (!glyph) glyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_optionsBtn_001.png");
+    if (!glyph) return nullptr;
+    return CircleButtonSprite::create(glyph, CircleBaseColor::Green, CircleBaseSize::Medium);
+}
+} // namespace
+
+// the config popup lives in the shared Paimbnails pause tools popup.
+$execute {
+    paimon::pause_tools::add({
+        "progress-bar", "Progress", "Progreso", createProgressBarToolIcon,
+        [] { if (auto* popup = ProgressBarConfigPopup::create()) popup->show(); },
+        nullptr, 30,
+    });
+}
 
 class $modify(PaimonProgressBarPauseLayer, PauseLayer) {
     static void onModify(auto& self) {
@@ -190,7 +230,6 @@ class $modify(PaimonProgressBarPauseLayer, PauseLayer) {
     $override
     void customSetup() {
         PauseLayer::customSetup();
-        this->addProgressBarConfigButton();
         this->maybeAttachDragOverlay();
     }
 
@@ -204,58 +243,5 @@ class $modify(PaimonProgressBarPauseLayer, PauseLayer) {
         dragLayer->setContentSize(winSize);
         dragLayer->setPosition({0.f, 0.f});
         this->addChild(dragLayer, -1);
-    }
-
-    void addProgressBarConfigButton() {
-        // avoid duplicates if customsetup runs multiple times.
-        if (this->getChildByIDRecursive("paimon-progressbar-config-button"_spr)) return;
-
-        auto* menu = paimon::findPauseButtonMenu(this, "left-button-menu");
-        if (!menu) menu = paimon::findPauseButtonMenu(this, "right-button-menu");
-        if (!menu) {
-            log::warn("[ProgressBar] No suitable menu found in PauseLayer");
-            return;
-        }
-
-        // Use valid GD 2.2091 frames wrapped in CircleButtonSprite so PauseMenuLayout
-        // matches all other sidebar icons cleanly.
-        CCSprite* iconGlyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_timeIcon_001.png");
-        if (!iconGlyph) iconGlyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
-        if (!iconGlyph) iconGlyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_optionsBtn_001.png");
-
-        CCSprite* iconSprite = nullptr;
-        if (iconGlyph) {
-            iconSprite = CircleButtonSprite::create(
-                iconGlyph,
-                CircleBaseColor::Green,
-                CircleBaseSize::Medium
-            );
-        }
-        if (!iconSprite) {
-            iconSprite = paimon::SpriteHelper::safeCreateWithFrameName("GJ_optionsBtn_001.png");
-        }
-        if (!iconSprite) {
-            log::warn("[ProgressBar] No fallback icon available for config button");
-            return;
-        }
-
-        const float kTargetSize = 36.f;
-        float cur = std::max(iconSprite->getContentSize().width,
-                             iconSprite->getContentSize().height);
-        if (cur > 0.f) iconSprite->setScale(kTargetSize / cur);
-
-        auto btn = CCMenuItemSpriteExtra::create(
-            iconSprite, this,
-            menu_selector(PaimonProgressBarPauseLayer::onOpenProgressBarConfig));
-        if (!btn) return;
-        btn->setID("paimon-progressbar-config-button"_spr);
-        menu->addChild(btn);
-        menu->updateLayout();
-    }
-
-    void onOpenProgressBarConfig(CCObject*) {
-        if (auto* popup = ProgressBarConfigPopup::create()) {
-            popup->show();
-        }
     }
 };

@@ -106,10 +106,14 @@ static bool sehGuardedCall(void (*fn)(PlayLayer*), PlayLayer* pl) {
 }
 #endif
 
-FramebufferCapture::CaptureRequest FramebufferCapture::s_request;
-geode::CopyableFunction<void(bool, CCTexture2D*, std::shared_ptr<uint8_t>, int, int)>
-    FramebufferCapture::s_processingCallback;
-std::vector<FramebufferCapture::DeferredCallback> FramebufferCapture::s_deferredCallbacks;
+// Heap-leaked so Ref/WeakRef callbacks never run in atexit after WeakRefPool teardown.
+FramebufferCapture::CaptureRequest& FramebufferCapture::s_request =
+    *new FramebufferCapture::CaptureRequest();
+geode::CopyableFunction<void(bool, CCTexture2D*, std::shared_ptr<uint8_t>, int, int)>&
+    FramebufferCapture::s_processingCallback =
+        *new geode::CopyableFunction<void(bool, CCTexture2D*, std::shared_ptr<uint8_t>, int, int)>();
+std::vector<FramebufferCapture::DeferredCallback>& FramebufferCapture::s_deferredCallbacks =
+    *new std::vector<FramebufferCapture::DeferredCallback>();
 bool FramebufferCapture::s_isCapturing  = false;
 int  FramebufferCapture::s_captureW     = 0;
 int  FramebufferCapture::s_captureH     = 0;
@@ -170,7 +174,8 @@ struct CapturePrepState {
     CCPoint   plAnchor{};
 };
 
-CapturePrepState g_prep;
+// Heap-leaked so WeakRef<CCNode/PlayerObject/GameObject> never runs in atexit after WeakRefPool teardown.
+CapturePrepState& g_prep = *new CapturePrepState();
 
 void hideGameplayEffectNodes(PlayLayer* pl, HiddenNodeList& hidden) {
     if (!pl) return;
@@ -1080,6 +1085,7 @@ void FramebufferCapture::cancelPending() {
         if (paimon::isRuntimeShuttingDown()) {
             for (auto& d : s_deferredCallbacks) if (d.texture) d.texture->release();
             s_deferredCallbacks.clear();
+            g_prep = {};
         }
         return;
     }

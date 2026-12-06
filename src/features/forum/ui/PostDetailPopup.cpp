@@ -133,7 +133,7 @@ protected:
         ReasonDef const reasons[] = {
             {"pai.hub.forum.report.spam", "Spam / Self-promo", "Spam / Autopromocion"},
             {"pai.hub.forum.report.abusive", "Harassment / Offensive", "Acoso / Ofensivo"},
-            {"pai.hub.forum.report.offtopic", "Off-topic / Misleading", "Fuera de tema / Enganoso"},
+            {"pai.hub.forum.report.offtopic", "Off-topic / Misleading", "Fuera de tema / Engañoso"},
         };
 
         WeakRef<ReportReasonPopup> self = this;

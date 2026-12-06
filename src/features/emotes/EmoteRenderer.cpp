@@ -356,10 +356,11 @@ CCNode* EmoteRenderer::renderComment(
                         if (auto ph = phRef.data(); !ph || !ph->getParent()) return;
 
                         auto attach = [phRef, emoteSize](CCNode* sprite) {
+                            if (paimon::isRuntimeShuttingDown()) return;
                             auto ph = phRef.data();
                             if (!ph || !ph->getParent() || !sprite) return;
-                            float scale = emoteSize / std::max(sprite->getContentSize().width, sprite->getContentSize().height);
-                            sprite->setScale(scale);
+                            float maxDim = std::max(sprite->getContentSize().width, sprite->getContentSize().height);
+                            if (maxDim > 0.f) sprite->setScale(emoteSize / maxDim);
                             sprite->setAnchorPoint({0.5f, 0.5f});
                             sprite->setPosition({emoteSize / 2.f, emoteSize / 2.f});
                             ph->addChild(sprite);

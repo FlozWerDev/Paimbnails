@@ -731,7 +731,10 @@ std::string TwitchRequestManager::addWebRequest(WebRequest incoming) {
     ParsedRequest parsed;
     parsed.levelID = incoming.levelID;
     parsed.command = "web";
-    parsed.url = std::move(incoming.video);
+    incoming.video = trimCopy(std::move(incoming.video));
+    if (isValidVideoUrl(incoming.video)) {
+        parsed.url = std::move(incoming.video);
+    }
     parsed.description = incoming.message;
     ChatMessage metadata;
     if (incoming.requesterVerified && incoming.requesterAccountID > 0) {

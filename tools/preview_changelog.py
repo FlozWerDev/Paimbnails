@@ -31,7 +31,6 @@ COLOR_MAP = {
 }
 
 DEFAULT_GD_RES = [
-    "/home/wumpus/.local/share/Steam/steamapps/common/Geometry Dash/Resources",
     os.path.expanduser("~/.local/share/Steam/steamapps/common/Geometry Dash/Resources"),
     "C:/Program Files (x86)/Steam/steamapps/common/Geometry Dash/Resources",
 ]

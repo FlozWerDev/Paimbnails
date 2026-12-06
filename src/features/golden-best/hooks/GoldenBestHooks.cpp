@@ -1,4 +1,5 @@
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
@@ -89,7 +90,7 @@ class $modify(PaimonGoldenBestPlayLayer, PlayLayer) {
         m_fields->m_labelSearchCooldown = kLabelSearchInterval;
 
         CCLabelBMFont* found = nullptr;
-        if (m_percentageLabel) {
+        if (paimon::isDirectChildOf(this, m_percentageLabel)) {
             found = m_percentageLabel;
             m_fields->m_oldScale = m_percentageLabel->getScale();
         } else if (auto* children = this->getChildren()) {

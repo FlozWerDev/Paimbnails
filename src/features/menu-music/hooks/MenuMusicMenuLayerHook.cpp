@@ -18,6 +18,7 @@
 #include "../services/MenuMusicCoverLog.hpp"
 #include "../services/SpotifyService.hpp"
 #include "../../../utils/AudioInterop.hpp"
+#include "../../../utils/SpriteHelper.hpp"
 #include "../../audio/services/AudioContextCoordinator.hpp"
 
 using namespace geode::prelude;
@@ -68,7 +69,9 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
         if (rightMenu) {
 // avoid duplicate injection.
             if (!rightMenu->getChildByID("menu-music-btn"_spr)) {
-                auto spr = CCSprite::createWithSpriteFrameName("GJ_musicOnBtn_001.png");
+                // gd cube with headphones on a violet base; same size as the vanilla music button.
+                CCSprite* spr = paimon::SpriteHelper::safeCreate("paim_menuMusic_button.png"_spr);
+                if (!spr) spr = CCSprite::createWithSpriteFrameName("GJ_musicOnBtn_001.png");
                 if (!spr) spr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
                 if (spr) {
                     spr->setScale(0.72f);

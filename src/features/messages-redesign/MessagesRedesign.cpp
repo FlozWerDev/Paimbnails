@@ -20,6 +20,7 @@
 #include "../../utils/GeodeTextInputSafe.hpp"
 #include "../../utils/Localization.hpp"
 #include "../../utils/PaimonNotification.hpp"
+#include "../../utils/UnicodeLabel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -219,7 +220,7 @@ class $modify(PaimonMessagesPage, MessagesProfilePage) {
 
         if (auto* input = geode::TextInput::create(175.f, loc("msgs.search.placeholder"))) {
             input->setScale(0.7f);
-            input->setCommonFilter(CommonFilter::Any);
+            paimon::ui::enableUnicodeTextInput(input, CommonFilter::Text);
             input->setCallback(paimon::ui::safeTextInputCallback<PaimonMessagesPage>(
                 this, &PaimonMessagesPage::onSearchChanged));
             input->setPosition({box.getMidX() + 55.f, box.getMinY() + 22.f});

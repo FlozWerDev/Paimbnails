@@ -1,4 +1,7 @@
-"""Render Liquid Glass pixels with a hidden Windows OpenGL context (no game required)."""
+"""Render Liquid Glass pixels with a hidden OpenGL context (no game required).
+
+Windows uses a hidden WGL window; Linux a surfaceless EGL desktop-GL context.
+"""
 
 import ctypes as ct
 from ctypes import wintypes as wt
@@ -63,6 +66,57 @@ def hidden_gl():
         if dc:
             api(user, "ReleaseDC", ct.c_int, wt.HWND, wt.HDC)(window, dc)
         api(user, "DestroyWindow", wt.BOOL, wt.HWND)(window)
+
+
+@contextmanager
+def egl_gl():
+    egl = ct.CDLL("libEGL.so.1")
+    libgl = ct.CDLL("libOpenGL.so.0")
+    vp = ct.c_void_p
+    egl.eglGetProcAddress.restype = vp
+    egl.eglGetProcAddress.argtypes = [ct.c_char_p]
+    egl.eglGetDisplay.restype = vp
+    egl.eglGetDisplay.argtypes = [vp]
+    egl.eglInitialize.argtypes = [vp, ct.POINTER(ct.c_int), ct.POINTER(ct.c_int)]
+    egl.eglBindAPI.argtypes = [ct.c_uint]
+    egl.eglChooseConfig.argtypes = [vp, ct.POINTER(ct.c_int), ct.POINTER(vp), ct.c_int,
+                                    ct.POINTER(ct.c_int)]
+    egl.eglCreateContext.restype = vp
+    egl.eglCreateContext.argtypes = [vp, vp, vp, ct.POINTER(ct.c_int)]
+    egl.eglMakeCurrent.argtypes = [vp, vp, vp, vp]
+    egl.eglDestroyContext.argtypes = [vp, vp]
+    egl.eglTerminate.argtypes = [vp]
+    display = None
+    platform_display = egl.eglGetProcAddress(b"eglGetPlatformDisplayEXT")
+    if platform_display:
+        # EGL_PLATFORM_SURFACELESS_MESA: no window system needed.
+        display = ct.CFUNCTYPE(vp, ct.c_uint, vp, vp)(platform_display)(0x31DD, None, None)
+    display = display or egl.eglGetDisplay(None)
+    assert display and egl.eglInitialize(display, None, None), "no EGL display"
+    try:
+        assert egl.eglBindAPI(0x30A2), "no desktop OpenGL on EGL"
+        # pbuffer-capable, OpenGL-renderable, RGBA8.
+        attributes = (ct.c_int * 13)(0x3033, 0x0001, 0x3040, 0x0008, 0x3024, 8, 0x3023, 8,
+                                     0x3022, 8, 0x3021, 8, 0x3038)
+        config, count = vp(), ct.c_int()
+        assert egl.eglChooseConfig(display, attributes, ct.byref(config), 1, ct.byref(count)) \
+            and count.value, "no EGL config"
+        context = egl.eglCreateContext(display, config, None, None)
+        assert context and egl.eglMakeCurrent(display, None, None, context), "no EGL context"
+
+        def load(name, result, *arguments):
+            pointer = egl.eglGetProcAddress(name.encode())
+            if pointer:
+                return ct.CFUNCTYPE(result, *arguments)(pointer)
+            return api(libgl, name, result, *arguments)
+
+        try:
+            yield load
+        finally:
+            egl.eglMakeCurrent(display, None, None, None)
+            egl.eglDestroyContext(display, context)
+    finally:
+        egl.eglTerminate(display)
 
 
 # Cocos prepends these builtins to every program it compiles.
@@ -187,6 +241,8 @@ def render_checks(gl):
         "u_blurMap": (0, 0, 1 / W, 1 / H), "u_blurClamp": (0, 0, 1, 1),
         "u_tint": (0.2, 0.4, 0.8, 0), "u_material": (0, 0, 0, 1),
         "u_light": (-0.55, 0.83, 0, 0), "u_shadow": (0, 4, 0, 0), "u_state": (0, 0, 1, 0),
+        # zero finish and pointer reproduce the plain material.
+        "u_finish": (0, 0, 0, 0), "u_pointer": (0, 0, 0, 0),
     }
 
     def configure(**changes):
@@ -249,6 +305,53 @@ def render_checks(gl):
     draw(u_state=(1, 0, 1, 0))
     r, g, b, a = pixel(32, 16)
     assert r == 255 and g > 20 and b > 20, (r, g, b, a)
+    # Hover light gathers around the cursor and fades with distance.
+    draw(u_pointer=(32, 16, 1, 0))
+    near, far = pixel(32, 16), pixel(96, 16)
+    assert near[0] == 255 and near[1] > 50 and near[2] > 50, near
+    assert far[1] == 255 and far[0] < 25 and far[2] < 25, far
+    # The press bloom spreads from where the press began (and deepens the tint).
+    draw(u_pointer=(96, 48, 0, 1))
+    r, g, b, a = pixel(96, 48)
+    assert r > 200 and g > 200 and b > 45, (r, g, b, a)
+    assert pixel(96, 48)[2] > pixel(32, 16)[2] + 20, (pixel(96, 48), pixel(32, 16))
+    # A flat red tint drifts to purple over blue; the luminosity tint keeps it red.
+    draw(u_tint=(1, 0, 0, 0.6))
+    r, g, b, a = pixel(32, 48)
+    assert r < 2 * b, (r, g, b, a)
+    draw(u_tint=(1, 0, 0, 0.6), u_finish=(0, 1, 0, 0))
+    r, g, b, a = pixel(32, 48)
+    assert r > 2 * b and r > 100, (r, g, b, a)
+    # Legibility folds bright backdrops down and leaves mid tones alone.
+    draw(u_finish=(0, 0, 1, 0))
+    r, g, b, a = pixel(96, 48)
+    assert 180 < r < 215 and 180 < g < 215 and b == 0, (r, g, b, a)
+    assert pixel(32, 16) == (255, 0, 0, 255), pixel(32, 16)
+    # Dither moves a pixel by at most one step.
+    draw(u_finish=(0, 0, 0, 1 / 255))
+    r, g, b, a = pixel(32, 16)
+    assert r >= 254 and g <= 1 and b <= 1, (r, g, b, a)
+    # A close glyph inks the button centre white.
+    draw(u_shadow=(0, 4, 0, 1))
+    assert min(pixel(64, 32)[:3]) > 230, pixel(64, 32)
+    # Icon plate: a green GD body turns into glass, its magenta icon stays.
+    body, mark = (60, 200, 40, 255), (255, 0, 255, 255)
+    art = []
+    for y in range(8):
+        for x in range(16):
+            art += mark if 6 <= x <= 9 and 3 <= y <= 4 else body
+    sprite = texture(16, 8, (ct.c_ubyte * len(art))(*art))
+    sampler("u_spriteTex", 2)
+    active(0x84C2)
+    bind(0x0DE1, sprite)
+    active(0x84C0)
+    bind(0x0DE1, sharp)
+    icon_plate = {"u_shape": (32, 12, 1, 3), "u_spriteMap0": (0, 0, 1, 0),
+                  "u_spriteMap1": (0, 1, 0, 0), "u_spriteOpts": (0, 0, 1, -1)}
+    draw(**icon_plate)
+    r, g, b, a = pixel(64, 32)
+    assert r > 200 and b > 200 and g < 40, (r, g, b, a)
+    assert pixel(40, 16) == (255, 0, 0, 255), pixel(40, 16)
 
     # Blur pass: downsample and upsample keep a flat colour flat, and the
     # clamp keeps taps inside the source rectangle.
@@ -272,11 +375,24 @@ def render_checks(gl):
     assert pixel(100, 50) == (255, 0, 0, 255), pixel(100, 50)
     assert gl("glGetError", UInt)() == 0
     print("PASS: Liquid Glass plate and blur shaders compile/link; mapping, clamping, frost, "
-          "tint, bezel, rim, opacity, shadow, simulated and press pixels")
+          "tint, bezel, rim, opacity, shadow, simulated, press, hover, bloom, luminosity tint, "
+          "legibility, dither, glyph and icon plate pixels")
 
 
 if __name__ == "__main__":
-    if sys.platform != "win32":
-        raise SystemExit("This pixel regression requires Windows OpenGL.")
-    with hidden_gl() as load:
-        render_checks(load)
+    if sys.platform == "win32":
+        with hidden_gl() as load:
+            render_checks(load)
+    elif sys.platform.startswith("linux"):
+        try:
+            context = egl_gl()
+            load = context.__enter__()
+        except (OSError, AssertionError) as error:
+            print(f"SKIP: no headless OpenGL through EGL ({error})")
+            raise SystemExit(0)
+        try:
+            render_checks(load)
+        finally:
+            context.__exit__(None, None, None)
+    else:
+        raise SystemExit("This pixel regression requires Windows or Linux (EGL) OpenGL.")

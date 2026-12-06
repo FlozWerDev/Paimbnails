@@ -86,7 +86,7 @@ bool ButtonActionPopup::init() {
         buttons.push_back(button);
         y -= 32.f;
     };
-    addAction("Anadir al Quick Hub", ui::Btn::Cyan, [this] { this->onQuickHub(); });
+    addAction("Añadir al Quick Hub", ui::Btn::Cyan, [this] { this->onQuickHub(); });
     addAction(m_skin ? "Editar estilo" : "Personalizar boton", ui::Btn::Green,
         [this] { this->onCustomize(); });
     if (m_skin) addAction("Quitar estilo", ui::Btn::Red, [this] { this->onRemove(); });

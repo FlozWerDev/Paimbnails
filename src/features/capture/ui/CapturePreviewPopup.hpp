@@ -43,6 +43,9 @@ public:
 
     void setPausedMusic(bool v);
 
+    // adds "Upload file" to the header; pressing it cancels this capture and runs action.
+    void setLocalFileAction(geode::CopyableFunction<void()> action);
+
 protected:
     bool init() override;
 
@@ -58,6 +61,8 @@ private:
     geode::Ref<cocos2d::CCTexture2D> m_texture;
     geode::CopyableFunction<void(bool, int, std::shared_ptr<uint8_t>, int, int, std::string, std::string)> m_callback;
     geode::CopyableFunction<void(bool, bool, CapturePreviewPopup*)> m_recaptureCallback;
+    geode::CopyableFunction<void()> m_localFileAction;
+    CCMenuItemSpriteExtra* m_localFileBtn = nullptr;
     std::shared_ptr<uint8_t> m_buffer;
     int m_levelID = 0;
     int m_width = 0;
@@ -114,6 +119,7 @@ private:
 
     void onAcceptBtn(cocos2d::CCObject*);
     void onCancelBtn(cocos2d::CCObject*);
+    void onLocalFileBtn(cocos2d::CCObject*);
     void onOpenDownloadsFolder(cocos2d::CCObject*);
     void onLayerEditorBtn(cocos2d::CCObject*);
     void onAssetBrowserBtn(cocos2d::CCObject*);

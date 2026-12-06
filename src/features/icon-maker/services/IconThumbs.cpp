@@ -33,8 +33,9 @@ std::vector<std::string> composeOrder(AnatomyDef const& def) {
 }  // anonymous namespace
 
 IconThumbs& IconThumbs::get() {
-    static IconThumbs instance;
-    return instance;
+    // Heap-leaked so cached Ref<CCTexture2D> never runs in atexit after OpenGL teardown.
+    static auto* instance = new IconThumbs();
+    return *instance;
 }
 
 void IconThumbs::touch(std::string const& id) {

@@ -53,8 +53,9 @@ std::string randomHexId() {
 }
 
 std::unordered_map<std::string, WeakRef<GJGameLevel>>& identityOwners() {
-    static std::unordered_map<std::string, WeakRef<GJGameLevel>> owners;
-    return owners;
+    // Heap-leaked so WeakRef<GJGameLevel> never runs in atexit after WeakRefPool teardown.
+    static auto* owners = new std::unordered_map<std::string, WeakRef<GJGameLevel>>();
+    return *owners;
 }
 
 int intOr(matjson::Value const& obj, char const* key, int fallback) {
@@ -648,7 +649,8 @@ void clearHistory() {
         }
     }
     if (std::filesystem::exists(historyAssetsDir(), ec)) {
-        for (auto const& file : std::filesystem::directory_iterator(historyAssetsDir(), ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(historyAssetsDir(), ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& file = *paimonDirIt;
             std::filesystem::remove(file.path(), ec);
         }
     }

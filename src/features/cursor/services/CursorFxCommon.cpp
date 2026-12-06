@@ -160,8 +160,9 @@ float texAlpha(int kind, float x, float y) {
 }
 
 std::array<geode::Ref<CCTexture2D>, TexCount>& texCache() {
-    static std::array<geode::Ref<CCTexture2D>, TexCount> s_cache{};
-    return s_cache;
+    // Heap-leaked so Ref<CCTexture2D> never runs in atexit after OpenGL teardown.
+    static auto* s_cache = new std::array<geode::Ref<CCTexture2D>, TexCount>{};
+    return *s_cache;
 }
 
 } // namespace

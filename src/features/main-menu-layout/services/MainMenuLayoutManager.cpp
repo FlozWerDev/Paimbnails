@@ -514,8 +514,9 @@ namespace {
 }
 
 MainMenuLayoutManager& MainMenuLayoutManager::get() {
-    static MainMenuLayoutManager instance;
-    return instance;
+    // Heap-leaked so Ref<CCNode> never runs in atexit after Cocos2d teardown.
+    static auto* instance = new MainMenuLayoutManager();
+    return *instance;
 }
 
 std::filesystem::path MainMenuLayoutManager::configPath() const {

@@ -997,7 +997,7 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
 
     if (!piece) {
         rows.push_back(mkui::makeEmptyState(width, "Ninguna capa elegida",
-            "Toca una capa en el icono, o abre la pestana Capas y elige una."));
+            "Toca una capa en el icono, o abre la pestaña Capas y elige una."));
         return rows;
     }
 
@@ -1275,7 +1275,7 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
     }
 
     rows.push_back(kit::makeToggleRow(width, "Brillo / Bisel GD",
-        "Anade un reflejo brillante estilo Geometry Dash en la parte superior.",
+        "Añade un reflejo brillante estilo Geometry Dash en la parte superior.",
         piece->fill.gloss,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
@@ -1528,7 +1528,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
         }
     }
 
-    rows.push_back(kit::makeNumberRow(width, "Tamano", nullptr,
+    rows.push_back(kit::makeNumberRow(width, "Tamaño", nullptr,
         piece->transform.scale, 0.05, 3.0, 0.05, 2,
         [this](double v) {
             editPiece("scale", [&](IconPiece* p) {
@@ -1642,7 +1642,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
         "Cambiar", [this] { this->onReplaceShape(); }));
 
     rows.push_back(kit::makeButtonRow(width, "Restablecer",
-        "Devuelve tamano, giro y posicion a como estaban al empezar.",
+        "Devuelve tamaño, giro y posicion a como estaban al empezar.",
         "Reiniciar", [this] {
             editPiece({}, [&](IconPiece* p) {
                 p->transform = ts::ImageTransform{};

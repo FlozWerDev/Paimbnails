@@ -56,8 +56,6 @@ std::vector<std::string> const& managedList() {
         "zoom-out-keybind",
         "zoom-reset-keybind",
         "zoom-toggle-menu-keybind",
-        "versus-card-1-keybind",
-        "versus-card-2-keybind",
         "settings-panel-keybind",
         "main-menu-layout-keybind",
         "level-search-enter",
@@ -76,6 +74,14 @@ std::vector<std::string> const& managedList() {
         "editor-animate-blank-frame-key",
         "editor-music-keybind",
         "editor-optimizer-keybind",
+        "collab-room-keybind",
+        "collab-chat-keybind",
+        "collab-mic-keybind",
+        "collab-deafen-keybind",
+        "collab-ping-keybind",
+        "collab-follow-keybind",
+        "collab-presence-keybind",
+        "collab-dock-keybind",
     };
     return kKeys;
 }
@@ -91,8 +97,6 @@ std::vector<std::string> const& triggerOnlyList() {
         "zoom-out-keybind",
         "zoom-reset-keybind",
         "zoom-toggle-menu-keybind",
-        "versus-card-1-keybind",
-        "versus-card-2-keybind",
         "settings-panel-keybind",
         "main-menu-layout-keybind",
         "level-search-enter",
@@ -107,6 +111,14 @@ std::vector<std::string> const& triggerOnlyList() {
         "editor-animate-blank-frame-key",
         "editor-music-keybind",
         "editor-optimizer-keybind",
+        "collab-room-keybind",
+        "collab-chat-keybind",
+        "collab-mic-keybind",
+        "collab-deafen-keybind",
+        "collab-ping-keybind",
+        "collab-follow-keybind",
+        "collab-presence-keybind",
+        "collab-dock-keybind",
     };
     return kKeys;
 }

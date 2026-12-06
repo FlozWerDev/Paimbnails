@@ -33,6 +33,8 @@ public:
 
     void setMicEnabled(bool enabled);
     bool micEnabled() const { return m_micEnabled; }
+    void setDeafened(bool deafened);
+    bool deafened() const { return m_deafened; }
     bool transmitting() const { return m_gateOpenTicks > 0; }
 
     void update(float dt);
@@ -59,6 +61,7 @@ private:
 
     bool m_micEnabled = false;
     bool m_recording = false;
+    bool m_deafened = false;
 
     std::atomic<bool> m_voiceEnabled{true};
     std::atomic<float> m_voiceVolume{1.f};

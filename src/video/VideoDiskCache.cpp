@@ -15,7 +15,8 @@ static int removeDirectoryFiles(fs::path const& dir, int* failed = nullptr) {
     }
 
     int removed = 0;
-    for (auto const& entry : fs::directory_iterator(dir, ec)) {
+    for (fs::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file(ec) || ec) continue;
         fs::remove(entry.path(), ec);

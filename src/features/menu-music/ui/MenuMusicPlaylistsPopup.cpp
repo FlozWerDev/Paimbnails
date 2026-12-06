@@ -68,8 +68,9 @@ void MenuMusicPlaylistsPopup::buildHeader() {
     auto size = m_mainLayer->getContentSize();
     const float headerY = size.height - 40.f;
 
-    m_nameInput = TextInput::create(260.f, "New playlist name");
+    m_nameInput = TextInput::create(260.f, "New playlist name", "chatFont.fnt");
     if (m_nameInput) {
+        m_nameInput->setCommonFilter(geode::CommonFilter::Text);
         m_nameInput->setPosition({150.f, headerY});
         m_nameInput->setID("name-input"_spr);
         m_mainLayer->addChild(m_nameInput, 3);

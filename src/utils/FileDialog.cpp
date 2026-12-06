@@ -118,6 +118,34 @@ gfile::FilePickOptions::Filter jsonFilter() {
     return f;
 }
 
+gfile::FilePickOptions::Filter pmodFilter() {
+    gfile::FilePickOptions::Filter f;
+    f.description = "Paimon Mod (*.pmod, *.json)";
+    f.files = {"*.pmod", "*.json"};
+    return f;
+}
+
+gfile::FilePickOptions::Filter paiFilter() {
+    gfile::FilePickOptions::Filter f;
+    f.description = "PaiLang (*.pai, *.txt)";
+    f.files = {"*.pai", "*.txt"};
+    return f;
+}
+
+void pickPai(FilePickCallback cb) {
+    s_filePickHolder.spawn("Paimbnails FilePicker",
+        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {paiFilter()}}),
+        stdPickCallback(std::move(cb))
+    );
+}
+
+void savePai(std::string const& defaultName, FilePickCallback cb) {
+    s_filePickHolder.spawn("Paimbnails FilePicker",
+        gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {paiFilter()}}),
+        stdPickCallback(std::move(cb))
+    );
+}
+
 void pickImage(FilePickCallback cb) {
     s_filePickHolder.spawn("Paimbnails FilePicker",
         gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {imageFilter()}}),
@@ -149,6 +177,13 @@ void pickGmd(FilePickCallback cb) {
 void pickJson(FilePickCallback cb) {
     s_filePickHolder.spawn("Paimbnails FilePicker",
         gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {jsonFilter()}}),
+        stdPickCallback(std::move(cb))
+    );
+}
+
+void pickPmod(FilePickCallback cb) {
+    s_filePickHolder.spawn("Paimbnails FilePicker",
+        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {pmodFilter()}}),
         stdPickCallback(std::move(cb))
     );
 }
@@ -191,6 +226,13 @@ void saveImage(std::string const& defaultName, FilePickCallback cb) {
 void saveJson(std::string const& defaultName, FilePickCallback cb) {
     s_filePickHolder.spawn("Paimbnails FilePicker",
         gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {jsonFilter()}}),
+        stdPickCallback(std::move(cb))
+    );
+}
+
+void savePmod(std::string const& defaultName, FilePickCallback cb) {
+    s_filePickHolder.spawn("Paimbnails FilePicker",
+        gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {pmodFilter()}}),
         stdPickCallback(std::move(cb))
     );
 }

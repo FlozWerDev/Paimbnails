@@ -7,7 +7,7 @@ using namespace cocos2d;
 using namespace geode::prelude;
 
 namespace {
-Ref<PaimonInfoTarget> s_infoTarget = nullptr;
+Ref<PaimonInfoTarget>& s_infoTarget = *new Ref<PaimonInfoTarget>();
 
 constexpr float kAlertWidth = 340.f;
 

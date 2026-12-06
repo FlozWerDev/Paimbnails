@@ -24,6 +24,14 @@ namespace {
 
 using paimon::icons::math::clampByte;
 
+constexpr char const* kCustomBarNodeId = "paimon-custom-progressbar"_spr;
+constexpr char const* kFillAnimNodeId = "paimon-pb-fill-anim"_spr;
+constexpr char const* kBgAnimNodeId = "paimon-pb-bg-anim"_spr;
+
+std::string decoNodeId(size_t index) {
+    return fmt::format("paimon-pb-deco-{}"_spr, index);
+}
+
 CCNode* findChildByIDDeep(CCNode* root, char const* id) {
     if (!root || !id) return nullptr;
     return root->getChildByIDRecursive(id);
@@ -90,8 +98,10 @@ constexpr ProgressBarPreset kPresets[] = {
 } // namespace
 
 ProgressBarManager& ProgressBarManager::get() {
-    static ProgressBarManager inst;
-    return inst;
+    // leaked on purpose: custom bar textures must not be released by a static
+    // destructor after the gl context is gone.
+    static auto* inst = new ProgressBarManager();
+    return *inst;
 }
 
 int ProgressBarManager::presetCount() {
@@ -466,9 +476,30 @@ bool ProgressBarManager::isFreeDragActive() const {
     return m_config.enabled && m_config.freeDragMode;
 }
 
+void ProgressBarManager::attachPlayLayer(CCNode* playLayer) {
+    if (auto* prev = m_activePlayLayer.get(); prev && prev != playLayer) {
+        invalidateBaseline();
+        releaseCustomTextures();
+    }
+    m_activePlayLayer.reset(playLayer);
+    invalidateBaseline();
+    releaseCustomTextures();
+}
+
+void ProgressBarManager::detachPlayLayer(CCNode* playLayer) {
+    auto* current = m_activePlayLayer.get();
+    if (playLayer && current && current != playLayer) return;
+    invalidateBaseline();
+    releaseCustomTextures();
+    m_activePlayLayer = nullptr;
+    m_wasActive = false;
+    m_dragging = false;
+}
+
 void ProgressBarManager::beginDrag(CCPoint startWorld) {
     m_dragging = true;
-    auto customNode = m_customNode.lock();
+    auto* active = m_activePlayLayer.get();
+    CCNode* customNode = active ? findCustomNode(active) : nullptr;
     if (!m_config.useCustomPosition && customNode && customNode->getParent()) {
         CCPoint w = customNode->getParent()->convertToWorldSpace(customNode->getPosition());
         m_config.posX = w.x;
@@ -493,40 +524,42 @@ void ProgressBarManager::endDrag() {
 }
 
 CCNode* ProgressBarManager::getActiveBarNode(CCNode* playLayerRoot) {
-    auto customNode = m_customNode.lock();
-    if (m_config.enabled && customNode && customNode->getParent()) {
-        return customNode.data();
+    CCNode* root = playLayerRoot ? playLayerRoot : m_activePlayLayer.get();
+    if (!root) return nullptr;
+    if (m_config.enabled) {
+        if (CCNode* customNode = findCustomNode(root); customNode && customNode->getParent()) {
+            return customNode;
+        }
     }
-    auto cachedPl = m_cachedPlayLayer.lock();
-    if (!playLayerRoot) playLayerRoot = cachedPl.data();
-    return findBarNode(playLayerRoot);
+    return findBarNode(root);
 }
 
 CCNode* ProgressBarManager::getActiveLabelNode(CCNode* playLayerRoot) {
-    auto customNode = m_customNode.lock();
-    if (m_config.enabled && customNode && customNode->getParent()) {
-        if (auto* custom = typeinfo_cast<CustomProgressBarNode*>(customNode.data())) {
-            if (auto* lbl = custom->getLabelNode()) return lbl;
+    CCNode* root = playLayerRoot ? playLayerRoot : m_activePlayLayer.get();
+    if (!root) return nullptr;
+    if (m_config.enabled) {
+        if (CCNode* customNode = findCustomNode(root); customNode && customNode->getParent()) {
+            if (auto* custom = typeinfo_cast<CustomProgressBarNode*>(customNode)) {
+                if (auto* lbl = custom->getLabelNode()) return lbl;
+            }
         }
     }
-    auto cachedPl = m_cachedPlayLayer.lock();
-    if (!playLayerRoot) playLayerRoot = cachedPl.data();
-    return findLabelNode(playLayerRoot);
+    return findLabelNode(root);
 }
 
 CCTexture2D* ProgressBarManager::resolveCustomTexture(
-    CCNode* host, CustomTexture& slot, std::string const& path
+    CCNode* host, CustomTexture& slot, char const* animNodeId, std::string const& path
 ) {
+    CCNode* existingAnim = (host && animNodeId) ? host->getChildByID(animNodeId) : nullptr;
     if (path.empty()) {
-        if (auto animHost = slot.animHost.lock(); animHost && animHost->getParent())
-            animHost->removeFromParent();
+        if (existingAnim) existingAnim->removeFromParent();
         slot = {};
         return nullptr;
     }
     if (slot.path == path) {
         slot.justChanged = false;
-        if (auto animHost = slot.animHost.lock()) {
-            if (auto* gif = typeinfo_cast<AnimatedGIFSprite*>(animHost.data()))
+        if (existingAnim) {
+            if (auto* gif = typeinfo_cast<AnimatedGIFSprite*>(existingAnim))
                 return gif->getTexture();
             return nullptr;
         }
@@ -534,9 +567,7 @@ CCTexture2D* ProgressBarManager::resolveCustomTexture(
         // Animated host was destroyed (e.g. scene changed); fall through and reload.
     }
 
-    if (auto animHost = slot.animHost.lock(); animHost && animHost->getParent())
-        animHost->removeFromParent();
-    slot.animHost = nullptr;
+    if (existingAnim) existingAnim->removeFromParent();
     slot.staticTex = nullptr;
     slot.path = path;
     slot.justChanged = true;
@@ -551,10 +582,10 @@ CCTexture2D* ProgressBarManager::resolveCustomTexture(
     if (ImageLoadHelper::isAnimatedImage(fsPath)) {
         auto* anim = AnimatedGIFSprite::create(path);
         if (!anim) return nullptr;
+        if (animNodeId) anim->setID(animNodeId);
         anim->setVisible(false);
         anim->setPosition({-9999.f, -9999.f});
         if (host) host->addChild(anim, -1);
-        slot.animHost = anim;
         return anim->getTexture();
     }
 
@@ -570,29 +601,28 @@ void ProgressBarManager::invalidateBaseline() {
     m_labelBaselineCaptured = false;
     m_labelBaselineFont.clear();
     m_practiceHidden = false;
-    m_cachedPlayLayer = nullptr;
-    m_cachedBar = nullptr;
-    m_cachedLabel = nullptr;
-    if (auto customNode = m_customNode.lock(); customNode && customNode->getParent()) {
-        customNode->removeFromParent();
+    if (auto* active = m_activePlayLayer.get()) {
+        if (CCNode* customNode = findCustomNode(active); customNode && customNode->getParent()) {
+            customNode->removeFromParent();
+        }
     }
-    m_customNode = nullptr;
-    m_barSearchCooldown = 0;
     m_telemetry = ProgressBarTelemetry{};
 }
 
 void ProgressBarManager::releaseCustomTextures() {
-    if (auto animHost = m_fillCustom.animHost.lock(); animHost && animHost->getParent())
-        animHost->removeFromParent();
-    if (auto animHost = m_bgCustom.animHost.lock(); animHost && animHost->getParent())
-        animHost->removeFromParent();
+    if (auto* active = m_activePlayLayer.get()) {
+        if (auto* fillAnim = active->getChildByID(kFillAnimNodeId))
+            fillAnim->removeFromParent();
+        if (auto* bgAnim = active->getChildByID(kBgAnimNodeId))
+            bgAnim->removeFromParent();
+        size_t const maxCheck = std::max<size_t>(32, std::max(m_config.decorations.size(), m_liveDecorationPaths.size()));
+        for (size_t i = 0; i < maxCheck; ++i) {
+            if (auto* d = active->getChildByID(decoNodeId(i)))
+                d->removeFromParent();
+        }
+    }
     m_fillCustom = {};
     m_bgCustom = {};
-
-    for (auto const& weakDeco : m_liveDecorations) {
-        if (auto d = weakDeco.lock(); d && d->getParent()) d->removeFromParent();
-    }
-    m_liveDecorations.clear();
     m_liveDecorationPaths.clear();
 }
 
@@ -600,7 +630,6 @@ int ProgressBarManager::addDecoration(BarDecoration const& d) {
     if (d.path.empty()) return -1;
     if (m_config.decorations.size() >= 32) return -1;
     m_config.decorations.push_back(d);
-    m_liveDecorations.emplace_back();
     m_liveDecorationPaths.emplace_back();
     saveConfig();
     return static_cast<int>(m_config.decorations.size()) - 1;
@@ -608,11 +637,15 @@ int ProgressBarManager::addDecoration(BarDecoration const& d) {
 
 void ProgressBarManager::removeDecoration(int index) {
     if (index < 0 || index >= static_cast<int>(m_config.decorations.size())) return;
-    if (index < static_cast<int>(m_liveDecorations.size())) {
-        if (auto live = m_liveDecorations[index].lock(); live && live->getParent()) {
+    if (auto* active = m_activePlayLayer.get()) {
+        if (auto* live = active->getChildByID(decoNodeId(static_cast<size_t>(index)))) {
             live->removeFromParent();
         }
-        m_liveDecorations.erase(m_liveDecorations.begin() + index);
+        for (size_t j = static_cast<size_t>(index) + 1; j < m_config.decorations.size(); ++j) {
+            if (auto* shifted = active->getChildByID(decoNodeId(j))) {
+                shifted->setID(decoNodeId(j - 1));
+            }
+        }
     }
     if (index < static_cast<int>(m_liveDecorationPaths.size())) {
         m_liveDecorationPaths.erase(m_liveDecorationPaths.begin() + index);
@@ -622,18 +655,42 @@ void ProgressBarManager::removeDecoration(int index) {
 }
 
 CCNode* ProgressBarManager::getDecorationNode(int index) {
-    if (index < 0 || index >= static_cast<int>(m_liveDecorations.size())) return nullptr;
-    return m_liveDecorations[index].lock().data();
+    auto* active = m_activePlayLayer.get();
+    if (!active || index < 0 || index >= static_cast<int>(m_config.decorations.size()))
+        return nullptr;
+    return active->getChildByID(decoNodeId(static_cast<size_t>(index)));
 }
 
 CCNode* ProgressBarManager::findBarNode(CCNode* root) {
     if (!root) return nullptr;
+    if (auto* pl = typeinfo_cast<PlayLayer*>(root)) {
+        // Verify pl->m_progressBar is still a live child of pl before dereferencing;
+        // other HUD mods can remove/replace it without clearing PlayLayer's raw pointer.
+        if (paimon::isDirectChildOf(pl, pl->m_progressBar)) return pl->m_progressBar;
+    }
+    if (auto* direct = root->getChildByID("progress-bar")) return direct;
     if (auto* found = findChildByIDDeep(root, "progress-bar")) return found;
     return findProgressBarFallback(root);
 }
 
 CCNode* ProgressBarManager::findLabelNode(CCNode* root) {
+    if (!root) return nullptr;
+    if (auto* pl = typeinfo_cast<PlayLayer*>(root)) {
+        // Verify pl->m_percentageLabel is still a live child of pl before dereferencing;
+        // percentage/HUD mods can replace it without clearing PlayLayer's raw pointer.
+        if (paimon::isDirectChildOf(pl, pl->m_percentageLabel)) return pl->m_percentageLabel;
+    }
+    if (auto* direct = root->getChildByID("percentage-label")) return direct;
     return findChildByIDDeep(root, "percentage-label");
+}
+
+CCNode* ProgressBarManager::findCustomNode(CCNode* playLayerRoot, CCNode* vanillaBar) {
+    if (!playLayerRoot) return nullptr;
+    if (vanillaBar && vanillaBar->getParent()) {
+        if (auto* n = vanillaBar->getParent()->getChildByID(kCustomBarNodeId)) return n;
+    }
+    if (auto* n = playLayerRoot->getChildByID(kCustomBarNodeId)) return n;
+    return findChildByIDDeep(playLayerRoot, kCustomBarNodeId);
 }
 
 void ProgressBarManager::captureBaselineIfNeeded(CCNode* bar, CCNode* label) {
@@ -655,9 +712,9 @@ void ProgressBarManager::captureBaselineIfNeeded(CCNode* bar, CCNode* label) {
     }
 }
 
-void ProgressBarManager::restoreVanillaState(CCNode* bar, CCNode* label) {
+void ProgressBarManager::restoreVanillaState(CCNode* playLayerRoot, CCNode* bar, CCNode* label) {
     m_practiceHidden = false;
-    if (auto customNode = m_customNode.lock()) {
+    if (CCNode* customNode = findCustomNode(playLayerRoot, bar)) {
         customNode->setVisible(false);
     }
     if (bar) {
@@ -764,20 +821,19 @@ void ProgressBarManager::updateTelemetryFromPlayLayer(
     }
 }
 
-void ProgressBarManager::ensureCustomNode(CCNode* playLayerRoot, CCNode* vanillaBar) {
-    if (!playLayerRoot || !vanillaBar) return;
+CCNode* ProgressBarManager::ensureCustomNode(CCNode* playLayerRoot, CCNode* vanillaBar) {
+    if (!playLayerRoot || !vanillaBar) return nullptr;
     CCNode* parent = vanillaBar->getParent() ? vanillaBar->getParent() : playLayerRoot;
-    auto customNode = m_customNode.lock();
+    CCNode* customNode = findCustomNode(playLayerRoot, vanillaBar);
     if (!customNode || !customNode->getParent() || customNode->getParent() != parent) {
         if (customNode && customNode->getParent()) {
             customNode->removeFromParent();
         }
         auto* created = CustomProgressBarNode::create();
-        if (!created) return;
+        if (!created) return nullptr;
+        created->setID(kCustomBarNodeId);
         parent->addChild(created, std::max(10, m_baselineZOrder));
-        m_customNode = created;
-        customNode = m_customNode.lock();
-        if (!customNode) return;
+        customNode = created;
     }
 
     customNode->setVisible(true);
@@ -791,35 +847,34 @@ void ProgressBarManager::ensureCustomNode(CCNode* playLayerRoot, CCNode* vanilla
     customNode->setScaleY(std::max(0.15f, m_config.scaleThickness));
     float rot = (m_config.vertical ? -90.f : 0.f) + m_config.userRotation;
     customNode->setRotation(rot);
+    return customNode;
 }
 
 void ProgressBarManager::applyDecorations(CCNode* playLayerRoot) {
     if (!playLayerRoot) return;
     size_t N = m_config.decorations.size();
 
-    while (m_liveDecorations.size() > N) {
-        if (auto back = m_liveDecorations.back().lock(); back && back->getParent()) {
-            back->removeFromParent();
+    for (size_t i = N; i < m_liveDecorationPaths.size(); ++i) {
+        if (auto* extra = playLayerRoot->getChildByID(decoNodeId(i))) {
+            extra->removeFromParent();
         }
-        m_liveDecorations.pop_back();
     }
-    while (m_liveDecorationPaths.size() > N) m_liveDecorationPaths.pop_back();
-    m_liveDecorations.resize(N);
     m_liveDecorationPaths.resize(N);
 
     for (size_t i = 0; i < N; ++i) {
         auto const& cfg = m_config.decorations[i];
-        auto liveRef = m_liveDecorations[i].lock();
-        CCNode* live = liveRef.data();
+        std::string const nodeId = decoNodeId(i);
+        CCNode* live = playLayerRoot->getChildByID(nodeId);
 
-        bool needsSpawn = !live || !live->getParent()
-                       || m_liveDecorationPaths[i] != cfg.path;
+        bool needsSpawn = !live || m_liveDecorationPaths[i] != cfg.path;
         if (needsSpawn) {
-            if (live && live->getParent()) live->removeFromParent();
+            if (live) live->removeFromParent();
             live = createDecorationSprite(cfg.path);
-            m_liveDecorations[i] = live;
             m_liveDecorationPaths[i] = cfg.path;
-            if (live) playLayerRoot->addChild(live, 9000);
+            if (live) {
+                live->setID(nodeId);
+                playLayerRoot->addChild(live, 9000);
+            }
         }
         if (!live) continue;
 
@@ -831,32 +886,15 @@ void ProgressBarManager::applyDecorations(CCNode* playLayerRoot) {
 }
 
 void ProgressBarManager::applyToPlayLayer(CCNode* playLayerRoot, bool isPracticeMode) {
-    if (!playLayerRoot) return;
+    if (!playLayerRoot || playLayerRoot != m_activePlayLayer.get()) return;
     if (!m_config.enabled && !m_wasActive) return;
 
-    auto cachedPl = m_cachedPlayLayer.lock();
-    if (!cachedPl || cachedPl.data() != playLayerRoot) {
-        m_cachedPlayLayer = playLayerRoot;
-        m_cachedBar = findBarNode(playLayerRoot);
-        m_cachedLabel = findLabelNode(playLayerRoot);
-        m_barSearchCooldown = 0;
-    }
-    auto barRef   = m_cachedBar.lock();
-    auto labelRef = m_cachedLabel.lock();
-    auto* bar   = barRef.data();
-    auto* label = labelRef.data();
-    if (!bar || !bar->getParent()) {
-        if (--m_barSearchCooldown > 0) return;
-        m_barSearchCooldown = kBarSearchInterval;
-        bar = findBarNode(playLayerRoot);
-        label = findLabelNode(playLayerRoot);
-        m_cachedBar = bar;
-        m_cachedLabel = label;
-    }
+    CCNode* bar = findBarNode(playLayerRoot);
+    CCNode* label = findLabelNode(playLayerRoot);
     if (!bar) return;
 
     if (!m_config.enabled) {
-        if (m_wasActive) restoreVanillaState(bar, label);
+        if (m_wasActive) restoreVanillaState(playLayerRoot, bar, label);
         return;
     }
 
@@ -866,7 +904,7 @@ void ProgressBarManager::applyToPlayLayer(CCNode* playLayerRoot, bool isPractice
     if (m_config.hideInPractice && isPracticeMode) {
         bar->setVisible(false);
         if (label) label->setVisible(false);
-        if (auto customNode = m_customNode.lock()) customNode->setVisible(false);
+        if (CCNode* customNode = findCustomNode(playLayerRoot, bar)) customNode->setVisible(false);
         m_practiceHidden = true;
         return;
     }
@@ -881,18 +919,16 @@ void ProgressBarManager::applyToPlayLayer(CCNode* playLayerRoot, bool isPractice
 
     float dt = tickAnimClock();
     updateTelemetryFromPlayLayer(playLayerRoot, dt, isPracticeMode);
-    ensureCustomNode(playLayerRoot, bar);
+    CCNode* customNode = ensureCustomNode(playLayerRoot, bar);
 
-    if (auto customNode = m_customNode.lock()) {
-        if (auto* custom = typeinfo_cast<CustomProgressBarNode*>(customNode.data())) {
-            CCTexture2D* fillTex = m_config.useFillTexture
-                ? resolveCustomTexture(playLayerRoot, m_fillCustom, m_config.fillTexturePath)
-                : nullptr;
-            CCTexture2D* bgTex = m_config.useBgTexture
-                ? resolveCustomTexture(playLayerRoot, m_bgCustom, m_config.bgTexturePath)
-                : nullptr;
-            custom->renderState(m_config, m_telemetry, m_animTime, fillTex, bgTex);
-        }
+    if (auto* custom = typeinfo_cast<CustomProgressBarNode*>(customNode)) {
+        CCTexture2D* fillTex = m_config.useFillTexture
+            ? resolveCustomTexture(playLayerRoot, m_fillCustom, kFillAnimNodeId, m_config.fillTexturePath)
+            : nullptr;
+        CCTexture2D* bgTex = m_config.useBgTexture
+            ? resolveCustomTexture(playLayerRoot, m_bgCustom, kBgAnimNodeId, m_config.bgTexturePath)
+            : nullptr;
+        custom->renderState(m_config, m_telemetry, m_animTime, fillTex, bgTex);
     }
 
     applyDecorations(playLayerRoot);

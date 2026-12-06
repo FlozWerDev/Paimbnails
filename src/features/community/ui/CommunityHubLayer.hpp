@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <Geode/DefaultInclude.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/Scrollbar.hpp>
@@ -23,15 +23,15 @@ class SimplePlayer;
 
 class CommunityHubLayer : public cocos2d::CCLayer {
 public:
-    static CommunityHubLayer* create();
-    static cocos2d::CCScene* scene();
-
     enum class Tab {
         Moderators,
         TopCreators,
         TopThumbnails,
         CompatibleMods
     };
+
+    static CommunityHubLayer* create(Tab initialTab = Tab::Moderators);
+    static cocos2d::CCScene* scene(Tab initialTab = Tab::Moderators);
 
 protected:
     // why the last request failed; picks the message in the empty state.
@@ -45,6 +45,7 @@ protected:
     };
 
     bool init() override;
+    bool init(Tab initialTab);
     void onExit() override;
     void keyBackClicked() override;
     void onEnterTransitionDidFinish() override;

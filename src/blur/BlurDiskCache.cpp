@@ -126,7 +126,8 @@ void BlurDiskCache::init() {
 
         std::unordered_map<std::string, IndexEntry> loaded;
         std::int64_t totalBytes = 0;
-        for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (m_shuttingDown.load(std::memory_order_acquire)) break;
             if (ec) break;
             if (!entry.is_regular_file()) continue;
@@ -472,7 +473,8 @@ void BlurDiskCache::clear() {
     auto dir = cacheDir();
     auto wipe = [dir]() {
         std::error_code ec;
-        for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (ec) break;
             if (!entry.is_regular_file()) continue;
             auto const ext = entry.path().extension();

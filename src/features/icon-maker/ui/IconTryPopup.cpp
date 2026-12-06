@@ -75,9 +75,9 @@ bool IconTryPopup::init(IconProject project) {
     setID("icon-maker-try"_spr);
     addInfoButton("Probar el icono",
         "Asi se vera el icono en el juego, junto a un icono normal como "
-        "referencia de tamano. <cy>Colores reales</c> muestra los colores que "
+        "referencia de tamaño. <cy>Colores reales</c> muestra los colores que "
         "pintaste; apagalo para verlo con tus colores de jugador. Cambia el "
-        "<cy>Tamano</c> y el fondo con los botones de abajo.");
+        "<cy>Tamaño</c> y el fondo con los botones de abajo.");
 
     auto const size = m_mainLayer->getContentSize();
     float const stageW = size.width - 30.f;
@@ -278,7 +278,7 @@ void IconTryPopup::refreshControls() {
             m_exactColors = value;
             rebuildPreview();
         }));
-    rows.push_back(kit::makeSelectRow(width, "Tamano", nullptr,
+    rows.push_back(kit::makeSelectRow(width, "Tamaño", nullptr,
         {kSizeNames[0], kSizeNames[1], kSizeNames[2]}, m_sizeIndex,
         [this](int index) {
             m_sizeIndex = index;

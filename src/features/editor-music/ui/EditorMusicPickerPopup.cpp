@@ -145,7 +145,10 @@ bool EditorMusicPickerPopup::init(int initialTab) {
         Anchor::TopRight, {-16.f, -16.f});
 
     MenuMusicLibrary::get().load();
-    EditorMusicPlayer::get().refreshQueue();
+    MenuMusicLibrary::get().syncDownloadedSongsAsync();
+    if (EditorMusicPlayer::get().queue().empty()) {
+        EditorMusicPlayer::get().refreshQueue();
+    }
 
     buildHeaderDeck();
     buildTabBar();
@@ -490,6 +493,8 @@ void EditorMusicPickerPopup::scheduleSongsListRebuild(bool preserveScroll) {
 }
 
 void EditorMusicPickerPopup::rebuildTabContent() {
+    clearSongRows();
+    m_songTrackIds.clear();
     m_activeScroll = nullptr;
     m_scrollTargetSet = false;
     m_songsListHolder = nullptr;
@@ -528,11 +533,16 @@ std::vector<std::string> EditorMusicPickerPopup::filteredLibraryTracks() const {
     auto& lib = MenuMusicLibrary::get();
     auto needle = lowered(m_search);
     int const filterIdx = static_cast<int>(m_filter);
-    std::vector<MusicTrack const*> matched;
+    struct SortItem {
+        MusicTrack const* track;
+        std::string lowerName;
+    };
+    std::vector<SortItem> matched;
     matched.reserve(lib.tracks().size());
 
+    bool const sortAlpha = (m_sort == SongSort::Alphabetical);
     for (auto const& t : lib.tracks()) {
-        if (t.blacklisted || !isTrackPlayable(t.audioPath)) continue;
+        if (t.blacklisted || t.audioPath.empty()) continue;
         bool passFilter = true;
         switch (filterIdx) {
             case 1: passFilter = t.favorite; break;
@@ -541,28 +551,32 @@ std::vector<std::string> EditorMusicPickerPopup::filteredLibraryTracks() const {
             default: break;
         }
         if (!passFilter) continue;
+        std::string lowerName;
         if (!needle.empty()) {
-            bool hit = lowered(t.displayName).find(needle) != std::string::npos
+            lowerName = lowered(t.displayName);
+            bool hit = lowerName.find(needle) != std::string::npos
                 || lowered(t.artist).find(needle) != std::string::npos;
             if (!hit) continue;
+        } else if (sortAlpha) {
+            lowerName = lowered(t.displayName);
         }
-        matched.push_back(&t);
+        matched.push_back({&t, std::move(lowerName)});
     }
 
     switch (m_sort) {
         case SongSort::Alphabetical:
-            std::sort(matched.begin(), matched.end(), [](MusicTrack const* a, MusicTrack const* b) {
-                return lowered(a->displayName) < lowered(b->displayName);
+            std::sort(matched.begin(), matched.end(), [](SortItem const& a, SortItem const& b) {
+                return a.lowerName < b.lowerName;
             });
             break;
         case SongSort::Recent:
-            std::sort(matched.begin(), matched.end(), [](MusicTrack const* a, MusicTrack const* b) {
-                return a->addedUnixMs > b->addedUnixMs;
+            std::sort(matched.begin(), matched.end(), [](SortItem const& a, SortItem const& b) {
+                return a.track->addedUnixMs > b.track->addedUnixMs;
             });
             break;
         case SongSort::Duration:
-            std::sort(matched.begin(), matched.end(), [](MusicTrack const* a, MusicTrack const* b) {
-                return a->durationMs > b->durationMs;
+            std::sort(matched.begin(), matched.end(), [](SortItem const& a, SortItem const& b) {
+                return a.track->durationMs > b.track->durationMs;
             });
             break;
         case SongSort::Count:
@@ -571,7 +585,7 @@ std::vector<std::string> EditorMusicPickerPopup::filteredLibraryTracks() const {
 
     std::vector<std::string> ids;
     ids.reserve(matched.size());
-    for (auto const* t : matched) ids.push_back(t->id);
+    for (auto const& item : matched) ids.push_back(item.track->id);
     return ids;
 }
 
@@ -675,6 +689,50 @@ void EditorMusicPickerPopup::updateSongFilterButtons() {
     setButtonCaption(m_sortBtn, fmt::format("Orden: {}", sortLabel(static_cast<int>(m_sort))));
 }
 
+void EditorMusicPickerPopup::clearSongRows() {
+    for (auto const& [idx, row] : m_songRowNodes) {
+        if (row) row->removeFromParent();
+    }
+    m_songRowNodes.clear();
+    m_songRowRange = {};
+    m_songRowsDirty = true;
+}
+
+void EditorMusicPickerPopup::refreshVisibleSongRows() {
+    if (m_tab != 0 || !m_activeScroll || !m_activeScroll->m_contentLayer || m_songTrackIds.empty()) return;
+    constexpr float kGap = 3.f;
+    float const pitch = kRowH + kGap;
+    auto* content = m_activeScroll->m_contentLayer;
+    float const contentH = content->getContentSize().height;
+    auto const range = paimon::ui::visibleRows(
+        m_songTrackIds.size(), pitch, contentH, m_songsListSize.height, content->getPositionY(), 2);
+    if (!m_songRowsDirty && range == m_songRowRange) return;
+    m_songRowRange = range;
+    m_songRowsDirty = false;
+
+    for (auto it = m_songRowNodes.begin(); it != m_songRowNodes.end();) {
+        if (it->first >= range.begin && it->first < range.end) {
+            ++it;
+            continue;
+        }
+        if (it->second) it->second->removeFromParent();
+        it = m_songRowNodes.erase(it);
+    }
+
+    float const rowW = m_songsListSize.width - 8.f;
+    float const rowX = (m_songsListSize.width - rowW) * 0.5f;
+    for (std::size_t idx = range.begin; idx < range.end; ++idx) {
+        if (m_songRowNodes.contains(idx)) continue;
+        auto* row = trackRow(rowW, m_songTrackIds[idx]);
+        if (!row) continue;
+        float const y = contentH - 2.f - kRowH - static_cast<float>(idx) * pitch;
+        row->setAnchorPoint({0.f, 0.f});
+        row->setPosition({rowX, y});
+        content->addChild(row);
+        m_songRowNodes.emplace(idx, row);
+    }
+}
+
 void EditorMusicPickerPopup::rebuildSongsList(bool preserveScroll) {
     if (!m_songsListHolder) return;
 
@@ -685,6 +743,7 @@ void EditorMusicPickerPopup::rebuildSongsList(bool preserveScroll) {
         hasSavedY = true;
     }
 
+    clearSongRows();
     m_activeScroll = nullptr;
     m_scrollTargetSet = false;
     m_songsListHolder->removeAllChildren();
@@ -693,17 +752,9 @@ void EditorMusicPickerPopup::rebuildSongsList(bool preserveScroll) {
     m_renderedTrackId = player.trackId();
     m_renderedPlaying = player.isPlaying();
 
-    auto tracks = filteredLibraryTracks();
-    std::vector<CCNode*> rows;
-    rows.reserve(tracks.size());
-    float const rowW = m_songsListSize.width - 8.f;
-    for (auto const& tid : tracks) {
-        if (auto* row = trackRow(rowW, tid)) {
-            rows.push_back(row);
-        }
-    }
+    m_songTrackIds = filteredLibraryTracks();
 
-    if (rows.empty()) {
+    if (m_songTrackIds.empty()) {
         auto* empty = CCLabelBMFont::create(
             m_search.empty()
                 ? "No hay canciones en este filtro. Usa Sync, Carpeta o Agregar."
@@ -714,21 +765,28 @@ void EditorMusicPickerPopup::rebuildSongsList(bool preserveScroll) {
         empty->limitLabelWidth(m_songsListSize.width - 20.f, 0.48f, 0.25f);
         empty->setPosition(m_songsListSize / 2.f);
         m_songsListHolder->addChild(empty, 2);
-    } else if (auto* scroll = kit::makeScrollStack(m_songsListSize, rows, 3.f)) {
+    } else if (auto* scroll = geode::ScrollLayer::create(m_songsListSize)) {
+        constexpr float kGap = 3.f;
+        float const totalH = static_cast<float>(m_songTrackIds.size()) * (kRowH + kGap) - kGap;
+        float const contentH = std::max(m_songsListSize.height, totalH + 4.f);
+        scroll->setAnchorPoint({0.f, 0.f});
         scroll->setPosition({0.f, 0.f});
+        scroll->m_contentLayer->setContentSize({m_songsListSize.width, contentH});
+        scroll->moveToTop();
         m_songsListHolder->addChild(scroll, 2);
         m_activeScroll = scroll;
         if (hasSavedY && scroll->m_contentLayer) {
-            float const minY = std::min(0.f, m_songsListSize.height - scroll->m_contentLayer->getContentSize().height);
+            float const minY = std::min(0.f, m_songsListSize.height - contentH);
             scroll->m_contentLayer->setPositionY(std::clamp(savedY, minY, 0.f));
         }
+        refreshVisibleSongRows();
     }
 
     if (m_statusLabel) {
         if (!m_search.empty() || m_filter != SongFilter::All) {
-            m_statusLabel->setString(fmt::format("{} canciones encontradas", tracks.size()).c_str());
+            m_statusLabel->setString(fmt::format("{} canciones encontradas", m_songTrackIds.size()).c_str());
         } else {
-            m_statusLabel->setString(fmt::format("{} canciones disponibles", tracks.size()).c_str());
+            m_statusLabel->setString(fmt::format("{} canciones disponibles", m_songTrackIds.size()).c_str());
         }
     }
 }
@@ -1301,6 +1359,7 @@ void EditorMusicPickerPopup::tick(float dt) {
     m_clock += safeDt;
 
     kit::stepWheelScroll(m_activeScroll, m_scrollTargetY, m_scrollTargetSet, safeDt);
+    refreshVisibleSongRows();
 
     auto& player = EditorMusicPlayer::get();
     bool const playing = player.isPlaying();
@@ -1432,7 +1491,7 @@ void EditorMusicPickerPopup::syncDownloads() {
     m_playableCache.clear();
     EditorMusicPlayer::get().refreshQueue();
     PaimonNotify::show(
-        fmt::format("{} canciones descargadas anadidas", added),
+        fmt::format("{} canciones descargadas añadidas", added),
         added > 0 ? NotificationIcon::Success : NotificationIcon::Info);
     scheduleSongsListRebuild(false);
 }

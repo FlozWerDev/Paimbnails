@@ -107,7 +107,8 @@ void pruneProfileMusicCache() {
     uintmax_t totalBytes = 0;
     auto now = std::filesystem::file_time_type::clock::now();
 
-    for (auto const& entry : std::filesystem::directory_iterator(cacheDir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec || !entry.is_regular_file() || (entry.path().extension() != ".wav" && entry.path().extension() != ".mp3")) {
             continue;
         }
@@ -374,7 +375,7 @@ void ProfileMusicManager::uploadFragment(int accountID, std::string const& usern
         payload["audioData"] = base64;
         if (isCustom) payload["isCustom"] = true;
 
-        std::string jsonData = payload.dump();
+        std::string jsonData = payload.dump(matjson::NO_INDENTATION);
 
         if (!alive(token)) {
             return;
@@ -403,7 +404,7 @@ void ProfileMusicManager::uploadFragment(int accountID, std::string const& usern
                         callback(false, response);
                     }
                 });
-            });
+            }, 60);
         });
     });
 }
@@ -612,7 +613,7 @@ void ProfileMusicManager::deleteProfileMusic(int accountID, std::string const& u
     payload["accountID"] = accountID;
     payload["username"] = username;
 
-    std::string jsonData = payload.dump();
+    std::string jsonData = payload.dump(matjson::NO_INDENTATION);
 
     HttpClient::get().postWithAuth("/api/profile-music/delete", jsonData, [this, token, accountID, callback](bool success, std::string const& response) {
         if (!alive(token)) {
@@ -629,13 +630,11 @@ void ProfileMusicManager::deleteProfileMusic(int accountID, std::string const& u
                 callback(false, response);
             }
         });
-    });
+    }, 25);
 }
 
 bool ProfileMusicManager::canUploadCustomMusic() const {
-    return paimon::settings::moderation::isVerifiedModerator()
-        || paimon::settings::moderation::isVerifiedAdmin()
-        || paimon::settings::moderation::isVerifiedVip();
+    return true;
 }
 
 void ProfileMusicManager::uploadCustomProfileMusic(int accountID, std::string const& username,
@@ -1516,7 +1515,8 @@ void ProfileMusicManager::clearCache() {
     auto cacheDir = getCacheDir();
 
     if (std::filesystem::exists(cacheDir, ec)) {
-        for (auto& entry : std::filesystem::directory_iterator(cacheDir, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto& entry = *paimonDirIt;
             std::filesystem::remove(entry.path(), ec);
         }
     }

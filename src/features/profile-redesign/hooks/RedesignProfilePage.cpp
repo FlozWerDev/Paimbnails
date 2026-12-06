@@ -3,6 +3,7 @@
 #include <Geode/binding/GJUserScore.hpp>
 #include <Geode/binding/GJComment.hpp>
 #include "../services/RedesignedProfile.hpp"
+#include "../../profiles/services/VanillaProfileLayout.hpp"
 #include "../../../core/Settings.hpp"
 #include <limits>
 
@@ -17,6 +18,7 @@ class $modify(RedesignProfilePage, ProfilePage) {
         bool m_rebuildQueued = false;
         // sentinel so the first comments paint is never treated as a no-op.
         int m_lastCommentSig = std::numeric_limits<int>::min();
+        bool m_slowPoll = false;
     };
 
     static void onModify(auto& self) {
@@ -39,6 +41,7 @@ class $modify(RedesignProfilePage, ProfilePage) {
         doRedesign();
         // latecomers land async in hidden menus; rebuild only when one appears.
         m_fields->m_watchTime = 0.f;
+        m_fields->m_slowPoll = false;
         this->unschedule(schedule_selector(RedesignProfilePage::watchLatecomers));
         this->schedule(schedule_selector(RedesignProfilePage::watchLatecomers), 0.1f);
     }
@@ -101,6 +104,13 @@ class $modify(RedesignProfilePage, ProfilePage) {
     }
 
     $override
+    void setupPageInfo(std::string info, char const* key) {
+        ProfilePage::setupPageInfo(std::move(info), key);
+        if (!paimon::settings::profiles::redesignEnabled()) return;
+        scheduleRedesign();
+    }
+
+    $override
     void loadCommentsFailed(char const* key) {
         ProfilePage::loadCommentsFailed(key);
         if (!paimon::settings::profiles::redesignEnabled()) return;
@@ -118,10 +128,11 @@ class $modify(RedesignProfilePage, ProfilePage) {
                 this->m_mainLayer, this->m_buttonMenu, this->m_ownProfile)) {
             scheduleRedesign();
         }
-        // async buttons (roles, badges, thumbnail count) arrive well within
-        // this window; afterwards stop polling entirely.
-        if (m_fields->m_watchTime >= 4.f) {
+        // Fast polling for initial 4s, then lightweight settling for slower async callbacks.
+        if (!m_fields->m_slowPoll && m_fields->m_watchTime >= 4.f) {
+            m_fields->m_slowPoll = true;
             this->unschedule(schedule_selector(RedesignProfilePage::watchLatecomers));
+            this->schedule(schedule_selector(RedesignProfilePage::watchLatecomers), 0.75f);
         }
     }
 
@@ -145,6 +156,9 @@ class $modify(RedesignProfilePage, ProfilePage) {
         if (!this->m_mainLayer) return;
         auto* score = this->m_score;
         if (!score) return;
+        paimon::profiles::ensureNativeButtonIDs(
+            this->m_mainLayer, this->m_buttonMenu,
+            this->m_leftArrow, this->m_rightArrow, this->m_followBtn);
         paimon::profile_redesign::buildInPlace(
             this->m_mainLayer, this->m_buttonMenu, score, this->m_list,
             this->m_accountID, this->m_ownProfile,

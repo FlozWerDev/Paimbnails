@@ -10,6 +10,7 @@
 #include "../features/thumbnails/services/ThumbnailLoader.hpp"
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
 #include "../features/global-icon/services/GlobalIconStorage.hpp"
+#include "../features/badges/services/RoleService.hpp"
 #include "../utils/HttpClient.hpp"
 #include "../utils/MainThreadDelay.hpp"
 #include "../utils/ThreadTracker.hpp"
@@ -79,6 +80,11 @@ void startFullPreload() {
     scheduleAfterGameLoaded(1.0f, []() {
         if (paimon::isRuntimeShuttingDown()) return;
         schedulePrefetchMainLevels();
+    });
+    // badges in profiles and comments read this list instead of asking per account.
+    scheduleAfterGameLoaded(1.5f, []() {
+        if (paimon::isRuntimeShuttingDown()) return;
+        paimon::roles::RoleService::get().preloadDirectory();
     });
     // global icons pile a dir per profile: prune oldest off-thread after startup.
     scheduleAfterGameLoaded(20.0f, []() {

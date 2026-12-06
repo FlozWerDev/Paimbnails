@@ -32,6 +32,16 @@ public:
     void setSpriteStyle(GlassSpriteStyle style) { m_spriteStyle = style; }
     void setFillFactor(float fill) { m_fill = fill; }
     void setSpriteDynamicSync(bool enabled) { m_dynamicSpriteSync = enabled; }
+    // contour glass that stands in for a missing overlay child (see GlassButtonSpec).
+    void setOverlayFallback(bool fallback) { m_overlayFallback = fallback; }
+    // icon plates: the art box inside the sprite and an optional second body hue.
+    void setArtBox(GlassArtBox const& art) { m_art = art; }
+    void setSecondBodyHue(float hue) { m_secondBodyHue = hue; }
+    // corner radius in points; negative keeps the kind's default.
+    void setCornerRadius(float points) { m_cornerPoints = points; }
+    // a list row: its shade follows the row colour, so GD's alternating rows stay apart.
+    void setListRow(bool row) { m_listRow = row; }
+    bool overlayFallback() const { return m_overlayFallback; }
     GlassKind kind() const { return m_kind; }
     GlassShape shape() const { return m_shape; }
     // other GD art this plate stands in for (popup corners, list borders).
@@ -70,6 +80,7 @@ private:
     void resolveRoot();
     float hostOpacity();
     float wellFill();
+    void resolveItem();
     bool hostPressed(bool& disabled);
 
     GlassKind m_kind = GlassKind::Panel;
@@ -79,6 +90,11 @@ private:
     GlassSpriteStyle m_spriteStyle = GlassSpriteStyle::IconButton;
     float m_fill = 1.f;
     bool m_dynamicSpriteSync = false;
+    bool m_overlayFallback = false;
+    GlassArtBox m_art{};
+    float m_secondBodyHue = -1.f;
+    float m_cornerPoints = -1.f;
+    bool m_listRow = false;
     cocos2d::CCTexture2D const* m_lastSpriteTex = nullptr;
     cocos2d::CCRect m_lastSpriteRect{};
     bool m_lastFlipX = false;
@@ -89,7 +105,20 @@ private:
     std::optional<GlassColor> m_skin;
     bool m_selected = false;
     bool m_disabled = false;
+    // press bloom (spring, may overshoot 1 briefly) and hover light, 0..1.
     float m_press = 0.f;
+    float m_pressVelocity = 0.f;
+    float m_hover = 0.f;
+    bool m_pressedNow = false;
+    bool m_anchorLatched = false;
+    // where the current/last press began, in plate units.
+    cocos2d::CCPoint m_pressAnchor{};
+    // the menu item that owns the host, found once per (re)entry; compared
+    // with the host's ancestor at m_itemDepth before every use.
+    cocos2d::CCMenuItem* m_item = nullptr;
+    int m_itemDepth = -1;
+    // the popup / dropdown / dialog this plate belongs to (identity only).
+    void const* m_modal = nullptr;
     std::vector<geode::WeakRef<cocos2d::CCNode>> m_companions;
     std::vector<HiddenArt> m_hidden;
     std::vector<cocos2d::CCNode*> m_artScratch;

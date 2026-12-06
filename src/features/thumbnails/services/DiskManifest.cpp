@@ -38,7 +38,8 @@ void DiskManifest::load(std::filesystem::path const& cacheDir) {
     std::unordered_set<std::string> presentFiles;
     {
         int tmpCleaned = 0;
-        for (auto const& entry : std::filesystem::directory_iterator(cacheDir, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (ec || !entry.is_regular_file()) continue;
             auto name = paimon::paths::toUtf8(entry.path().filename());
             auto ext = geode::utils::string::toLower(
@@ -291,7 +292,8 @@ void DiskManifest::rebuildFromDirectory(std::filesystem::path const& cacheDir) {
     if (!std::filesystem::exists(cacheDir, ec)) return;
 
     int tmpCleaned = 0;
-    for (auto const& entry : std::filesystem::directory_iterator(cacheDir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec || !entry.is_regular_file()) continue;
         auto ext = geode::utils::string::toLower(
             paimon::paths::toUtf8(entry.path().extension()));

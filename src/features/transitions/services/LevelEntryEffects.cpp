@@ -21,7 +21,8 @@ using LevelEntryStyle = paimon::transitions::LevelEntryStyle;
 using LevelExitMode = paimon::transitions::LevelExitMode;
 
 std::atomic<bool> s_levelExitPending{false};
-Ref<PlayLayer> s_levelExitPlayLayer;
+// Heap-leaked so Ref<PlayLayer> never runs PlayLayer::~PlayLayer during atexit.
+Ref<PlayLayer>& s_levelExitPlayLayer = *new Ref<PlayLayer>();
 
 enum class TransitionDirection {
     Enter,
@@ -1315,6 +1316,7 @@ bool isLevelExitTransitionPending() {
 
 void shutdownLevelTransitionWatchdog() {
     LevelTransitionWatchdog::get()->disarm(nullptr);
+    endLevelExitTransition();
 }
 
 } // namespace paimon::transitions

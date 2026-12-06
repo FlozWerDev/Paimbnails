@@ -77,8 +77,10 @@ bool IconApplier::isVanillaSuppressed() {
 }
 
 IconApplier& IconApplier::get() {
-    static IconApplier instance;
-    return instance;
+    // leaked on purpose: cached sheet textures must not be released by a static
+    // destructor after the gl context is gone.
+    static auto* instance = new IconApplier();
+    return *instance;
 }
 
 void IconApplier::loadSelection() {

@@ -12,9 +12,9 @@
 #include <unordered_map>
 #include <vector>
 
-// same public API as cdc.level_thumbnails. The fallback only runs while
-// that mod is installed and enabled; otherwise it stays off and the user
-// is asked once per session to download or enable it.
+// same public API as cdc.level_thumbnails. The fallback only requires that
+// mod to be present in the Geode mods folder (whether enabled or disabled);
+// otherwise it stays off and asks once per session to download it.
 
 namespace paimon::levelthumbs {
 
@@ -88,13 +88,12 @@ private:
     static constexpr auto NOT_FOUND_TTL = std::chrono::minutes(30);
 };
 
-// the cdc.level_thumbnails mod on disk, and loaded (installed + enabled).
+// true when cdc.level_thumbnails is present in the mods folder (enabled or disabled).
 bool isLevelThumbsModInstalled();
-bool isLevelThumbsModActive();
 
-// module toggle on and the Level Thumbnails mod installed and enabled.
+// module toggle on and the Level Thumbnails mod present in the mods folder.
 bool fallbackEnabled();
-// asks once per session to download (or enable) the Level Thumbnails mod.
+// asks once per session to download the Level Thumbnails mod.
 // safe to call from any thread; the popup itself opens on the main thread.
 void maybePromptToInstallLevelThumbs();
 // whether the fallback may answer for this id at all; gif keys and levels we

@@ -1,6 +1,7 @@
 #include "GifImportPipeline.hpp"
 #include "ColorSpace.hpp"
 #include "GifArtVectorizer.hpp"
+#include "GifBlurVectorizer.hpp"
 #include "GifCircleVectorizer.hpp"
 #include "GifCompute.hpp"
 #include "GifFreeVectorizer.hpp"
@@ -13,6 +14,7 @@
 #include "GifSurfaceOptimizer.hpp"
 #include "GifParallel.hpp"
 #include "GifStampCatalog.hpp"
+#include "GifVertXVectorizer.hpp"
 #include "ImageWatermark.hpp"
 
 #include <algorithm>
@@ -1746,9 +1748,6 @@ struct GeometryContext {
     ImportMode mode = ImportMode::Blocks;
     bool smoothContours = false;
     bool quarterGlow = false;
-    int blurSourceColors = 0;
-    int blurStride = 1;
-    std::vector<float> blurPositionOffsets;
     float glowDiameter = 4.f;
     // sampling lends color; never turns paint into pixel output.
     bool gridExact = true;
@@ -1756,175 +1755,6 @@ struct GeometryContext {
     std::vector<int> ranks;
     std::vector<std::uint8_t> empty;
 };
-
-constexpr int kBlurMaxStride = 3;
-
-int blurSamplingStride(float glowDiameter) {
-    return glowDiameter >= 16.f ? kBlurMaxStride : glowDiameter >= 10.f ? 2 : 1;
-}
-
-void compactBlurFrames(
-    std::vector<GridFrame>& frames,
-    std::vector<Color>& palette,
-    int width,
-    int height,
-    int stride,
-    std::vector<float>& opacityScales,
-    std::vector<float>& positionOffsets
-) {
-    opacityScales.assign(palette.size(), 1.f);
-    positionOffsets.assign(palette.size(), 0.f);
-    for (auto& frame : frames) {
-        for (auto& cell : frame.cells) {
-            if (cell < 0) continue;
-            auto const& color = palette[static_cast<std::size_t>(cell)];
-            // black contributes no light through an additive channel.
-            if (color.r == 0 && color.g == 0 && color.b == 0) cell = -1;
-        }
-    }
-    if (stride < 2 || frames.empty() || palette.empty()) return;
-
-    std::size_t const sourceColors = palette.size();
-    constexpr int maxColorDeviationSq = 56 * 56 * 3;
-    auto nearestPaletteColor = [&](Color const& average) {
-        int bestColor = 0;
-        int bestDistance = colorDistanceSq(average, palette.front());
-        for (std::size_t color = 1; color < sourceColors; ++color) {
-            int const distance = colorDistanceSq(average, palette[color]);
-            if (distance < bestDistance) {
-                bestColor = static_cast<int>(color);
-                bestDistance = distance;
-            }
-        }
-        return bestColor;
-    };
-
-    struct Group {
-        int x = 0;
-        int y = 0;
-        int size = 0;
-    };
-    std::vector<std::uint8_t> reserved(
-        static_cast<std::size_t>(width) * height, 0);
-    auto eligible = [&](int x, int y, int size) {
-        for (int blockY = 0; blockY < size; ++blockY) {
-            for (int blockX = 0; blockX < size; ++blockX) {
-                if (reserved[static_cast<std::size_t>(y + blockY) * width + x + blockX]) {
-                    return false;
-                }
-            }
-        }
-        for (auto const& frame : frames) {
-            int count = 0, sumR = 0, sumG = 0, sumB = 0;
-            std::array<Color, 4 * 4> colors{};
-            for (int blockY = 0; blockY < size; ++blockY) {
-                for (int blockX = 0; blockX < size; ++blockX) {
-                    std::size_t const cell =
-                        static_cast<std::size_t>(y + blockY) * width + x + blockX;
-                    int const colorIndex = frame.cells[cell];
-                    if (colorIndex < 0 || colorIndex >= static_cast<int>(sourceColors)) {
-                        return false;
-                    }
-                    auto const& color = palette[static_cast<std::size_t>(colorIndex)];
-                    colors[static_cast<std::size_t>(count++)] = color;
-                    sumR += color.r;
-                    sumG += color.g;
-                    sumB += color.b;
-                }
-            }
-            Color const average{
-                static_cast<std::uint8_t>(sumR / count),
-                static_cast<std::uint8_t>(sumG / count),
-                static_cast<std::uint8_t>(sumB / count)};
-            int const allowedDeviation = size == 4
-                ? 40 * 40 * 3 : maxColorDeviationSq;
-            for (int index = 0; index < count; ++index) {
-                if (colorDistanceSq(colors[static_cast<std::size_t>(index)], average) >
-                    allowedDeviation) {
-                    return false;
-                }
-            }
-            auto const& nearest = palette[
-                static_cast<std::size_t>(nearestPaletteColor(average))];
-            if (nearest.r == 0 && nearest.g == 0 && nearest.b == 0) return false;
-        }
-        return true;
-    };
-
-    auto selectGroups = [&](int size) {
-        std::vector<Group> selected;
-        int bestCount = -1;
-        for (int phaseY = 0; phaseY < size; ++phaseY) {
-            for (int phaseX = 0; phaseX < size; ++phaseX) {
-                std::vector<Group> candidate;
-                for (int y = phaseY; y + size <= height; y += size) {
-                    for (int x = phaseX; x + size <= width; x += size) {
-                        if (eligible(x, y, size)) candidate.push_back({x, y, size});
-                    }
-                }
-                if (static_cast<int>(candidate.size()) > bestCount) {
-                    bestCount = static_cast<int>(candidate.size());
-                    selected = std::move(candidate);
-                }
-            }
-        }
-        for (auto const& group : selected) {
-            for (int y = 0; y < group.size; ++y) {
-                for (int x = 0; x < group.size; ++x) {
-                    reserved[static_cast<std::size_t>(group.y + y) * width + group.x + x] = 1;
-                }
-            }
-        }
-        return selected;
-    };
-
-    auto const largestGroups = selectGroups(4);
-    auto const largeGroups = selectGroups(3);
-    auto const smallGroups = selectGroups(2);
-    std::vector<int> variants(sourceColors * 3, -1);
-    auto variantFor = [&](int colorIndex, int groupSize) {
-        std::size_t const sizeSlot = groupSize == 4 ? 2 : groupSize == 3 ? 1 : 0;
-        std::size_t const key = static_cast<std::size_t>(colorIndex) * 3 + sizeSlot;
-        int& variant = variants[key];
-        if (variant >= 0) return variant;
-        Color const color = palette[static_cast<std::size_t>(colorIndex)];
-        variant = static_cast<int>(palette.size());
-        palette.push_back(color);
-        opacityScales.push_back(static_cast<float>(groupSize * groupSize));
-        positionOffsets.push_back(groupSize % 2 == 0 ? -0.5f : 0.f);
-        return variant;
-    };
-
-    auto compact = [&](Group const& group) {
-        for (auto& frame : frames) {
-            int sumR = 0, sumG = 0, sumB = 0;
-            for (int y = 0; y < group.size; ++y) {
-                for (int x = 0; x < group.size; ++x) {
-                    std::size_t const cell =
-                        static_cast<std::size_t>(group.y + y) * width + group.x + x;
-                    auto const& color = palette[static_cast<std::size_t>(frame.cells[cell])];
-                    sumR += color.r;
-                    sumG += color.g;
-                    sumB += color.b;
-                    frame.cells[cell] = -1;
-                }
-            }
-            int const count = group.size * group.size;
-            Color const average{
-                static_cast<std::uint8_t>(sumR / count),
-                static_cast<std::uint8_t>(sumG / count),
-                static_cast<std::uint8_t>(sumB / count)};
-            int const color = nearestPaletteColor(average);
-            std::size_t const center =
-                static_cast<std::size_t>(group.y + group.size / 2) * width +
-                group.x + group.size / 2;
-            frame.cells[center] = variantFor(color, group.size);
-        }
-    };
-    for (auto const& group : largestGroups) compact(group);
-    for (auto const& group : largeGroups) compact(group);
-    for (auto const& group : smallGroups) compact(group);
-}
 
 inline bool paintPathIsGridExact(ImportMode mode, SamplingMode sampling) {
     return mode == ImportMode::Blocks || (usesPaintGeometry(mode) && sampling == SamplingMode::Pixel);
@@ -1962,17 +1792,8 @@ std::vector<Primitive> buildGeometry(
             float const size = context.glowDiameter;
             objects.reserve(positions.size() * (context.quarterGlow ? 4 : 1));
             for (int position : positions) {
-                float x = position % width + 0.5f;
-                float y = position / width + 0.5f;
-                if (context.blurStride > 1 && color >= context.blurSourceColors) {
-                    int const blockX = (position % width) / context.blurStride;
-                    int const blockY = (position / width) / context.blurStride;
-                    x = blockX * context.blurStride + context.blurStride * 0.5f;
-                    y = blockY * context.blurStride + context.blurStride * 0.5f;
-                } else if (color >= 0 && static_cast<std::size_t>(color) < context.blurPositionOffsets.size()) {
-                    x += context.blurPositionOffsets[color];
-                    y += context.blurPositionOffsets[color];
-                }
+                float const x = position % width + 0.5f;
+                float const y = position / width + 0.5f;
                 if (context.quarterGlow) {
                     float const half = size * 0.5f;
                     float const off = half * 0.5f;
@@ -2573,8 +2394,79 @@ BuildResult buildAt(
     auto const masks = backgroundMasks(source, selected, options);
     auto reduced = reduceFrames(source, selected, masks, width, height, options);
     report(progress, BuildStage::Resizing, 0.28f);
+
+    if (usesGradientMesh(options.mode)) {
+        std::vector<VertXFrameSource> vxFrames;
+        vxFrames.reserve(reduced.size());
+        for (auto const& rf : reduced) {
+            VertXFrameSource vf;
+            vf.delayMs = rf.delayMs;
+            vf.rgba = reducedRgba(rf);
+            vxFrames.push_back(std::move(vf));
+        }
+        report(progress, BuildStage::Palette, 0.40f);
+        VertXBuildInput vxInput;
+        vxInput.width = width;
+        vxInput.height = height;
+        vxInput.frames = std::move(vxFrames);
+        vxInput.maxColors = options.maxColors;
+        vxInput.objectBudget = options.objectBudget;
+        vxInput.alphaThreshold = options.alphaThreshold;
+        vxInput.enable2DAdditive = options.gradientWash;
+        vxInput.seamlessBackdrop = options.softBackdrop;
+        vxInput.sharpEdges = options.sampling == SamplingMode::Pixel;
+        vxInput.loop = options.loop;
+
+        report(progress, BuildStage::Geometry, 0.55f);
+        auto vx = buildVertXGeometry(vxInput);
+        if (vx.patches.empty()) {
+            return {{}, "El GIF quedo completamente transparente con estos ajustes."};
+        }
+
+        ImportPlan plan;
+        plan.width = width;
+        plan.height = height;
+        plan.sourceFrames = static_cast<int>(source.frames.size());
+        plan.sampledFrames = static_cast<int>(selected.size());
+        plan.requestedDimension = options.maxDimension;
+        plan.actualDimension = std::max(width, height);
+        plan.mode = options.mode;
+        plan.strategy = std::move(vx.strategy);
+        plan.palette = std::move(vx.palette);
+        plan.paletteOpacities = std::move(vx.paletteOpacities);
+        plan.transparentPaletteIndex = vx.transparentPaletteIndex;
+        plan.sourceColorCount = std::max(1, static_cast<int>(plan.palette.size()) -
+            (plan.transparentPaletteIndex >= 0 ? 1 : 0));
+        plan.gradientVertices = std::move(vx.vertices);
+        plan.gradientPatches = std::move(vx.patches);
+        plan.frames.reserve(reduced.size());
+        for (auto const& rf : reduced) {
+            plan.frames.push_back({rf.delayMs, {}});
+        }
+        plan.anchorObjects = vx.anchorObjects;
+        plan.gradientObjects = vx.gradientObjects;
+        plan.visualObjects = vx.anchorObjects;
+        plan.triggerObjects = vx.gradientObjects + vx.animSpawnTriggers;
+        plan.totalObjects = plan.visualObjects + plan.triggerObjects;
+
+        if (preview) {
+            auto pixels = renderPlanFrame(plan, 0, kPreviewScale, false);
+            preview->publish({
+                plan.width * kPreviewScale, plan.height * kPreviewScale, std::move(pixels)});
+        }
+        report(progress, BuildStage::Reviewing, 0.90f);
+        plan.similarity = sourcePlanSimilarity(plan, reduced, 1);
+        plan.geometrySimilarity = plan.similarity;
+        plan.detailSimilarity = plan.similarity;
+        report(progress, BuildStage::Reviewing, 1.f);
+        return {std::move(plan), {}};
+    }
+
+    int const paletteRequest = options.mode == ImportMode::Blur && options.maxColors >= 8
+        ? options.maxColors - options.maxColors / 4
+        : options.maxColors;
     auto palette = buildPalette(
-        source, selected, masks, options, options.maxColors, width, height,
+        source, selected, masks, options, paletteRequest, width, height,
         usesPaintGeometry(options.mode));
     if (palette.empty()) return {{}, "El GIF quedo completamente transparente con estos ajustes."};
     report(progress, BuildStage::Palette, 0.4f);
@@ -2585,9 +2477,11 @@ BuildResult buildAt(
               source, selected, masks, palette, width, height, options);
     if (frames.empty()) return {{}, "No quedaron frames validos despues de procesar el GIF."};
     report(progress, BuildStage::Geometry, 0.5f);
-    mergeFaintSpecks(frames, palette, width, height,
-        options.mode == ImportMode::Vert || options.mode == ImportMode::VertX
-            ? kSpeckBudget * kVertSpeckScale : kSpeckBudget);
+    if (options.mode != ImportMode::Blur) {
+        mergeFaintSpecks(frames, palette, width, height,
+            options.mode == ImportMode::Vert || options.mode == ImportMode::VertX
+                ? kSpeckBudget * kVertSpeckScale : kSpeckBudget);
+    }
     if (usesPaintGeometry(options.mode)) {
         // specks under 1/4000 of the drawing; tiny grids stay untouched.
         dissolveSpecks(
@@ -2607,24 +2501,19 @@ BuildResult buildAt(
     }
     auto const referenceFrames = frames;
     std::vector<float> glowOpacityScales;
-    std::vector<float> blurPositionOffsets;
     int const sourceColorCount = static_cast<int>(palette.size());
-    int const blurStride = options.mode == ImportMode::Blur
-        ? blurSamplingStride(options.blurGlowDiameter) : 1;
-    if (options.mode == ImportMode::Blur) {
-        compactBlurFrames(
-            frames, palette, width, height, blurStride, glowOpacityScales,
-            blurPositionOffsets);
-    }
+    bool const hasNativeRadial = options.softStamps.size() == 7 &&
+        options.softStamps[0].objectId > 0 && !options.softStamps[0].analyticFallback;
+    bool const hasNativeQuarters = options.softStamps.size() == 7 &&
+        options.softStamps[3].objectId > 0 && !options.softStamps[3].analyticFallback &&
+        options.softStamps[4].objectId > 0 && options.softStamps[5].objectId > 0 &&
+        options.softStamps[6].objectId > 0;
     GeometryContext context;
     context.mode = options.mode;
-    context.blurSourceColors = sourceColorCount;
-    context.blurStride = options.mode == ImportMode::Blur ? 1 : blurStride;
-    context.blurPositionOffsets = std::move(blurPositionOffsets);
     context.gridExact = paintPathIsGridExact(options.mode, options.sampling);
     context.smoothContours = !options.optimize && options.mode == ImportMode::Paint;
     context.quarterGlow = options.mode == ImportMode::Blur &&
-        options.softStamps.size() == 7 && !options.softStamps[0].objectId;
+        options.softStamps.size() == 7 && !hasNativeRadial && hasNativeQuarters;
     context.glowDiameter = options.blurGlowDiameter;
     context.obstacles.assign(palette.size(), {});
     context.ranks.assign(palette.size(), 0);
@@ -2641,7 +2530,77 @@ BuildResult buildAt(
     report(progress, BuildStage::Geometry, 0.62f);
 
     Candidate chosen;
-    if (frames.size() == 1) {
+    if (options.mode == ImportMode::Blur) {
+        // Build continuous premultiplied light targets directly from the smooth
+        // reduced frames so gradients blend additively without palette banding.
+        std::vector<BlurFrameTarget> blurTargets;
+        blurTargets.reserve(reduced.size());
+        std::size_t const pixelCount = static_cast<std::size_t>(width) * height;
+        for (auto const& rframe : reduced) {
+            BlurFrameTarget target;
+            target.rgb.assign(pixelCount * 3, 0.f);
+            target.weight.assign(pixelCount, 1.f);
+            for (std::size_t i = 0; i < pixelCount; ++i) {
+                auto const p = rframe.pixels[i];
+                if (p.a == 0) {
+                    target.weight[i] = 1.15f;
+                    continue;
+                }
+                float const alpha = p.a * (1.f / 255.f);
+                target.rgb[i * 3] = p.r * alpha;
+                target.rgb[i * 3 + 1] = p.g * alpha;
+                target.rgb[i * 3 + 2] = p.b * alpha;
+            }
+            // Light edge-importance boost keeps sharp contours and highlights crisp.
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    std::size_t const idx = static_cast<std::size_t>(y) * width + x;
+                    if (rframe.pixels[idx].a == 0) continue;
+                    float maxDiff = 0.f;
+                    auto checkNeighbor = [&](int nx, int ny) {
+                        std::size_t const ni = static_cast<std::size_t>(ny) * width + nx;
+                        float const dr = std::abs(target.rgb[idx * 3] - target.rgb[ni * 3]);
+                        float const dg = std::abs(target.rgb[idx * 3 + 1] - target.rgb[ni * 3 + 1]);
+                        float const db = std::abs(target.rgb[idx * 3 + 2] - target.rgb[ni * 3 + 2]);
+                        maxDiff = std::max(maxDiff, dr + dg + db);
+                    };
+                    if (x > 0) checkNeighbor(x - 1, y);
+                    if (x + 1 < width) checkNeighbor(x + 1, y);
+                    if (y > 0) checkNeighbor(x, y - 1);
+                    if (y + 1 < height) checkNeighbor(x, y + 1);
+                    if (maxDiff > 90.f) {
+                        target.weight[idx] = 1.f + std::min(0.35f, (maxDiff - 90.f) / 450.f);
+                    }
+                }
+            }
+            blurTargets.push_back(std::move(target));
+        }
+
+        BlurBuildInput blurInput;
+        blurInput.width = width;
+        blurInput.height = height;
+        blurInput.frames = std::move(blurTargets);
+        blurInput.basePalette = palette;
+        blurInput.softStamps = &options.softStamps;
+        blurInput.quarterGlow = context.quarterGlow;
+        blurInput.softBackdrop = options.softBackdrop;
+        blurInput.maxColors = options.maxColors;
+        blurInput.objectBudget = options.objectBudget;
+        blurInput.minGlowDiameter = options.blurGlowDiameter;
+        blurInput.loop = options.loop;
+
+        auto blurOut = buildBlurGeometry(blurInput);
+        if (!blurOut.palette.empty()) {
+            palette = std::move(blurOut.palette);
+            glowOpacityScales = std::move(blurOut.opacityScales);
+        }
+        chosen.staticObjects = std::move(blurOut.staticObjects);
+        chosen.tracks = std::move(blurOut.tracks);
+        chosen.triggers = triggerCount(
+            chosen.tracks, chosen.motionTracks,
+            static_cast<int>(frames.size()), options.loop);
+        chosen.strategy = std::move(blurOut.strategy);
+    } else if (frames.size() == 1) {
         std::vector<std::vector<int>> positions(palette.size());
         for (int position = 0; position < width * height; ++position) {
             int const color = frames.front().cells[static_cast<std::size_t>(position)];
@@ -2781,11 +2740,12 @@ BuildResult buildAt(
         plan.stamps = options.softStamps;
         plan.glowPaletteStart = 0;
         plan.glowOpacity = 1.f;
-        if (options.mode == ImportMode::Blur) {
+        // Blur mode encodes per-channel optimized opacities in plan.glowOpacityScales
+        // so every GD color channel uses healthy [0.08, 1.0] opacity without 8-bit loss.
+        if (options.mode == ImportMode::Blur && plan.glowOpacityScales.empty()) {
             auto const& mask = plan.stamps[context.quarterGlow ? 3 : 0].mask;
             double sum = 0.;
             for (auto alpha : mask.coverage) sum += alpha / 255.;
-            // total glow never grows with diameter: compensated by area.
             float const glowArea = context.glowDiameter * context.glowDiameter;
             plan.glowOpacity = static_cast<float>(std::min(1.,
                 mask.coverage.size() / std::max(glowArea * sum, 1.)));
@@ -2934,12 +2894,25 @@ BuildResult buildAt(
                 absoluteReference->rgba, absoluteReference->width,
                 absoluteReference->height);
         }
+    } else if (plan.mode == ImportMode::Blur) {
+        report(progress, BuildStage::Reviewing, 0.9f);
+        plan.similarity = sourcePlanSimilarity(plan, reduced, 1);
+        plan.geometrySimilarity = plan.similarity;
+        plan.detailSimilarity = plan.similarity;
     }
     report(progress, BuildStage::Reviewing, 1.f);
     return {std::move(plan), {}};
 }
 
 bool planFits(ImportPlan const& plan, Options const& options) {
+    if (usesGradientMesh(plan.mode)) {
+        std::size_t const animTriggers = plan.triggerObjects >= plan.gradientObjects
+            ? plan.triggerObjects - plan.gradientObjects : 0;
+        return plan.totalObjects <= static_cast<std::size_t>(options.objectBudget) &&
+            animTriggers <= kPlaybackTriggerLimit &&
+            plan.gradientVertices.size() +
+                animationEventGroupCount(plan.frames.size(), options.loop) < 9800;
+    }
     return plan.totalObjects <= static_cast<std::size_t>(options.objectBudget) &&
         plan.triggerObjects <= kPlaybackTriggerLimit &&
         plan.tracks.size() + plan.motionTracks.size() +
@@ -3356,9 +3329,11 @@ BuildResult buildPlan(
         result.plan.renderPasses = 1;
         result.plan.strategy = "render/" + result.plan.strategy;
     }
-    if (options.motion) result = tryMotionPlan(source, options, std::move(result));
+    if (options.motion && !usesGradientMesh(options.mode)) {
+        result = tryMotionPlan(source, options, std::move(result));
+    }
     // glow last: the halo must not lower the grid.
-    if (result && !usesSoftGeometry(options.mode)) {
+    if (result && !usesSoftGeometry(options.mode) && !usesGradientMesh(options.mode)) {
         applyGlow(
             result.plan, options.glow, static_cast<std::size_t>(options.objectBudget));
     }

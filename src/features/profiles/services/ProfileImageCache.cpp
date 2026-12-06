@@ -17,10 +17,12 @@
 
 using namespace geode::prelude;
 
-static std::mutex s_profileImgMutex;
-static std::unordered_map<int, geode::Ref<CCTexture2D>> s_profileImgCache;
-static std::list<int> s_profileImgLru;
-static std::unordered_map<int, std::list<int>::iterator> s_profileImgLruMap;
+static std::mutex& s_profileImgMutex = *new std::mutex();
+static std::unordered_map<int, geode::Ref<CCTexture2D>>& s_profileImgCache =
+    *new std::unordered_map<int, geode::Ref<CCTexture2D>>();
+static std::list<int>& s_profileImgLru = *new std::list<int>();
+static std::unordered_map<int, std::list<int>::iterator>& s_profileImgLruMap =
+    *new std::unordered_map<int, std::list<int>::iterator>();
 static constexpr size_t MAX_PROFILEIMG_CACHE_SIZE = 64;
 static constexpr size_t MAX_PROFILEIMG_CACHE_BYTES = 64ull * 1024 * 1024;
 static constexpr std::streamoff MAX_PROFILEIMG_FILE_BYTES = 64ll * 1024 * 1024;

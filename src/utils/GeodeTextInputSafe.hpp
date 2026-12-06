@@ -5,6 +5,8 @@
 namespace paimon::ui {
 
 // detach ime/callbacks first; late key events can fire after exit otherwise.
+// Never call this on a raw child pointer from a parent's destructor after
+// removeAllChildrenWithCleanup() has already freed the child node.
 inline void detachGeodeTextInput(geode::TextInput* input) {
     if (!input) return;
 
@@ -14,6 +16,22 @@ inline void detachGeodeTextInput(geode::TextInput* input) {
     input->setEnabled(false);
     input->unfocus();
     input->detachWithIME();
+}
+
+inline void detachGeodeTextInputsRecursive(cocos2d::CCNode* root) {
+    if (!root) return;
+    if (auto* input = geode::cast::typeinfo_cast<geode::TextInput*>(root)) {
+        detachGeodeTextInput(input);
+        return;
+    }
+    if (auto* children = root->getChildren()) {
+        auto const count = children->count();
+        for (unsigned int i = 0; i < count; ++i) {
+            if (auto* child = geode::cast::typeinfo_cast<cocos2d::CCNode*>(children->objectAtIndex(i))) {
+                detachGeodeTextInputsRecursive(child);
+            }
+        }
+    }
 }
 
 template <class Owner>

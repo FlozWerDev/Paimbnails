@@ -38,7 +38,7 @@ using cocos2d::CCSize;
 using cocos2d::CCObject;
 
 // zoom/pan touch thumbnail popup with gallery; split from the heavy hook.
-class LocalThumbnailViewPopup : public PaimonPopup, public FLAlertLayerProtocol {
+class LocalThumbnailViewPopup : public PaimonPopup {
 public:
     enum class NavDirection : uint8_t { None = 0, Left, Right };
 
@@ -95,7 +95,6 @@ protected:
     std::vector<Suggestion> m_suggestions;
     int m_currentIndex = 0;
     int m_suggestionRequestToken = 0;
-    std::string m_cachedInfoId;
     CCMenuItemSpriteExtra* m_leftArrow = nullptr;
     CCMenuItemSpriteExtra* m_rightArrow = nullptr;
     CCMenuItemSpriteExtra* m_refreshBtn = nullptr;
@@ -191,9 +190,6 @@ protected:
     void onSettings(CCObject*);
 
     void onRecenter(CCObject*);
-
-    // flalertlayerprotocol - handles copy id button in oninfo popup
-    void FLAlert_Clicked(FLAlertLayer* alert, bool btn2) override;
 
     static float clamp(float value, float min, float max);
     void clampSpritePosition();

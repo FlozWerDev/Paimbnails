@@ -284,6 +284,40 @@ int unlockedCount(BadgeContext const& ctx) {
     return count;
 }
 
+BadgeState const& BadgeBoard::of(BadgeDef const& badge) const {
+    static BadgeState const empty{};
+    auto const& all = allBadges();
+    auto const index = static_cast<size_t>(&badge - all.data());
+    return index < states.size() ? states[index] : empty;
+}
+
+BadgeBoard evaluateBadges(BadgeContext const& ctx) {
+    BadgeBoard board;
+    auto const& all = allBadges();
+    board.states.reserve(all.size());
+    for (auto const& badge : all) {
+        BadgeState state;
+        state.def = &badge;
+        state.unlocked = isUnlocked(badge, ctx);
+        state.progress = state.unlocked ? 1.f : badgeProgress(badge, ctx);
+        if (state.unlocked) ++board.unlocked;
+        board.states.push_back(state);
+    }
+    return board;
+}
+
+std::vector<BadgeDef const*> badgeChain(BadgeDef const& badge) {
+    std::vector<BadgeDef const*> chain;
+    for (auto const& other : allBadges()) {
+        if (other.metric == badge.metric) chain.push_back(&other);
+    }
+    bool const inverted = metricIsInverted(badge.metric);
+    std::stable_sort(chain.begin(), chain.end(), [inverted](BadgeDef const* a, BadgeDef const* b) {
+        return inverted ? a->threshold > b->threshold : a->threshold < b->threshold;
+    });
+    return chain;
+}
+
 cocos2d::ccColor3B rarityColor(BadgeRarity rarity) {
     switch (rarity) {
         case BadgeRarity::Common:    return {170, 180, 195};
@@ -370,6 +404,20 @@ std::string badgeProgressText(BadgeDef const& badge, BadgeContext const& ctx) {
         return fmt::format("#{} / #{}", formatCount(value), formatCount(badge.threshold));
     }
     return fmt::format("{} / {}", formatCount(value), formatCount(badge.threshold));
+}
+
+std::string badgeRemainingText(BadgeDef const& badge, BadgeContext const& ctx) {
+    if (isUnlocked(badge, ctx)) return {};
+    auto& loc = Localization::get();
+    int64_t const value = metricValue(ctx, badge.metric);
+    if (badge.metric == BadgeMetric::GlobalRank) {
+        if (value <= 0) return loc.getString("progression.req.unranked");
+        return fmt::format(fmt::runtime(loc.getString("progression.badge.climb")),
+                           formatCount(value - badge.threshold));
+    }
+    return fmt::format(fmt::runtime(loc.getString("progression.badge.remaining")),
+                       formatCount(std::max<int64_t>(0, badge.threshold - value)),
+                       metricLabel(badge.metric));
 }
 
 char const* rarityId(BadgeRarity rarity) {

@@ -546,6 +546,167 @@ std::vector<std::uint8_t> renderPlanFrame(
     int scale,
     bool antialias
 ) {
+    if (!plan.gradientPatches.empty()) {
+        if (antialias && scale > 0 && scale <= 4) {
+            auto const samples = renderPlanFrame(plan, frame, scale * 2, false);
+            int const width = plan.width * scale, height = plan.height * scale;
+            std::vector<std::uint8_t> result(static_cast<std::size_t>(width) * height * 4, 0);
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    std::array<unsigned int, 4> sum{};
+                    for (int dy = 0; dy < 2; ++dy) for (int dx = 0; dx < 2; ++dx) {
+                        auto const src = (static_cast<std::size_t>(y * 2 + dy) * width * 2 + x * 2 + dx) * 4;
+                        unsigned int const alpha = samples[src + 3];
+                        for (int c = 0; c < 3; ++c) sum[c] += samples[src + c] * alpha;
+                        sum[3] += alpha;
+                    }
+                    auto const dst = (static_cast<std::size_t>(y) * width + x) * 4;
+                    result[dst + 3] = static_cast<std::uint8_t>((sum[3] + 2) / 4);
+                    if (sum[3]) {
+                        for (int c = 0; c < 3; ++c) {
+                            result[dst + c] = static_cast<std::uint8_t>((sum[c] + sum[3] / 2) / sum[3]);
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+        scale = std::clamp(scale, 1, 8);
+        int const outW = plan.width * scale;
+        int const outH = plan.height * scale;
+        int const clampedFrame = std::clamp(frame, 0, std::max(static_cast<int>(plan.frames.size()) - 1, 0));
+        std::vector<float> fb(static_cast<std::size_t>(outW) * outH * 4, 0.f);
+
+        std::vector<GradientPatch const*> active;
+        active.reserve(plan.gradientPatches.size());
+        for (auto const& patch : plan.gradientPatches) {
+            if (patch.disable) continue;
+            if (patch.frame >= 0 && patch.frame != clampedFrame) continue;
+            active.push_back(&patch);
+        }
+        std::stable_sort(active.begin(), active.end(), [](GradientPatch const* a, GradientPatch const* b) {
+            return a->triggerLayer < b->triggerLayer;
+        });
+
+        auto colorAndAlpha = [&](std::uint16_t idx) -> std::array<float, 4> {
+            if (idx >= plan.palette.size()) return {0.f, 0.f, 0.f, 0.f};
+            auto const& c = plan.palette[idx];
+            float const op = idx < plan.paletteOpacities.size()
+                ? std::clamp(plan.paletteOpacities[idx], 0.f, 1.f)
+                : (static_cast<int>(idx) == plan.transparentPaletteIndex ? 0.f : 1.f);
+            return {static_cast<float>(c.r), static_cast<float>(c.g), static_cast<float>(c.b), op};
+        };
+
+        auto rasterTri = [&](
+            float ax, float ay, float ta,
+            float bx, float by, float tb,
+            float cx, float cy, float tc,
+            std::array<float, 4> const& topCol,
+            std::array<float, 4> const& botCol,
+            GradientBlendMode blend
+        ) {
+            auto edge = [](float x0, float y0, float x1, float y1, float px, float py) {
+                return (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0);
+            };
+            float area2 = edge(ax, ay, bx, by, cx, cy);
+            if (std::abs(area2) < 1e-4f) return;
+            if (area2 < 0.f) {
+                std::swap(bx, cx);
+                std::swap(by, cy);
+                std::swap(tb, tc);
+                area2 = -area2;
+            }
+            float const invArea2 = 1.f / area2;
+            int const xMin = std::max(0, static_cast<int>(std::floor(std::min({ax, bx, cx}) * scale)));
+            int const xMax = std::min(outW - 1, static_cast<int>(std::ceil(std::max({ax, bx, cx}) * scale)));
+            int const yMin = std::max(0, static_cast<int>(std::floor(std::min({ay, by, cy}) * scale)));
+            int const yMax = std::min(outH - 1, static_cast<int>(std::ceil(std::max({ay, by, cy}) * scale)));
+            float const invScale = 1.f / static_cast<float>(scale);
+
+            for (int y = yMin; y <= yMax; ++y) {
+                float const py = (static_cast<float>(y) + 0.5f) * invScale;
+                std::size_t const rowBase = static_cast<std::size_t>(y) * outW;
+                for (int x = xMin; x <= xMax; ++x) {
+                    float const px = (static_cast<float>(x) + 0.5f) * invScale;
+                    float const w0 = edge(bx, by, cx, cy, px, py) * invArea2;
+                    float const w1 = edge(cx, cy, ax, ay, px, py) * invArea2;
+                    float const w2 = 1.f - w0 - w1;
+                    if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+
+                    float const t = std::clamp(w0 * ta + w1 * tb + w2 * tc, 0.f, 1.f);
+                    float const sr = botCol[0] * (1.f - t) + topCol[0] * t;
+                    float const sg = botCol[1] * (1.f - t) + topCol[1] * t;
+                    float const sb = botCol[2] * (1.f - t) + topCol[2] * t;
+                    float const sa = std::clamp(botCol[3] * (1.f - t) + topCol[3] * t, 0.f, 1.f);
+                    if (sa <= 0.f) continue;
+
+                    std::size_t const idx = (rowBase + x) * 4;
+                    float const da = fb[idx + 3];
+                    if (blend == GradientBlendMode::Additive) {
+                        fb[idx] = std::min(255.f, fb[idx] + sr * sa);
+                        fb[idx + 1] = std::min(255.f, fb[idx + 1] + sg * sa);
+                        fb[idx + 2] = std::min(255.f, fb[idx + 2] + sb * sa);
+                        fb[idx + 3] = std::max(da, sa);
+                    } else if (blend == GradientBlendMode::Multiply) {
+                        float const mr = (fb[idx] / 255.f) * (sr / 255.f) * 255.f;
+                        float const mg = (fb[idx + 1] / 255.f) * (sg / 255.f) * 255.f;
+                        float const mb = (fb[idx + 2] / 255.f) * (sb / 255.f) * 255.f;
+                        fb[idx] = mr * sa + fb[idx] * (1.f - sa);
+                        fb[idx + 1] = mg * sa + fb[idx + 1] * (1.f - sa);
+                        fb[idx + 2] = mb * sa + fb[idx + 2] * (1.f - sa);
+                        fb[idx + 3] = std::max(da, sa);
+                    } else if (blend == GradientBlendMode::Invert) {
+                        float const ir = 255.f - fb[idx];
+                        float const ig = 255.f - fb[idx + 1];
+                        float const ib = 255.f - fb[idx + 2];
+                        fb[idx] = ir * sa + fb[idx] * (1.f - sa);
+                        fb[idx + 1] = ig * sa + fb[idx + 1] * (1.f - sa);
+                        fb[idx + 2] = ib * sa + fb[idx + 2] * (1.f - sa);
+                        fb[idx + 3] = std::max(da, sa);
+                    } else {
+                        float const outA = sa + da * (1.f - sa);
+                        if (outA <= 0.f) continue;
+                        fb[idx] = (sr * sa + fb[idx] * da * (1.f - sa)) / outA;
+                        fb[idx + 1] = (sg * sa + fb[idx + 1] * da * (1.f - sa)) / outA;
+                        fb[idx + 2] = (sb * sa + fb[idx + 2] * da * (1.f - sa)) / outA;
+                        fb[idx + 3] = outA;
+                    }
+                }
+            }
+        };
+
+        auto const& verts = plan.gradientVertices;
+        for (auto const* patch : active) {
+            if (patch->bl >= verts.size() || patch->br >= verts.size() ||
+                patch->tl >= verts.size() || patch->tr >= verts.size()) {
+                continue;
+            }
+            auto const& vBL = verts[patch->bl];
+            auto const& vBR = verts[patch->br];
+            auto const& vTL = verts[patch->tl];
+            auto const& vTR = verts[patch->tr];
+            auto const topCol = colorAndAlpha(patch->topColor);
+            auto const botCol = colorAndAlpha(patch->bottomColor);
+
+            // GL_TRIANGLE_STRIP: (BL, BR, TL, TR) -> (BL, BR, TL) and (BR, TR, TL)
+            rasterTri(vBL.x, vBL.y, 0.f, vBR.x, vBR.y, 0.f, vTL.x, vTL.y, 1.f,
+                topCol, botCol, patch->blend);
+            rasterTri(vBR.x, vBR.y, 0.f, vTR.x, vTR.y, 1.f, vTL.x, vTL.y, 1.f,
+                topCol, botCol, patch->blend);
+        }
+
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(outW) * outH * 4, 0);
+        for (std::size_t i = 0; i < fb.size(); i += 4) {
+            float const a = std::clamp(fb[i + 3], 0.f, 1.f);
+            if (a <= 0.f) continue;
+            pixels[i] = static_cast<std::uint8_t>(std::lround(std::clamp(fb[i], 0.f, 255.f)));
+            pixels[i + 1] = static_cast<std::uint8_t>(std::lround(std::clamp(fb[i + 1], 0.f, 255.f)));
+            pixels[i + 2] = static_cast<std::uint8_t>(std::lround(std::clamp(fb[i + 2], 0.f, 255.f)));
+            pixels[i + 3] = static_cast<std::uint8_t>(std::lround(a * 255.f));
+        }
+        return pixels;
+    }
+
     // composite all shapes on the same sample grid before filtering. Per-shape
     // coverage alpha leaves dark seams between adjacent opaque objects.
     if (antialias && usesPaintGeometry(plan.mode) && scale > 0 && scale <= 4) {
@@ -601,27 +762,91 @@ std::vector<std::uint8_t> renderPlanFrame(
         if (usesSoftGeometry(plan.mode) && object.kind == PrimitiveKind::Stamp &&
             object.stamp < plan.stamps.size()) {
             auto const& mask = plan.stamps[object.stamp].mask;
-            if (mask.empty()) return;
-            int const left = std::max(0, static_cast<int>(std::floor((object.x - object.width * 0.5f) * scale)));
-            int const right = std::min(outputWidth, static_cast<int>(std::ceil((object.x + object.width * 0.5f) * scale)));
-            int const top = std::max(0, static_cast<int>(std::floor((object.y - object.height * 0.5f) * scale)));
-            int const bottom = std::min(outputHeight, static_cast<int>(std::ceil((object.y + object.height * 0.5f) * scale)));
-            for (int y = top; y < bottom; ++y) for (int x = left; x < right; ++x) {
-                float const u = ((x + 0.5f) / scale - object.x) / object.width + 0.5f;
-                float const v = ((y + 0.5f) / scale - object.y) / object.height + 0.5f;
-                if (u < 0.f || v < 0.f || u >= 1.f || v >= 1.f) continue;
-                float const mx = std::clamp(u * mask.width - 0.5f, 0.f, mask.width - 1.f);
-                float const my = std::clamp(v * mask.height - 0.5f, 0.f, mask.height - 1.f);
-                int const x0 = static_cast<int>(mx), y0 = static_cast<int>(my);
-                int const x1 = std::min(x0 + 1, mask.width - 1), y1 = std::min(y0 + 1, mask.height - 1);
-                auto at = [&](int sx, int sy) { return mask.coverage[sy * mask.width + sx] / 255.f; };
-                float const a = ((at(x0, y0) * (1.f - mx + x0) + at(x1, y0) * (mx - x0)) * (1.f - my + y0) +
-                    (at(x0, y1) * (1.f - mx + x0) + at(x1, y1) * (mx - x0)) * (my - y0)) * opacity;
-                std::size_t const index = (static_cast<std::size_t>(y) * outputWidth + x) * 4;
-                light[index] += color.r * a;
-                light[index + 1] += color.g * a;
-                light[index + 2] += color.b * a;
-                light[index + 3] += a;
+            if (mask.empty() || object.width <= 0.f || object.height <= 0.f) return;
+            bool const rotated = std::abs(object.rotation) > 0.001f;
+            float cosA = 1.f, sinA = 0.f;
+            float extX = object.width * 0.5f;
+            float extY = object.height * 0.5f;
+            if (rotated) {
+                float const rad = object.rotation * kPi / 180.f;
+                cosA = std::cos(rad);
+                sinA = std::sin(rad);
+                extX = std::abs(cosA) * object.width * 0.5f + std::abs(sinA) * object.height * 0.5f;
+                extY = std::abs(sinA) * object.width * 0.5f + std::abs(cosA) * object.height * 0.5f;
+            }
+            int const left = std::max(0, static_cast<int>(std::floor((object.x - extX) * scale)));
+            int const right = std::min(outputWidth, static_cast<int>(std::ceil((object.x + extX) * scale)));
+            int const top = std::max(0, static_cast<int>(std::floor((object.y - extY) * scale)));
+            int const bottom = std::min(outputHeight, static_cast<int>(std::ceil((object.y + extY) * scale)));
+            float const invScale = 1.f / static_cast<float>(scale);
+            float const invW = 1.f / object.width;
+            float const invH = 1.f / object.height;
+            float const maxMx = static_cast<float>(mask.width - 1);
+            float const maxMy = static_cast<float>(mask.height - 1);
+            float const cr = color.r * opacity;
+            float const cg = color.g * opacity;
+            float const cb = color.b * opacity;
+            float const effAlpha = std::max({cr, cg, cb}) * (1.f / 255.f);
+            auto const* cov = mask.coverage.data();
+            int const mw = mask.width;
+            int const mh = mask.height;
+            for (int y = top; y < bottom; ++y) {
+                float const sy = (y + 0.5f) * invScale - object.y;
+                std::size_t const rowBase = static_cast<std::size_t>(y) * outputWidth;
+                if (!rotated) {
+                    float const v = sy * invH + 0.5f;
+                    if (v < 0.f || v >= 1.f) continue;
+                    float const my = std::clamp(v * mh - 0.5f, 0.f, maxMy);
+                    int const y0 = static_cast<int>(my);
+                    int const y1 = std::min(y0 + 1, mh - 1);
+                    float const fy = my - y0;
+                    float const iy = 1.f - fy;
+                    auto const* row0 = cov + static_cast<std::size_t>(y0) * mw;
+                    auto const* row1 = cov + static_cast<std::size_t>(y1) * mw;
+                    for (int x = left; x < right; ++x) {
+                        float const u = ((x + 0.5f) * invScale - object.x) * invW + 0.5f;
+                        if (u < 0.f || u >= 1.f) continue;
+                        float const mx = std::clamp(u * mw - 0.5f, 0.f, maxMx);
+                        int const x0 = static_cast<int>(mx);
+                        int const x1 = std::min(x0 + 1, mw - 1);
+                        float const fx = mx - x0;
+                        float const m = ((row0[x0] * (1.f - fx) + row0[x1] * fx) * iy +
+                            (row1[x0] * (1.f - fx) + row1[x1] * fx) * fy) * (1.f / 255.f);
+                        if (m <= 0.f) continue;
+                        std::size_t const index = (rowBase + x) * 4;
+                        light[index] += cr * m;
+                        light[index + 1] += cg * m;
+                        light[index + 2] += cb * m;
+                        light[index + 3] += effAlpha * m;
+                    }
+                } else {
+                    for (int x = left; x < right; ++x) {
+                        float const sx = (x + 0.5f) * invScale - object.x;
+                        float const lx = sx * cosA + sy * sinA;
+                        float const ly = -sx * sinA + sy * cosA;
+                        float const u = lx * invW + 0.5f;
+                        float const v = ly * invH + 0.5f;
+                        if (u < 0.f || v < 0.f || u >= 1.f || v >= 1.f) continue;
+                        float const mx = std::clamp(u * mw - 0.5f, 0.f, maxMx);
+                        float const my = std::clamp(v * mh - 0.5f, 0.f, maxMy);
+                        int const x0 = static_cast<int>(mx);
+                        int const y0 = static_cast<int>(my);
+                        int const x1 = std::min(x0 + 1, mw - 1);
+                        int const y1 = std::min(y0 + 1, mh - 1);
+                        float const fx = mx - x0;
+                        float const fy = my - y0;
+                        auto const* row0 = cov + static_cast<std::size_t>(y0) * mw;
+                        auto const* row1 = cov + static_cast<std::size_t>(y1) * mw;
+                        float const m = ((row0[x0] * (1.f - fx) + row0[x1] * fx) * (1.f - fy) +
+                            (row1[x0] * (1.f - fx) + row1[x1] * fx) * fy) * (1.f / 255.f);
+                        if (m <= 0.f) continue;
+                        std::size_t const index = (rowBase + x) * 4;
+                        light[index] += cr * m;
+                        light[index + 1] += cg * m;
+                        light[index + 2] += cb * m;
+                        light[index + 3] += effAlpha * m;
+                    }
+                }
             }
             return;
         }

@@ -234,7 +234,7 @@ void QuickButtonSfxPopup::refresh() {
         m_ctx->addChild(hint);
     } else if (kind == QuickButtonSfxKind::Game) {
         m_gameInput = TextInput::create(240.f / 0.8f, "explode_11.ogg", "chatFont.fnt");
-        m_gameInput->setCommonFilter(CommonFilter::Any);
+        m_gameInput->setCommonFilter(CommonFilter::Text);
         m_gameInput->setMaxCharCount(64);
         m_gameInput->setString(m_target->sfxPath);
         m_gameInput->setScale(0.8f);

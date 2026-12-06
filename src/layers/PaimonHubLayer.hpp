@@ -4,11 +4,18 @@
 namespace paimon::forum {
 class ForumPanel;
 }
+namespace paimon::ideas {
+class IdeasPanel;
+}
+namespace paimon::mods {
+class PaimonModsPanel;
+}
 
 class PaimonHubLayer : public cocos2d::CCLayer {
 protected:
     ~PaimonHubLayer();
     bool init() override;
+    void onExit() override;
     void keyBackClicked() override;
     bool scrollWheel(float x, float y) override;
     void update(float dt) override;
@@ -20,8 +27,12 @@ protected:
     cocos2d::CCMenu* m_mainMenu = nullptr;
     cocos2d::CCLayerRGBA* m_homeTab = nullptr;
     cocos2d::CCLayerRGBA* m_forumTab = nullptr;
+    cocos2d::CCLayerRGBA* m_ideasTab = nullptr;
+    cocos2d::CCLayerRGBA* m_modsTab = nullptr;
     cocos2d::CCMenu* m_homeMenu = nullptr;
     cocos2d::CCMenu* m_forumMenu = nullptr;
+    cocos2d::CCMenu* m_ideasMenu = nullptr;
+    cocos2d::CCMenu* m_modsMenu = nullptr;
     cocos2d::CCMenu* m_homeActionsMenu = nullptr;
     geode::ScrollLayer* m_homeActionsScroll = nullptr;
     cocos2d::CCLabelBMFont* m_homeCategoryTitle = nullptr;
@@ -47,19 +58,23 @@ protected:
     cocos2d::ccColor3B m_bgColorSub = {160, 170, 195};
 
     paimon::forum::ForumPanel* m_forumPanel = nullptr;
+    paimon::ideas::IdeasPanel* m_ideasPanel = nullptr;
+    paimon::mods::PaimonModsPanel* m_modsPanel = nullptr;
 
     void onTabSwitch(cocos2d::CCObject* sender);
-    void switchTab(int idx);
 
     void buildHomeTab();
     void buildHomeFilterBar();
     void buildForumTab();
+    void buildIdeasTab();
+    void buildModsTab();
     void refreshHomeCategorySelector();
     void switchHomeCategory(int idx);
     void rebuildHomeCategoryCards(bool resetScroll = true);
     void onOpenHelp(cocos2d::CCObject*);
 
 public:
+    void switchTab(int idx);
     void activateHubAction(std::string const& id, std::function<void(PaimonHubLayer*)> const& callback);
     void toggleHubFavorite(std::string const& id);
     void onOpenConfig(cocos2d::CCObject*);
@@ -100,4 +115,5 @@ public:
 
     static PaimonHubLayer* create();
     static cocos2d::CCScene* scene();
+    static void openAtTab(int tabIdx);
 };

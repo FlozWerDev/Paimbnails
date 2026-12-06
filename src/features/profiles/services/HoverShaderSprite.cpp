@@ -35,7 +35,8 @@ bool HoverShaderSprite::initEffect(CCTexture2D* tex, std::string const& shaderId
 
 bool HoverShaderSprite::pointerInside() const {
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
-    auto* node = m_hitNode ? m_hitNode : static_cast<CCNode const*>(this);
+    auto* hit = m_hitNode.get();
+    auto const* node = hit ? static_cast<CCNode const*>(hit) : static_cast<CCNode const*>(this);
     auto mouse = geode::cocos::getMousePos();
     auto size = node->getContentSize();
     auto local = const_cast<CCNode*>(node)->convertToNodeSpace(mouse);

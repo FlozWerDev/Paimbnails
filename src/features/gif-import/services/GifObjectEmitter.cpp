@@ -16,7 +16,9 @@
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/EffectGameObject.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
+#include <Geode/binding/GJGradientLayer.hpp>
 #include <Geode/binding/GameObject.hpp>
+#include <Geode/binding/GradientTriggerObject.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/LevelSettingsObject.hpp>
 #include <Geode/utils/general.hpp>
@@ -145,20 +147,39 @@ void appendMove(
     payload += ';';
 }
 
-// full-screen vertx wash in normal mode (no 207): corners duplicated top/bottom
-// and the ramp runs vertical regardless of how the game reads vertexmode.
-void appendGradient(
-    std::string& payload,
-    float x,
-    float y,
-    int gradientID,
-    int topChannel,
-    int bottomChannel
-) {
-    payload += fmt::format(
-        "1,{},2,{:.3f},3,{:.3f},203,{},204,{},205,{},206,{},209,{};",
-        kGradientTrigger, x, y, bottomChannel, bottomChannel,
-        topChannel, topChannel, gradientID);
+bool gradientBaseIsTop() {
+    if (auto* probe = GJGradientLayer::create()) {
+        return probe->getVector().y <= 0.f;
+    }
+    return true;
+}
+
+std::vector<int> freeGradientIDs(LevelEditorLayer* editor, std::size_t count) {
+    std::vector<int> ids;
+    ids.reserve(count);
+    std::unordered_set<int> excluded;
+    for (std::size_t i = 0; i < count; ++i) {
+        int const id = editor->getNextFreeGradientID(excluded);
+        if (id <= 0 || id > 999) break;
+        ids.push_back(id);
+        excluded.insert(id);
+    }
+    if (ids.size() < count) {
+        std::unordered_set<int> usedNegative;
+        if (editor->m_objects) {
+            for (auto* item : CCArrayExt<CCObject*>(editor->m_objects)) {
+                if (auto* grad = typeinfo_cast<GradientTriggerObject*>(item)) {
+                    if (grad->m_gradientID < 0) usedNegative.insert(grad->m_gradientID);
+                }
+            }
+        }
+        int neg = -1;
+        while (ids.size() < count && neg > -100000) {
+            if (!usedNegative.count(neg)) ids.push_back(neg);
+            --neg;
+        }
+    }
+    return ids;
 }
 
 std::vector<int> freeColorChannels(GJEffectManager* effects, std::size_t count) {
@@ -237,7 +258,7 @@ bool resolveShapes(LevelEditorLayer* editor, ImportMode mode, ShapeTable& shapes
     if (!measureShape(editor, shapes[shapeIndex(PrimitiveKind::Block)])) return false;
     shapes[shapeIndex(PrimitiveKind::Stroke)] = shapes[shapeIndex(PrimitiveKind::Block)];
     shapes[shapeIndex(PrimitiveKind::Glow)] = shapes[shapeIndex(PrimitiveKind::Block)];
-    if (mode == ImportMode::Blocks || usesSoftGeometry(mode)) return true;
+    if (mode == ImportMode::Blocks || usesSoftGeometry(mode) || usesGradientMesh(mode)) return true;
 
     for (auto kind : {PrimitiveKind::Circle, PrimitiveKind::Triangle,
                       PrimitiveKind::WideTriangle}) {
@@ -319,6 +340,142 @@ Result<PreparedImport> prepareImport(
         return Err("No hay suficientes canales de color libres (1-999).");
     }
 
+    if (!plan.gradientPatches.empty()) {
+        bool const hasAnim = plan.animated() && std::any_of(
+            plan.gradientPatches.begin(), plan.gradientPatches.end(),
+            [](GradientPatch const& p) { return p.frame >= 0; });
+        std::size_t const eventGroupCount = hasAnim
+            ? animationEventGroupCount(plan.frames.size(), options.loop)
+            : 0;
+        std::size_t const groupCount = plan.gradientVertices.size() + eventGroupCount;
+        auto groups = freeGroups(editor, groupCount);
+        if (groups.size() != groupCount) {
+            return Err("No hay suficientes grupos libres para construir la malla VertX.");
+        }
+
+        std::uint32_t maxSlot = 0;
+        for (auto const& patch : plan.gradientPatches) {
+            maxSlot = std::max(maxSlot, patch.slot);
+        }
+        auto gradientIDs = freeGradientIDs(editor, static_cast<std::size_t>(maxSlot) + 1);
+        if (gradientIDs.size() <= maxSlot) {
+            return Err("No hay suficientes Gradient IDs libres para VertX.");
+        }
+
+        std::vector<int> vertexGroups(
+            groups.begin(),
+            groups.begin() + static_cast<std::ptrdiff_t>(plan.gradientVertices.size()));
+        std::vector<int> eventGroups(
+            groups.begin() + static_cast<std::ptrdiff_t>(plan.gradientVertices.size()),
+            groups.end());
+
+        int const blockId = shapes[shapeIndex(PrimitiveKind::Block)].id;
+        int const anchorChannel = plan.transparentPaletteIndex >= 0 &&
+            static_cast<std::size_t>(plan.transparentPaletteIndex) < channels.size()
+            ? channels[static_cast<std::size_t>(plan.transparentPaletteIndex)]
+            : channels[0];
+        bool const baseIsTop = gradientBaseIsTop();
+
+        std::string payload;
+        payload.reserve(plan.totalObjects * 112);
+
+        for (std::size_t i = 0; i < plan.gradientVertices.size(); ++i) {
+            auto const& v = plan.gradientVertices[i];
+            float const wx = origin.x + v.x * options.pixelSize;
+            float const wy = origin.y + (static_cast<float>(plan.height) - v.y) * options.pixelSize;
+            appendSerializedGradientAnchor(payload, wx, wy, blockId, anchorChannel, vertexGroups[i]);
+        }
+
+        // Stack all initial/static 2903 triggers at the exact same X before the art
+        // so all gradients activate simultaneously on the same frame.
+        float const triggerBaseX = std::max(0.f, origin.x - 360.f);
+        float const triggerBaseY = origin.y - 45.f;
+        std::size_t initIdx = 0;
+        std::size_t animIdx = 0;
+
+        auto eventGroupForFrame = [&](std::size_t frame) {
+            return options.loop ? eventGroups[frame] : eventGroups[frame - 1];
+        };
+
+        auto nextInitPos = [&]() {
+            float const y = triggerBaseY - static_cast<float>(initIdx++) * 6.f;
+            return CCPoint{triggerBaseX, y};
+        };
+
+        auto nextAnimPos = [&]() {
+            CCPoint const pos{
+                origin.x + static_cast<float>(animIdx % 24) * 8.f,
+                triggerBaseY - static_cast<float>(animIdx / 24) * 8.f
+            };
+            ++animIdx;
+            return pos;
+        };
+
+        for (auto const& patch : plan.gradientPatches) {
+            int const gid = gradientIDs[patch.slot];
+            auto emitPatchTrigger = [&](float tx, float ty, int evGroup) {
+                if (patch.disable) {
+                    appendSerializedGradientDisable(payload, tx, ty, gid, evGroup);
+                    return;
+                }
+                int const topChan = channels[std::min<std::size_t>(patch.topColor, channels.size() - 1)];
+                int const botChan = channels[std::min<std::size_t>(patch.bottomColor, channels.size() - 1)];
+                int const baseChan = baseIsTop ? topChan : botChan;
+                int const detailChan = baseIsTop ? botChan : topChan;
+                int const blG = vertexGroups[patch.bl];
+                int const brG = vertexGroups[patch.br];
+                int const tlG = vertexGroups[patch.tl];
+                int const trG = vertexGroups[patch.tr];
+                appendSerializedGradientTrigger(
+                    payload, tx, ty, gid, baseChan, detailChan,
+                    blG, brG, tlG, trG, patch.blend, patch.triggerLayer, evGroup);
+            };
+
+            if (patch.frame < 0) {
+                auto const p = nextInitPos();
+                emitPatchTrigger(p.x, p.y, 0);
+            } else if (patch.frame == 0) {
+                auto const p = nextInitPos();
+                emitPatchTrigger(p.x, p.y, 0);
+                if (hasAnim && options.loop) {
+                    auto const ap = nextAnimPos();
+                    emitPatchTrigger(ap.x, ap.y, eventGroupForFrame(0));
+                }
+            } else if (hasAnim) {
+                auto const ap = nextAnimPos();
+                emitPatchTrigger(ap.x, ap.y, eventGroupForFrame(static_cast<std::size_t>(patch.frame)));
+            }
+        }
+
+        if (hasAnim) {
+            float const startX = std::max(15.f, origin.x - 90.f);
+            appendSpawn(
+                payload, startX, triggerBaseY, eventGroupForFrame(1),
+                std::max(plan.frames.front().delayMs, 10) / 1000.f, 0);
+            std::size_t const firstTransition = options.loop ? 0 : 1;
+            for (std::size_t frame = firstTransition; frame < plan.frames.size(); ++frame) {
+                int const eventGroup = eventGroupForFrame(frame);
+                bool const hasNext = frame + 1 < plan.frames.size();
+                if (hasNext || options.loop) {
+                    std::size_t const next = hasNext ? frame + 1 : 0;
+                    auto const position = nextAnimPos();
+                    appendSpawn(
+                        payload, position.x, position.y, eventGroupForFrame(next),
+                        std::max(plan.frames[frame].delayMs, 10) / 1000.f, eventGroup);
+                }
+            }
+        }
+
+        if (static_cast<std::size_t>(std::count(payload.begin(), payload.end(), ';')) !=
+            plan.totalObjects) {
+            return Err("El plan VertX genero una cantidad de objetos inconsistente.");
+        }
+        log::info("[GifImport] VertX 2903 mesh: {} gradients, {} anchors, {} unique IDs.",
+            plan.gradientObjects, plan.anchorObjects, gradientIDs.size());
+        return Ok(PreparedImport{
+            std::move(payload), std::move(channels), std::move(groups), plan.totalObjects});
+    }
+
     bool const hasAnimation =
         plan.animated() && (!plan.tracks.empty() || !plan.motionTracks.empty());
     std::size_t const eventGroupCount = hasAnimation
@@ -373,16 +530,6 @@ Result<PreparedImport> prepareImport(
                 payload, object, shapes, plan.stamps, channels, options.pixelSize, origin,
                 plan.height, motionGroups[i], layered, zLayer, backdropZLayer);
         }
-    }
-
-    if (plan.gradientWash) {
-        std::unordered_set<int> exclude;
-        int const gradientID = editor->getNextFreeGradientID(exclude);
-        appendGradient(payload, origin.x, origin.y - 60.f, gradientID,
-            channels[static_cast<std::size_t>(plan.washTop)],
-            channels[static_cast<std::size_t>(plan.washBottom)]);
-        log::info("[GifImport] VertX wash: gradientID={} top={} bottom={}.",
-            gradientID, plan.washTop, plan.washBottom);
     }
 
     if (hasAnimation) {
@@ -500,16 +647,20 @@ Result<> installPalette(
     ImportPlan const& plan,
     std::vector<int> const& channels
 ) {
+    bool const hasExplicitOpacities = plan.paletteOpacities.size() == plan.palette.size();
     for (std::size_t i = 0; i < plan.palette.size(); ++i) {
         auto const& color = plan.palette[i];
-        bool const glow = i >= plan.glowPaletteStart &&
+        bool const glow = !hasExplicitOpacities &&
+            i >= plan.glowPaletteStart &&
             static_cast<int>(i) != plan.softBackdropColor;
         float const opacityScale = i < plan.glowOpacityScales.size()
             ? plan.glowOpacityScales[i] : 1.f;
-        float const opacity = glow
-            ? std::clamp(plan.glowOpacity * opacityScale, 0.f, 1.f) : 1.f;
+        float const opacity = hasExplicitOpacities
+            ? std::clamp(plan.paletteOpacities[i], 0.f, 1.f)
+            : (glow ? std::clamp(plan.glowOpacity * opacityScale, 0.f, 1.f) : 1.f);
         ccColor3B const gdColor{color.r, color.g, color.b};
-        auto* action = ColorAction::create(gdColor, glow, 0);
+        auto* action = ColorAction::create(
+            gdColor, gdColor, 0.f, 0.0, glow, 0, opacity, opacity);
         if (!action) {
             removeColors(effects, std::vector<int>(
                 channels.begin(), channels.begin() + static_cast<std::ptrdiff_t>(i)));
@@ -524,6 +675,7 @@ Result<> installPalette(
         action->m_fromOpacity = opacity;
         action->m_toOpacity = opacity;
         effects->setColorAction(action, channels[i]);
+        effects->updateColorAction(action);
     }
     return Ok();
 }
@@ -740,6 +892,8 @@ private:
             fail(paletteResult.unwrapErr());
             return;
         }
+        editor->m_updateColorSprites = true;
+        editor->updateLevelColors();
 
         m_total = prepared.objects;
         m_created.reserve(m_total);
@@ -843,6 +997,7 @@ private:
         if (m_cursor < payload.size()) return;
 
         editor->dirtifyTriggers();
+        editor->updateGradientLayers();
         if (collab.connected()) collab.sendLevelSettings(false);
         PaimonNotify::show(
             fmt::format("Dibujo terminado: {} objetos", m_createdCount),
@@ -900,6 +1055,8 @@ Result<EmitReport> emitToEditor(
     auto* effects = settings ? settings->m_effectManager : nullptr;
     auto paletteResult = installPalette(effects, plan, prepared.channels);
     if (paletteResult.isErr()) return Err(paletteResult.unwrapErr());
+    editor->m_updateColorSprites = true;
+    editor->updateLevelColors();
 
     CCArray* created = editor->createObjectsFromString(prepared.payload, false, true);
     if (!created || created->count() != plan.totalObjects) {
@@ -910,6 +1067,7 @@ Result<EmitReport> emitToEditor(
 
     editor->updateObjectColors(created);
     editor->dirtifyTriggers();
+    editor->updateGradientLayers();
     ui->deselectAll();
     ui->selectObjects(created, false);
 

@@ -163,13 +163,23 @@ int main() {
     auto const geodeTab = classifyUiButtonFrame("", "geode.loader/baseTab_Normal_Selected.png");
     assert(geodeTab.match && geodeTab.shape == GlassShape::Pill && geodeTab.color &&
            geodeTab.requiresOverlayChild);
-    auto const menuPlay = classifyUiButtonFrame("GJ_playBtn_001.png", "GJ_GameSheet03-uhd.png");
-    assert(menuPlay.match && menuPlay.shape == GlassShape::SpriteMask &&
-           menuPlay.spriteStyle == GlassSpriteStyle::IconButton);
+    // GD icon buttons become a glass circle / tile over their art box that
+    // keeps only the baked icon; the main menu crosses carry a second body hue.
+    auto const menuPlay = classifyUiButtonFrame("GJ_playBtn_001.png", "GJ_GameSheet04-uhd.png");
+    assert(menuPlay.match && menuPlay.shape == GlassShape::IconCircle && menuPlay.secondBodyHue > 0.4f);
+    assert(menuPlay.art.right > 0.04f && menuPlay.art.bottom > 0.04f && menuPlay.art.left < 0.02f);
     auto const optionsBtn = classifyUiButtonFrame("GJ_optionsBtn_001.png", "GJ_GameSheet03-uhd.png");
-    assert(optionsBtn.match && optionsBtn.shape == GlassShape::SpriteMask);
+    assert(optionsBtn.match && optionsBtn.shape == GlassShape::IconCircle && optionsBtn.secondBodyHue < 0.f);
     auto const dailyBtn = classifyUiButtonFrame("GJ_dailyBtn_001.png", "GJ_GameSheet04-uhd.png");
-    assert(dailyBtn.match && dailyBtn.shape == GlassShape::SpriteMask);
+    assert(dailyBtn.match && dailyBtn.shape == GlassShape::IconTile);
+    assert(classifyUiButtonFrame("GJ_editBtn_001-uhd.png", "GJ_GameSheet03-uhd.png").shape == GlassShape::IconCircle);
+    // explicit vector-glyph buttons keep their glyph instead of the icon plate.
+    assert(classifyUiButtonFrame("GJ_closeBtn_001.png", "GJ_GameSheet03-uhd.png").shape == GlassShape::Circle);
+    // unlisted baked buttons keep contour glass.
+    assert(classifyUiButtonFrame("GJ_moreGamesBtn_001.png", "GJ_GameSheet03-uhd.png").shape == GlassShape::SpriteMask);
+    for (auto const& entry : kGlassIconArt) {
+        assert(entry.left + entry.right < 200 && entry.top + entry.bottom < 200);
+    }
     auto const shipTab = classifyUiButtonFrame("gj_shipBtn_on_001.png", "GJ_GameSheet03-uhd.png");
     assert(shipTab.match && shipTab.shape == GlassShape::SpriteMask);
     auto const topTabOn = classifyUiButtonFrame("top_tab_on_001.png", "GJ_GameSheet03-uhd.png");

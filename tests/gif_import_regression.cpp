@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../src/features/gif-import/services/GifImportPipeline.hpp"
+#include "../src/features/gif-import/services/GifPrimitiveSerializer.hpp"
 #include "../src/features/gif-import/services/ColorSpace.cpp"
 #include "../src/features/gif-import/services/GifParallel.cpp"
 #include "../src/features/gif-import/services/GifShapeRaster.cpp"
@@ -1423,7 +1424,7 @@ std::vector<PlanStamp> softFixtures(bool quarters) {
 }
 
 bool softModesPreserveLightAndBudget() {
-    for (auto mode : {ImportMode::Blur, ImportMode::Vert, ImportMode::VertX}) {
+    for (auto mode : {ImportMode::Blur, ImportMode::Vert}) {
         for (bool quarters : {false, true}) {
             auto options = exactOptions(16);
             options.mode = mode;
@@ -1470,57 +1471,96 @@ bool softModesPreserveLightAndBudget() {
 }
 
 bool blurCompactionPreservesCoverageAndCenters() {
+    // 1. Uniform image compacts aggressively via multi-scale glows while keeping
+    //    smooth flat coverage, healthy GD opacities, and bounded color channels.
     auto source = animation(16, 16, 1, 80, 120, 160);
     auto options = exactOptions(16);
     options.mode = ImportMode::Blur;
     options.motion = false;
     options.softStamps = softFixtures(false);
-    options.blurGlowDiameter = 8.f;
-    auto const dense = buildPlan(source, options);
+    options.blurGlowDiameter = 4.f;
+    auto const fine = buildPlan(source, options);
     options.blurGlowDiameter = 12.f;
-    auto const compacted = buildPlan(source, options);
-    if (!dense || !compacted || compacted.plan.totalObjects * 8 >= dense.plan.totalObjects) {
+    auto const soft = buildPlan(source, options);
+    if (!fine || !soft) return false;
+    if (fine.plan.totalObjects >= 120 || soft.plan.totalObjects > fine.plan.totalObjects) {
+        return false;
+    }
+    if (soft.plan.palette.size() > static_cast<std::size_t>(options.maxColors + 1)) {
+        return false;
+    }
+    for (float scale : fine.plan.glowOpacityScales) {
+        if (scale < 0.079f || scale > 1.001f) return false;
+    }
+    auto const finePixels = renderPlanFrame(fine.plan, 0, 2);
+    auto checkPixel = [&](std::vector<std::uint8_t> const& px, int w, int x, int y,
+                          int er, int eg, int eb, int tol) {
+        std::size_t const idx = (static_cast<std::size_t>(y) * w + x) * 4;
+        return std::abs(static_cast<int>(px[idx]) - er) <= tol &&
+            std::abs(static_cast<int>(px[idx + 1]) - eg) <= tol &&
+            std::abs(static_cast<int>(px[idx + 2]) - eb) <= tol;
+    };
+    if (!checkPixel(finePixels, 32, 16, 16, 80, 120, 160, 12) ||
+        !checkPixel(finePixels, 32, 4, 16, 80, 120, 160, 22)) {
         return false;
     }
 
-    std::vector<std::pair<float, float>> centers;
-    for (auto const& object : compacted.plan.staticObjects) {
-        if (object.kind != PrimitiveKind::Stamp ||
-            object.color >= compacted.plan.glowOpacityScales.size() ||
-            compacted.plan.glowOpacityScales[object.color] != 16.f) {
-            continue;
+    // 2. Native quarter glows take priority over an analytic radial fallback.
+    {
+        auto qOpts = options;
+        qOpts.blurGlowDiameter = 6.f;
+        qOpts.softStamps = softFixtures(false);
+        qOpts.softStamps[0].analyticFallback = true;
+        auto const qPlan = buildPlan(source, qOpts);
+        if (!qPlan) return false;
+        bool usedQuarters = false;
+        for (auto const& obj : qPlan.plan.staticObjects) {
+            if (obj.kind != PrimitiveKind::Stamp) continue;
+            if (obj.stamp < 3 || obj.stamp > 6) return false;
+            usedQuarters = true;
         }
-        centers.emplace_back(object.x, object.y);
+        if (!usedQuarters) return false;
     }
-    std::sort(centers.begin(), centers.end());
-    std::vector<std::pair<float, float>> expected;
-    for (float y : {2.f, 6.f, 10.f, 14.f}) {
-        for (float x : {2.f, 6.f, 10.f, 14.f}) expected.emplace_back(x, y);
-    }
-    std::sort(expected.begin(), expected.end());
-    if (centers != expected) return false;
 
+    // 3. Animated Blur splits static regions from changing frames cleanly.
     auto animated = animation(16, 16, 2, 80, 120, 160);
     for (int y = 0; y < 16; ++y) {
         for (int x = 8; x < 16; ++x) setPixel(animated, 1, x, y, 80, 120, 160, 0);
     }
+    options.blurGlowDiameter = 4.f;
     auto const plan = buildPlan(animated, options);
-    if (!plan || plan.plan.frames.size() != 2) return false;
-    std::size_t const sharedCell = 2 * 16 + 2;
-    int const firstGroup = plan.plan.frames[0].cells[sharedCell];
-    int const secondGroup = plan.plan.frames[1].cells[sharedCell];
-    std::size_t const changingCell = 2 * 16 + 10;
-    bool const pass = firstGroup >= plan.plan.sourceColorCount &&
-        firstGroup == secondGroup &&
-        plan.plan.glowOpacityScales[static_cast<std::size_t>(firstGroup)] == 16.f &&
-        plan.plan.frames[0].cells[changingCell] >= 0 &&
-        plan.plan.frames[1].cells[changingCell] < 0;
-    std::cout << "blur-compactado: denso=" << dense.plan.totalObjects
-              << " compacto=" << compacted.plan.totalObjects
-              << " grupos4=" << centers.size() << '\n';
-    return pass;
-}
+    if (!plan || plan.plan.frames.size() != 2 || plan.plan.staticObjects.size() <= 1 ||
+        plan.plan.tracks.empty()) {
+        return false;
+    }
+    auto const frame0 = renderPlanFrame(plan.plan, 0, 2);
+    auto const frame1 = renderPlanFrame(plan.plan, 1, 2);
+    bool const animatedOk =
+        checkPixel(frame0, 32, 6, 16, 80, 120, 160, 18) &&
+        checkPixel(frame0, 32, 24, 16, 80, 120, 160, 18) &&
+        checkPixel(frame1, 32, 6, 16, 80, 120, 160, 18) &&
+        checkPixel(frame1, 32, 26, 16, 0, 0, 0, 22);
 
+    // 4. Tight object budget succeeds cleanly without failing.
+    auto colorful = animation(32, 32, 1, 40, 80, 200);
+    for (int y = 8; y < 24; ++y) {
+        for (int x = 8; x < 24; ++x) setPixel(colorful, 0, x, y, 230, 70, 90);
+    }
+    auto tightOpts = exactOptions(32);
+    tightOpts.mode = ImportMode::Blur;
+    tightOpts.motion = false;
+    tightOpts.objectBudget = 120;
+    tightOpts.softStamps = softFixtures(false);
+    tightOpts.blurGlowDiameter = 4.f;
+    auto const tight = buildPlan(colorful, tightOpts);
+    bool const budgetOk = tight && tight.plan.totalObjects <= 120 && tight.plan.totalObjects > 1;
+
+    std::cout << "blur-compactado: fino=" << fine.plan.totalObjects
+              << " suave=" << soft.plan.totalObjects
+              << " paleta=" << fine.plan.palette.size()
+              << " presupuesto120=" << (tight ? tight.plan.totalObjects : 0) << '\n';
+    return animatedOk && budgetOk;
+}
 } // namespace
 
 SourceAnimation slidingSprite(int frames) {
@@ -1687,6 +1727,362 @@ bool motionPreservesMergedFrameSampling() {
     return true;
 }
 
+bool vertXGradientTriggersBuildAndRender() {
+    auto pixelSimilarity = [](std::vector<std::uint8_t> const& got, SourceAnimation const& src) {
+        double sse = 0.0;
+        std::size_t count = 0;
+        for (int y = 0; y < src.height; ++y) {
+            for (int x = 0; x < src.width; ++x) {
+                std::size_t const i = (static_cast<std::size_t>(y) * src.width + x) * 4;
+                if (src.frames[0].rgba[i + 3] < 96) continue;
+                for (int c = 0; c < 3; ++c) {
+                    double const d = static_cast<double>(got[i + c]) - src.frames[0].rgba[i + c];
+                    sse += d * d;
+                }
+                ++count;
+            }
+        }
+        if (count == 0) return 100.0;
+        double const rms = std::sqrt(sse / (3.0 * count));
+        return 100.0 * (1.0 - rms / 255.0);
+    };
+
+    // 1. VertX builds cleanly without softStamps (uses 2903 Gradient Triggers, not glow stamps).
+    {
+        auto src = animation(32, 32, 1, 0, 0, 0);
+        for (int y = 0; y < 32; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                std::uint8_t const r = static_cast<std::uint8_t>(20 + x * 7);
+                std::uint8_t const g = static_cast<std::uint8_t>(40 + y * 6);
+                std::uint8_t const b = static_cast<std::uint8_t>(230 - x * 5);
+                setPixel(src, 0, x, y, r, g, b);
+            }
+        }
+        auto opt = exactOptions(32);
+        opt.mode = ImportMode::VertX;
+        opt.softStamps.clear();
+        opt.gradientWash = true;
+        opt.softBackdrop = true;
+        opt.objectBudget = 1200;
+        opt.maxColors = 24;
+        auto res = buildPlan(src, opt);
+        if (!res || res.plan.gradientPatches.empty() || res.plan.gradientVertices.empty()) {
+            std::cerr << "FAIL: VertX produced empty gradient mesh" << std::endl;
+            return false;
+        }
+        if (res.plan.gradientObjects == 0 || res.plan.anchorObjects != res.plan.gradientVertices.size()) {
+            std::cerr << "FAIL: VertX object/anchor counts inconsistent" << std::endl;
+            return false;
+        }
+        if (res.plan.totalObjects > static_cast<std::size_t>(opt.objectBudget)) {
+            std::cerr << "FAIL: VertX exceeded object budget" << std::endl;
+            return false;
+        }
+        bool hasNormalB3 = false;
+        bool hasAdditiveB2 = false;
+        for (auto const& p : res.plan.gradientPatches) {
+            if (p.blend == GradientBlendMode::Normal && p.triggerLayer == kGradLayerB3) hasNormalB3 = true;
+            if (p.blend == GradientBlendMode::Additive && p.triggerLayer == kGradLayerB2) hasAdditiveB2 = true;
+        }
+        if (!hasNormalB3 || !hasAdditiveB2) {
+            std::cerr << "FAIL: VertX 2D gradient did not emit Normal(B3) + Additive(B2)" << std::endl;
+            return false;
+        }
+        auto rendered = renderPlanFrame(res.plan, 0, 1);
+        double const sim = pixelSimilarity(rendered, src);
+        std::cout << "vertx-2d: patches=" << res.plan.gradientObjects
+                  << " anchors=" << res.plan.anchorObjects
+                  << " sim=" << sim << "%\n";
+        if (res.plan.gradientObjects > 6 || res.plan.anchorObjects > 6) {
+            std::cerr << "FAIL: VertX 2D gradient used too many objects: patches=" << res.plan.gradientObjects << " anchors=" << res.plan.anchorObjects << std::endl;
+            return false;
+        }
+        if (sim < 95.0) {
+            std::cerr << "FAIL: VertX 2D gradient similarity too low: " << sim << "%" << std::endl;
+            return false;
+        }
+    }
+
+    // 2. Diagonal silhouette triggers triangle gradient (tl == tr) and preserves transparent background.
+    {
+        auto src = animation(32, 32, 1, 0, 0, 0);
+        for (int y = 0; y < 32; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                std::size_t const i = (static_cast<std::size_t>(y) * 32 + x) * 4;
+                if (x + y < 32) {
+                    src.frames[0].rgba[i] = static_cast<std::uint8_t>(240 - y * 4);
+                    src.frames[0].rgba[i + 1] = 60;
+                    src.frames[0].rgba[i + 2] = static_cast<std::uint8_t>(40 + x * 4);
+                    src.frames[0].rgba[i + 3] = 255;
+                } else {
+                    src.frames[0].rgba[i + 3] = 0;
+                }
+            }
+        }
+        auto opt = exactOptions(32);
+        opt.mode = ImportMode::VertX;
+        opt.background = BackgroundMode::Keep;
+        opt.objectBudget = 1200;
+        auto res = buildPlan(src, opt);
+        if (!res || res.plan.gradientPatches.empty()) return false;
+        bool hasTri = false;
+        for (auto const& p : res.plan.gradientPatches) {
+            if (p.tl == p.tr) hasTri = true;
+        }
+        if (!hasTri) {
+            std::cerr << "FAIL: VertX did not emit triangle gradient on diagonal silhouette" << std::endl;
+            return false;
+        }
+        auto rendered = renderPlanFrame(res.plan, 0, 1);
+        if (rendered[(30 * 32 + 30) * 4 + 3] != 0) {
+            std::cerr << "FAIL: VertX painted over transparent background corner" << std::endl;
+            return false;
+        }
+        double const sim = pixelSimilarity(rendered, src);
+        std::cout << "vertx-tri: patches=" << res.plan.gradientObjects
+                  << " anchors=" << res.plan.anchorObjects
+                  << " sim=" << sim << "%\n";
+        if (res.plan.gradientObjects > 4 || res.plan.anchorObjects > 5) {
+            std::cerr << "FAIL: VertX diagonal used too many objects: patches=" << res.plan.gradientObjects << " anchors=" << res.plan.anchorObjects << std::endl;
+            return false;
+        }
+        if (sim < 94.0) {
+            std::cerr << "FAIL: VertX diagonal similarity too low: " << sim << "%" << std::endl;
+            return false;
+        }
+    }
+
+    // 3. Animated 2-frame GIF (loop + once) reuses slots and respects budget & serialization keys.
+    {
+        auto src = animation(24, 24, 2, 20, 80, 200);
+        for (int y = 0; y < 24; ++y) {
+            for (int x = 0; x < 24; ++x) {
+                setPixel(src, 1, x, y, 220, static_cast<std::uint8_t>(40 + y * 6), 30);
+            }
+        }
+        for (bool loop : {true, false}) {
+            auto opt = exactOptions(24);
+            opt.mode = ImportMode::VertX;
+            opt.loop = loop;
+            opt.objectBudget = 600;
+            auto res = buildPlan(src, opt);
+            if (!res || !res.plan.animated() || res.plan.totalObjects > 600) {
+                std::cerr << "FAIL: VertX animated plan invalid or over budget" << std::endl;
+                return false;
+            }
+            auto f0 = renderPlanFrame(res.plan, 0, 1);
+            auto f1 = renderPlanFrame(res.plan, 1, 1);
+            std::size_t const center = (12 * 24 + 12) * 4;
+            if (f0[center + 2] <= f0[center] || f1[center] <= f1[center + 2]) {
+                std::cerr << "FAIL: VertX animated frames rendered wrong colors" << std::endl;
+                return false;
+            }
+        }
+    }
+
+    // 4. Serializer emits valid GD 2.2 2903 Vertex Mode keys & invisible anchor keys.
+    {
+        std::string anchor;
+        appendSerializedGradientAnchor(anchor, 100.f, 200.f, 211, 5, 12);
+        if (anchor.find("1,211,") == std::string::npos ||
+            anchor.find(",135,1") == std::string::npos ||
+            anchor.find(",57,12;") == std::string::npos) {
+            std::cerr << "FAIL: serialized VertX anchor missing expected keys: " << anchor << std::endl;
+            return false;
+        }
+        std::string trig;
+        appendSerializedGradientTrigger(
+            trig, -300.f, 100.f, 7, 3, 4, 10, 11, 12, 13,
+            GradientBlendMode::Additive, kGradLayerB2, 25);
+        if (trig.find("1,2903,") == std::string::npos ||
+            trig.find(",21,3,") == std::string::npos ||
+            trig.find(",22,4,") == std::string::npos ||
+            trig.find(",174,1,") == std::string::npos ||
+            trig.find(",202,4,") == std::string::npos ||
+            trig.find(",203,10,") == std::string::npos ||
+            trig.find(",204,11,") == std::string::npos ||
+            trig.find(",205,12,") == std::string::npos ||
+            trig.find(",206,13,") == std::string::npos ||
+            trig.find(",207,1,") == std::string::npos ||
+            trig.find(",209,7,") == std::string::npos ||
+            trig.find(",456,1,") == std::string::npos ||
+            trig.find(",62,1,87,1,57,25;") == std::string::npos) {
+            std::cerr << "FAIL: serialized 2903 trigger missing expected keys: " << trig << std::endl;
+            return false;
+        }
+        std::string dis;
+        appendSerializedGradientDisable(dis, -300.f, 94.f, 7, 26);
+        if (dis.find("1,2903,") == std::string::npos ||
+            dis.find(",208,1,") == std::string::npos ||
+            dis.find(",209,7,") == std::string::npos ||
+            dis.find(",62,1,87,1,57,26;") == std::string::npos) {
+            std::cerr << "FAIL: serialized 2903 disable missing expected keys: " << dis << std::endl;
+            return false;
+        }
+    }
+
+    // 5. Curved multi-color circle on shaded background: 0 1px slivers, anchors <= 1.2x patches, high sim.
+    {
+        auto src = animation(64, 64, 1, 0, 0, 0);
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                float dx = x - 31.5f;
+                float dy = y - 31.5f;
+                float dist = std::hypot(dx, dy);
+                if (dist <= 20.f) {
+                    std::uint8_t r = static_cast<std::uint8_t>(std::clamp(240.f - dist * 4.f, 0.f, 255.f));
+                    std::uint8_t g = static_cast<std::uint8_t>(std::clamp(80.f + (20.f - dist) * 6.f, 0.f, 255.f));
+                    std::uint8_t b = 40;
+                    setPixel(src, 0, x, y, r, g, b);
+                } else {
+                    std::uint8_t r = static_cast<std::uint8_t>(20 + y * 2);
+                    std::uint8_t g = static_cast<std::uint8_t>(40 + x * 2);
+                    std::uint8_t b = static_cast<std::uint8_t>(160 - y);
+                    setPixel(src, 0, x, y, r, g, b);
+                }
+            }
+        }
+        auto opt = exactOptions(64);
+        opt.mode = ImportMode::VertX;
+        opt.objectBudget = 2000;
+        opt.maxColors = 24;
+        auto res = buildPlan(src, opt);
+        if (!res || res.plan.gradientPatches.empty()) return false;
+        int tiny1px = 0;
+        for (auto const& p : res.plan.gradientPatches) {
+            auto const& v0 = res.plan.gradientVertices[p.bl];
+            auto const& v1 = res.plan.gradientVertices[p.br];
+            auto const& v2 = res.plan.gradientVertices[p.tl];
+            auto const& v3 = res.plan.gradientVertices[p.tr];
+            float pw = std::max({v0.x, v1.x, v2.x, v3.x}) - std::min({v0.x, v1.x, v2.x, v3.x});
+            float ph = std::max({v0.y, v1.y, v2.y, v3.y}) - std::min({v0.y, v1.y, v2.y, v3.y});
+            if (pw <= 1.1f || ph <= 1.1f) ++tiny1px;
+        }
+        auto rendered = renderPlanFrame(res.plan, 0, 1);
+        double const sim = pixelSimilarity(rendered, src);
+        std::cout << "vertx-circle: patches=" << res.plan.gradientObjects
+                  << " anchors=" << res.plan.anchorObjects
+                  << " tiny1px=" << tiny1px
+                  << " sim=" << sim << "%\n";
+        if (tiny1px > 0 || res.plan.anchorObjects * 5 > res.plan.gradientObjects * 6 || sim < 95.0) {
+            std::cerr << "FAIL: VertX curved scene failed mesh quality check" << std::endl;
+            return false;
+        }
+    }
+
+    // 6. Quad dominance, vignette+specular multi-layer shading, and animated static deduplication.
+    {
+        auto src = animation(64, 64, 1, 0, 0, 0);
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                float baseR = 60.f + x * 2.2f;
+                float baseG = 90.f + y * 2.0f;
+                float baseB = 180.f - x * 1.4f;
+                float vigDist = std::hypot(x - 31.5f, y - 31.5f) / 45.f;
+                float dark = std::clamp(1.f - 0.55f * vigDist * vigDist, 0.3f, 1.f);
+                float specDist = std::hypot(x - 22.f, y - 22.f);
+                float spec = std::max(0.f, 110.f - specDist * 14.f);
+                setPixel(src, 0, x, y,
+                    static_cast<std::uint8_t>(std::clamp(baseR * dark + spec, 0.f, 255.f)),
+                    static_cast<std::uint8_t>(std::clamp(baseG * dark + spec * 0.9f, 0.f, 255.f)),
+                    static_cast<std::uint8_t>(std::clamp(baseB * dark + spec * 0.6f, 0.f, 255.f)));
+            }
+        }
+        auto opt = exactOptions(64);
+        opt.mode = ImportMode::VertX;
+        opt.objectBudget = 1600;
+        opt.maxColors = 24;
+        opt.gradientWash = true;
+        opt.softBackdrop = true;
+        auto res = buildPlan(src, opt);
+        if (!res || res.plan.gradientPatches.empty()) return false;
+        int tiny1px = 0, quads = 0, tris = 0;
+        for (auto const& p : res.plan.gradientPatches) {
+            if (p.disable) continue;
+            if (p.blend == GradientBlendMode::Normal) {
+                if (p.tl == p.tr) ++tris;
+                else ++quads;
+            }
+            auto const& v0 = res.plan.gradientVertices[p.bl];
+            auto const& v1 = res.plan.gradientVertices[p.br];
+            auto const& v2 = res.plan.gradientVertices[p.tl];
+            auto const& v3 = res.plan.gradientVertices[p.tr];
+            float pw = std::max({v0.x, v1.x, v2.x, v3.x}) - std::min({v0.x, v1.x, v2.x, v3.x});
+            float ph = std::max({v0.y, v1.y, v2.y, v3.y}) - std::min({v0.y, v1.y, v2.y, v3.y});
+            if (pw <= 1.1f || ph <= 1.1f) ++tiny1px;
+        }
+        auto rendered = renderPlanFrame(res.plan, 0, 1);
+        double const sim = pixelSimilarity(rendered, src);
+        std::cout << "vertx-quad-2d: patches=" << res.plan.gradientObjects
+                  << " anchors=" << res.plan.anchorObjects
+                  << " quads=" << quads << " tris=" << tris
+                  << " tiny1px=" << tiny1px
+                  << " sim=" << sim << "%\n";
+        if (tiny1px > 0 || quads <= tris || res.plan.anchorObjects > res.plan.gradientObjects || sim < 96.0) {
+            std::cerr << "FAIL: VertX quad-dominant vignette scene failed quality check" << std::endl;
+            return false;
+        }
+
+        auto anim = animation(32, 32, 2, 0, 0, 0);
+        for (int f = 0; f < 2; ++f) {
+            for (int y = 0; y < 32; ++y) {
+                for (int x = 0; x < 32; ++x) {
+                    if (y < 16) {
+                        setPixel(anim, f, x, y, 40, static_cast<std::uint8_t>(90 + x * 4), 210);
+                    } else if (f == 0) {
+                        setPixel(anim, f, x, y, 220, 60, static_cast<std::uint8_t>(40 + y * 5));
+                    } else {
+                        setPixel(anim, f, x, y, 50, 210, static_cast<std::uint8_t>(60 + x * 4));
+                    }
+                }
+            }
+        }
+        auto animOpt = exactOptions(32);
+        animOpt.mode = ImportMode::VertX;
+        animOpt.objectBudget = 800;
+        animOpt.maxColors = 16;
+        auto animRes = buildPlan(anim, animOpt);
+        if (!animRes || !animRes.plan.animated()) return false;
+        int staticDedupCount = 0;
+        int dynamicCount = 0;
+        for (auto const& p : animRes.plan.gradientPatches) {
+            if (p.frame < 0) ++staticDedupCount;
+            else ++dynamicCount;
+        }
+        auto af0 = renderPlanFrame(animRes.plan, 0, 1);
+        auto af1 = renderPlanFrame(animRes.plan, 1, 1);
+        double const sim0 = [&]() {
+            double sse = 0.0;
+            for (std::size_t i = 0; i < af0.size(); i += 4) {
+                for (int c = 0; c < 3; ++c) {
+                    double d = static_cast<double>(af0[i + c]) - anim.frames[0].rgba[i + c];
+                    sse += d * d;
+                }
+            }
+            return 100.0 * (1.0 - std::sqrt(sse / (3.0 * 32.0 * 32.0)) / 255.0);
+        }();
+        double const sim1 = [&]() {
+            double sse = 0.0;
+            for (std::size_t i = 0; i < af1.size(); i += 4) {
+                for (int c = 0; c < 3; ++c) {
+                    double d = static_cast<double>(af1[i + c]) - anim.frames[1].rgba[i + c];
+                    sse += d * d;
+                }
+            }
+            return 100.0 * (1.0 - std::sqrt(sse / (3.0 * 32.0 * 32.0)) / 255.0);
+        }();
+        std::cout << "vertx-anim-dedup: static=" << staticDedupCount
+                  << " dyn=" << dynamicCount
+                  << " sim0=" << sim0 << "% sim1=" << sim1 << "%\n";
+        if (staticDedupCount == 0 || dynamicCount == 0 || sim0 < 94.0 || sim1 < 94.0) {
+            std::cerr << "FAIL: VertX animated static deduplication failed" << std::endl;
+            return false;
+        }
+    }
+
+    return true;
+}
+
 int main(int argc, char** argv) {
     bool const resolution = resolutionControlsPreserveDetailAndDuration();
     bool const fixedResolution = manualResolutionNeverSilentlyShrinks();
@@ -1698,6 +2094,8 @@ int main(int argc, char** argv) {
     if (!motionSampling) std::cerr << "FAIL: motion changed sampling or merged-frame timing\n";
     if (argc > 1 && std::string(argv[1]) == "--resolution-only")
         return resolution && fixedResolution && selectedSize && motionSampling ? 0 : 1;
+    bool const vertXMode = vertXGradientTriggersBuildAndRender();
+    if (!vertXMode) std::cerr << "FAIL: VertX 2903 gradient trigger pipeline failed\n";
     bool const softModes = softModesPreserveLightAndBudget();
     if (!softModes) std::cerr << "FAIL: soft modes lost light, native masks or object budget\n";
     bool const blurCompaction = blurCompactionPreservesCoverageAndCenters();
@@ -1797,7 +2195,7 @@ int main(int argc, char** argv) {
     if (!render) std::cerr << "FAIL: render mode did not refine within its object budget\n";
     if (!renderBalance) std::cerr << "FAIL: render mode kept adding objects after reaching its target\n";
     if (!renderAnimation) std::cerr << "FAIL: render animation exceeded its object budget\n";
-    return resolution && fixedResolution && selectedSize && motionSampling && softModes && blurCompaction && solid && watermark && blockSweeps && background && backgroundSolid && temporal && duplicates && schedule && noLoop && playback &&
+    return resolution && fixedResolution && selectedSize && motionSampling && softModes && vertXMode && blurCompaction && solid && watermark && blockSweeps && background && backgroundSolid && temporal && duplicates && schedule && noLoop && playback &&
         budget && circle && stroke && triangle && curve && colors && artAnimation &&
         motion && motionFrames && glow &&
         paintCoverage && paintStrokes && paintRepairs && paintSolidRect && paintMergedRects &&

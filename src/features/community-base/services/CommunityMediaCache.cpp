@@ -8,8 +8,10 @@ using namespace geode::prelude;
 namespace paimon::community {
 
 CommunityMediaCache& CommunityMediaCache::get() {
-    static CommunityMediaCache instance;
-    return instance;
+    // leaked on purpose: cached textures must not be released by a static
+    // destructor after the gl context is gone.
+    static auto* instance = new CommunityMediaCache();
+    return *instance;
 }
 
 CCTexture2D* CommunityMediaCache::cached(std::string const& key) const {

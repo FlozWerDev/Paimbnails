@@ -396,7 +396,7 @@ void MenuMusicSettingsPopup::rebuild() {
                 m_cfg.reverbDecay, 0.1, 10.0, formatSeconds,
                 [this](double value) { m_cfg.reverbDecay = static_cast<float>(value); persist(); }),
             kit::makeSliderRow(innerW,
-                "Tamano de sala", "Controla densidad y difusion del espacio.",
+                "Tamaño de sala", "Controla densidad y difusion del espacio.",
                 m_cfg.reverbRoom, 10.0, 100.0, formatPercent,
                 [this](double value) { m_cfg.reverbRoom = static_cast<float>(value); persist(); }),
             kit::makeSliderRow(innerW,
@@ -512,7 +512,7 @@ void MenuMusicSettingsPopup::rebuild() {
                     VinylDisc::reloadAllInstances();
                 }),
             kit::makeSelectRow(innerW,
-                "Tamano de Caratula Central",
+                "Tamaño de Caratula Central",
                 "Ajusta la proporcion entre la caratula del disco y el vinilo expuesto.",
                 labelSizes, labelSizeIdx,
                 [](int index) {

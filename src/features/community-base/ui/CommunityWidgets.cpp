@@ -1,4 +1,4 @@
-﻿#include "CommunityWidgets.hpp"
+#include "CommunityWidgets.hpp"
 #include "../services/CommunityClient.hpp"
 #include "../services/CommunityItems.hpp"
 #include "../services/CommunityMediaCache.hpp"
@@ -74,7 +74,7 @@ TextPromptPopup* TextPromptPopup::create(std::string const& title, std::string c
     return popup.release();
 }
 
-TextPromptPopup::~TextPromptPopup() { paimon::ui::detachGeodeTextInput(m_input); }
+TextPromptPopup::~TextPromptPopup() = default;
 
 bool TextPromptPopup::init(std::string const& title, std::string const& hint, size_t maxLength, bool required, Callback callback) {
     if (!PaimonPopup::init(320.f, 150.f)) return false;

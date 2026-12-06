@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CustomSongWidget.hpp>
+#include <Geode/modify/LevelEditorLayer.hpp>
 #include "../framework/HookConventions.hpp"
 #include "../utils/EditorContext.hpp"
 #include "../utils/Shaders.hpp"
@@ -379,13 +380,13 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
                                      isRobtopSong, unkBool, isMusicLibrary, unk, extraSong, editorContext))
             return false;
 
-        if (isPassthroughMode()) {
-            return true;
-        }
-
         m_fields.self();
         m_fields->m_owner = asBase();
         paimon::csw::Lifecycle::registerWidget(m_fields->m_owner);
+
+        if (isPassthroughMode()) {
+            return true;
+        }
 
         log::info("[PaimonCSW] init: m_bgSpr={} widgetSize={}x{} isRobtopSong={} isMusicLibrary={}",
             (void*)m_bgSpr, getContentSize().width, getContentSize().height,
@@ -424,6 +425,7 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
 
     $override
     void loadSongInfoFinished(SongInfoObject* object) {
+        if (paimon::isRuntimeShuttingDown()) return;
         CustomSongWidget::loadSongInfoFinished(object);
         if (isPassthroughMode()) return;
 
@@ -439,13 +441,13 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
 
     $override
     void songStateChanged() {
-        if (isPassthroughMode()) {
-            CustomSongWidget::songStateChanged();
+        auto* widget = asBase();
+        if (paimon::csw::Lifecycle::shouldSkipDelegateCall(widget)) {
             return;
         }
 
-        auto* widget = asBase();
-        if (paimon::csw::Lifecycle::shouldSkipDelegateCall(widget)) {
+        if (isPassthroughMode()) {
+            CustomSongWidget::songStateChanged();
             return;
         }
 
@@ -457,6 +459,10 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
 
     $override
     void updateSongInfo() {
+        if (paimon::isRuntimeShuttingDown()) return;
+        // no isalive here: init calls this before registration; m_isInCell is set after init
+        if (paimon::csw::Lifecycle::isDetachedCellWidget(asBase())) return;
+
         if (isPassthroughMode()) {
             CustomSongWidget::updateSongInfo();
             return;
@@ -483,9 +489,12 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
                 m_fields->m_clipper->setPosition(m_fields->m_clipPos);
                 if (auto* blurSpr = m_fields->m_clipper->getChildByID("paimon-song-blur"_spr)) {
                     blurSpr->setPosition(m_fields->m_clipSize / 2);
-                    float sx = m_fields->m_clipSize.width / blurSpr->getContentSize().width;
-                    float sy = m_fields->m_clipSize.height / blurSpr->getContentSize().height;
-                    blurSpr->setScale(std::max(sx, sy));
+                    auto blurSz = blurSpr->getContentSize();
+                    if (blurSz.width > 0.f && blurSz.height > 0.f) {
+                        float sx = m_fields->m_clipSize.width / blurSz.width;
+                        float sy = m_fields->m_clipSize.height / blurSz.height;
+                        blurSpr->setScale(std::max(sx, sy));
+                    }
                 }
             }
         }
@@ -498,5 +507,13 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
             this->scheduleOnce(
                 schedule_selector(PaimonCustomSongWidget::retryBlur), 0.1f);
         }
+    }
+};
+
+class $modify(PaimonCSWEditorLayer, LevelEditorLayer) {
+    $override
+    void onStopPlaytest() {
+        paimon::csw::EditorTeardownGuard guard;
+        LevelEditorLayer::onStopPlaytest();
     }
 };

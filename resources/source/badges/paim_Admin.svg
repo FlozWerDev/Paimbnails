@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <!-- Paimbnails role badge: Admin. Shared frame: rounded pointy-top hexagon. -->
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff8a80"/>
+      <stop offset="0.5" stop-color="#e8302f"/>
+      <stop offset="1" stop-color="#8e0c10"/>
+    </linearGradient>
+    <radialGradient id="face" cx="0.5" cy="0.38" r="0.7">
+      <stop offset="0" stop-color="#8c1418"/>
+      <stop offset="1" stop-color="#4a0609"/>
+    </radialGradient>
+    <linearGradient id="glyph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff6b8"/>
+      <stop offset="0.55" stop-color="#ffc928"/>
+      <stop offset="1" stop-color="#e8930c"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="faceClip"><path d="M44.80 16.50Q50.00 13.50 55.20 16.50L76.41 28.75Q81.61 31.75 81.61 37.75L81.61 62.25Q81.61 68.25 76.41 71.25L55.20 83.50Q50.00 86.50 44.80 83.50L23.59 71.25Q18.39 68.25 18.39 62.25L18.39 37.75Q18.39 31.75 23.59 28.75Z"/></clipPath>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="1.6"/>
+    </filter>
+  </defs>
+  <path d="M42.21 8.50Q50.00 4.00 57.79 8.50L82.04 22.50Q89.84 27.00 89.84 36.00L89.84 64.00Q89.84 73.00 82.04 77.50L57.79 91.50Q50.00 96.00 42.21 91.50L17.96 77.50Q10.16 73.00 10.16 64.00L10.16 36.00Q10.16 27.00 17.96 22.50Z" fill="#000" opacity=".45" filter="url(#soft)" transform="translate(0 2.5)"/>
+  <path d="M42.21 8.50Q50.00 4.00 57.79 8.50L82.04 22.50Q89.84 27.00 89.84 36.00L89.84 64.00Q89.84 73.00 82.04 77.50L57.79 91.50Q50.00 96.00 42.21 91.50L17.96 77.50Q10.16 73.00 10.16 64.00L10.16 36.00Q10.16 27.00 17.96 22.50Z" fill="url(#rim)" stroke="#1c0204" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M14 28Q50 6 86 28" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M44.80 16.50Q50.00 13.50 55.20 16.50L76.41 28.75Q81.61 31.75 81.61 37.75L81.61 62.25Q81.61 68.25 76.41 71.25L55.20 83.50Q50.00 86.50 44.80 83.50L23.59 71.25Q18.39 68.25 18.39 62.25L18.39 37.75Q18.39 31.75 23.59 28.75Z" fill="url(#face)" stroke="#1c0204" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M45.67 19.00Q50.00 16.50 54.33 19.00L74.68 30.75Q79.01 33.25 79.01 38.25L79.01 61.75Q79.01 66.75 74.68 69.25L54.33 81.00Q50.00 83.50 45.67 81.00L25.32 69.25Q20.99 66.75 20.99 61.75L20.99 38.25Q20.99 33.25 25.32 30.75Z" fill="none" stroke="#ffd24a" stroke-opacity="1" stroke-width="1.6" stroke-linejoin="round"/>
+  <g clip-path="url(#faceClip)">
+    <rect x="0" y="0" width="100" height="46" fill="url(#gloss)"/>
+  </g>
+  
+  <g fill="#000" opacity=".5" filter="url(#soft)" transform="translate(0 2.5)">
+      <path d="M28 63 24 37 38.5 48.5 50 31 61.5 48.5 76 37 72 63Z"/>
+      <rect x="28" y="66" width="44" height="7" rx="2.5"/>
+      <circle cx="24" cy="36" r="4.2"/>
+      <circle cx="50" cy="29.5" r="4.2"/>
+      <circle cx="76" cy="36" r="4.2"/>
+  </g>
+  <g fill="#1c0204" stroke="#1c0204" stroke-width="6" stroke-linejoin="round">
+      <path d="M28 63 24 37 38.5 48.5 50 31 61.5 48.5 76 37 72 63Z"/>
+      <rect x="28" y="66" width="44" height="7" rx="2.5"/>
+      <circle cx="24" cy="36" r="4.2"/>
+      <circle cx="50" cy="29.5" r="4.2"/>
+      <circle cx="76" cy="36" r="4.2"/>
+  </g>
+  <g fill="url(#glyph)">
+      <path d="M28 63 24 37 38.5 48.5 50 31 61.5 48.5 76 37 72 63Z"/>
+      <rect x="28" y="66" width="44" height="7" rx="2.5"/>
+      <circle cx="24" cy="36" r="4.2"/>
+      <circle cx="50" cy="29.5" r="4.2"/>
+      <circle cx="76" cy="36" r="4.2"/>
+  </g>
+    <circle cx="50" cy="55" r="3.6" fill="#d8262a" stroke="#6e0a0d" stroke-width="1.4"/>
+    <circle cx="37" cy="57" r="2.4" fill="#d8262a" stroke="#6e0a0d" stroke-width="1.2"/>
+    <circle cx="63" cy="57" r="2.4" fill="#d8262a" stroke="#6e0a0d" stroke-width="1.2"/>
+</svg>

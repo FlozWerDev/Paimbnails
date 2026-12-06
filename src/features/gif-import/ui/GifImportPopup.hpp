@@ -19,6 +19,8 @@ namespace paimon::gifimport {
 
 struct ProcessingProgress;
 struct SourceLoadState;
+struct HistoryEntry;
+struct HistoryRecordState;
 
 class GifImportPopup : public PaimonPopup {
 public:
@@ -27,11 +29,13 @@ public:
 
 private:
     bool init() override;
-    void buildSourcePanel();
+    void buildSourcePanel(cocos2d::CCMenu* menu);
     void buildOptionsPanel(cocos2d::CCMenu* menu);
     void cancelSourceLoad();
 
     void pickSource();
+    void openHistory();
+    void loadFromHistory(HistoryEntry const& entry, bool restoreOptions);
     void loadSource(std::filesystem::path const& path);
     void loadAnimated(
         std::filesystem::path const& path,
@@ -46,7 +50,20 @@ private:
         std::filesystem::path const& path,
         std::shared_ptr<std::vector<std::uint8_t>> bytes);
     void loadVideo(std::filesystem::path const& path);
-    void applySource(std::filesystem::path const& path, std::shared_ptr<SourceAnimation> source);
+    void applySource(
+        std::filesystem::path const& path,
+        std::shared_ptr<SourceAnimation> source,
+        std::shared_ptr<std::vector<std::uint8_t>> sourceBytes = nullptr,
+        std::string mediaType = {});
+    void recordActiveHistory(
+        std::filesystem::path const& path,
+        std::shared_ptr<SourceAnimation> const& source,
+        std::shared_ptr<std::vector<std::uint8_t>> const& sourceBytes,
+        std::string const& mediaType,
+        std::string const& existingId,
+        std::string const& displayName,
+        std::string const& logicalOriginalPath);
+    void markActiveHistoryImported();
     void requestProcess();
     void startProcess();
     void applyProcessed(BuildResult result);
@@ -106,6 +123,11 @@ private:
     int m_previewFrame = 0;
     float m_previewElapsed = 0.f;
     std::uint64_t m_previewVersion = 0;
+    std::string m_activeHistoryId;
+    std::string m_pendingHistoryId;
+    std::string m_pendingHistoryName;
+    std::string m_pendingHistoryOriginalPath;
+    std::shared_ptr<HistoryRecordState> m_historyRecordState;
 
     cocos2d::CCLabelBMFont* m_fileLabel = nullptr;
     cocos2d::CCLabelBMFont* m_statsLabel = nullptr;

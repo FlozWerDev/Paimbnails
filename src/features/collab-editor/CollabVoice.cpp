@@ -59,7 +59,7 @@ FMOD::System* fmodSystem() {
 
 float voiceVolume() {
     double v = Mod::get()->getSettingValue<double>("collab-voice-volume");
-    return std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 1.0)) : 1.f;
+    return std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 2.0)) : 1.f;
 }
 
 float vadThreshold() {
@@ -198,10 +198,11 @@ CollabVoice::CollabVoice() {
         m_voiceEnabled.store(v, std::memory_order_relaxed);
     });
     listenForSettingChanges<double>("collab-voice-volume", [this](double v) {
-        float vol = std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 1.0)) : 1.f;
+        float vol = std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 2.0)) : 1.f;
         m_voiceVolume.store(vol, std::memory_order_relaxed);
+        float effective = m_deafened ? 0.f : vol;
         for (auto& [id, speaker] : m_speakers) {
-            if (speaker && speaker->channel) speaker->channel->setVolume(vol);
+            if (speaker && speaker->channel) speaker->channel->setVolume(effective);
         }
     });
     listenForSettingChanges<double>("collab-voice-sensitivity", [this](double v) {
@@ -225,6 +226,15 @@ void CollabVoice::setMicEnabled(bool enabled) {
         }
     } else {
         stopRecording();
+    }
+}
+
+void CollabVoice::setDeafened(bool deafened) {
+    if (m_deafened == deafened) return;
+    m_deafened = deafened;
+    float effective = deafened ? 0.f : m_voiceVolume.load(std::memory_order_relaxed);
+    for (auto& [id, speaker] : m_speakers) {
+        if (speaker && speaker->channel) speaker->channel->setVolume(effective);
     }
 }
 
@@ -396,7 +406,8 @@ CollabVoice::Speaker* CollabVoice::speakerFor(int clientId, std::string const& n
         detachSpeaker(*speaker);
         return nullptr;
     }
-    speaker->channel->setVolume(m_voiceVolume.load(std::memory_order_relaxed));
+    float vol = m_deafened ? 0.f : m_voiceVolume.load(std::memory_order_relaxed);
+    speaker->channel->setVolume(vol);
 
     auto* raw = speaker.get();
     m_speakers[clientId] = std::move(speaker);
@@ -404,7 +415,7 @@ CollabVoice::Speaker* CollabVoice::speakerFor(int clientId, std::string const& n
 }
 
 void CollabVoice::onRemoteFrame(int from, std::string const& name, std::string const& b64) {
-    if (!m_voiceEnabled.load(std::memory_order_relaxed) || from <= 0 ||
+    if (m_deafened || !m_voiceEnabled.load(std::memory_order_relaxed) || from <= 0 ||
         b64.size() > ((kFifoMaxSamples + 2) / 3) * 4) return;
 
     std::vector<uint8_t> bytes;

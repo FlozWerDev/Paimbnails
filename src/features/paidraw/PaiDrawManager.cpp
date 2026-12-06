@@ -3,6 +3,7 @@
 #include "../../framework/EventBus.hpp"
 #include "../../utils/AccountVerifier.hpp"
 #include "../../utils/HttpClient.hpp"
+#include "../../utils/HttpUrl.hpp"
 #include "../../utils/JsonHelper.hpp"
 #include "../../utils/MainThreadDelay.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
@@ -58,14 +59,13 @@ uint64_t jsonUInt64(matjson::Value const& value, char const* key, uint64_t fallb
     return fallback;
 }
 
-// the GD session token (GJP2) must only ever go to the official PaiDraw
-// hosts; a hand-edited save file can point the server URL anywhere.
-bool isOfficialPaiDrawUrl(std::string url) {
-    if (auto scheme = url.find("://"); scheme != std::string::npos) url = url.substr(scheme + 3);
-    url = url.substr(0, url.find_first_of("/:?#"));
-    url = geode::utils::string::toLower(url);
-    return url == "paimbnailsbot.onrender.com"
-        || url == "paimbnails-emote.vercel.app";
+// PaiDraw credentials must only ever go to the official PaiDraw hosts over
+// HTTPS on the default port; a hand-edited save file can point the URL anywhere.
+bool isOfficialPaiDrawUrl(std::string_view url) {
+    auto parsed = paimon::net::parseHttpUrl(url);
+    if (!parsed || parsed->scheme != "https" || parsed->port != 443) return false;
+    return parsed->host == "paimbnailsbot.onrender.com"
+        || parsed->host == "paimbnails-emote.vercel.app";
 }
 
 std::string trimString(std::string value) {
@@ -342,7 +342,6 @@ void PaiDrawManager::authenticate() {
     auto payload = matjson::makeObject({
         {"accountID", accountManager->m_accountID},
         {"username", std::string(accountManager->m_username)},
-        {"sessionToken", std::string(accountManager->m_GJP2)},
         {"savedJwt", snapshot().authToken},
         {"client", "PaiDraw/Geode"},
     });
@@ -1155,17 +1154,20 @@ void PaiDrawManager::requestJson(
     auto url = base + path;
     auto req = geode::utils::web::WebRequest();
     req.timeout(asp::Duration::fromSecs(10));
+    req.followRedirects(false);
     req.acceptEncoding("gzip, deflate");
     req.header("Accept", "application/json");
 
-    if (requireAuth) {
-        auto token = snapshot().authToken;
-        if (!token.empty()) {
-            req.header("Authorization", fmt::format("Bearer {}", token));
+    if (isOfficialPaiDrawUrl(base)) {
+        if (requireAuth) {
+            auto token = snapshot().authToken;
+            if (!token.empty()) {
+                req.header("Authorization", fmt::format("Bearer {}", token));
+            }
         }
-    }
-    if (auto const sessionToken = HttpClient::get().getSessionToken(); !sessionToken.empty()) {
-        req.header("X-Session-Token", sessionToken);
+        if (auto const sessionToken = HttpClient::get().getSessionToken(); !sessionToken.empty()) {
+            req.header("X-Session-Token", sessionToken);
+        }
     }
 
     if (body) {

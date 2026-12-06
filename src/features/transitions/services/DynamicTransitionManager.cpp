@@ -6,6 +6,7 @@
 #include "NativeSceneNavigation.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SceneIdentity.hpp"
 #include <array>
 #include <chrono>
@@ -54,13 +55,17 @@ std::string sceneKey(CCScene* scene) {
 }
 
 bool isBackButton(CCMenuItem* button) {
-    auto const id = button->getID().view();
-    if (id.find("back") != std::string_view::npos || id.find("return") != std::string_view::npos)
+    if (!button) return false;
+    std::string const id = button->getID();
+    if (id.find("back") != std::string::npos || id.find("return") != std::string::npos)
         return true;
     auto* item = typeinfo_cast<CCMenuItemSprite*>(button);
-    auto* sprite = item ? typeinfo_cast<CCSprite*>(item->getNormalImage()) : nullptr;
-    auto* frame = CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName("GJ_arrow_01_001.png");
-    return sprite && frame && sprite->getTexture() == frame->getTexture() &&
+    auto* normal = paimon::safeNormalImage(item);
+    auto* sprite = normal ? typeinfo_cast<CCSprite*>(normal) : nullptr;
+    if (!sprite) return false;
+    auto* cache = CCSpriteFrameCache::sharedSpriteFrameCache();
+    auto* frame = cache ? cache->spriteFrameByName("GJ_arrow_01_001.png") : nullptr;
+    return frame && sprite->getTexture() == frame->getTexture() &&
         sprite->getTextureRect().equals(frame->getRect());
 }
 

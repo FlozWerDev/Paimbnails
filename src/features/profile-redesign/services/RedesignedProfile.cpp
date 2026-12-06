@@ -35,6 +35,8 @@
 #include "../../emotes/EmoteRenderer.hpp"
 #include "../../emotes/services/EmoteService.hpp"
 #include "../../profiles/services/OwnProfileStats.hpp"
+#include "../../collab-credits/ui/ProfileCollabStat.hpp"
+#include "../../profiles/services/VanillaProfileLayout.hpp"
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/binding/CCScrollLayerExt.hpp>
 #include <Geode/cocos/extensions/GUI/CCControlExtension/CCScale9Sprite.h>
@@ -89,7 +91,7 @@ public:
 
         bool const spanish = Localization::get().getLanguage() == Localization::Language::SPANISH;
         char const* const titles[] = {spanish ? "Publicaciones" : "Posts",
-            spanish ? "Resenas" : "Reviews", spanish ? "Visitas" : "Views", spanish ? "Niveles" : "Levels"};
+            spanish ? "Reseñas" : "Reviews", spanish ? "Visitas" : "Views", spanish ? "Niveles" : "Levels"};
         auto const tabs = profileActivityTabs(area.width, area.height);
         char const* const tabIDs[] = {"rd-activity-posts"_spr, "rd-activity-reviews"_spr, "rd-activity-views"_spr, "rd-activity-levels"_spr};
         for (std::size_t index = 0; index < tabs.size(); ++index) {
@@ -428,9 +430,106 @@ static bool arrangeAccountRail(CCMenu* menu, ProfileRect const& area) {
     return !buttons.empty();
 }
 
+static bool isNodeInsideRedesign(CCNode* node) {
+    if (!node) return false;
+    std::string const rdPrefix = "rd-"_spr;
+    for (CCNode* p = node->getParent(); p; p = p->getParent()) {
+        auto const id = std::string(p->getID());
+        if (id.rfind(rdPrefix, 0) == 0) return true;
+    }
+    return false;
+}
+
+static CCNode* selectBestRelocateMatch(std::vector<CCNode*> const& matches) {
+    if (matches.empty()) return nullptr;
+    for (auto* n : matches) {
+        if (n && !isNodeInsideRedesign(n) && n->isVisible()) return n;
+    }
+    for (auto* n : matches) {
+        if (n && !isNodeInsideRedesign(n)) return n;
+    }
+    for (auto* n : matches) {
+        if (n && n->isVisible()) return n;
+    }
+    return matches.front();
+}
+
+static bool arrangeFooterRow(CCMenu* menu, float maxWidth, float maxHeight = 22.f, float gap = 7.f) {
+    if (!menu) return false;
+    constexpr std::string_view order[] = {
+        "comment-history-button",
+        "my-levels-button",
+        "rd-generated-my-levels"_spr,
+        "my-lists-button",
+        "rd-generated-my-lists"_spr,
+        "paimon-thumb-count-btn"_spr,
+        "copy-icons-button"_spr,
+        "2p-toggler"_spr,
+        "profile-music-pause-button"_spr,
+    };
+    std::vector<CCNode*> buttons;
+    if (auto* kids = menu->getChildren()) {
+        for (auto* node : CCArrayExt<CCNode*>(kids)) {
+            if (node && node->isVisible()) buttons.push_back(node);
+        }
+    }
+    std::stable_sort(buttons.begin(), buttons.end(), [&](auto* left, auto* right) {
+        return std::find(std::begin(order), std::end(order), left->getID()) <
+            std::find(std::begin(order), std::end(order), right->getID());
+    });
+
+    menu->setLayout(nullptr);
+    std::vector<float> baseScales;
+    std::vector<float> baseWidths;
+    baseScales.reserve(buttons.size());
+    baseWidths.reserve(buttons.size());
+
+    float totalW = 0.f;
+    for (auto* node : buttons) {
+        auto const bounds = node->getContentSize();
+        float const maxDim = std::max(1.f, std::max(bounds.width, bounds.height));
+        float const baseScale = std::min(1.f, maxHeight / maxDim);
+        float const w = std::max(1.f, bounds.width) * baseScale;
+        baseScales.push_back(baseScale);
+        baseWidths.push_back(w);
+        totalW += w;
+    }
+    if (buttons.size() > 1) {
+        totalW += gap * static_cast<float>(buttons.size() - 1);
+    }
+
+    float const availW = std::max(24.f, maxWidth - 12.f);
+    float const shrink = (totalW > availW) ? (availW / totalW) : 1.f;
+    float const rowW = menu->getContentSize().width;
+    float const rowH = menu->getContentSize().height;
+    float const finalTotalW = totalW * shrink;
+    float const finalGap = gap * shrink;
+    float cursorX = (rowW - finalTotalW) * 0.5f;
+
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        auto* node = buttons[i];
+        float const scale = baseScales[i] * shrink;
+        float const w = baseWidths[i] * shrink;
+        node->setScale(scale);
+        if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) item->m_baseScale = scale;
+        node->setPosition({cursorX + w * 0.5f, rowH * 0.5f});
+        cursorX += w + finalGap;
+    }
+    menu->setUserObject("rd-layout-signature"_spr, CCString::create(accountRailSignature(menu)));
+    return !buttons.empty();
+}
+
+// the icon row has its own gjcommentlistlayer; hide only the account-comments list.
+static GJCommentListLayer* asVanillaCommentList(cocos2d::CCNode* node) {
+    auto* list = typeinfo_cast<GJCommentListLayer*>(node);
+    if (!list || list->getID() == "icon-background") return nullptr;
+    return list;
+}
+
 static void collectNodesByID(CCNode* root, std::string const& id, std::vector<CCNode*>& out) {
     if (!root) return;
-    // content cells have their own badges and controls; they belong to the post/level.
+    // content cells and the hidden vanilla comments list own their own badges/controls.
+    if (typeinfo_cast<CommentCell*>(root) || asVanillaCommentList(root)) return;
     if (root->getID() == "rd-comment-content"_spr || root->getID() == "rd-level-container"_spr ||
         root->getID() == "rd-activity-panel"_spr) return;
     if (root->getID() == id) out.push_back(root);
@@ -471,20 +570,13 @@ static std::unordered_set<std::string> const& relocatableIDs(bool /*ownProfile*/
         "profile-settings-button"_spr, "thumbs-gear-button"_spr, "profile-info-button"_spr,
         "add-moderator-button"_spr, "ban-user-button"_spr,
         "paimon-moderator-badge"_spr, "paimon-admin-badge"_spr,
-        "paimon-custom-badge"_spr, "paimon-user-status-dot"_spr,
-        "paimon-level-badge"_spr,
+        "paimon-helper-badge"_spr, "paimon-idea-badge"_spr, "paimon-vip-badge"_spr,
+        "paimon-user-status-dot"_spr,
         "profile-reviews-btn"_spr, "rate-profile-btn"_spr,
         "paimon-thumb-count-btn"_spr, "profile-music-pause-button"_spr,
         "copy-icons-button"_spr, "2p-toggler"_spr,
     };
     return ids;
-}
-
-// the icon row has its own gjcommentlistlayer; hide only the account-comments list.
-static GJCommentListLayer* asVanillaCommentList(cocos2d::CCNode* node) {
-    auto* list = typeinfo_cast<GJCommentListLayer*>(node);
-    if (!list || list->getID() == "icon-background") return nullptr;
-    return list;
 }
 
 static bool hasVisibleVanillaCommentList(cocos2d::CCLayer* layer) {
@@ -498,7 +590,7 @@ static bool hasVisibleVanillaCommentList(cocos2d::CCLayer* layer) {
 
 bool needsSettlePass(cocos2d::CCLayer* layer, cocos2d::CCNode* buttonMenu, bool ownProfile) {
     if (!layer) return false;
-    for (auto const* id : {"rd-options-rail"_spr, "rd-socials-rail"_spr}) {
+    for (auto const* id : {"rd-options-rail"_spr, "rd-socials-rail"_spr, "rd-bottom-row"_spr}) {
         if (auto* rail = layer->getChildByID(id)) {
             auto* signature = typeinfo_cast<CCString*>(rail->getUserObject("rd-layout-signature"_spr));
             if (signature && signature->getCString() != accountRailSignature(rail)) return true;
@@ -512,6 +604,7 @@ bool needsSettlePass(cocos2d::CCLayer* layer, cocos2d::CCNode* buttonMenu, bool 
     std::unordered_set<std::string> seen;
     auto walk = [&](auto const& self, CCNode* node, bool insideRd) -> void {
         if (!node || needs) return;
+        if (typeinfo_cast<CommentCell*>(node) || asVanillaCommentList(node)) return;
         auto const id = std::string(node->getID());
         if (id == "rd-comment-content"_spr || id == "rd-level-container"_spr || id == "rd-activity-panel"_spr) return;
         bool const rd = insideRd || id.rfind(rdPrefix, 0) == 0;
@@ -658,6 +751,7 @@ static void hideVanillaChrome(CCNode* root) {
         "floor-line", "username-label", "global-rank-label",
         "global-rank-icon", "my-stuff-label", "my-stuff-arrow",
         "my-levels-hint", "my-lists-hint",
+        "paimon-vanilla-top-right-menu"_spr, "paimon-vanilla-right-menu"_spr,
     };
     static constexpr std::string_view idFragments[] = {
         "global-rank", "my-stuff",
@@ -751,6 +845,7 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
 
     Ref<GJUserScore> scoreRef = score;
     prepareInPlace(layer);
+    paimon::profiles::ensureNativeButtonIDs(layer, buttonMenu);
 // remove stale clips from older builds; they broke vanilla scroll state.
     removeByID(layer, "rd-comments-clip"_spr);
 // refresh can leave old lists behind; hide every account-comments list.
@@ -842,11 +937,13 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
             }
         }
         if (matches.empty()) return false;
-        CCNode* node = matches.front();
-        for (size_t i = 1; i < matches.size(); ++i) matches[i]->removeFromParent();
+        CCNode* node = selectBestRelocateMatch(matches);
+        for (auto* m : matches) {
+            if (m != node) m->removeFromParent();
+        }
         if (node->getParent() != destination) {
             node->retain();
-            node->removeFromParent();
+            node->removeFromParentAndCleanup(false);
             destination->addChild(node);
             node->release();
         }
@@ -897,8 +994,8 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
     const CCPoint socialCenter{socialArea.centerX(), socialArea.centerY()};
     auto* socialsRail = makeRail(socialCenter, {socialArea.width, socialArea.height}, "rd-socials-rail"_spr);
     removeGeneratedChildren(socialsRail);
-    // separate the previous second column into its own panel on the right.
-    for (auto const* id : {"friend-button", "notifications-button", "settings-button", "follow-button", "socials-button"}) {
+    // Place socials-button at the top of the right rail (ColumnLayout is axis-reversed).
+    for (auto const* id : {"socials-button", "friend-button", "notifications-button", "settings-button", "follow-button"}) {
         relocate(socialsRail, id);
     }
     hideInlineSocialButtons(layer);
@@ -1051,7 +1148,6 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
         auto* menu = getOrCreateMenu(
             "rd-username"_spr, {contentX, headerY + 17.f}, {rowW, kRowH}
         );
-        removeGeneratedChildren(menu);
         menu->setLayout(nullptr);
 
         auto const picCfg = ProfilePicCustomizer::get().getConfig();
@@ -1061,33 +1157,69 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
         }
         char const* nameFont = (ownProfile && !picCfg.profileFont.empty())
             ? picCfg.profileFont.c_str() : "bigFont.fnt";
+        auto const& nc = picCfg.nameConfig;
+        std::string nameSig = fmt::format(
+            "{}|{}|{}|{}|{}",
+            std::string(score->m_userName), nameFont, ownProfile ? 1 : 0,
+            static_cast<int>(rowW + 0.5f), nc.enabled ? 1 : 0
+        );
+        if (ownProfile && nc.enabled) {
+            nameSig += fmt::format(
+                "|{},{},{}|{}|{},{},{}|{},{},{}|{},{},{}|{}|{:.3f}|{}|{},{},{}|{}|{},{},{}|{}|{:.3f}|{:.3f}",
+                nc.color.r, nc.color.g, nc.color.b,
+                nc.gradientMode,
+                nc.gradA.r, nc.gradA.g, nc.gradA.b,
+                nc.gradB.r, nc.gradB.g, nc.gradB.b,
+                nc.gradC.r, nc.gradC.g, nc.gradC.b,
+                nc.gradAnim, nc.gradSpeed,
+                nc.outline ? 1 : 0, nc.outlineColor.r, nc.outlineColor.g, nc.outlineColor.b,
+                nc.glow ? 1 : 0, nc.glowColor.r, nc.glowColor.g, nc.glowColor.b,
+                nc.letterAnim, nc.letterSpeed, nc.letterAmount
+            );
+        }
 
-        auto nameLabel = CCLabelBMFont::create(std::string(score->m_userName).c_str(), nameFont);
-        if (!nameLabel) {
-            nameLabel = CCLabelBMFont::create(std::string(score->m_userName).c_str(), "bigFont.fnt");
+        // Reuse the existing animated username across async settle passes so
+        // late-arriving badges/comments do not restart the per-letter animation.
+        auto* existingName = menu->getChildByID("rd-generated-username"_spr);
+        auto* prevNameSig = existingName
+            ? typeinfo_cast<CCString*>(existingName->getUserObject("rd-name-sig"_spr))
+            : nullptr;
+        bool const reuseName = prevNameSig && std::string(prevNameSig->getCString()) == nameSig;
+        if (reuseName) {
+            removeByID(menu, "rd-generated-gd-badge"_spr);
+        } else {
+            removeGeneratedChildren(menu);
         }
-        if (!nameLabel) return;
-        nameLabel->limitLabelWidth(rowW - (kSlotW + kNameGap) * 2.f, 0.62f, 0.3f);
-        if (ownProfile && picCfg.nameConfig.enabled) {
-            paimon::profile_name::decorate(nameLabel, picCfg.nameConfig);
-        }
-        CCNode* nameNode = nullptr;
-        if (auto nameBtn = CCMenuItemExt::createSpriteExtra(nameLabel, [scoreRef, layer](CCMenuItemSpriteExtra*) {
-                if (!scoreRef) return;
-                std::string const name = scoreRef->m_userName;
-                auto* store = paimon::profiles::IdentityStore::get(layer);
-                if (store && !store->entries().empty()) {
-                    if (auto* popup = ProfileIdentityPopup::create(name, store->entries())) {
-                        popup->show();
+
+        CCNode* nameNode = reuseName ? existingName : nullptr;
+        if (!nameNode) {
+            auto nameLabel = CCLabelBMFont::create(std::string(score->m_userName).c_str(), nameFont);
+            if (!nameLabel) {
+                nameLabel = CCLabelBMFont::create(std::string(score->m_userName).c_str(), "bigFont.fnt");
+            }
+            if (!nameLabel) return;
+            nameLabel->limitLabelWidth(rowW - (kSlotW + kNameGap) * 2.f, 0.62f, 0.3f);
+            if (ownProfile && nc.enabled) {
+                paimon::profile_name::decorate(nameLabel, nc);
+            }
+            if (auto nameBtn = CCMenuItemExt::createSpriteExtra(nameLabel, [scoreRef, layer](CCMenuItemSpriteExtra*) {
+                    if (!scoreRef) return;
+                    std::string const name = scoreRef->m_userName;
+                    auto* store = paimon::profiles::IdentityStore::get(layer);
+                    if (store && !store->entries().empty()) {
+                        if (auto* popup = ProfileIdentityPopup::create(name, store)) {
+                            popup->show();
+                        }
+                        return;
                     }
-                    return;
-                }
-                geode::utils::clipboard::write(name);
-                Notification::create("Username copied", NotificationIcon::Info, 1.0f)->show();
-            })) {
-            nameBtn->setID("rd-generated-username"_spr);
-            menu->addChild(nameBtn);
-            nameNode = nameBtn;
+                    geode::utils::clipboard::write(name);
+                    Notification::create("Username copied", NotificationIcon::Info, 1.0f)->show();
+                })) {
+                nameBtn->setID("rd-generated-username"_spr);
+                nameBtn->setUserObject("rd-name-sig"_spr, CCString::create(nameSig));
+                menu->addChild(nameBtn);
+                nameNode = nameBtn;
+            }
         }
 
         if (score->m_modBadge > 0) {
@@ -1104,19 +1236,32 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
         for (auto const& id : {
             "flozwer.paimbnails2/paimon-moderator-badge",
             "flozwer.paimbnails2/paimon-admin-badge",
+            "flozwer.paimbnails2/paimon-helper-badge",
+            "flozwer.paimbnails2/paimon-idea-badge",
+            "flozwer.paimbnails2/paimon-vip-badge",
             "flozwer.paimbnails2/paimon-user-status-dot",
         }) relocate(menu, id);
 
         float const midX = rowW / 2.f;
         float const midY = kRowH / 2.f;
-        float const nameHalf = nameNode ? nameNode->getScaledContentSize().width / 2.f : 0.f;
-        if (nameNode) nameNode->setPosition({midX, midY});
+        float nameHalf = 0.f;
+        if (nameNode) {
+            if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(nameNode)) {
+                nameHalf = nameNode->getContentSize().width * item->m_baseScale * 0.5f;
+            } else {
+                nameHalf = nameNode->getScaledContentSize().width * 0.5f;
+            }
+            nameNode->setPosition({midX, midY});
+        }
 
         // nearest to the name first, then outward.
         float leftEdge = midX - nameHalf - kNameGap;
         for (auto const& id : std::vector<std::string>{
             "flozwer.paimbnails2/paimon-admin-badge",
             "flozwer.paimbnails2/paimon-moderator-badge",
+            "flozwer.paimbnails2/paimon-helper-badge",
+            "flozwer.paimbnails2/paimon-idea-badge",
+            "flozwer.paimbnails2/paimon-vip-badge",
             "rd-generated-gd-badge"_spr,
         }) {
             auto* node = menu->getChildByID(id);
@@ -1136,16 +1281,18 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
             rankTitle->setID("rd-rank-title"_spr);
             rankTitle->setScale(0.36f);
             rankTitle->setColor({170, 205, 235});
-            rankTitle->setPosition({contentRight - 48.f, headerY + 24.f});
+            rankTitle->setAnchorPoint({1.f, 0.5f});
+            rankTitle->setPosition({contentRight - 28.f, headerY + 24.f});
             rankTitle->setZOrder(Z_CONTENT);
             layer->addChild(rankTitle);
 
             auto rankText = fmt::format("#{}", GameToolbox::pointsToString(score->m_globalRank));
             auto* rankValue = CCLabelBMFont::create(rankText.c_str(), "bigFont.fnt");
             rankValue->setID("rd-rank-value"_spr);
-            rankValue->limitLabelWidth(54.f, 0.35f, 0.22f);
+            rankValue->limitLabelWidth(48.f, 0.35f, 0.22f);
             rankValue->setColor({255, 226, 92});
-            rankValue->setPosition({contentRight - 48.f, headerY + 13.f});
+            rankValue->setAnchorPoint({1.f, 0.5f});
+            rankValue->setPosition({contentRight - 28.f, headerY + 13.f});
             rankValue->setZOrder(Z_CONTENT);
             layer->addChild(rankValue);
         }
@@ -1221,6 +1368,13 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
         addStat(moons, "GJ_moonsIcon_001.png", {109, 215, 249}, "moons");
         addStat(demons, "GJ_demonIcon_001.png", {240, 140, 140}, "demons");
         addStat(score->m_creatorPoints, "GJ_hammerIcon_001.png", {182, 186, 186}, "creator-points");
+        if (score->m_accountID > 0) {
+            auto const collabChipID = fmt::format("{}rd-generated-stat-{}", ""_spr, statIndex++);
+            if (auto* collabBtn = paimon::collabs::createRedesignedCollabStatButton(
+                    score->m_accountID, std::string(score->m_userName), collabChipID)) {
+                destination->addChild(collabBtn);
+            }
+        }
         destination = secondary;
         addStat(diamonds, "GJ_diamondsIcon_001.png", {90, 245, 255}, "diamonds");
         addStat(userCoins, "GJ_coinsIcon2_001.png", {255, 255, 255}, "user-coins");
@@ -1258,12 +1412,7 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
     float const footerWidth = contentW - 112.f;
     row->setContentSize({footerWidth, 28.f});
     row->setPosition({contentX, bottomY});
-    {
-        auto* rowLayout = RowLayout::create()->setGap(7.f)->setAxisAlignment(AxisAlignment::Center)
-            ->setCrossAxisOverflow(false)->setAutoScale(true);
-        rowLayout->ignoreInvisibleChildren(true);
-        row->setLayout(rowLayout);
-    }
+    removeGeneratedChildren(row);
     {
         if (auto* bg = paimon::SpriteHelper::safeCreateScale9("square02_small.png")) {
             bg->setContentSize({footerWidth, 30.f});
@@ -1280,16 +1429,21 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
             "comment-history-button", "my-levels-button", "my-lists-button"
         }) relocate(row, id);
         for (auto const* id : {
-            "paimon-thumb-count-btn", "copy-icons-button"
+            "paimon-thumb-count-btn", "copy-icons-button", "2p-toggler"
         }) relocate(row, std::string("flozwer.paimbnails2/") + id);
-        if (ownProfile) {
+
+        auto hasVisibleChild = [&](std::string const& id) -> bool {
+            auto* child = row->getChildByID(id);
+            return child && child->isVisible();
+        };
+        if (score->m_friendReqStatus != 2 && score->m_userID > 0) {
             int const userID = score->m_userID;
             auto addBrowseBtn = [&](std::string const& id, char const* baseFrame,
                                     char const* iconFrame, char const* caption,
                                     std::function<void()> cb) {
                 if (row->getChildByID(id)) return;
-                if (id == "rd-generated-my-levels"_spr && row->getChildByID("my-levels-button")) return;
-                if (id == "rd-generated-my-lists"_spr && row->getChildByID("my-lists-button")) return;
+                if (id == "rd-generated-my-levels"_spr && hasVisibleChild("my-levels-button")) return;
+                if (id == "rd-generated-my-lists"_spr && hasVisibleChild("my-lists-button")) return;
                 CCNode* content = nullptr;
                 if (baseFrame) {
                     if (auto base = paimon::SpriteHelper::safeCreateWithFrameName(baseFrame)) {
@@ -1307,26 +1461,31 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
                 if (!content) content = ButtonSprite::create(caption, "bigFont.fnt", "GJ_button_05.png", 0.7f);
                 if (!content) return;
                 float maxDim = std::max(content->getContentWidth(), content->getContentHeight());
-                if (maxDim > 1.f) content->setScale(31.f / maxDim);
+                if (maxDim > 1.f) content->setScale(22.f / maxDim);
                 if (auto btn = CCMenuItemExt::createSpriteExtra(content,
                         [cb](CCMenuItemSpriteExtra*) { if (cb) cb(); })) {
                     btn->setID(id);
-                    btn->setLayoutOptions(AxisLayoutOptions::create()->setScaleLimits(0.45f, 1.f));
                     row->addChild(btn);
                 }
             };
-            addBrowseBtn("rd-generated-my-levels"_spr, nullptr, "accountBtn_myLevels_001.png", "Levels", [userID] {
-                auto obj = GJSearchObject::create(SearchType::UsersLevels, std::to_string(userID));
-                CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, LevelBrowserLayer::scene(obj)));
-            });
-            addBrowseBtn("rd-generated-my-lists"_spr, "GJ_plainBtn_001.png", "GJ_listAddBtn_001.png", "Lists", [] {
-                auto obj = GJSearchObject::create(SearchType::MyLists, "");
-                CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, LevelBrowserLayer::scene(obj)));
-            });
+            if (!hasVisibleChild("my-levels-button")) {
+                addBrowseBtn("rd-generated-my-levels"_spr, nullptr, "accountBtn_myLevels_001.png", "Levels", [userID] {
+                    auto obj = GJSearchObject::create(SearchType::UsersLevels, std::to_string(userID));
+                    CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, LevelBrowserLayer::scene(obj)));
+                });
+            }
+            if (!hasVisibleChild("my-lists-button")) {
+                addBrowseBtn("rd-generated-my-lists"_spr, "GJ_plainBtn_001.png", "GJ_listAddBtn_001.png", "Lists", [userID] {
+                    auto obj = GJSearchObject::create(SearchType::UsersLevels, std::to_string(userID));
+                    if (obj) obj->m_searchMode = 1;
+                    CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, LevelBrowserLayer::scene(obj)));
+                });
+            }
         }
         relocate(row, "flozwer.paimbnails2/profile-music-pause-button");
 
-        row->updateLayout();
+        bool const hasFooter = arrangeFooterRow(row, footerWidth, 22.f, 7.f);
+        row->setVisible(hasFooter);
 // size the bottom panel to the buttons it holds.
         if (auto* bg = layer->getChildByID("rd-bottom-row-bg"_spr)) {
             int n = 0;
@@ -1337,7 +1496,7 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
                 content += ch->getScaledContentSize().width;
                 ++n;
             }
-            if (n <= 0) {
+            if (!hasFooter || n <= 0) {
                 bg->setVisible(false);
                 row->setVisible(false);
             } else {
@@ -1380,16 +1539,38 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
     }
     {
         auto const position = CCPoint{contentRight - 28.f, bottomY};
-        auto* navigation = getOrCreateMenu("rd-comment-navigation"_spr, position, {48.f, 20.f});
-        navigation->setLayout(RowLayout::create()->setGap(6.f)->setCrossAxisOverflow(false));
+        auto fitCompactRow = [](CCMenu* menu) {
+            if (!menu) return;
+            auto* rowLayout = RowLayout::create()->setGap(6.f)->setAutoScale(true)->setCrossAxisOverflow(false);
+            rowLayout->ignoreInvisibleChildren(true);
+            menu->setLayout(rowLayout);
+            if (auto* kids = menu->getChildren()) {
+                for (auto* ch : CCArrayExt<CCNode*>(kids)) {
+                    if (!ch) continue;
+                    auto const sz = ch->getContentSize();
+                    float const maxDim = std::max(sz.width, sz.height);
+                    if (maxDim > 22.f) {
+                        float const scale = 22.f / maxDim;
+                        ch->setScale(scale);
+                        if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(ch)) item->m_baseScale = scale;
+                        ch->setLayoutOptions(AxisLayoutOptions::create()->setScaleLimits(0.35f, scale));
+                    } else {
+                        ch->setLayoutOptions(AxisLayoutOptions::create()->setScaleLimits(0.35f, 1.f));
+                    }
+                }
+            }
+            menu->updateLayout();
+        };
+
+        auto* navigation = getOrCreateMenu("rd-comment-navigation"_spr, position, {48.f, 24.f});
         relocate(navigation, "prev-page-button");
         relocate(navigation, "next-page-button");
-        navigation->updateLayout();
-        auto* reviews = getOrCreateMenu("rd-review-actions"_spr, position, {48.f, 20.f});
-        reviews->setLayout(RowLayout::create()->setGap(6.f)->setCrossAxisOverflow(false));
+        fitCompactRow(navigation);
+
+        auto* reviews = getOrCreateMenu("rd-review-actions"_spr, position, {48.f, 24.f});
         relocate(reviews, "profile-reviews-btn"_spr);
         relocate(reviews, "rate-profile-btn"_spr);
-        reviews->updateLayout();
+        fitCompactRow(reviews);
         if (auto* activity = typeinfo_cast<ProfileActivityPanel*>(layer->getChildByID("rd-activity-panel"_spr))) {
             activity->updateVisibility();
         }

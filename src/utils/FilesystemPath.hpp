@@ -50,4 +50,34 @@ inline std::filesystem::path toSdkPath(std::filesystem::path const& path) {
 }
 #endif
 
+// Non-throwing directory traversals. Range-based for over std::filesystem::*directory_iterator
+// calls the throwing operator++() even when an error_code was passed to the constructor.
+template <class Fn>
+inline void forEachDirectoryEntry(std::filesystem::path const& dir, Fn&& fn) {
+    try {
+        std::error_code ec;
+        std::filesystem::directory_iterator it(
+            dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        while (!ec && it != end) {
+            fn(*it);
+            it.increment(ec);
+        }
+    } catch (std::filesystem::filesystem_error const&) {
+    }
+}
+
+template <class Fn>
+inline void forEachRecursiveDirectoryEntry(std::filesystem::path const& dir, Fn&& fn) {
+    try {
+        std::error_code ec;
+        std::filesystem::recursive_directory_iterator it(
+            dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        while (!ec && it != end) {
+            fn(*it);
+            it.increment(ec);
+        }
+    } catch (std::filesystem::filesystem_error const&) {
+    }
+}
+
 } // namespace paimon::paths

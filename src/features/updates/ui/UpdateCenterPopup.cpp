@@ -104,7 +104,7 @@ bool UpdateCenterPopup::init() {
         "Check for and install Paimbnails updates. The top card shows your <cy>current version</c> and "
         "status; the list is the full <cy>version history</c> (tap the info icon for release notes). "
         "<cg>Install</c> is green, <cr>Revert</c> to an older build is red. Toggle <co>Betas</c> to "
-        "include prereleases and <co>Auto update</c> to update on launch. <cy>Refresh</c> downloads "
+        "show only beta prereleases and <co>Auto update</c> to update on launch. <cy>Refresh</c> downloads "
         "and reinstalls the latest release, even if its version number has not changed.");
 
     m_headerMenu = CCMenu::create();
@@ -408,15 +408,30 @@ void UpdateCenterPopup::rebuildHistory() {
 
     std::vector<ReleaseInfo> visible;
     for (auto const& release : checker.releases()) {
-        if (release.prerelease && !m_showPrereleases) continue;
+        bool const isBeta = release.prerelease
+            || geode::utils::string::toLower(release.version).find("beta") != std::string::npos;
+        if (m_showPrereleases) {
+            if (!isBeta) continue;
+        } else {
+            if (isBeta) continue;
+        }
         visible.push_back(release);
+    }
+
+    if (m_showPrereleases) {
+        std::stable_sort(visible.begin(), visible.end(), [](ReleaseInfo const& a, ReleaseInfo const& b) {
+            if (a.date != b.date) return a.date > b.date;
+            return UpdateChecker::compareVersions(a.version, b.version) < 0;
+        });
     }
 
     if (visible.empty()) {
         this->showHistoryStatus(
             checker.releasesLoading()
                 ? tr("pai.updates.loading", "Loading history...")
-                : tr("pai.updates.empty", "No releases to show"),
+                : m_showPrereleases
+                    ? tr("pai.updates.empty_betas", "No beta releases to show")
+                    : tr("pai.updates.empty", "No releases to show"),
             false
         );
         return;

@@ -106,7 +106,7 @@ bool ReferenceManagerPopup::init(int initialSelectedId) {
     auto addPill = kit::pill(
         "paim_anim_frameAdd.png",
         "GJ_plusBtn_001.png",
-        tr("Add Image", "Anadir"),
+        tr("Add Image", "Añadir"),
         "GJ_button_01.png",
         {104.f, 24.f},
         [this] { pickNewImage(); }
@@ -288,7 +288,7 @@ void ReferenceManagerPopup::pickNewImage() {
             return;
         }
         PaimonNotify::show(
-            tr("Reference image added", "Imagen de referencia anadida"),
+            tr("Reference image added", "Imagen de referencia añadida"),
             NotificationIcon::Success,
             2.f
         );
@@ -328,7 +328,7 @@ void ReferenceManagerPopup::useHistoryEntry(std::string const& historyId) {
         return;
     }
     PaimonNotify::show(
-        tr("Image added from history", "Imagen anadida desde el historial"),
+        tr("Image added from history", "Imagen añadida desde el historial"),
         NotificationIcon::Success,
         2.f
     );
@@ -419,7 +419,7 @@ void ReferenceManagerPopup::rebuildHistory() {
         auto* empty = kit::label(
             tr(
                 "History is empty.\nImages you add or paste will be saved here globally.",
-                "El historial esta vacio.\nLas imagenes que anadas o pegues se guardaran aqui."
+                "El historial esta vacio.\nLas imagenes que añadas o pegues se guardaran aqui."
             ),
             "chatFont.fnt",
             0.58f,
@@ -555,7 +555,7 @@ void ReferenceManagerPopup::rebuildList() {
     if (entries.empty()) {
         m_selectedId = 0;
         auto* empty = kit::label(
-            tr("No images yet.\nUse Add Image or Paste.", "Sin imagenes aun.\nUsa Anadir o Pegar."),
+            tr("No images yet.\nUse Add Image or Paste.", "Sin imagenes aun.\nUsa Añadir o Pegar."),
             "chatFont.fnt",
             0.55f,
             kit::tint::muted
@@ -662,7 +662,7 @@ void ReferenceManagerPopup::rebuildInspector() {
         auto* hint = kit::label(
             tr(
                 "Add a reference image to place it\nin the editor like a real GD object.\n\nMove, Rotate, Scale & Warp freely!",
-                "Anade una imagen de referencia para\ncolocarla como un objeto real de GD.\n\nMuevela, rotala, escalala y haz Warp!"
+                "Añade una imagen de referencia para\ncolocarla como un objeto real de GD.\n\nMuevela, rotala, escalala y haz Warp!"
             ),
             "chatFont.fnt",
             0.56f,

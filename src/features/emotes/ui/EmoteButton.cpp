@@ -84,11 +84,14 @@ void EmoteButton::loadRandomEmote() {
                     }
 
                     auto maxSize = circle->getMaxTopSize();
-                    float scale = std::min(
-                        maxSize.width / sprite->getContentSize().width,
-                        maxSize.height / sprite->getContentSize().height
-                    );
-                    sprite->setScale(scale);
+                    auto sz = sprite->getContentSize();
+                    if (sz.width > 0.f && sz.height > 0.f) {
+                        float scale = std::min(
+                            maxSize.width / sz.width,
+                            maxSize.height / sz.height
+                        );
+                        sprite->setScale(scale);
+                    }
                     sprite->setPosition(circle->getContentSize() / 2.f);
                     circle->addChild(sprite, 10);
                 }

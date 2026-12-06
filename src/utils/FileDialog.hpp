@@ -23,6 +23,9 @@ namespace pt {
     geode::utils::file::FilePickOptions::Filter gmdFilter();
     // texture studio shared packs.
     geode::utils::file::FilePickOptions::Filter jsonFilter();
+    // Paimon Mods semantic block packages (.pmod).
+    geode::utils::file::FilePickOptions::Filter pmodFilter();
+    geode::utils::file::FilePickOptions::Filter paiFilter();
 
     // fire-and-forget pickers.
     void pickImage(FilePickCallback callback);
@@ -30,12 +33,16 @@ namespace pt {
     void pickGif(FilePickCallback callback);
     void pickGmd(FilePickCallback callback);
     void pickJson(FilePickCallback callback);
+    void pickPmod(FilePickCallback callback);
+    void pickPai(FilePickCallback callback);
     void pickAudio(FilePickCallback callback);
     void pickVideo(FilePickCallback callback);
     void pickMedia(FilePickCallback callback);
     void pickEditorMedia(FilePickCallback callback);
     void saveImage(std::string const& defaultName, FilePickCallback callback);
     void saveJson(std::string const& defaultName, FilePickCallback callback);
+    void savePmod(std::string const& defaultName, FilePickCallback callback);
+    void savePai(std::string const& defaultName, FilePickCallback callback);
     void pickFolder(FilePickCallback callback);
     void pickFolder(std::filesystem::path const& defaultPath, FilePickCallback callback);
     void cancelPendingFilePick();

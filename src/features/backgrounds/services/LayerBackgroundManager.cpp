@@ -1235,8 +1235,6 @@ void LayerBackgroundManager::preloadConfiguredStaticBackgrounds() {
         collectKey(key);
     }
     collectKey("community_hub");
-    collectKey("versus");
-    collectKey("versus_board");
 
     schedulePrewarmStaticPaths(std::move(paths));
 }

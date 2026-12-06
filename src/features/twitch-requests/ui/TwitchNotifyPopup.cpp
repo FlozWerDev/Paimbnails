@@ -82,9 +82,9 @@ bool TwitchNotifyPopup::init() {
         "Muestra un aviso en pantalla cuando tu chat pide un nivel, "
         "estes donde estes.\n\n"
         "La <cy>vista previa</c> de la izquierda imita tu pantalla real: la esquina, el "
-        "tamano y los segundos se ven ahi antes de salir en directo. <cg>Probar en "
+        "tamaño y los segundos se ven ahi antes de salir en directo. <cg>Probar en "
         "pantalla</c> lanza un aviso de ejemplo sobre el juego.\n\n"
-        "El nombre del nivel solo aparece si ya se habia cargado; si no, se ensena la ID.");
+        "El nombre del nivel solo aparece si ya se habia cargado; si no, se enseña la ID.");
     paimon::markDynamicPopup(this);
 
     m_config = notifyConfig();
@@ -241,7 +241,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
     items.push_back(kit::makeCard(size.width, "Como se ve", {255, 205, 61}, {
         kit::makeSliderRow(
             innerW,
-            "Tamano", "Lo grande que sale la tarjeta.",
+            "Tamaño", "Lo grande que sale la tarjeta.",
             m_config.scale, kNotifyMinScale, kNotifyMaxScale,
             [](double value) { return fmt::format("{:.0f}%", value * 100.0); },
             [this](double value) {
@@ -263,7 +263,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeToggleRow(
             innerW,
-            "Nombre del nivel", "Si todavia no se conoce, la tarjeta ensena la ID.",
+            "Nombre del nivel", "Si todavia no se conoce, la tarjeta enseña la ID.",
             m_config.showLevel,
             [this](bool value) {
                 this->apply([value](NotifyConfig& config) { config.showLevel = value; },
@@ -322,7 +322,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
     items.push_back(kit::makeHint(
         size.width,
         "El aviso vive por encima de todo, asi que sale igual en el menu, jugando o en el editor. "
-        "El nombre del nivel solo aparece si ya se habia cargado antes; si no, la tarjeta ensena la ID."
+        "El nombre del nivel solo aparece si ya se habia cargado antes; si no, la tarjeta enseña la ID."
     ));
 
     m_scroll = kit::makeScrollStack(size, items);
@@ -376,7 +376,7 @@ void TwitchNotifyPopup::syncCard(bool replayEnter) {
     };
     setInfo(m_spotLabel, fmt::format("Sitio: {}",
         optionName(notifySpotNames(), static_cast<int>(m_config.spot))));
-    setInfo(m_sizeLabel, fmt::format("Tamano {:.0f}%   -   {:.1f} s en pantalla",
+    setInfo(m_sizeLabel, fmt::format("Tamaño {:.0f}%   -   {:.1f} s en pantalla",
         m_config.scale * 100.f, m_config.seconds));
     setInfo(m_animLabel, fmt::format("{}  ->  {}",
         optionName(notifyEnterNames(), static_cast<int>(m_config.enter)),

@@ -24,6 +24,7 @@
 #include "../features/menu-music/services/SongCoverCache.hpp"
 #include "../features/menu-music/services/MenuMusicEffects.hpp"
 #include "../features/editor-music/services/EditorMusicPlayer.hpp"
+#include "../features/logger-mode/LoggerModeService.hpp"
 #include "../features/menu-music/services/MenuMusicLibrarySave.hpp"
 #include "../features/menu-music/ui/components/VinylDisc.hpp"
 #include "../features/button-skins/services/ButtonSkinRuntime.hpp"
@@ -63,6 +64,10 @@
 #include "../features/transitions/services/LevelEntryEffects.hpp"
 #include "../features/transitions/services/TransitionMedia.hpp"
 #include "../features/transitions/services/DynamicTransitionManager.hpp"
+#include "../features/frame-interp/services/FrameInterpolator.hpp"
+#include "../features/separate-dual/SeparateDualHelper.hpp"
+#include "../features/editor-physics/services/PhysicsWorkspace.hpp"
+#include "../features/paimon-mods/kernel/PaimonKernel.hpp"
 #include "../framework/ModEvents.hpp"
 #include "../framework/EventBus.hpp"
 #include "../utils/ThreadTracker.hpp"
@@ -396,6 +401,9 @@ $on_game(Exiting) {
     safeShutdownStep("editor-music-shutdown", []() {
         paimon::editormusic::EditorMusicPlayer::get().shutdown();
     });
+    safeShutdownStep("logger-mode-shutdown", []() {
+        paimon::logger::LoggerModeService::get().shutdown();
+    });
     safeShutdownStep("dynamic-volume-shutdown", []() {
         paimon::dynvol::DynamicVolumeManager::get().shutdown();
     });
@@ -449,8 +457,23 @@ $on_game(Exiting) {
     safeShutdownStep("transition-watchdog-disarm", []() {
         paimon::transitions::shutdownLevelTransitionWatchdog();
     });
+    safeShutdownStep("frame-interp-reset", []() {
+        paimon::frameinterp::FrameInterpolator::get().reset();
+    });
+    safeShutdownStep("separate-dual-clear", []() {
+        auto* vault = paimon::separate_dual::DualKitVault::get();
+        vault->resetRunState();
+        vault->m_exhaustMain = nullptr;
+        vault->m_exhaustSecond = nullptr;
+    });
+    safeShutdownStep("editor-physics-workspace-clear", []() {
+        paimon::editorphysics::PhysicsWorkspace::get().bind(nullptr);
+    });
     safeShutdownStep("dynamic-transition-history-clear", []() {
         paimon::transitions::dynamic::clearHistory();
+    });
+    safeShutdownStep("paimon-mods-kernel-shutdown", []() {
+        paimon::mods::PaimonKernel::get().shutdown();
     });
 
     if (clearCacheOnExit) {

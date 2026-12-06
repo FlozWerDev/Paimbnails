@@ -67,8 +67,9 @@ void applyDisplayFields(GJGameLevel* level, Slot const& slot) {
 } // namespace
 
 SlotDownloads& SlotDownloads::get() {
-    static SlotDownloads instance;
-    return instance;
+    // Heap-leaked so pending Ref<GJGameLevel> callbacks never run in atexit after GD teardown.
+    static auto* instance = new SlotDownloads();
+    return *instance;
 }
 
 void SlotDownloads::fetch(int levelId, FetchCallback callback) {
@@ -239,8 +240,9 @@ void SlotDownloads::levelDownloadFailed(int) {
 }
 
 SlotLevelCache& SlotLevelCache::get() {
-    static SlotLevelCache instance;
-    return instance;
+    // Heap-leaked so cached Ref<GJGameLevel> never runs in atexit after GD teardown.
+    static auto* instance = new SlotLevelCache();
+    return *instance;
 }
 
 GJGameLevel* SlotLevelCache::levelForSlot(Slot const& slot) {

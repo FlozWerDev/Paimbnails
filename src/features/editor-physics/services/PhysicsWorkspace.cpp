@@ -98,8 +98,9 @@ Motion motionFor(CaptureRole role) {
 } // namespace
 
 PhysicsWorkspace& PhysicsWorkspace::get() {
-    static PhysicsWorkspace workspace;
-    return workspace;
+    // Heap-leaked so WeakRef<EditorUI> never runs in atexit after GD/WeakRefPool teardown.
+    static auto* workspace = new PhysicsWorkspace();
+    return *workspace;
 }
 
 void PhysicsWorkspace::bind(EditorUI* ui) {

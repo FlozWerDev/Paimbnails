@@ -6,6 +6,8 @@
 #include "../../editor-suite/EditorModule.hpp"
 
 #include <Geode/loader/Mod.hpp>
+#include <Geode/loader/SettingV3.hpp>
+#include <Geode/utils/Keyboard.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/modify/ColorSelectPopup.hpp>
@@ -208,35 +210,12 @@ class $modify(PaimonCollabColorSelectPopup, ColorSelectPopup) {
 class $modify(PaimonCollabEditorUI, EditorUI) {
     $override
     void keyDown(cocos2d::enumKeyCodes key, double timestamp) {
-        if (collabEnabled() && paimon::collab::CollabManager::get().connected()) {
-            auto* kb = CCDirector::sharedDirector()->getKeyboardDispatcher();
-            bool mod = kb && (kb->getControlKeyPressed() || kb->getCommandKeyPressed() ||
-                              kb->getShiftKeyPressed() || kb->getAltKeyPressed());
-
-            if (key == cocos2d::KEY_F && !mod && !paimon::editor::focusedTextInput()) {
-                auto name = paimon::collab::CollabManager::get().cycleFollowPeer();
-                if (name.empty()) {
-                    Notification::create("Follow off", NotificationIcon::Info)->show();
-                } else {
-                    Notification::create(fmt::format("Siguiendo a {}", name), NotificationIcon::Info)->show();
-                }
-                return;
-            }
-            if (key == cocos2d::KEY_Escape &&
-                paimon::collab::CollabManager::get().followClientId() > 0) {
-                paimon::collab::CollabManager::get().clearFollow();
-                Notification::create("Follow off", NotificationIcon::Info)->show();
-                // fall through so pause still handles escape.
-            }
-
-            if (key == cocos2d::KEY_E && !paimon::editor::focusedTextInput() &&
-                kb && (kb->getControlKeyPressed() || kb->getCommandKeyPressed())) {
-                auto* scene = CCDirector::sharedDirector()->getRunningScene();
-                if (!scene || !scene->getChildByID("collab-chat"_spr)) {
-                    if (auto* popup = paimon::collab::CollabChatPopup::create()) popup->show();
-                }
-                return;
-            }
+        if (collabEnabled() && paimon::collab::CollabManager::get().connected() &&
+            key == cocos2d::KEY_Escape &&
+            paimon::collab::CollabManager::get().followClientId() > 0) {
+            paimon::collab::CollabManager::get().clearFollow();
+            Notification::create("Follow off", NotificationIcon::Info)->show();
+            // fall through so pause still handles escape.
         }
         EditorUI::keyDown(key, timestamp);
     }
@@ -281,7 +260,49 @@ class $modify(PaimonCollabEditorUI, EditorUI) {
     $override
     void transformObjectCall(EditCommand command) {
         EditorUI::transformObjectCall(command);
-        if (collabActive()) paimon::collab::CollabManager::get().sendUpdatedObjects(this->getSelectedObjects());
+        if (!collabActive()) return;
+        auto& mgr = paimon::collab::CollabManager::get();
+        auto* selected = this->getSelectedObjects();
+        switch (command) {
+            case EditCommand::SmallLeft:
+            case EditCommand::SmallRight:
+            case EditCommand::SmallUp:
+            case EditCommand::SmallDown:
+            case EditCommand::Left:
+            case EditCommand::Right:
+            case EditCommand::Up:
+            case EditCommand::Down:
+            case EditCommand::BigLeft:
+            case EditCommand::BigRight:
+            case EditCommand::BigUp:
+            case EditCommand::BigDown:
+            case EditCommand::TinyLeft:
+            case EditCommand::TinyRight:
+            case EditCommand::TinyUp:
+            case EditCommand::TinyDown:
+            case EditCommand::HalfLeft:
+            case EditCommand::HalfRight:
+            case EditCommand::HalfUp:
+            case EditCommand::HalfDown:
+                mgr.sendMovedObjects(selected);
+                break;
+            case EditCommand::FlipX:
+            case EditCommand::FlipY:
+                mgr.sendFlippedObjects(selected);
+                break;
+            case EditCommand::RotateCW:
+            case EditCommand::RotateCCW:
+            case EditCommand::RotateCW45:
+            case EditCommand::RotateCCW45:
+                mgr.sendRotatedObjects(selected);
+                break;
+            case EditCommand::Scale:
+                mgr.sendScaledObjects(selected);
+                break;
+            default:
+                mgr.sendUpdatedObjects(selected);
+                break;
+        }
     }
 
     $override
@@ -360,6 +381,33 @@ class $modify(PaimonCollabEditorUI, EditorUI) {
             mgr.requestFastSweep();
         }
     }
+
+    $override
+    void updateObjectInfoLabel() {
+        EditorUI::updateObjectInfoLabel();
+        auto& mgr = paimon::collab::CollabManager::get();
+        if (collabActive() && !mgr.isApplyingRemote()) {
+            mgr.reconcileObjects(this->getSelectedObjects());
+        }
+    }
+
+    $override
+    void onDeleteSelected(CCObject* sender) {
+        EditorUI::onDeleteSelected(sender);
+        auto& mgr = paimon::collab::CollabManager::get();
+        if (collabActive() && !mgr.isApplyingRemote()) {
+            mgr.requestFastSweep();
+        }
+    }
+
+    $override
+    void onDeleteAll(CCObject* sender) {
+        EditorUI::onDeleteAll(sender);
+        auto& mgr = paimon::collab::CollabManager::get();
+        if (collabActive() && !mgr.isApplyingRemote()) {
+            mgr.requestFastSweep();
+        }
+    }
 };
 
 class $modify(PaimonCollabLevelCell, LevelCell) {
@@ -391,20 +439,14 @@ class $modify(PaimonCollabEditorPauseLayer, EditorPauseLayer) {
         if (!EditorPauseLayer::init(editor)) return false;
         if (!collabEnabled()) return true;
 
-        auto* menu = typeinfo_cast<CCMenu*>(this->getChildByID("info-menu"));
-        if (!menu) menu = typeinfo_cast<CCMenu*>(this->getChildByID("settings-menu"));
-        if (!menu) return true;
-
-        auto* sprite = ButtonSprite::create("Sala", "goldFont.fnt", "GJ_button_05.png", 0.45f);
-        if (!sprite) return true;
-        auto* button = CCMenuItemSpriteExtra::create(
-            sprite, this, menu_selector(PaimonCollabEditorPauseLayer::onCollabRoom)
+        paimon::editor::addPauseSideButton(
+            this,
+            "collab-room-button"_spr,
+            "Collab",
+            paimon::editor::assets::files::collab,
+            { "accountBtn_friends_001.png" },
+            [this] { this->onCollabRoom(nullptr); }
         );
-        if (!button) return true;
-        button->setID("collab-room-button"_spr);
-        button->setScale(0.65f);
-        menu->addChild(button);
-        menu->updateLayout();
         return true;
     }
 
@@ -479,3 +521,72 @@ class $modify(PaimonCollabLevelSettingsLayer, LevelSettingsLayer) {
         }
     }
 };
+
+namespace {
+
+paimon::collab::CollabEditorOverlay* activeCollabOverlay() {
+    auto* editor = LevelEditorLayer::get();
+    if (!editor) return nullptr;
+    return typeinfo_cast<paimon::collab::CollabEditorOverlay*>(editor->getChildByID("collab-overlay"_spr));
+}
+
+bool canRunCollabKeybind(bool requireConnected) {
+    if (!collabEnabled() || paimon::isRuntimeShuttingDown()) return false;
+    if (paimon::editor::focusedTextInput()) return false;
+    auto* editor = LevelEditorLayer::get();
+    if (!editor || editor->m_playbackMode == PlaybackMode::Playing) return false;
+    if (requireConnected && !paimon::collab::CollabManager::get().connected()) return false;
+    return true;
+}
+
+template <typename Fn>
+void registerCollabKeybind(char const* key, bool requireConnected, Fn&& fn) {
+    KeybindSettingPressedEventV3(Mod::get(), key).listen(
+        [requireConnected, fn = std::forward<Fn>(fn)](Keybind const&, bool down, bool repeat, double) {
+            if (!down || repeat) return;
+            if (!canRunCollabKeybind(requireConnected)) return;
+            fn();
+        }
+    ).leak();
+}
+
+} // namespace
+
+$execute {
+    registerCollabKeybind("collab-room-keybind", false, [] {
+        if (auto* ov = activeCollabOverlay()) {
+            ov->triggerRoom();
+            return;
+        }
+        auto* scene = CCDirector::sharedDirector()->getRunningScene();
+        if (auto* existing = scene ? scene->getChildByIDRecursive("collab-room"_spr) : nullptr) {
+            if (auto* popup = typeinfo_cast<paimon::collab::CollabRoomPopup*>(existing)) popup->onClose(nullptr);
+            return;
+        }
+        auto* editor = LevelEditorLayer::get();
+        if (auto* popup = paimon::collab::CollabRoomPopup::create(editor ? editor->m_level : nullptr)) {
+            popup->show();
+        }
+    });
+    registerCollabKeybind("collab-chat-keybind", true, [] {
+        if (auto* ov = activeCollabOverlay()) ov->triggerChat();
+    });
+    registerCollabKeybind("collab-mic-keybind", true, [] {
+        if (auto* ov = activeCollabOverlay()) ov->triggerMic();
+    });
+    registerCollabKeybind("collab-deafen-keybind", true, [] {
+        if (auto* ov = activeCollabOverlay()) ov->triggerDeafen();
+    });
+    registerCollabKeybind("collab-ping-keybind", true, [] {
+        if (auto* ov = activeCollabOverlay()) ov->triggerPing(true);
+    });
+    registerCollabKeybind("collab-follow-keybind", true, [] {
+        if (auto* ov = activeCollabOverlay()) ov->triggerFollow();
+    });
+    registerCollabKeybind("collab-presence-keybind", true, [] {
+        if (auto* ov = activeCollabOverlay()) ov->triggerPresence();
+    });
+    registerCollabKeybind("collab-dock-keybind", true, [] {
+        if (auto* ov = activeCollabOverlay()) ov->toggleDock();
+    });
+}

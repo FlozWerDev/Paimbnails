@@ -82,14 +82,23 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
     actions.requestCode = [identity](auto callback) {
         HttpClient::get().startAccountVerification(identity.username,
             [callback = std::move(callback)](bool ok, std::string const& body) {
-                auto json = matjson::parse(body);
-                if (!ok || !json) {
-                    callback({false, {}, {}, "No se pudo generar el codigo. Reintenta en unos momentos."});
+                auto jsonStart = body.find('{');
+                auto json = jsonStart != std::string::npos
+                    ? matjson::parse(body.substr(jsonStart))
+                    : matjson::parse(body);
+                if (!ok || !json || !json.unwrap().isObject()) {
+                    callback({false, {}, {}, "No se pudo generar el codigo. Reintenta en unos momentos.", {}});
                     return;
                 }
                 auto const& value = json.unwrap();
+                auto code = value["code"].asString().unwrapOr("");
+                auto challengeToken = value["challengeToken"].asString().unwrapOr("");
+                if (challengeToken.empty()) {
+                    callback({false, {}, {}, "Falta el desafio del servidor. Genera un codigo nuevo.", {}});
+                    return;
+                }
                 callback({value["success"].asBool().unwrapOr(false), responseIdentity(value),
-                    value["code"].asString().unwrapOr(""), {}});
+                    std::move(code), {}, std::move(challengeToken)});
             });
     };
     actions.publishComment = [identity](std::string const& code, auto callback) {
@@ -106,18 +115,41 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
                 callback(id > 0, id, id > 0 ? "" : "GD no confirmo el comentario. Revisa tu perfil; puedes usar el modo manual.");
             });
     };
-    actions.checkComment = [identity](auto callback) {
-        auto body = matjson::makeObject({{"username", identity.username}});
+    actions.checkCommentWithChallenge = [identity](std::string const& challengeToken, auto callback) {
+        if (challengeToken.empty()) {
+            callback({false, false, {}, {}, "Falta el desafio de verificacion. Genera un codigo nuevo."});
+            return;
+        }
+        auto body = matjson::makeObject({
+            {"username", identity.username},
+            {"challengeToken", challengeToken}
+        });
         HttpClient::get().postWithoutModCode("/api/request-verify/check", body.dump(),
             [callback = std::move(callback)](bool ok, std::string const& response) {
-                auto json = matjson::parse(response);
-                if (!json) { callback({false, false, {}, {}, "El servidor no respondio correctamente. Reintenta."}); return; }
+                auto jsonStart = response.find('{');
+                auto json = jsonStart != std::string::npos
+                    ? matjson::parse(response.substr(jsonStart))
+                    : matjson::parse(response);
+                if (!json || !json.unwrap().isObject()) {
+                    callback({false, false, {}, {}, "El servidor no respondio correctamente. Reintenta."});
+                    return;
+                }
                 auto const& value = json.unwrap();
-                bool const pending = value["code"].asString().unwrapOr("") == "CODE_NOT_FOUND";
+                auto const errCode = value["code"].asString().unwrapOr("");
+                bool const pending = errCode == "CODE_NOT_FOUND";
+                std::string errorMessage;
+                if (pending) {
+                    errorMessage = "El codigo aun no aparece o ya vencio. Genera otro si hace falta.";
+                } else if (errCode == "CHALLENGE_EXPIRED") {
+                    errorMessage = "El codigo vencio. Genera un codigo nuevo e intentalo otra vez.";
+                } else if (errCode == "INVALID_CHALLENGE" || errCode == "CHALLENGE_REQUIRED") {
+                    errorMessage = "El desafio de verificacion no es valido. Genera un codigo nuevo.";
+                } else {
+                    errorMessage = "No se pudo comprobar el comentario. Reintenta mas tarde.";
+                }
                 callback({ok && value["success"].asBool().unwrapOr(false), pending,
                     responseIdentity(value), value["token"].asString().unwrapOr(""),
-                    pending ? "El codigo aun no aparece o ya vencio. Genera otro si hace falta."
-                        : "No se pudo comprobar el comentario. Reintenta mas tarde."});
+                    std::move(errorMessage)});
             });
     };
     actions.deleteComment = [identity](int id, auto callback) {
@@ -131,7 +163,7 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
     };
     actions.storeToken = [identity](std::string const& token) {
         if (!isCurrent(identity)) return;
-        HttpClient::get().setViewerToken(token);
+        HttpClient::get().setViewerToken(token, identity.accountID);
         paimon::requestDeferredModSave();
     };
     actions.rememberComment = [identity](int id, std::string const&) {
@@ -159,7 +191,7 @@ std::string webAccountVerificationInfo() {
         "no se envia a Paimbnails. El backend recibe tu nombre, ID publico y el comentario.\n\n"
         "<cj>Manual:</c> copias el codigo, lo publicas y pulsas Comprobar. "
         "El mod no publica ni borra comentarios en este modo; tu eliminas el codigo despues.\n\n"
-        "El codigo dura unos 10 minutos. No hace falta cerrar el juego. "
+        "El codigo dura unos 20 minutos. No hace falta cerrar el juego. "
         "Cerrar este panel cancela la verificacion e intenta limpiar un comentario automatico pendiente.";
 }
 

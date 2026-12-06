@@ -52,9 +52,9 @@ char const* presetDescription(paimon::dynsong::SubmergePreset preset) {
         case paimon::dynsong::SubmergePreset::Deep:
             return "Mas hondo y mas lento. El corte se nota mucho.";
         case paimon::dynsong::SubmergePreset::Radio:
-            return "Recortada por arriba y por abajo, como un altavoz pequeno.";
+            return "Recortada por arriba y por abajo, como un altavoz pequeño.";
         case paimon::dynsong::SubmergePreset::Custom:
-            return "Los controles de la pestana Avanzado mandan.";
+            return "Los controles de la pestaña Avanzado mandan.";
         case paimon::dynsong::SubmergePreset::Count:
             break;
     }
@@ -412,7 +412,7 @@ void DynamicSongPopup::rebuild() {
             }));
         } else {
             items.push_back(kit::makeHint(scrollW,
-                "El filtro lo manda el estilo elegido en la pestana Buceo. "
+                "El filtro lo manda el estilo elegido en la pestaña Buceo. "
                 "Elige Personalizado para editarlo aqui."));
         }
     }

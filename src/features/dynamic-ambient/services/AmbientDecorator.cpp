@@ -3,6 +3,7 @@
 #include "AmbientNode.hpp"
 #include "../../button-skins/services/ButtonSkinRuntime.hpp"
 #include "../../liquid-glass/services/GlassNode.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/AchievementBar.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
@@ -441,9 +442,9 @@ void decorateButtonImage(CCNode* node) {
 void decorateMenuItem(CCMenuItemSprite* item) {
     if (!item || !AmbientRuntime::get().allows(AmbientScope::Buttons)) return;
     if (isNodeIgnoredForAmbient(item)) return;
-    auto* normal = item->getNormalImage();
-    auto* sel = item->getSelectedImage();
-    auto* dis = item->getDisabledImage();
+    auto* normal = paimon::safeNormalImage(item);
+    auto* sel = paimon::safeSelectedImage(item);
+    auto* dis = paimon::safeDisabledImage(item);
     decorateButtonImage(normal);
     if (sel && sel != normal) {
         decorateButtonImage(sel);
@@ -479,7 +480,7 @@ void decorateSlider(Slider* slider) {
     }
     if (runtime.allows(AmbientScope::Buttons) && slider->m_touchLogic && slider->m_touchLogic->m_thumb) {
         auto* thumb = slider->m_touchLogic->m_thumb;
-        for (CCNode* img : {thumb->getNormalImage(), thumb->getSelectedImage()}) {
+        for (CCNode* img : {paimon::safeNormalImage(thumb), paimon::safeSelectedImage(thumb)}) {
             if (auto* spr = typeinfo_cast<CCSprite*>(img)) {
                 if (!spr->getBatchNode() && spr->getTexture() && !isAdditiveBlend(spr)) {
                     attachAmbient(spr, AmbientKind::Button, AmbientScope::Buttons);

@@ -104,7 +104,8 @@ void GlobalIconStorage::pruneSlotDir(std::filesystem::path const& dir, SlotFiles
         (files.needPlist && (files.plist.parent_path() != dir || !isInsideCache(root, files.plist)))) return;
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec) || ec) return;
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) return;
         if (entry.is_symlink(ec) || ec || !entry.is_regular_file(ec) || ec) continue;
         auto const& path = entry.path();
@@ -325,7 +326,8 @@ void GlobalIconStorage::pruneCache() {
     };
     std::vector<Entry> accounts;
 
-    for (auto const& entry : std::filesystem::directory_iterator(root, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(root, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) return;
         if (!entry.is_directory(ec) || ec) continue;
         std::error_code timeEc;

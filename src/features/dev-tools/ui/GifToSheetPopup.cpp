@@ -57,9 +57,7 @@ GifToSheetPopup* GifToSheetPopup::create() {
     return nullptr;
 }
 
-GifToSheetPopup::~GifToSheetPopup() {
-    paimon::ui::detachGeodeTextInput(m_colsInput);
-}
+GifToSheetPopup::~GifToSheetPopup() = default;
 
 bool GifToSheetPopup::init() {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;

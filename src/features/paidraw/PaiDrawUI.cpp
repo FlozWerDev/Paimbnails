@@ -874,10 +874,10 @@ void PaiDrawCreateRoomLayer::buildLayout() {
     float yL = innerTop - 12.f;
 
     sectionLabel("ROOM NAME", leftColX, yL, theme::kAccentGold);
-    m_nameInput = geode::TextInput::create(colW, "Room name");
+    m_nameInput = geode::TextInput::create(colW, "Room name", "chatFont.fnt");
     m_nameInput->setPosition({leftColX + colW / 2.f, yL - 24.f});
     m_nameInput->setMaxCharCount(32);
-    m_nameInput->setCommonFilter(geode::CommonFilter::Name);
+    m_nameInput->setCommonFilter(geode::CommonFilter::Text);
     this->addChild(m_nameInput, 5);
 
     yL -= kLeftRow;
@@ -1189,7 +1189,8 @@ void PaiDrawRoomLayer::buildLayout() {
 
     float chatInputY = panelBottom + kScrollMargin + 14.f;
     float chatInputW = rightW - kScrollMargin * 2.f - 70.f;
-    m_chatInput = geode::TextInput::create(chatInputW, "Type a message...");
+    m_chatInput = geode::TextInput::create(chatInputW, "Type a message...", "chatFont.fnt");
+    m_chatInput->setCommonFilter(geode::CommonFilter::TextEmojis);
     m_chatInput->setPosition({rightX + kScrollMargin + chatInputW / 2.f, chatInputY});
     this->addChild(m_chatInput, 5);
 
@@ -1811,7 +1812,8 @@ void PaiDrawGameLayer::buildLayout() {
     this->addChild(m_chatScroll, 3);
 
     float guessInputW = std::max(rightW - 58.f, 50.f);
-    m_guessInput = geode::TextInput::create(guessInputW, "Type your guess...");
+    m_guessInput = geode::TextInput::create(guessInputW, "Type your guess...", "chatFont.fnt");
+    m_guessInput->setCommonFilter(geode::CommonFilter::Text);
     m_guessInput->setMaxCharCount(64);
     m_guessInput->setPosition({rightX + 8.f + guessInputW / 2.f, playBottom + 20.f});
     this->addChild(m_guessInput, 5);

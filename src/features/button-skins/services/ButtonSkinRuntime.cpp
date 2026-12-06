@@ -4,6 +4,7 @@
 #include "../../quick-hub/services/QuickHubButtonCapture.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/Debug.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/CCMenuItemToggler.hpp>
@@ -83,7 +84,7 @@ AssetPrint printOf(CCNode* node) {
 
 std::vector<AssetPrint> printsOf(CCMenuItem* item) {
     std::vector<AssetPrint> prints;
-    for (auto* visual : visualsOf(item)) prints.push_back(printOf(visual->getNormalImage()));
+    for (auto* visual : visualsOf(item)) prints.push_back(printOf(paimon::safeNormalImage(visual)));
     return prints;
 }
 
@@ -201,7 +202,7 @@ SkinState* stateOf(CCMenuItem* item) {
 std::vector<CCNode*> assetImages(CCMenuItemSprite* item) {
     std::vector<CCNode*> images;
     if (!item) return images;
-    for (auto* node : {item->getNormalImage(), item->getSelectedImage(), item->getDisabledImage()}) {
+    for (auto* node : {paimon::safeNormalImage(item), paimon::safeSelectedImage(item), paimon::safeDisabledImage(item)}) {
         if (node && std::ranges::find(images, node) == images.end()) images.push_back(node);
     }
     return images;
@@ -760,7 +761,7 @@ void ButtonSkinRuntime::applyFresh(CCMenuItem* item, ButtonSkin const& skin, siz
     state->opacityMul = opacityMul;
 
     for (auto* visual : visualsOf(item)) {
-        CCNode* normal = visual->getNormalImage();
+        CCNode* normal = paimon::safeNormalImage(visual);
         state->normals.emplace_back(normal);
         state->prints.push_back(printOf(normal));
         if (!normal) continue;

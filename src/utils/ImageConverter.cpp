@@ -2,9 +2,13 @@
 #include "ImageConverter.hpp"
 #include <Geode/Geode.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#if defined(PAIMON_HAS_LIBWEBP)
+#include <webp/encode.h>
+#endif
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBIW_WINDOWS_UTF8
@@ -120,11 +124,40 @@ bool ImageConverter::saveRGBAToPNG(const uint8_t* rgba, uint32_t width, uint32_t
     return true;
 }
 
-bool ImageConverter::rgbaToWebpBuffer(const uint8_t* rgba, uint32_t width, uint32_t height, std::vector<uint8_t>&, float) {
+bool ImageConverter::rgbaToWebpBuffer(const uint8_t* rgba, uint32_t width, uint32_t height, std::vector<uint8_t>& outData, float quality) {
     if (!rgba || width == 0 || height == 0) return false;
+    uint64_t const pixels64 = static_cast<uint64_t>(width) * height;
+    constexpr uint32_t kMaxWebpDim = 16383;
+    if (width > kMaxWebpDim || height > kMaxWebpDim || pixels64 > kMaxPixels) {
+        log::error("[ImageConverter] WebP dimensions exceed cap: {}x{}", width, height);
+        return false;
+    }
 
+#if defined(PAIMON_HAS_LIBWEBP)
+    outData.clear();
+    uint8_t* output = nullptr;
+    size_t encodedSize = 0;
+    int const stride = static_cast<int>(width) * 4;
+    if (quality >= 100.f) {
+        encodedSize = WebPEncodeLosslessRGBA(rgba, static_cast<int>(width), static_cast<int>(height), stride, &output);
+    } else {
+        float const clampedQuality = std::clamp(quality, 0.f, 100.f);
+        encodedSize = WebPEncodeRGBA(rgba, static_cast<int>(width), static_cast<int>(height), stride, clampedQuality, &output);
+    }
+    if (encodedSize == 0 || !output) {
+        if (output) WebPFree(output);
+        log::error("[ImageConverter] WebP encode failed for {}x{}", width, height);
+        return false;
+    }
+    outData.assign(output, output + encodedSize);
+    WebPFree(output);
+    return !outData.empty();
+#else
+    (void)outData;
+    (void)quality;
     log::warn("[ImageConverter] WebP encode not available (requires ImagePlus mod)");
     return false;
+#endif
 }
 
 bool ImageConverter::rgbaToJxlBuffer(const uint8_t* rgba, uint32_t width, uint32_t height, std::vector<uint8_t>&, float) {

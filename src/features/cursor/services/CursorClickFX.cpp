@@ -309,7 +309,7 @@ char const* clickAnimDesc(ClickAnim anim) {
     switch (anim) {
         case ClickAnim::None:   return "El cursor no reacciona al click.";
         case ClickAnim::Squash: return "Se achata a lo ancho mientras aprietas.";
-        case ClickAnim::Pop:    return "Pega un tiron de tamano al apretar.";
+        case ClickAnim::Pop:    return "Pega un tiron de tamaño al apretar.";
         case ClickAnim::Sink:   return "Se hunde y encoge, como un boton fisico.";
         case ClickAnim::Tilt:   return "Se inclina hacia un lado.";
         case ClickAnim::Spin:   return "Da una vuelta completa.";

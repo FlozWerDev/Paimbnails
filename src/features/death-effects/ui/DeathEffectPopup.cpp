@@ -479,8 +479,9 @@ void DeathEffectPopup::onSearchOnline(CCObject*) {
     if (m_onlineStatus) m_onlineStatus->setString("Searching Openverse...");
     WeakRef<DeathEffectPopup> self = this;
     openverse::search(query, [self](bool ok, std::vector<openverse::ResultItem> items, std::string error) {
+        if (paimon::isRuntimeShuttingDown()) return;
         auto popup = self.lock();
-        if (!popup) return;
+        if (!popup || !popup->getParent()) return;
         popup->m_onlineBusy = false;
         if (!ok) {
             if (popup->m_onlineStatus) popup->m_onlineStatus->setString(error.c_str());
@@ -577,10 +578,13 @@ void DeathEffectPopup::onDownloadOnline(CCObject* sender) {
     WeakRef<DeathEffectPopup> self = this;
     if (m_onlineStatus) m_onlineStatus->setString("Downloading...");
     openverse::download(item, [self, item](bool ok, std::vector<std::uint8_t> bytes, std::string error) {
+        if (paimon::isRuntimeShuttingDown()) return;
         auto popup = self.lock();
         if (!ok) {
             PaimonNotify::show(error, NotificationIcon::Error);
-            if (popup && popup->m_onlineStatus) popup->m_onlineStatus->setString(error.c_str());
+            if (popup && popup->getParent() && popup->m_onlineStatus) {
+                popup->m_onlineStatus->setString(error.c_str());
+            }
             return;
         }
         auto imported = DeathEffectManager::get().importDownloaded(
@@ -591,7 +595,7 @@ void DeathEffectPopup::onDownloadOnline(CCObject* sender) {
         }
         DeathEffectManager::get().setSoundSelected(imported.unwrap(), true);
         PaimonNotify::show(fmt::format("Added \"{}\"", item.title), NotificationIcon::Success);
-        if (popup) {
+        if (popup && popup->getParent()) {
             if (popup->m_onlineStatus) popup->m_onlineStatus->setString("Added and enabled in Library!");
             popup->rebuildList();
             popup->refreshControls();
@@ -618,6 +622,7 @@ void DeathEffectPopup::onPreviewOnline(CCObject* sender) {
     }
 
     openverse::download(item, [previewPath](bool ok, std::vector<std::uint8_t> bytes, std::string error) {
+        if (paimon::isRuntimeShuttingDown()) return;
         if (!ok) { PaimonNotify::show(error, NotificationIcon::Error); return; }
         if (!geode::utils::file::writeBinary(paimon::paths::toSdkPath(previewPath),
                 geode::ByteVector(bytes.begin(), bytes.end()))) {
@@ -885,7 +890,7 @@ void DeathEffectPopup::onDelete(CCObject* sender) {
             } else {
                 PaimonNotify::show("Deleted.", NotificationIcon::Success);
             }
-            if (auto p = self.lock()) { p->rebuildList(); p->refreshControls(); }
+            if (auto p = self.lock(); p && p->getParent()) { p->rebuildList(); p->refreshControls(); }
         }
     );
 }
@@ -911,6 +916,7 @@ void DeathEffectPopup::onOpenCredit(CCObject* sender) {
 void DeathEffectPopup::onImportFile(CCObject*) {
     WeakRef<DeathEffectPopup> weakSelf = this;
     pt::pickAudio([weakSelf](geode::Result<std::optional<std::filesystem::path>> result) {
+        if (paimon::isRuntimeShuttingDown()) return;
         auto pathOpt = std::move(result).unwrapOr(std::nullopt);
         if (!pathOpt || pathOpt->empty()) return;
         auto imported = DeathEffectManager::get().importSound(*pathOpt);
@@ -920,7 +926,7 @@ void DeathEffectPopup::onImportFile(CCObject*) {
         }
         DeathEffectManager::get().setSoundSelected(imported.unwrap(), true);
         PaimonNotify::show("Sound added and selected.", NotificationIcon::Success);
-        if (auto self = weakSelf.lock()) {
+        if (auto self = weakSelf.lock(); self && self->getParent()) {
             self->rebuildList();
             self->refreshControls();
         }
@@ -931,15 +937,17 @@ void DeathEffectPopup::onImportFolder(CCObject*) {
     WeakRef<DeathEffectPopup> weakSelf = this;
     pt::pickFolder(DeathEffectManager::get().libraryDir(),
         [weakSelf](geode::Result<std::optional<std::filesystem::path>> result) {
+            if (paimon::isRuntimeShuttingDown()) return;
             auto pathOpt = std::move(result).unwrapOr(std::nullopt);
             if (!pathOpt || pathOpt->empty()) return;
             PaimonNotify::show("Importing folder...", NotificationIcon::Loading);
             DeathEffectManager::get().importFolderAsync(*pathOpt,
                 [weakSelf](FolderImportResult imported) {
+                    if (paimon::isRuntimeShuttingDown()) return;
                     PaimonNotify::show(fmt::format(
                         "{} imported ({} skipped).", imported.imported.size(), imported.skipped),
                         imported.skipped == 0 ? NotificationIcon::Success : NotificationIcon::Info);
-                    if (auto self = weakSelf.lock()) {
+                    if (auto self = weakSelf.lock(); self && self->getParent()) {
                         self->rebuildList();
                         self->refreshControls();
                     }

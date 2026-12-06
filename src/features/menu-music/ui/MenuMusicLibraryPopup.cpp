@@ -125,7 +125,7 @@ bool MenuMusicLibraryPopup::init(float width, float height) {
         "files and URL downloads.");
 
     MenuMusicLibrary::get().load();
-    MenuMusicLibrary::get().syncDownloadedSongs();
+    MenuMusicLibrary::get().syncDownloadedSongsAsync();
     m_sortMode = Mod::get()->getSavedValue<std::string>(
         "menuLoopSortMode", "alphabetical");
     m_localOnly = Mod::get()->getSavedValue<bool>(
@@ -142,11 +142,14 @@ bool MenuMusicLibraryPopup::init(float width, float height) {
     rebuildList();
     scheduleUpdate();
 
-    m_libListenerToken = MenuMusicLibrary::get().addListener([this]() {
-        this->rebuildList();
+    WeakRef<MenuMusicLibraryPopup> weakSelf = this;
+    m_libListenerToken = MenuMusicLibrary::get().addListener([weakSelf]() {
+        if (auto self = weakSelf.lock()) self->rebuildList();
     });
     m_playerListenerToken = MenuMusicPlayer::get().addListener(
-        [this](const std::string&) { this->rebuildList(); });
+        [weakSelf](const std::string&) {
+            if (auto self = weakSelf.lock()) self->rebuildList();
+        });
 
     return true;
 }
@@ -174,8 +177,9 @@ void MenuMusicLibraryPopup::buildHeader() {
 
     const float headerRowY = size.height - 40.f;
 
-    m_searchBar = TextInput::create(195.f, "Search songs...");
+    m_searchBar = TextInput::create(195.f, "Search songs...", "chatFont.fnt");
     if (m_searchBar) {
+        m_searchBar->setCommonFilter(geode::CommonFilter::Text);
         m_searchBar->setPosition({112.f, headerRowY});
         m_searchBar->setCallback([this](const std::string& s) {
             this->onSearchChanged(s);
@@ -296,46 +300,53 @@ void MenuMusicLibraryPopup::rebuildList() {
     auto& lib = MenuMusicLibrary::get();
     auto& tracks = lib.tracks();
 
-    std::vector<std::string> orderedIds;
-    orderedIds.reserve(tracks.size());
-    for (const auto& t : tracks) orderedIds.push_back(t.id);
-    auto alphaLess = [&](const MusicTrack& a, const MusicTrack& b) {
-        return geode::utils::string::toLower(a.displayName) <
-               geode::utils::string::toLower(b.displayName);
+    struct SortEntry {
+        MusicTrack const* track;
+        std::string lowerName;
+        std::string lowerExt;
+        std::uintmax_t fileSize = 0;
     };
-    // A filesystem stat for every comparison made size sorting needlessly slow.
-    std::unordered_map<std::string, std::uintmax_t> fileSizes;
-    if (m_sortMode == "size") {
-        for (auto const& track : tracks) {
+    std::vector<SortEntry> entries;
+    entries.reserve(tracks.size());
+    bool const sortBySize = (m_sortMode == "size");
+    bool const sortByExt = (m_sortMode == "extension");
+    for (const auto& t : tracks) {
+        SortEntry entry{
+            &t,
+            geode::utils::string::toLower(t.displayName),
+            sortByExt
+                ? geode::utils::string::toLower(
+                    paimon::paths::toUtf8(paimon::assets::pathFromUtf8(t.audioPath).extension()))
+                : std::string{},
+            0
+        };
+        if (sortBySize) {
             std::error_code ec;
-            auto const bytes = std::filesystem::file_size(paimon::assets::pathFromUtf8(track.audioPath), ec);
-            fileSizes.emplace(track.id, ec ? 0 : bytes);
+            auto const bytes = std::filesystem::file_size(paimon::assets::pathFromUtf8(t.audioPath), ec);
+            entry.fileSize = ec ? 0 : bytes;
         }
+        entries.push_back(std::move(entry));
     }
-    auto trackLess = [&](const MusicTrack& a, const MusicTrack& b) {
+
+    auto entryLess = [&](SortEntry const& a, SortEntry const& b) {
         if (m_sortMode == "date") {
-            if (a.addedUnixMs != b.addedUnixMs) return a.addedUnixMs < b.addedUnixMs;
+            if (a.track->addedUnixMs != b.track->addedUnixMs) return a.track->addedUnixMs < b.track->addedUnixMs;
         } else if (m_sortMode == "length") {
-            if (a.durationMs != b.durationMs) return a.durationMs < b.durationMs;
-        } else if (m_sortMode == "size") {
-            const auto aSize = fileSizes.at(a.id);
-            const auto bSize = fileSizes.at(b.id);
-            if (aSize != bSize) return aSize < bSize;
-        } else if (m_sortMode == "extension") {
-            auto aExt = geode::utils::string::toLower(
-                paimon::paths::toUtf8(paimon::assets::pathFromUtf8(a.audioPath).extension()));
-            auto bExt = geode::utils::string::toLower(
-                paimon::paths::toUtf8(paimon::assets::pathFromUtf8(b.audioPath).extension()));
-            if (aExt != bExt) return aExt < bExt;
+            if (a.track->durationMs != b.track->durationMs) return a.track->durationMs < b.track->durationMs;
+        } else if (sortBySize) {
+            if (a.fileSize != b.fileSize) return a.fileSize < b.fileSize;
+        } else if (sortByExt) {
+            if (a.lowerExt != b.lowerExt) return a.lowerExt < b.lowerExt;
         }
-        return alphaLess(a, b);
+        return a.lowerName < b.lowerName;
     };
-    std::sort(orderedIds.begin(), orderedIds.end(), [&](const auto& a, const auto& b) {
-        auto* ta = lib.findTrack(a);
-        auto* tb = lib.findTrack(b);
-        if (!ta || !tb) return false;
-        return m_sortReverse ? trackLess(*tb, *ta) : trackLess(*ta, *tb);
+    std::sort(entries.begin(), entries.end(), [&](SortEntry const& a, SortEntry const& b) {
+        return m_sortReverse ? entryLess(b, a) : entryLess(a, b);
     });
+
+    std::vector<std::string> orderedIds;
+    orderedIds.reserve(entries.size());
+    for (auto const& e : entries) orderedIds.push_back(e.track->id);
 
     auto qLower = geode::utils::string::toLower(m_query);
 

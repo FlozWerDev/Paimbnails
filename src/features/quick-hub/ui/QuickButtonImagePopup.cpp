@@ -45,8 +45,8 @@ bool QuickButtonImagePopup::init() {
     this->addCorners();
     this->addInfoButton("Imagen del boton",
         "Pon una imagen propia sobre el boton rapido, o vuelve al <cy>frame del juego</c>.\n\n"
-        "<cj>Tamano</c> y <cj>Giro</c> se ajustan con los botones -/+. <cg>FlipX/FlipY</c> "
-        "voltean la imagen; <co>Cero</c> deja giro y tamano al valor base. La <cy>vista "
+        "<cj>Tamaño</c> y <cj>Giro</c> se ajustan con los botones -/+. <cg>FlipX/FlipY</c> "
+        "voltean la imagen; <co>Cero</c> deja giro y tamaño al valor base. La <cy>vista "
         "previa</c> de arriba se actualiza al instante.");
 
     namespace ui = paimon::ui;
@@ -132,7 +132,7 @@ bool QuickButtonImagePopup::init() {
     m_rotValue->setPosition({cx, 112.f});
     m_mainLayer->addChild(m_rotValue, 2);
 
-    auto* cap1 = ui::makeLabel("Tamano", 100.f, 0.4f);
+    auto* cap1 = ui::makeLabel("Tamaño", 100.f, 0.4f);
     cap1->setPosition({cx - 150.f, 138.f});
     cap1->setAnchorPoint({0.f, 0.5f});
     m_mainLayer->addChild(cap1, 2);

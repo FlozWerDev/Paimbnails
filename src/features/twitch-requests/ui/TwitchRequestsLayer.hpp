@@ -28,6 +28,7 @@ protected:
 
     bool init() override;
     void onEnterTransitionDidFinish() override;
+    void onExit() override;
     void keyBackClicked() override;
     void keyDown(cocos2d::enumKeyCodes key, double timestamp) override;
     void update(float dt) override;

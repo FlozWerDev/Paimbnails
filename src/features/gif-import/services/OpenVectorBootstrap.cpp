@@ -17,7 +17,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fmt/format.h>
+#include <limits>
 #include <memory>
+#include <new>
 
 using namespace geode::prelude;
 
@@ -27,34 +29,6 @@ namespace {
 
 constexpr std::size_t kMaxTarUncompressedBytes = 128ull * 1024 * 1024;
 constexpr std::size_t kMaxSingleBinaryBytes = 32ull * 1024 * 1024;
-
-bool locateInPath(char const* exeName, std::filesystem::path& outPath) {
-    char const* envPath = std::getenv("PATH");
-    if (!envPath || !*envPath) return false;
-#ifdef GEODE_IS_WINDOWS
-    constexpr char kSep = ';';
-#else
-    constexpr char kSep = ':';
-#endif
-    std::string_view sv(envPath);
-    std::size_t pos = 0;
-    std::error_code ec;
-    while (pos <= sv.size()) {
-        std::size_t next = sv.find(kSep, pos);
-        if (next == std::string_view::npos) next = sv.size();
-        std::string_view dir = sv.substr(pos, next - pos);
-        if (!dir.empty()) {
-            auto candidate = std::filesystem::path(std::string(dir)) / exeName;
-            if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
-                outPath = std::move(candidate);
-                return true;
-            }
-        }
-        if (next == sv.size()) break;
-        pos = next + 1;
-    }
-    return false;
-}
 
 bool skipGzipHeader(std::uint8_t const* data, std::size_t size, std::size_t& offsetOut) {
     if (!data || size < 18) return false;
@@ -123,13 +97,8 @@ std::filesystem::path OpenVectorBootstrap::locateBinary() const {
     std::error_code ec;
     auto bundled = bundledPath();
     if (std::filesystem::is_regular_file(bundled, ec) && !ec) return bundled;
-#ifdef GEODE_IS_WINDOWS
-    constexpr char const* kName = "openvector.exe";
-#else
-    constexpr char const* kName = "openvector";
-#endif
-    std::filesystem::path found;
-    if (locateInPath(kName, found)) return found;
+    // Do not implicitly fall back to an arbitrary openvector on PATH;
+    // only use the mod-managed bundled binary.
     return {};
 }
 
@@ -187,26 +156,31 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
         errorOut = "Cabecera gzip invalida en el paquete de OpenVector.";
         return false;
     }
-    // Last 4 bytes of gzip store uncompressed size mod 2^32 (used as initial hint).
-    std::uint32_t const isizeHint =
-        static_cast<std::uint32_t>(tgzData[tgzSize - 4]) |
-        (static_cast<std::uint32_t>(tgzData[tgzSize - 3]) << 8) |
-        (static_cast<std::uint32_t>(tgzData[tgzSize - 2]) << 16) |
-        (static_cast<std::uint32_t>(tgzData[tgzSize - 1]) << 24);
-    int const initialSize = static_cast<int>(std::clamp<std::uint64_t>(
-        isizeHint > 0 ? isizeHint : 64ull * 1024 * 1024,
-        1024ull * 1024, kMaxTarUncompressedBytes));
-
-    int const deflateLen = static_cast<int>(tgzSize - deflateOffset - 8);
-    int tarLen = 0;
-    char* tarRaw = stbi_zlib_decode_malloc_guesssize_headerflag(
-        reinterpret_cast<char const*>(tgzData + deflateOffset),
-        deflateLen, initialSize, &tarLen, 0);
-    if (!tarRaw || tarLen <= 0 || static_cast<std::size_t>(tarLen) > kMaxTarUncompressedBytes) {
-        if (tarRaw) std::free(tarRaw);
-        errorOut = "No se pudo descomprimir el paquete de OpenVector.";
+    std::size_t const deflateSize = tgzSize - deflateOffset - 8;
+    if (deflateSize == 0 || deflateSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        errorOut = "Tamaño comprimido invalido en el paquete de OpenVector.";
         return false;
     }
+
+    static_assert(kMaxTarUncompressedBytes <= static_cast<std::size_t>(std::numeric_limits<int>::max()));
+    // Fixed-size output buffer ensures stbi_zlib_decode_noheader_buffer stops and fails
+    // immediately if inflation would exceed kMaxTarUncompressedBytes (no realloc growth).
+    std::unique_ptr<char[]> tarBuf(new (std::nothrow) char[kMaxTarUncompressedBytes]);
+    if (!tarBuf) {
+        errorOut = "Sin memoria suficiente para descomprimir el paquete de OpenVector.";
+        return false;
+    }
+
+    int const tarLen = stbi_zlib_decode_noheader_buffer(
+        tarBuf.get(),
+        static_cast<int>(kMaxTarUncompressedBytes),
+        reinterpret_cast<char const*>(tgzData + deflateOffset),
+        static_cast<int>(deflateSize));
+    if (tarLen <= 0 || static_cast<std::size_t>(tarLen) > kMaxTarUncompressedBytes) {
+        errorOut = "No se pudo descomprimir el paquete de OpenVector (o excede el limite de 128 MB).";
+        return false;
+    }
+    char const* tarRaw = tarBuf.get();
 
     // Walk POSIX ustar 512-byte headers until we find the exact targetEntry.
     std::size_t const total = static_cast<std::size_t>(tarLen);
@@ -231,8 +205,7 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
         bool const isRegular = (typeFlag == '\0' || typeFlag == '0');
         if (isRegular && fullName == targetEntry) {
             if (entrySize < 256 * 1024 || entrySize > kMaxSingleBinaryBytes) {
-                std::free(tarRaw);
-                errorOut = fmt::format("Tamano inesperado del binario OpenVector ({} bytes).", entrySize);
+                errorOut = fmt::format("Tamaño inesperado del binario OpenVector ({} bytes).", entrySize);
                 return false;
             }
             outBytes.assign(
@@ -246,7 +219,6 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
         cursor += padded;
     }
 
-    std::free(tarRaw);
     if (!found) {
         errorOut = fmt::format("No se encontro '{}' dentro del paquete OpenVector.", targetEntry);
         return false;
@@ -293,7 +265,7 @@ void OpenVectorBootstrap::ensureInstalled(
     };
     config.sizeErrorFor = [](std::size_t bytes) {
         return fmt::format(
-            "El paquete descargado de OpenVector es demasiado pequeno ({} bytes).", bytes);
+            "El paquete descargado de OpenVector es demasiado pequeño ({} bytes).", bytes);
     };
 
     paimon::menumusic::toolfetch::fetchToolBinary<OpenVectorBootstrapProgress>(

@@ -25,7 +25,7 @@ constexpr std::array<char const*, kTransitionEffectCount> kEffectDescriptions = 
     "El nuevo estado aparece suavemente.",
     "Mezcla el estado anterior con el nuevo.",
     "El nuevo estado crece desde el centro.",
-    "El nuevo estado llega desde un tamano mayor.",
+    "El nuevo estado llega desde un tamaño mayor.",
     "Entrada corta con rebote de escala.",
     "Una pulsacion rapida entre ambos estados.",
     "Gira hacia la derecha durante el cambio.",
@@ -37,14 +37,14 @@ constexpr std::array<char const*, kTransitionEffectCount> kEffectDescriptions = 
     "El nuevo estado entra desde arriba.",
     "El nuevo estado entra desde abajo.",
     "Desplazamiento corto en diagonal.",
-    "Inclina el cursor como un pequeno balanceo.",
+    "Inclina el cursor como un pequeño balanceo.",
     "Oscila al cambiar de estado.",
     "Aplasta el cursor antes de recuperar su forma.",
     "Estira el cursor en la direccion del cambio.",
     "El nuevo estado describe una orbita corta.",
     "La misma orbita en sentido contrario.",
     "Cambio seco con impacto y retroceso.",
-    "Pequenos saltos digitales antes de estabilizarse.",
+    "Pequeños saltos digitales antes de estabilizarse.",
     "El estado nuevo aparece con una expansion rapida."
 };
 
@@ -60,7 +60,7 @@ constexpr std::array<char const*, kTransitionEasingCount> kEasingDescriptions = 
     "Acelera y vuelve a frenar.",
     "Se pasa un poco y vuelve.",
     "Oscila antes de asentarse.",
-    "Termina con pequenos rebotes."
+    "Termina con pequeños rebotes."
 };
 
 constexpr TransitionPreset kPresets[] = {

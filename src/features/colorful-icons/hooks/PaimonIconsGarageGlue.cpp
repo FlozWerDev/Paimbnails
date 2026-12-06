@@ -6,6 +6,7 @@
 
 #include <Geode/Geode.hpp>
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 using namespace geode::prelude;
@@ -68,7 +69,11 @@ class GarageRecolorTicker : public CCNode {
 public:
     static GarageRecolorTicker* create(GJGarageLayer* host, SimplePlayer* buttonIcon) {
         auto* n = new GarageRecolorTicker();
-        n->m_host = host;
+        if (!n->init()) {
+            delete n;
+            return nullptr;
+        }
+        n->m_host.reset(host);
         n->m_buttonIcon = buttonIcon;
         n->m_featureEnabled = IconConfigStore::get().isFeatureEnabled();
         n->autorelease();
@@ -77,14 +82,20 @@ public:
     }
 
     void update(float dt) override {
-        refreshButtonIcon();
+        if (paimon::isRuntimeShuttingDown()) return;
+        auto* host = m_host.get();
+        if (!host) {
+            this->unscheduleUpdate();
+            return;
+        }
+        refreshButtonIcon(host);
 
         m_acc += dt;
         auto& store = IconConfigStore::get();
         bool const enabled = store.isFeatureEnabled();
         if (enabled != m_featureEnabled) {
             m_featureEnabled = enabled;
-            applyCurrentConfig(m_host);
+            applyCurrentConfig(host);
         }
         if (!enabled) {
             m_acc = 0.0f;
@@ -95,16 +106,16 @@ public:
             store.config().mode == ColorMode::Rainbow ? 0.1f : 0.5f;
         if (m_acc < interval) return;
         m_acc = 0.0f;
-        if (m_host) requestRecolor(m_host);
+        requestRecolor(host);
     }
 
 private:
-    void refreshButtonIcon() {
-        if (!m_buttonIcon || !m_host) return;
+    void refreshButtonIcon(GJGarageLayer* host) {
+        if (!m_buttonIcon || !host) return;
 
-        int typeRaw = static_cast<int>(m_host->m_selectedIconType);
+        int typeRaw = static_cast<int>(host->m_selectedIconType);
         if (typeRaw < 0 || typeRaw > 8) typeRaw = 0;
-        int iconID = m_host->m_iconID;
+        int iconID = host->m_iconID;
         if (iconID < 1) iconID = 1;
 
         auto* gm = GameManager::get();
@@ -125,7 +136,7 @@ private:
         m_buttonIcon->setColors(c1, c2);
     }
 
-    GJGarageLayer* m_host = nullptr;
+    paimon::SafeNodeHandle<GJGarageLayer> m_host;
     Ref<SimplePlayer> m_buttonIcon;
     float m_acc = 0.0f;
     bool m_featureEnabled = false;

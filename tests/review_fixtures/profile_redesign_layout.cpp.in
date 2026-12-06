@@ -68,6 +68,7 @@ std::vector<std::unique_ptr<CCString>> CCString::arena;
 }
 using namespace cocos2d;
 struct CCMenuItemSpriteExtra : CCNode { float m_baseScale = 1; };
+struct CommentCell : CCNode {};
 struct GJCommentListLayer : CCNode {};
 template<class To, class From> To typeinfo_cast(From* value) { return dynamic_cast<To>(value); }
 template<class T> struct CCArrayExt {
@@ -79,10 +80,13 @@ template<class T> struct CCArrayExt {
 using paimon::profile_redesign::ProfileRect;
 @@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static std::string accountRailSignature(@@
 @@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static bool arrangeAccountRail(@@
+@@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static bool isNodeInsideRedesign(@@
+@@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static CCNode* selectBestRelocateMatch(@@
+@@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static bool arrangeFooterRow(@@
+@@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static GJCommentListLayer* asVanillaCommentList(@@
 @@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static void collectNodesByID(@@
 @@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static void hideInlineSocialButtons(@@
-@@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static std::vector<std::string> relocatableIDs(@@
-@@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static GJCommentListLayer* asVanillaCommentList(@@
+@@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static std::unordered_set<std::string> const& relocatableIDs(@@
 @@function|src/features/profile-redesign/services/RedesignedProfile.cpp|static bool hasVisibleVanillaCommentList(@@
 @@function|src/features/profile-redesign/services/RedesignedProfile.cpp|bool needsSettlePass(@@
 
@@ -127,7 +131,10 @@ int main() {
         auto ids = relocatableIDs(own);
         assert(std::unordered_set<std::string>(ids.begin(), ids.end()).size() == ids.size());
         for (auto const* id : {"notifications-button", "socials-button", "prev-page-button", "next-page-button",
-            "unblock-button", "report-button", "mod-button", "info-button", "profile-info-button"}) {
+            "unblock-button", "report-button", "mod-button", "info-button", "profile-info-button",
+            "my-levels-button", "my-lists-button", "comment-history-button",
+            "paimon-admin-badge", "paimon-moderator-badge", "paimon-helper-badge",
+            "paimon-idea-badge", "paimon-vip-badge"}) {
             assert(std::find(ids.begin(), ids.end(), id) != ids.end());
         }
         for (auto const* id : {"youtube-button", "twitter-button", "twitch-button", "instagram-button", "tiktok-button"}) {
@@ -224,4 +231,43 @@ int main() {
     for (auto* node : {&oldYoutube, &nativeYoutube, &twitter, &twitch, &instagram, &tiktok}) assert(!node->visible);
     assert(social.visible && postLink.visible && message.visible);
     hideInlineSocialButtons(nullptr);
+
+    CCLayer footerLayer;
+    CCMenu footerRow;
+    footerRow.id = "rd-bottom-row";
+    footerRow.size = {224, 28};
+    footerLayer.addChild(&footerRow);
+    CCMenuItemSpriteExtra fHist, fLevels, fLists, fMusic;
+    fHist.id = "comment-history-button";
+    fLevels.id = "my-levels-button";
+    fLevels.size = {40, 40};
+    fLists.id = "my-lists-button";
+    fLists.size = {40, 40};
+    fMusic.id = "profile-music-pause-button";
+    fMusic.visible = false;
+    for (auto* node : {&fMusic, &fLists, &fLevels, &fHist}) footerRow.addChild(node);
+    assert(arrangeFooterRow(&footerRow, 224.f, 22.f, 7.f));
+    assert(std::abs(fLevels.scale - (22.f / 40.f)) < 0.001f);
+    assert(fLevels.m_baseScale == fLevels.scale);
+    assert(fHist.position.x < fLevels.position.x && fLevels.position.x < fLists.position.x);
+    assert(std::abs(fLevels.position.y - 14.f) < 0.001f);
+    assert(!needsSettlePass(&footerLayer, nullptr, true));
+    fMusic.visible = true;
+    assert(needsSettlePass(&footerLayer, nullptr, true));
+    assert(arrangeFooterRow(&footerRow, 224.f, 22.f, 7.f));
+    assert(fLists.position.x < fMusic.position.x);
+    assert(!needsSettlePass(&footerLayer, nullptr, true));
+
+    CCMenu vanillaMenu;
+    vanillaMenu.id = "main-menu";
+    CCMenuItemSpriteExtra staleLvl, freshHiddenLvl, freshVisibleLvl;
+    staleLvl.id = freshHiddenLvl.id = freshVisibleLvl.id = "my-levels-button";
+    staleLvl.visible = true;
+    freshHiddenLvl.visible = false;
+    freshVisibleLvl.visible = true;
+    footerRow.addChild(&staleLvl);
+    vanillaMenu.addChild(&freshHiddenLvl);
+    vanillaMenu.addChild(&freshVisibleLvl);
+    assert(selectBestRelocateMatch({&staleLvl, &freshHiddenLvl, &freshVisibleLvl}) == &freshVisibleLvl);
+    assert(selectBestRelocateMatch({&staleLvl, &freshHiddenLvl}) == &freshHiddenLvl);
 }

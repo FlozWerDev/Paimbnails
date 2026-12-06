@@ -55,7 +55,8 @@ void LocalThumbs::initCache() {
         return;
     }
 
-    for (auto const& entry : std::filesystem::directory_iterator(d, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (m_shuttingDown.load(std::memory_order_relaxed)) {
             break;
         }
@@ -316,7 +317,8 @@ std::vector<int32_t> LocalThumbs::getAllLevelIDs() const {
     auto scanDir = [&](std::filesystem::path const& path) {
         std::error_code ec;
         if (!std::filesystem::exists(path, ec)) return;
-        for (auto const& entry : std::filesystem::directory_iterator(path, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(path, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (ec) break;
             if (entry.is_regular_file()) {
                 auto ext = paimon::paths::toUtf8(entry.path().extension());

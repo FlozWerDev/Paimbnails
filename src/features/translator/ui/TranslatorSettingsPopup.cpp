@@ -220,7 +220,7 @@ void TranslatorSettingsPopup::buildEndpoint() {
     m_endpointInput->setID("translator-endpoint-input"_spr);
     m_endpointInput->setScale(kInputScale);
     m_endpointInput->setMaxCharCount(300);
-    m_endpointInput->setCommonFilter(CommonFilter::Any);
+    m_endpointInput->setCommonFilter(CommonFilter::Text);
     m_endpointInput->setString(loadSettings().endpoint);
     m_endpointInput->setPosition({10.f + kInputWidth * .5f, kRowY});
     section.node->addChild(m_endpointInput, 1);

@@ -417,9 +417,9 @@ void SlotEditorPopup::refreshGmdLabel() {
 void SlotEditorPopup::buildDataRows() {
     auto* layer = m_mainLayer;
 
-    m_nameInput = TextInput::create(kFormWidth, tr("slot.editor.name").c_str());
+    m_nameInput = TextInput::create(kFormWidth, tr("slot.editor.name").c_str(), "chatFont.fnt");
     if (m_nameInput) {
-        m_nameInput->setCommonFilter(geode::CommonFilter::Any);
+        m_nameInput->setCommonFilter(geode::CommonFilter::Text);
         m_nameInput->setMaxCharCount(60);
         m_nameInput->setPosition({164.f, 258.f});
         m_nameInput->setID("name-input"_spr);
@@ -431,9 +431,9 @@ void SlotEditorPopup::buildDataRows() {
         layer->addChild(m_nameInput, 3);
     }
 
-    m_authorInput = TextInput::create(kFormWidth, tr("slot.editor.author").c_str());
+    m_authorInput = TextInput::create(kFormWidth, tr("slot.editor.author").c_str(), "chatFont.fnt");
     if (m_authorInput) {
-        m_authorInput->setCommonFilter(geode::CommonFilter::Any);
+        m_authorInput->setCommonFilter(geode::CommonFilter::Text);
         m_authorInput->setMaxCharCount(40);
         m_authorInput->setPosition({164.f, 226.f});
         m_authorInput->setID("author-input"_spr);

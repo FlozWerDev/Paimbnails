@@ -25,6 +25,9 @@
 #include "../../../features/menu-music/ui/MenuMusicLibraryPopup.hpp"
 #include "../../../features/menu-music/ui/MenuMusicPlaylistsPopup.hpp"
 #include "../../../features/paidraw/PaiDrawUI.hpp"
+#include "../../../features/paimon-mods/forge/PaiForgeLayer.hpp"
+#include "../../../features/paimon-mods/kernel/StarterMods.hpp"
+#include <Geode/binding/GJAccountManager.hpp>
 
 #include <Geode/Geode.hpp>
 
@@ -478,6 +481,20 @@ void QuickHubRadial::executeOption(int index) {
             if (auto scene = PaimonHubLayer::scene()) {
                 CCDirector::get()->pushScene(scene);
             }
+            return;
+        }
+        if (id == "paimon-mods") {
+            PaimonHubLayer::openAtTab(3);
+            return;
+        }
+        if (id == "paimon-forge") {
+            std::string author = "Local";
+            int accId = 0;
+            if (auto* acc = GJAccountManager::sharedState()) {
+                if (!acc->m_username.empty()) author = acc->m_username;
+                accId = acc->m_accountID;
+            }
+            paimon::mods::PaiForgeLayer::open(paimon::mods::makeEmptyModTemplate("Mi Mod en Bloques", author, accId));
             return;
         }
         if (id == "paidraw") {

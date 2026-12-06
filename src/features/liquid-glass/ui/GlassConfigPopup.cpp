@@ -54,7 +54,10 @@ bool GlassConfigPopup::init() {
         "<cy>Balanced</c> refreshes the glass every frame and suits most PCs. "
         "<cy>High</c> blurs deeper. <cy>Lite</c> refreshes 12 times per second "
         "for weak phones. <cy>Simulated</c> copies nothing: tint and rim only.\n\n"
-        "<cy>GD colors</c> keeps each button's colour (green, red...) as its tint.");
+        "<cy>GD colors</c> keeps each button's colour (green, red...) as tinted glass "
+        "that stays true over any background.\n\n"
+        "Buttons answer your touch: a soft light follows the cursor (PC) and a "
+        "bloom spreads from where you press. <cy>Reduced motion</c> makes both instant.");
 
     m_work = loadSettings();
     GlassRuntime::get().reload();

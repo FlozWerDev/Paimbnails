@@ -34,6 +34,16 @@ public:
     };
     using UserRolesCallback = geode::CopyableFunction<void(UserRoleFlags const& flags, bool ok)>;
 
+    // every role member at once (lowercase usernames), from /api/roles.
+    struct RoleDirectory {
+        std::vector<std::string> admin;
+        std::vector<std::string> mod;
+        std::vector<std::string> vip;
+        std::vector<std::string> helper;
+        std::vector<std::string> idea;
+    };
+    using RoleDirectoryCallback = geode::CopyableFunction<void(bool ok, RoleDirectory const& directory)>;
+
     static HttpClient& get() {
         // Heap-leaked: never destroy mutexes/state under Windows DllMain loader lock.
         static auto* instance = []() {
@@ -62,7 +72,7 @@ public:
     // same encoding but with space as `+` (application/x-www-form-urlencoded).
     static std::string encodeQueryParamForm(std::string const& value);
 
-    std::string getModCode() const { return m_modCode; }
+    std::string getModCode() const;
     void setModCode(std::string const& code);
     void startModCodeSetup(std::string const& username, int accountID, GenericCallback callback);
     void completeModCodeSetup(std::string const& challengeToken, GenericCallback callback);
@@ -80,11 +90,11 @@ public:
 
     // ownership proof for non-moderators: the signed token proves the account
     // is yours; a public gd server lookup proves nothing.
-    std::string getViewerToken() const { return m_viewerToken; }
-    void setViewerToken(std::string const& token);
-    bool hasViewerToken() const { return !m_viewerToken.empty() || hasSessionToken(); }
+    std::string getViewerToken() const;
+    void setViewerToken(std::string const& token, int accountID = 0);
+    bool hasViewerToken() const;
     void startAccountVerification(std::string const& username, GenericCallback callback);
-    void checkAccountVerification(std::string const& username, GenericCallback callback);
+    void checkAccountVerification(std::string const& username, std::string const& challengeToken, GenericCallback callback);
 
     void cleanTasks(bool allowNewRequests = true);
 
@@ -157,6 +167,7 @@ public:
     void checkModerator(std::string const& username, ModeratorCallback callback);
     void checkModeratorAccount(std::string const& username, int accountID, ModeratorCallback callback);
     void checkUserRoles(std::string const& username, int accountID, UserRolesCallback callback);
+    void getRoleDirectory(RoleDirectoryCallback callback);
 
     void submitReport(int levelId, std::string const& username, std::string const& note, GenericCallback callback);
 
@@ -192,9 +203,12 @@ public:
     void submitVote(int levelId, int stars, std::string const& username, std::string const& thumbnailId, GenericCallback callback);
 
     void get(std::string const& endpoint, GenericCallback callback);
+    void getFresh(std::string const& endpoint, GenericCallback callback);
+    void invalidateCachePrefix(std::string const& prefix);
+    void clearGetCache();
     void post(std::string const& endpoint, std::string const& data, GenericCallback callback);
-    void postWithAuth(std::string const& endpoint, std::string const& data, GenericCallback callback);
-    void postWithoutModCode(std::string const& endpoint, std::string const& data, GenericCallback callback);
+    void postWithAuth(std::string const& endpoint, std::string const& data, GenericCallback callback, int timeoutSeconds = 10);
+    void postWithoutModCode(std::string const& endpoint, std::string const& data, GenericCallback callback, int timeoutSeconds = 10);
     // multipart post with x-api-key, viewer token and the stored mod code.
     void uploadMultipart(std::string const& endpoint,
         std::vector<std::pair<std::string, std::string>> const& fields,
@@ -309,6 +323,7 @@ private:
     std::string m_apiKey;
     std::string m_modCode;
     std::string m_viewerToken;
+    int m_viewerTokenAccountID = 0;
     std::string m_sessionToken;
     std::string m_sessionUsername;
     int m_sessionAccountID = 0;
@@ -316,6 +331,7 @@ private:
 
     std::string activeSessionToken() const;
     std::string activeModCode() const;
+    std::string activeViewerToken() const;
 
     // credentials only leave toward our own backends (worker, forum), never
     // toward the cdn or urls from a response.
@@ -369,13 +385,35 @@ private:
     std::mutex m_inflightModMutex;
     void resolveModCheckInflight(std::string const& key, bool isMod, bool isAdmin);
 
+    struct CachedGetEntry {
+        std::string body;
+        std::chrono::steady_clock::time_point expiresAt;
+    };
+    std::unordered_map<std::string, CachedGetEntry> m_getCache;
+    std::unordered_map<std::string, std::vector<GenericCallback>> m_inflightGets;
+    std::mutex m_getCacheMutex;
+
+    struct CachedBinaryEntry {
+        std::vector<uint8_t> data;
+        std::chrono::steady_clock::time_point expiresAt;
+    };
+    std::unordered_map<std::string, CachedBinaryEntry> m_rawDownloadCache;
+    size_t m_rawDownloadCacheBytes = 0;
+    std::unordered_map<std::string, std::vector<DownloadCallback>> m_inflightRawDownloads;
+    std::mutex m_rawCacheMutex;
+
+    void getInternal(std::string const& endpoint, GenericCallback callback, bool forceRefresh);
+    void invalidateCacheForMutationEndpoint(std::string const& endpoint);
+    static int getCacheTtlSeconds(std::string const& endpoint);
+
     void performRequest(
         std::string const& url,
         std::string const& method,
         std::string const& postData,
         std::vector<std::string> const& headers,
         geode::CopyableFunction<void(bool, std::string const&)> callback,
-        bool includeStoredModCode = true
+        bool includeStoredModCode = true,
+        int timeoutSeconds = 10
     );
 
     void performBinaryRequest(

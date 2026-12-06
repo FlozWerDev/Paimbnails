@@ -3,12 +3,14 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/loader/Dirs.hpp>
 #include <Geode/loader/Log.hpp>
+#include <Geode/loader/SettingV3.hpp>
 #include <Geode/utils/string.hpp>
 #include <algorithm>
 #include <filesystem>
@@ -38,7 +40,8 @@ std::vector<LogFile> collectLogs(std::filesystem::path const& dir) {
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) return files;
 
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file(ec) || entry.path().extension() != ".log") continue;
         auto time = entry.last_write_time(ec);
@@ -190,8 +193,59 @@ void uploadCrashlog(LogFile const& file, std::string const& geodeVersion, std::s
 
 namespace paimon::crash {
 
+namespace {
+constexpr char const* kCrashSettingKey = "crash-reports-enable";
+constexpr char const* kDefaultOnMigratedKey = "crash-reports-default-on-v130";
+
+void notifyBetaRequired() {
+    bool const es = Localization::get().getLanguage() == Localization::Language::SPANISH;
+    PaimonNotify::show(
+        es ? "Los reportes de errores son obligatorios en versiones beta."
+           : "Crash reports are required in beta builds.",
+        NotificationIcon::Info
+    );
+}
+} // namespace
+
+bool isBetaBuild() {
+    auto* mod = Mod::get();
+    if (!mod) return false;
+    auto const ver = mod->getVersion();
+    if (auto const tag = ver.getTag(); tag && tag->value == VersionTag::Beta) {
+        return true;
+    }
+    auto const lower = geode::utils::string::toLower(ver.toVString(true));
+    return lower.find("beta") != std::string::npos;
+}
+
+bool isCrashReportingEnabled() {
+    if (isBetaBuild()) return true;
+    return modules::isEnabled(kModuleId);
+}
+
+void enforceCrashReportsPolicy() {
+    auto* mod = Mod::get();
+    if (!mod || !mod->hasSetting(kCrashSettingKey)) return;
+
+    if (isBetaBuild()) {
+        if (!mod->getSettingValue<bool>(kCrashSettingKey)) {
+            mod->setSettingValue<bool>(kCrashSettingKey, true);
+        }
+        mod->setSavedValue<bool>(kDefaultOnMigratedKey, true);
+        return;
+    }
+
+    // Normal releases: enable once by default for users upgrading from older builds
+    // where default was false, while letting the user disable it freely afterwards.
+    if (!mod->getSavedValue<bool>(kDefaultOnMigratedKey, false)) {
+        mod->setSettingValue<bool>(kCrashSettingKey, true);
+        mod->setSavedValue<bool>(kDefaultOnMigratedKey, true);
+    }
+}
+
 void reportPendingCrashes() {
-    if (!modules::isEnabled(kModuleId)) return;
+    enforceCrashReportsPolicy();
+    if (!isCrashReportingEnabled()) return;
 
     // read on the main thread: loader fills the game version lazily, and the
     // saved sent-list is loader state too.
@@ -227,3 +281,21 @@ void reportPendingCrashes() {
 }
 
 } // namespace paimon::crash
+
+$on_mod(Loaded) {
+    paimon::crash::enforceCrashReportsPolicy();
+    if (paimon::crash::isBetaBuild()) {
+        listenForSettingChanges<bool>("crash-reports-enable", [](bool enabled) {
+            if (enabled || !paimon::crash::isBetaBuild()) return;
+            geode::Loader::get()->queueInMainThread([] {
+                if (paimon::isRuntimeShuttingDown()) return;
+                if (auto* mod = Mod::get(); mod && mod->hasSetting("crash-reports-enable")) {
+                    if (!mod->getSettingValue<bool>("crash-reports-enable")) {
+                        mod->setSettingValue<bool>("crash-reports-enable", true);
+                    }
+                }
+                paimon::crash::notifyBetaRequired();
+            });
+        });
+    }
+}

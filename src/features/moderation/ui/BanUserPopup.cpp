@@ -55,8 +55,8 @@ bool BanUserPopup::init(std::string const& username) {
     reasonLabel->setPosition({cx - insetSize.width / 2.f + 4.f, content.height / 2.f + 36.f});
     m_mainLayer->addChild(reasonLabel);
 
-    m_input = TextInput::create(240.f, Localization::get().getString("ban.popup.placeholder"));
-    m_input->setCommonFilter(geode::CommonFilter::Any);
+    m_input = TextInput::create(240.f, Localization::get().getString("ban.popup.placeholder"), "chatFont.fnt");
+    m_input->setCommonFilter(geode::CommonFilter::TextEmojis);
     m_input->setMaxCharCount(200);
     m_input->setID("reason-input"_spr);
     m_input->setPosition({cx, content.height / 2.f + 8.f});

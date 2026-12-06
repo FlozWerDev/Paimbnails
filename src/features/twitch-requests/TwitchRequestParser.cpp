@@ -1,4 +1,5 @@
 #include "TwitchRequestParser.hpp"
+#include "../../utils/HttpUrl.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -189,13 +190,12 @@ bool isValidVideoUrl(std::string_view url) {
 }
 
 bool isYouTubeUrl(std::string_view url) {
-    auto lower = lowerCopy(url);
-    std::string_view rest = lower;
-    if (auto scheme = rest.find("://"); scheme != std::string_view::npos) {
-        rest.remove_prefix(scheme + 3);
-    }
+    url = trim(url);
+    auto parsed = paimon::net::parseHttpUrl(url);
+    if (!parsed) return false;
+    if (parsed->scheme != "http" && parsed->scheme != "https") return false;
 
-    auto host = rest.substr(0, rest.find_first_of("/?#"));
+    std::string_view host = parsed->host;
     if (host.starts_with("www.")) host.remove_prefix(4);
     if (host.starts_with("m.")) host.remove_prefix(2);
 

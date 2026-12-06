@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/Geode.hpp>
 #include <filesystem>
 #include <vector>
@@ -152,6 +153,10 @@ public:
 
     ProgressBarTelemetry const& telemetry() const { return m_telemetry; }
 
+    void attachPlayLayer(cocos2d::CCNode* playLayer);
+    void detachPlayLayer(cocos2d::CCNode* playLayer);
+    cocos2d::CCNode* attachedPlayLayer() const { return m_activePlayLayer.get(); }
+
     void applyToPlayLayer(cocos2d::CCNode* playLayer, bool isPracticeMode = false);
 
     // Telemetry callbacks from PlayLayer hooks
@@ -191,18 +196,18 @@ private:
 
     cocos2d::CCNode* findBarNode(cocos2d::CCNode* root);
     cocos2d::CCNode* findLabelNode(cocos2d::CCNode* root);
+    cocos2d::CCNode* findCustomNode(cocos2d::CCNode* playLayerRoot, cocos2d::CCNode* vanillaBar = nullptr);
 
     void captureBaselineIfNeeded(cocos2d::CCNode* bar, cocos2d::CCNode* label);
-    void restoreVanillaState(cocos2d::CCNode* bar, cocos2d::CCNode* label);
+    void restoreVanillaState(cocos2d::CCNode* playLayerRoot, cocos2d::CCNode* bar, cocos2d::CCNode* label);
 
     float tickAnimClock();
     void updateTelemetryFromPlayLayer(cocos2d::CCNode* playLayerRoot, float dt, bool isPractice);
-    void ensureCustomNode(cocos2d::CCNode* playLayerRoot, cocos2d::CCNode* vanillaBar);
+    cocos2d::CCNode* ensureCustomNode(cocos2d::CCNode* playLayerRoot, cocos2d::CCNode* vanillaBar);
     void applyDecorations(cocos2d::CCNode* playLayerRoot);
 
     struct CustomTexture {
         std::string path;
-        geode::WeakRef<cocos2d::CCNode> animHost;
         geode::Ref<cocos2d::CCTexture2D> staticTex;
         bool justChanged = false;
     };
@@ -210,6 +215,7 @@ private:
     cocos2d::CCTexture2D* resolveCustomTexture(
         cocos2d::CCNode* host,
         CustomTexture& slot,
+        char const* animNodeId,
         std::string const& path);
 
     ProgressBarConfig m_config;
@@ -236,17 +242,12 @@ private:
     CustomTexture m_fillCustom;
     CustomTexture m_bgCustom;
 
-    std::vector<geode::WeakRef<cocos2d::CCNode>> m_liveDecorations;
     std::vector<std::string> m_liveDecorationPaths;
 
     float m_animTime = 0.f;
     long long m_lastTickNs = 0;
 
-    geode::WeakRef<cocos2d::CCNode> m_cachedPlayLayer;
-    geode::WeakRef<cocos2d::CCNode> m_cachedBar;
-    geode::WeakRef<cocos2d::CCNode> m_cachedLabel;
-    geode::WeakRef<cocos2d::CCNode> m_customNode;
-
-    static constexpr int kBarSearchInterval = 30;
-    int m_barSearchCooldown = 0;
+    // Non-owning liveness-tracked handle (sentinel user object, never retains PlayLayer).
+    // Automatically returns nullptr if PlayLayer is destroyed without passing through onQuit().
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_activePlayLayer;
 };

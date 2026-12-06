@@ -59,8 +59,9 @@ int requestedDifficulty(GJGameLevel* level) {
 } // namespace
 
 TwitchLevelBriefCache& TwitchLevelBriefCache::get() {
-    static TwitchLevelBriefCache instance;
-    return instance;
+    // Heap-leaked so cached Ref<GJGameLevel> never runs in atexit after GD teardown.
+    static auto* instance = new TwitchLevelBriefCache();
+    return *instance;
 }
 
 LevelBrief const* TwitchLevelBriefCache::peek(int levelID) const {

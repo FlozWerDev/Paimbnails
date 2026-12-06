@@ -178,8 +178,9 @@ std::string legacyLevelKey(GJGameLevel* level) {
 
 namespace {
 std::unordered_map<std::string, WeakRef<GJGameLevel>>& identityOwners() {
-    static std::unordered_map<std::string, WeakRef<GJGameLevel>> owners;
-    return owners;
+    // Heap-leaked so WeakRef<GJGameLevel> never runs in atexit after WeakRefPool teardown.
+    static auto* owners = new std::unordered_map<std::string, WeakRef<GJGameLevel>>();
+    return *owners;
 }
 
 bool validIdentity(std::string const& value) {

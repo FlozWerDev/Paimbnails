@@ -22,6 +22,7 @@ struct VerificationChallenge {
     VerificationIdentity identity;
     std::string code;
     std::string error;
+    std::string challengeToken{};
 };
 
 struct VerificationCheck {
@@ -39,6 +40,7 @@ struct VerificationActions {
     std::function<void(std::function<void(VerificationChallenge)>)> requestCode;
     std::function<void(std::string const&, UploadCallback)> publishComment;
     std::function<void(CheckCallback)> checkComment;
+    std::function<void(std::string const&, CheckCallback)> checkCommentWithChallenge;
     std::function<void(int, std::function<void(bool, std::string)>)> deleteComment;
     std::function<void(std::string const&)> storeToken;
     std::function<void(int, std::string const&)> rememberComment;
@@ -57,6 +59,7 @@ public:
     VerificationStage stage() const { return m_stage; }
     std::string const& status() const { return m_status; }
     std::string const& code() const { return m_code; }
+    std::string const& challengeToken() const { return m_challengeToken; }
     bool verified() const { return m_verified; }
     int commentID() const { return m_commentID; }
     bool busy() const {
@@ -88,6 +91,7 @@ public:
         ++m_generation;
         m_error.clear();
         m_code.clear();
+        m_challengeToken.clear();
         m_stage = VerificationStage::Preparing;
         m_status = "Generando codigo para tu cuenta...";
         m_networkPending = true;
@@ -95,11 +99,13 @@ public:
             self->m_networkPending = false;
             if (self->m_cancelled) { self->finish(); return; }
             if (!self->m_actions.isCurrentAccount()) { self->fail("La cuenta de GD cambio."); return; }
-            if (!challenge.ok || !sameIdentity(self->m_identity, challenge.identity) || !validCode(challenge.code)) {
+            if (!challenge.ok || !sameIdentity(self->m_identity, challenge.identity) || !validCode(challenge.code)
+                || (self->m_actions.checkCommentWithChallenge && challenge.challengeToken.empty())) {
                 self->fail(challenge.error.empty() ? "El servidor no devolvio un codigo valido para esta cuenta." : challenge.error);
                 return;
             }
             self->m_code = std::move(challenge.code);
+            self->m_challengeToken = std::move(challenge.challengeToken);
             if (self->m_mode == VerificationMode::Manual) {
                 self->m_stage = VerificationStage::Waiting;
                 self->m_status = "Copia el codigo, publicalo en tu perfil de GD y pulsa Comprobar.";
@@ -123,11 +129,15 @@ public:
     void check() {
         if (m_stage != VerificationStage::Waiting || m_cancelled) return;
         if (!m_actions.isCurrentAccount()) { fail("La cuenta de GD cambio. No se guardo otra sesion."); return; }
+        if (m_actions.checkCommentWithChallenge && m_challengeToken.empty()) {
+            fail("Falta el desafio de verificacion. Genera un codigo nuevo.");
+            return;
+        }
         m_stage = VerificationStage::Checking;
         m_status = "El servidor esta comprobando el comentario publico...";
         ++m_attempts;
         m_networkPending = true;
-        m_actions.checkComment([self = shared_from_this()](VerificationCheck result) {
+        auto onResult = [self = shared_from_this()](VerificationCheck result) {
             self->m_networkPending = false;
             if (self->m_cancelled) { self->retryCleanup(); return; }
             if (!self->m_actions.isCurrentAccount()) { self->fail("La cuenta de GD cambio. No se guardo otra sesion."); return; }
@@ -154,7 +164,12 @@ public:
                 }
             }
             self->fail(result.error.empty() ? "No se pudo verificar. Puedes probar el modo manual." : result.error);
-        });
+        };
+        if (m_actions.checkCommentWithChallenge) {
+            m_actions.checkCommentWithChallenge(m_challengeToken, std::move(onResult));
+        } else {
+            m_actions.checkComment(std::move(onResult));
+        }
     }
 
     void retryCleanup() {
@@ -218,6 +233,7 @@ private:
     VerificationStage m_stage = VerificationStage::Idle;
     std::string m_status = "Elige verificacion automatica o manual.";
     std::string m_code;
+    std::string m_challengeToken;
     std::string m_error;
     int m_commentID = 0;
     int m_attempts = 0;

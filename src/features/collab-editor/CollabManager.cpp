@@ -13,11 +13,13 @@
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/GameLevelManager.hpp>
 #include <Geode/binding/GameObject.hpp>
+#include <Geode/binding/GameObjectCopy.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/LevelSettingsObject.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
+#include <Geode/binding/UndoObject.hpp>
 #include <Geode/loader/Mod.hpp>
 #include <Geode/ui/PopupManager.hpp>
 
@@ -38,28 +40,29 @@ namespace {
 constexpr size_t kRemoteApplyMaxPerTick = 1000;
 constexpr auto kRemoteApplyBudget = std::chrono::milliseconds(4);
 constexpr size_t kRemoteAddBatchSize = 32;
-constexpr size_t kSeedMaxPerTick = 512;
+constexpr size_t kSeedMaxPerTick = 2048;
 constexpr auto kSeedBudget = std::chrono::milliseconds(4);
 constexpr size_t kSeedChunkMaxObjects = 800;
 constexpr size_t kSeedChunkMaxBytes = 1'200'000;
+constexpr int kSeedChunkMaxRetries = 4;
 constexpr auto kLocalEditBudget = std::chrono::milliseconds(3);
-constexpr size_t kMaxTombstones = 20000;
+constexpr size_t kMaxTombstones = 100000;
 
 constexpr float kTickInterval = 0.05f;
 
-constexpr float kUpdateFlushInterval = 0.2f;
+constexpr float kUpdateFlushInterval = 0.06f;
 
-constexpr int kReconcileEveryTicks = 12;
+constexpr int kReconcileEveryTicks = 20;
 constexpr size_t kReconcileMaxObjects = 400;
 
-constexpr int kSweepEveryTicks = 40;
+constexpr int kSweepEveryTicks = 20;
 constexpr size_t kSweepMaxAddsPerPass = 1500;
-constexpr size_t kSweepMaxChecksPerPass = 2000;
+constexpr size_t kSweepMaxChecksPerPass = 2500;
 constexpr auto kSweepBudget = std::chrono::milliseconds(2);
 
-constexpr size_t kChatLogCap = 100;
+constexpr size_t kChatLogCap = 120;
 
-constexpr float kSelectionFlushInterval = 0.12f;
+constexpr float kSelectionFlushInterval = 0.08f;
 constexpr float kPeerSelectionMaxAge = 8.f;
 constexpr size_t kMaxSelectionRects = 64;
 
@@ -71,13 +74,16 @@ constexpr size_t kMaxOpsPerBatch = 4096;
 constexpr size_t kMaxChatText = 2000;
 constexpr size_t kMaxChatName = 64;
 
-constexpr float kCameraFlushInterval = 0.2f;
+constexpr float kCameraFlushInterval = 0.08f;
 constexpr float kPeerCameraMaxAge = 6.f;
-constexpr float kCameraMoveEpsilon = 6.f;
-constexpr float kCameraZoomEpsilon = 0.02f;
-constexpr float kCursorMoveEpsilon = 3.f;
-constexpr float kFollowSmoothingHalfLife = 0.08f;
+constexpr float kCameraMoveEpsilon = 4.f;
+constexpr float kCameraZoomEpsilon = 0.015f;
+constexpr float kCursorMoveEpsilon = 2.f;
+constexpr float kFollowSmoothingHalfLife = 0.055f;
 constexpr float kFollowSettleDistancePx = 0.1f;
+
+constexpr float kRttProbeInterval = 5.f;
+constexpr float kTypingExpireSec = 4.f;
 
 constexpr float kWorkZoneFlushInterval = 0.75f;
 constexpr float kPeerWorkZoneMaxAge = 8.f;
@@ -124,6 +130,41 @@ cocos2d::CCRect objectWorldRect(GameObject* object) {
     float w = std::max(4.f, size.width * sx);
     float h = std::max(4.f, size.height * sy);
     return cocos2d::CCRect{pos.x - w * 0.5f, pos.y - h * 0.5f, w, h};
+}
+
+// gd undo entries keep raw refs: one copy, an object array, or transform copies.
+bool undoEntryTouches(UndoObject* undo, std::unordered_set<cocos2d::CCObject*> const& gone) {
+    if (auto* copy = undo->m_objectCopy; copy && copy->m_object && gone.count(copy->m_object)) return true;
+    if (!undo->m_objects) return false;
+    bool const copies = undo->m_command == UndoCommand::Transform;
+    for (auto* item : CCArrayExt<cocos2d::CCObject*>(undo->m_objects)) {
+        if (!item) continue;
+        if (gone.count(item)) return true;
+        if (copies) {
+            auto* target = static_cast<GameObjectCopy*>(item)->m_object;
+            if (target && gone.count(target)) return true;
+        }
+    }
+    return false;
+}
+
+// m_redo chains compound steps (undo side: to the entry above, redo side: below);
+// the neighbor chained into a dropped entry keeps the link only if that entry chained on.
+size_t purgeUndoStack(cocos2d::CCArray* stack, std::unordered_set<cocos2d::CCObject*> const& gone, bool undoSide) {
+    if (!stack) return 0;
+    size_t removed = 0;
+    for (unsigned int i = stack->count(); i-- > 0;) {
+        auto* undo = typeinfo_cast<UndoObject*>(stack->objectAtIndex(i));
+        if (!undo || !undoEntryTouches(undo, gone)) continue;
+        bool const hasLink = undoSide ? i > 0 : i + 1 < stack->count();
+        if (hasLink) {
+            auto* link = typeinfo_cast<UndoObject*>(stack->objectAtIndex(undoSide ? i - 1 : i + 1));
+            if (link) link->m_redo = link->m_redo && undo->m_redo;
+        }
+        stack->removeObjectAtIndex(i, true);
+        ++removed;
+    }
+    return removed;
 }
 
 std::string normalizeBaseUrl(std::string base) {
@@ -188,6 +229,36 @@ PeerAppearance CollabManager::localAppearance() {
     return localPeerAppearance();
 }
 
+std::vector<std::string> CollabManager::recentRooms() {
+    std::vector<std::string> out;
+    auto* mod = Mod::get();
+    if (!mod) return out;
+    auto saved = mod->getSavedValue<matjson::Value>("collab-recent-rooms", matjson::Value::array());
+    if (auto arr = saved.asArray()) {
+        for (auto const& v : arr.unwrap()) {
+            auto s = v.asString().unwrapOr("");
+            if (!s.empty() && std::find(out.begin(), out.end(), s) == out.end()) {
+                out.push_back(std::move(s));
+                if (out.size() >= 4) break;
+            }
+        }
+    }
+    return out;
+}
+
+void CollabManager::recordRecentRoom(std::string const& code) {
+    if (code.size() < 6) return;
+    auto* mod = Mod::get();
+    if (!mod) return;
+    auto list = recentRooms();
+    list.erase(std::remove(list.begin(), list.end(), code), list.end());
+    list.insert(list.begin(), code);
+    if (list.size() > 4) list.resize(4);
+    auto arr = matjson::Value::array();
+    for (auto const& item : list) arr.push(item);
+    mod->setSavedValue("collab-recent-rooms", arr);
+}
+
 CollabManager& CollabManager::get() {
     // runtimelifecycle disconnects; a crt destructor would run after geode's async runtime is gone.
     static auto* instance = new CollabManager();
@@ -226,6 +297,13 @@ void CollabManager::connect(std::string const& roomCode, std::string const& user
     m_peers.clear();
     m_chat.clear();
     ++m_chatRevision;
+    m_unreadChat = 0;
+    m_typingPeers.clear();
+    m_localTyping = false;
+    m_localTypingTimer = 0.f;
+    m_stats = {};
+    m_rttTimer = 0.f;
+    m_rttInFlight = false;
 
     m_uidToGid.clear();
     m_objects.clear();
@@ -258,6 +336,7 @@ void CollabManager::connect(std::string const& roomCode, std::string const& user
     m_reconcileCursor = 0;
     m_sweepTicks = 0;
     m_sweepObjectCursor = 0;
+    m_sweepGen = 0;
     m_sweepBucketCursor = 0;
     m_applyQueue.clear();
     m_queuedRemoteByGid.clear();
@@ -285,6 +364,7 @@ void CollabManager::connect(std::string const& roomCode, std::string const& user
     m_sinceSelectionFlush = 0.f;
     m_selectionFingerprint = 0;
     m_selectionPollTicks = 0;
+    m_lastSelectedObjects.clear();
     m_peerCameras.clear();
     m_pendingCameraJson = matjson::Value();
     m_cameraDirty = false;
@@ -295,6 +375,8 @@ void CollabManager::connect(std::string const& roomCode, std::string const& user
     m_lastCursorX = 0.f;
     m_lastCursorY = 0.f;
     m_lastCursorVisible = false;
+    m_lastCamLayer = -999;
+    m_lastCamPlaytesting = false;
     m_peerWorkZones.clear();
     m_pendingWorkZoneJson = matjson::Value();
     m_workZoneDirty = false;
@@ -318,7 +400,7 @@ void CollabManager::connect(std::string const& roomCode, std::string const& user
     );
 
     m_state = ConnState::Connecting;
-    setStatus("Conectando... (puede tardar si el servidor estaba dormido)");
+    setStatus("Conectando... (puede tardar si el servidor estaba dormido)", StatusKind::Syncing);
     log::info("[Collab] connect room={} mode={} host={}", m_roomCode,
               mode == ConnectMode::Create ? "create" : "join", m_hostLevel != nullptr);
     m_net.start(base, m_roomCode, m_username, localPeerAppearance(), mode);
@@ -347,7 +429,13 @@ void CollabManager::disconnect() {
     m_queuedRemoteByGid.clear();
     discardJoinerLevel();
     m_hostLevel = nullptr;
-    if (wasActive) m_status = "Collab apagado";
+    m_stats = {};
+    m_typingPeers.clear();
+    m_lastSelectedObjects.clear();
+    if (wasActive) {
+        m_status = "Collab apagado";
+        m_statusKind = StatusKind::Idle;
+    }
 }
 
 void CollabManager::closeRoom() {
@@ -373,7 +461,11 @@ void CollabManager::closeRoom() {
     ++m_sendEpoch;
     m_applyQueue.clear();
     m_queuedRemoteByGid.clear();
+    m_stats = {};
+    m_typingPeers.clear();
+    m_lastSelectedObjects.clear();
     m_status = "Sala cerrada";
+    m_statusKind = StatusKind::Idle;
     log::info("[Collab] {}", m_status);
 }
 
@@ -403,8 +495,9 @@ std::string CollabManager::peerName(int clientId) const {
     return fmt::format("editor #{}", clientId);
 }
 
-void CollabManager::setStatus(std::string message) {
+void CollabManager::setStatus(std::string message, StatusKind kind) {
     m_status = std::move(message);
+    m_statusKind = kind;
     log::info("[Collab] {}", m_status);
 }
 
@@ -498,6 +591,7 @@ void CollabManager::mapObject(std::string const& gid, GameObject* object, uint32
     it->second.wireHash = wireHash;
     it->second.localSaveHash = localSaveHash;
     it->second.hasLocalSaveHash = hasLocalSaveHash;
+    it->second.sweepGen = m_sweepGen;
 
     m_wireDigest ^= wireHash;
     m_bucketHash[bucket] ^= wireHash;
@@ -518,6 +612,7 @@ void CollabManager::updateObjectSyncMeta(std::string const& gid, uint32_t versio
     it->second.wireHash = wireHash;
     it->second.localSaveHash = localSaveHash;
     it->second.hasLocalSaveHash = hasLocalSaveHash;
+    it->second.sweepGen = m_sweepGen;
 
     m_wireDigest ^= wireHash;
     m_bucketHash[bucket] ^= wireHash;
@@ -582,13 +677,43 @@ GameObject* CollabManager::findTrackedObject(std::string const& gid) const {
     return it != m_objects.end() ? it->second.object.data() : nullptr;
 }
 
+void CollabManager::forgetUndoRefs(GameObject* object) {
+    if (!object || !m_editor) return;
+    auto* undo = m_editor->m_undoObjects;
+    auto* redo = m_editor->m_redoObjects;
+    if ((!undo || undo->count() == 0) && (!redo || redo->count() == 0)) return;
+    m_undoPurge.emplace_back(object);
+}
+
+void CollabManager::flushUndoPurge() {
+    if (m_undoPurge.empty()) return;
+    // refs keep the removed objects alive until here, so no pointer gets reused.
+    std::unordered_set<CCObject*> gone;
+    gone.reserve(m_undoPurge.size());
+    for (auto const& ref : m_undoPurge) {
+        if (ref) gone.insert(ref.data());
+    }
+    if (m_editor && !gone.empty()) {
+        size_t removed = purgeUndoStack(m_editor->m_undoObjects, gone, true);
+        removed += purgeUndoStack(m_editor->m_redoObjects, gone, false);
+        if (removed > 0) {
+            log::info("[Collab] undo/redo: {} paso(s) descartados por cambios remotos", removed);
+            if (m_editor->m_editorUI) m_editor->m_editorUI->updateButtons();
+        }
+    }
+    m_undoPurge.clear();
+}
+
 }
 
 namespace paimon::collab {
 
 void CollabManager::onState(ConnState st, std::string const& message) {
     m_state = st;
-    setStatus(message);
+    StatusKind kind = st == ConnState::Connecting ? StatusKind::Syncing
+                    : st == ConnState::Disconnected ? StatusKind::Idle
+                    : StatusKind::Info;
+    setStatus(message, kind);
 
     if (st == ConnState::Disconnected) {
         m_clientId = 0;
@@ -607,6 +732,37 @@ void CollabManager::tick(float dt) {
     m_opTokens = std::min(m_opTokens + m_opsPerSec * dt,
                           std::max(m_opsPerSec, static_cast<float>(m_maxOpsPerRequest)));
     if (m_digestCooldown > 0.f) m_digestCooldown -= dt;
+
+    for (auto it = m_typingPeers.begin(); it != m_typingPeers.end();) {
+        it->second.age += dt;
+        if (it->second.age >= kTypingExpireSec) it = m_typingPeers.erase(it);
+        else ++it;
+    }
+    if (m_localTyping) {
+        m_localTypingTimer -= dt;
+        if (m_localTypingTimer <= 0.f) sendTyping(false);
+    }
+
+    if (connected() && m_net.isOpen() && !m_rttInFlight) {
+        m_rttTimer += dt;
+        if (m_rttTimer >= kRttProbeInterval) {
+            m_rttTimer = 0.f;
+            m_rttInFlight = true;
+            uint64_t epoch = m_sendEpoch;
+            m_net.measureRtt([this, epoch](bool ok, int rttMs, int serverObjects,
+                                           size_t serverBytes, int maxObjects, size_t maxRoomBytes) {
+                if (epoch != m_sendEpoch) return;
+                m_rttInFlight = false;
+                if (ok) {
+                    m_stats.rttMs = rttMs;
+                    m_stats.serverObjects = serverObjects;
+                    m_stats.serverBytes = serverBytes;
+                    m_stats.maxObjects = maxObjects;
+                    m_stats.maxRoomBytes = maxRoomBytes;
+                }
+            });
+        }
+    }
     if (!m_inflight.empty() && m_retryTimer > 0.f) {
         m_retryTimer -= dt;
         if (m_retryTimer <= 0.f) {
@@ -622,7 +778,21 @@ void CollabManager::tick(float dt) {
     // apply remote ops only with an editor and within the frame budget.
     if (m_editor) {
         if (m_seeding) {
-            seedFromEditor();
+            if (m_seedRetryTimer > 0.f) {
+                m_seedRetryTimer -= dt;
+                if (m_seedRetryTimer <= 0.f && !m_seedInflight && connected() && m_net.isOpen() &&
+                    m_inflightSeedObjects.isArray() && (m_inflightSeedObjects.size() > 0 || m_inflightSeedFinal)) {
+                    m_seedInflight = true;
+                    uint64_t epoch = m_seedEpoch;
+                    bool finalChunk = m_inflightSeedFinal;
+                    m_net.sendSeed(m_inflightSeedObjects, finalChunk,
+                        [this, epoch, finalChunk](bool ok, int status, int accepted, int roomTotal) {
+                            onSeedAck(ok, status, accepted, roomTotal, finalChunk, epoch);
+                        });
+                }
+            } else {
+                seedFromEditor();
+            }
         }
         drainDeferredLocalEdits();
 
@@ -631,6 +801,11 @@ void CollabManager::tick(float dt) {
         while (!m_applyQueue.empty() && applied < kRemoteApplyMaxPerTick &&
                (applied == 0 || std::chrono::steady_clock::now() < applyDeadline)) {
             auto const& front = m_applyQueue.front();
+            if (front.kind.empty()) {
+                m_applyQueue.pop_front();
+                ++m_applyBaseIdx;
+                continue;
+            }
             if (front.kind == "add" && !front.save.empty() && !m_objects.count(front.gid) &&
                 lwwOrderKey(front.version, front.origin) > knownLwwKey(front.gid)) {
                 std::vector<ApplyObj> batch;
@@ -638,14 +813,19 @@ void CollabManager::tick(float dt) {
                 while (!m_applyQueue.empty() && batch.size() < kRemoteAddBatchSize &&
                        applied + batch.size() < kRemoteApplyMaxPerTick) {
                     auto const& next = m_applyQueue.front();
+                    if (next.kind.empty()) {
+                        m_applyQueue.pop_front();
+                        ++m_applyBaseIdx;
+                        continue;
+                    }
                     if (next.kind != "add" || next.save.empty() || m_objects.count(next.gid) ||
                         lwwOrderKey(next.version, next.origin) <= knownLwwKey(next.gid)) {
                         break;
                     }
-                    auto queued = m_applyQueue.begin();
-                    m_queuedRemoteByGid.erase(queued->gid);
-                    batch.push_back(std::move(*queued));
-                    m_applyQueue.erase(queued);
+                    m_queuedRemoteByGid.erase(next.gid);
+                    batch.push_back(std::move(m_applyQueue.front()));
+                    m_applyQueue.pop_front();
+                    ++m_applyBaseIdx;
                 }
                 if (batch.size() > 1) {
                     applyRemoteAddBatch(batch);
@@ -659,10 +839,10 @@ void CollabManager::tick(float dt) {
                 }
             }
 
-            auto queued = m_applyQueue.begin();
-            auto op = std::move(*queued);
+            auto op = std::move(m_applyQueue.front());
             m_queuedRemoteByGid.erase(op.gid);
-            m_applyQueue.erase(queued);
+            m_applyQueue.pop_front();
+            ++m_applyBaseIdx;
             ++applied;
             if (op.kind == "delete") {
                 applyRemoteDelete(op);
@@ -675,6 +855,12 @@ void CollabManager::tick(float dt) {
             } else {
                 applyRemoteAdd(op);
             }
+        }
+        // gd undo/redo must not touch objects replaced or deleted above.
+        flushUndoPurge();
+        if (m_applyQueue.empty()) {
+            m_applyBaseIdx = 0;
+            m_queuedRemoteByGid.clear();
         }
 
         for (auto it = m_peerSelections.begin(); it != m_peerSelections.end();) {
@@ -720,7 +906,7 @@ void CollabManager::tick(float dt) {
 
         if (m_wasPlaytesting && !playtesting && isViewOnly() && connected()) {
             pushChatMessage({0, "", "Modo solo lectura: cambios locales descartados"});
-            setStatus("Solo lectura - resincronizando el nivel del host...");
+            setStatus("Solo lectura - resincronizando el nivel del host...", StatusKind::Syncing);
             beginResync();
         }
         m_wasPlaytesting = playtesting;
@@ -747,10 +933,13 @@ void CollabManager::tick(float dt) {
         }
 
         if (connected() && !playtesting && m_snapshotComplete && !m_seeding &&
-            m_applyQueue.empty() && m_deferredCreates.empty() && m_deferredEdits.empty() &&
-            ++m_sweepTicks >= kSweepEveryTicks) {
-            m_sweepTicks = 0;
-            sweepEditor();
+            m_applyQueue.empty() && m_deferredCreates.empty() && m_deferredEdits.empty()) {
+            bool countMismatch = m_editor->m_objects && m_editor->m_objects->count() != m_objects.size();
+            if (m_fastSweepPasses > 0 || countMismatch || ++m_sweepTicks >= kSweepEveryTicks) {
+                m_sweepTicks = 0;
+                if (m_fastSweepPasses > 0) --m_fastSweepPasses;
+                sweepEditor();
+            }
         }
 
         if (connected() && !playtesting && m_snapshotComplete && !m_seeding &&
@@ -821,12 +1010,14 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
         m_seeded = false;
         m_seeding = false;
         m_seedCursor = 0;
+        m_rttTimer = kRttProbeInterval; // trigger immediate telemetry probe
+        recordRecentRoom(m_roomCode);
         if (m_isHost) {
-            setStatus(fmt::format("En sala '{}' como host #{}", m_roomCode, m_clientId));
+            setStatus(fmt::format("En sala '{}' como host #{}", m_roomCode, m_clientId), StatusKind::Info);
         } else if (m_permissions.viewOnly) {
-            setStatus(fmt::format("En sala '{}' en solo lectura #{}", m_roomCode, m_clientId));
+            setStatus(fmt::format("En sala '{}' en solo lectura #{}", m_roomCode, m_clientId), StatusKind::Warning);
         } else {
-            setStatus(fmt::format("En sala '{}' como editor #{}", m_roomCode, m_clientId));
+            setStatus(fmt::format("En sala '{}' como editor #{}", m_roomCode, m_clientId), StatusKind::Info);
         }
         if (m_recovering) {
             m_recovering = false;
@@ -853,6 +1044,10 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
             m_seedChunkBytes = 0;
             m_seedInflight = false;
             m_seedSerializeDone = false;
+            m_inflightSeedObjects = matjson::Value::array();
+            m_inflightSeedFinal = false;
+            m_seedRetries = 0;
+            m_seedRetryTimer = 0.f;
             ++m_seedEpoch;
             m_snapshotComplete = true;
             log::info("[Collab] join_ok -> host path (recovered={})", wasRecovering);
@@ -881,13 +1076,14 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
                     op.origin = static_cast<int>(item["editor"].asInt().unwrapOr(0));
                     queueRemote(std::move(op));
                     ++m_snapshotReceived;
+                    ++m_stats.opsRecv;
                 }
             }
         }
         if (idx >= cnt - 1) {
             m_snapshotComplete = true;
             if (!m_isHost && m_snapshotReceived > 0) {
-                setStatus(fmt::format("Nivel recibido: {} objetos", m_snapshotReceived));
+                setStatus(fmt::format("Nivel recibido: {} objetos", m_snapshotReceived), StatusKind::Info);
             }
             if (m_isHost && m_snapshotReceived == 0 && !m_seeded) {
                 m_seeded = true;
@@ -917,6 +1113,7 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
                 fillApplyTransform(op, item);
                 if (op.gid.empty() || op.kind.empty()) continue;
                 queueRemote(std::move(op));
+                ++m_stats.opsRecv;
             }
         }
         return;
@@ -964,6 +1161,10 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
             m_seedChunkBytes = 0;
             m_seedInflight = false;
             m_seedSerializeDone = false;
+            m_inflightSeedObjects = matjson::Value::array();
+            m_inflightSeedFinal = false;
+            m_seedRetries = 0;
+            m_seedRetryTimer = 0.f;
             ++m_seedEpoch;
         }
         return;
@@ -990,7 +1191,41 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
         cm.text = msg["text"].asString().unwrapOr("");
         if (cm.name.size() > kMaxChatName) cm.name.resize(kMaxChatName);
         if (cm.text.size() > kMaxChatText) cm.text.resize(kMaxChatText);
-        if (!cm.text.empty()) pushChatMessage(std::move(cm));
+        if (cm.from > 0) m_typingPeers.erase(cm.from);
+        if (!cm.text.empty()) {
+            // Detect "@pos(x,y)" or "(x, y)" coordinate link inside peer chat messages
+            auto posOpen = cm.text.find('(');
+            auto posComma = posOpen != std::string::npos ? cm.text.find(',', posOpen + 1) : std::string::npos;
+            auto posClose = posComma != std::string::npos ? cm.text.find(')', posComma + 1) : std::string::npos;
+            if (posOpen != std::string::npos && posComma != std::string::npos && posClose != std::string::npos) {
+                auto sx = cm.text.substr(posOpen + 1, posComma - posOpen - 1);
+                auto sy = cm.text.substr(posComma + 1, posClose - posComma - 1);
+                geode::utils::string::trimIP(sx);
+                geode::utils::string::trimIP(sy);
+                auto rx = geode::utils::numFromString<float>(sx);
+                auto ry = geode::utils::numFromString<float>(sy);
+                if (rx.isOk() && ry.isOk() && std::isfinite(rx.unwrap()) && std::isfinite(ry.unwrap())) {
+                    cm.hasJump = true;
+                    cm.jumpX = rx.unwrap();
+                    cm.jumpY = ry.unwrap();
+                }
+            }
+            pushChatMessage(std::move(cm));
+        }
+        return;
+    }
+
+    if (t == "typing") {
+        int from = static_cast<int>(msg["from"].asInt().unwrapOr(0));
+        if (from > 0 && from != m_clientId) {
+            bool typing = msg.contains("typing") && msg["typing"].asBool().unwrapOr(false);
+            if (typing) {
+                std::string name = msg["name"].asString().unwrapOr("");
+                m_typingPeers[from] = TypingPeer{name.empty() ? peerName(from) : name, 0.f};
+            } else {
+                m_typingPeers.erase(from);
+            }
+        }
         return;
     }
 
@@ -1019,7 +1254,7 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
         if (nowViewOnly != wasViewOnly) {
             if (nowViewOnly) {
                 pushChatMessage({0, "", "El host te puso en solo lectura. Tus edits no se comparten."});
-                setStatus("Modo solo lectura (view only)");
+                setStatus("Modo solo lectura (view only)", StatusKind::Warning);
                 auto popup = PopupManager::get().alert(
                     "Collab Editor",
                     "Estas en <cy>solo lectura</c>. Puedes editar en local pero no se comparte. "
@@ -1063,8 +1298,8 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
             return;
         }
 
-        setStatus(fmt::format("Error: {}", message));
-        if (code == "room_full" || code == "bad_room" ||
+        setStatus(fmt::format("Error: {}", message), StatusKind::Error);
+        if (code == "room_full" || code == "room_locked" || code == "bad_room" ||
             code == "room_not_found" || code == "room_exists" ||
             code == "create_failed" || code == "join_failed" ||
             code == "upgrade_required" || code == "server_full") {
@@ -1098,15 +1333,17 @@ void CollabManager::queueRemote(ApplyObj op) {
     }
     auto order = remoteOrderKey(op.version, op.origin);
     auto queued = m_queuedRemoteByGid.find(op.gid);
-    if (queued != m_queuedRemoteByGid.end()) {
-        auto& current = *queued->second;
-        if (order <= remoteOrderKey(current.version, current.origin)) return;
-        current = std::move(op);
-        m_applyQueue.splice(m_applyQueue.end(), m_applyQueue, queued->second);
-        return;
+    if (queued != m_queuedRemoteByGid.end() && queued->second >= m_applyBaseIdx) {
+        size_t idx = static_cast<size_t>(queued->second - m_applyBaseIdx);
+        if (idx < m_applyQueue.size()) {
+            auto& current = m_applyQueue[idx];
+            if (!current.kind.empty() && order <= remoteOrderKey(current.version, current.origin)) return;
+            current.kind.clear(); // tombstone older slot; push newest at tail
+        }
     }
+    uint64_t newIdx = m_applyBaseIdx + m_applyQueue.size();
+    m_queuedRemoteByGid[op.gid] = newIdx;
     m_applyQueue.push_back(std::move(op));
-    m_queuedRemoteByGid.emplace(m_applyQueue.back().gid, std::prev(m_applyQueue.end()));
 }
 
 void CollabManager::handlePeerList(matjson::Value const& peersJson) {
@@ -1165,9 +1402,13 @@ void CollabManager::handlePeerList(matjson::Value const& peersJson) {
 }
 
 void CollabManager::pushChatMessage(ChatMessage msg) {
+    bool isPeerMsg = msg.from > 0 && msg.from != m_clientId;
     m_chat.push_back(msg);
     while (m_chat.size() > kChatLogCap) m_chat.pop_front();
     ++m_chatRevision;
+    if (isPeerMsg && !m_chatOpen) {
+        ++m_unreadChat;
+    }
     if (m_overlay) m_overlay->onChat(msg);
 }
 
@@ -1178,10 +1419,61 @@ std::vector<ChatMessage> CollabManager::recentChat(size_t maxCount) const {
 
 void CollabManager::sendChat(std::string const& text) {
     if (!connected() || text.empty()) return;
+    std::string out = text;
+    if (out.find("@pos") != std::string::npos && m_editor && m_editor->m_objectLayer) {
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        auto cam = m_editor->m_objectLayer->convertToNodeSpace(win / 2.f);
+        std::string coord = fmt::format("({:.0f}, {:.0f})", cam.x, cam.y);
+        size_t pos = 0;
+        while ((pos = out.find("@pos", pos)) != std::string::npos) {
+            out.replace(pos, 4, coord);
+            pos += coord.size();
+        }
+    }
+    sendTyping(false);
     m_net.sendJson(matjson::makeObject({
         {"t", "chat"},
-        {"text", text},
+        {"text", out},
     }));
+}
+
+void CollabManager::markChatRead() {
+    m_unreadChat = 0;
+}
+
+void CollabManager::setChatOpen(bool open) {
+    m_chatOpen = open;
+    if (open) m_unreadChat = 0;
+}
+
+void CollabManager::sendTyping(bool typing) {
+    if (!connected() || !m_net.isOpen()) {
+        m_localTyping = false;
+        return;
+    }
+    if (typing) {
+        m_localTypingTimer = 3.f;
+        if (m_localTyping) return;
+        m_localTyping = true;
+    } else {
+        if (!m_localTyping) return;
+        m_localTyping = false;
+        m_localTypingTimer = 0.f;
+    }
+    m_net.sendTyping(typing);
+}
+
+std::vector<std::string> CollabManager::typingPeers() const {
+    std::vector<std::string> out;
+    out.reserve(m_typingPeers.size());
+    for (auto const& [id, tp] : m_typingPeers) {
+        if (!tp.name.empty()) out.push_back(tp.name);
+    }
+    return out;
+}
+
+void CollabManager::setPresenceVisible(bool visible) {
+    m_presenceVisible = visible;
 }
 
 void CollabManager::inviteUser(int accountId, InviteCb cb) {
@@ -1228,14 +1520,14 @@ bool CollabManager::tryRecoverSession() {
               m_recoverAttempts, asHost ? "host" : "peer", m_roomCode);
     m_net.restart(asHost ? ConnectMode::Create : ConnectMode::Join);
     setStatus(asHost ? "Se perdio la sesion; recreando tu sala..."
-                     : "Se perdio la sesion; reconectando a la sala...");
+                     : "Se perdio la sesion; reconectando a la sala...", StatusKind::Syncing);
     return true;
 }
 
 void CollabManager::teardownAndNotify(std::string const& text) {
     bool wasJoiner = m_joinerEditorOpened && !m_isHost;
 
-    setStatus(text);
+    setStatus(text, StatusKind::Error);
 
     m_state = ConnState::Disconnected;
     m_clientId = 0;
@@ -1337,19 +1629,52 @@ void CollabManager::writeOutTransform(matjson::Value& obj, TransformFields const
 }
 
 void CollabManager::fillApplyTransform(TransformFields& op, matjson::Value const& item) {
+    constexpr double kMaxCoord = 1e7;
+    constexpr double kMaxScale = 256.0;
     if (item.contains("x") && item.contains("y")) {
-        op.x = static_cast<float>(item["x"].asDouble().unwrapOr(0.0));
-        op.y = static_cast<float>(item["y"].asDouble().unwrapOr(0.0));
-        op.hasPos = true;
+        auto xRes = item["x"].asDouble();
+        auto yRes = item["y"].asDouble();
+        if (xRes.isOk() && yRes.isOk()) {
+            double const x = xRes.unwrap();
+            double const y = yRes.unwrap();
+            float const fx = static_cast<float>(x);
+            float const fy = static_cast<float>(y);
+            if (std::isfinite(x) && std::isfinite(y) &&
+                std::isfinite(fx) && std::isfinite(fy) &&
+                std::abs(x) <= kMaxCoord && std::abs(y) <= kMaxCoord) {
+                op.x = fx;
+                op.y = fy;
+                op.hasPos = true;
+            }
+        }
     }
     if (item.contains("rot")) {
-        op.rot = static_cast<float>(item["rot"].asDouble().unwrapOr(0.0));
-        op.hasRot = true;
+        auto rotRes = item["rot"].asDouble();
+        if (rotRes.isOk()) {
+            double const rot = rotRes.unwrap();
+            float const frot = static_cast<float>(rot);
+            if (std::isfinite(rot) && std::isfinite(frot)) {
+                op.rot = frot;
+                op.hasRot = true;
+            }
+        }
     }
     if (item.contains("sx") && item.contains("sy")) {
-        op.scaleX = static_cast<float>(item["sx"].asDouble().unwrapOr(1.0));
-        op.scaleY = static_cast<float>(item["sy"].asDouble().unwrapOr(1.0));
-        op.hasScale = true;
+        auto sxRes = item["sx"].asDouble();
+        auto syRes = item["sy"].asDouble();
+        if (sxRes.isOk() && syRes.isOk()) {
+            double const sx = sxRes.unwrap();
+            double const sy = syRes.unwrap();
+            float const fsx = static_cast<float>(sx);
+            float const fsy = static_cast<float>(sy);
+            if (std::isfinite(sx) && std::isfinite(sy) &&
+                std::isfinite(fsx) && std::isfinite(fsy) &&
+                std::abs(sx) <= kMaxScale && std::abs(sy) <= kMaxScale) {
+                op.scaleX = fsx;
+                op.scaleY = fsy;
+                op.hasScale = true;
+            }
+        }
     }
     if (item.contains("fx") || item.contains("fy")) {
         op.flipX = item.contains("fx") && item["fx"].asBool().unwrapOr(false);
@@ -1366,23 +1691,34 @@ void CollabManager::flushOutgoing() {
         if (op.kind.empty()) continue;
 
         auto queued = m_outboxByGid.find(op.gid);
-        if (queued == m_outboxByGid.end()) {
+        if (queued == m_outboxByGid.end() || queued->second < m_outboxBaseIdx) {
+            uint64_t idx = m_outboxBaseIdx + m_outbox.size();
+            m_outboxByGid[op.gid] = idx;
             m_outbox.push_back(std::move(op));
-            m_outboxByGid.emplace(m_outbox.back().gid, std::prev(m_outbox.end()));
             continue;
         }
 
-        auto& current = *queued->second;
+        size_t pos = static_cast<size_t>(queued->second - m_outboxBaseIdx);
+        if (pos >= m_outbox.size() || m_outbox[pos].kind.empty()) {
+            uint64_t idx = m_outboxBaseIdx + m_outbox.size();
+            m_outboxByGid[op.gid] = idx;
+            m_outbox.push_back(std::move(op));
+            continue;
+        }
+
+        auto& current = m_outbox[pos];
         if (current.kind == "add" && op.kind == "delete") {
-            m_outbox.erase(queued->second);
+            current.kind.clear();
             m_outboxByGid.erase(queued);
             continue;
         }
         if (current.kind == "add" && (op.kind == "update" || isCheapEditKind(op.kind))) {
             op.kind = "add";
         }
-        current = std::move(op);
-        m_outbox.splice(m_outbox.end(), m_outbox, queued->second);
+        current.kind.clear(); // tombstone older slot; push newest at tail
+        uint64_t idx = m_outboxBaseIdx + m_outbox.size();
+        m_outboxByGid[op.gid] = idx;
+        m_outbox.push_back(std::move(op));
     }
     m_pendingOps.clear();
     m_pendingIndexByGid.clear();
@@ -1393,34 +1729,49 @@ void CollabManager::flushOutgoing() {
 void CollabManager::pumpOutbox() {
     if (m_state != ConnState::Connected || !m_net.isOpen()) return;
     // one in-flight chunk preserves operation order.
-    if (!m_inflight.empty() || m_outbox.empty()) return;
+    if (!m_inflight.empty()) return;
+    while (!m_outbox.empty() && m_outbox.front().kind.empty()) {
+        m_outbox.pop_front();
+        ++m_outboxBaseIdx;
+    }
+    if (m_outbox.empty()) {
+        m_outboxBaseIdx = 0;
+        m_outboxByGid.clear();
+        return;
+    }
 
     size_t budget = static_cast<size_t>(m_opTokens);
     if (budget == 0) return;
 
-    size_t limit = std::min({budget, m_maxOpsPerRequest, m_outbox.size()});
-    size_t taken = 0;
+    size_t limit = std::min(budget, m_maxOpsPerRequest);
     size_t bytes = 0;
-    for (auto it = m_outbox.begin(); it != m_outbox.end() && taken < limit; ++it) {
-        auto const& op = *it;
-        size_t opBytes = op.save.size() + op.gid.size() + 48;
-        if (taken > 0 && bytes + opBytes > kMaxSaveBytesPerRequest) break;
-        bytes += opBytes;
-        ++taken;
-    }
-
     m_inflight.clear();
-    m_inflight.reserve(taken);
-    for (size_t i = 0; i < taken; ++i) {
-        auto queued = m_outbox.begin();
-        m_outboxByGid.erase(queued->gid);
-        m_inflight.push_back(std::move(*queued));
-        m_outbox.erase(queued);
+    m_inflight.reserve(std::min(limit, m_outbox.size()));
+
+    while (!m_outbox.empty() && m_inflight.size() < limit) {
+        auto& front = m_outbox.front();
+        if (front.kind.empty()) {
+            m_outbox.pop_front();
+            ++m_outboxBaseIdx;
+            continue;
+        }
+        size_t opBytes = front.save.size() + front.gid.size() + 48;
+        if (!m_inflight.empty() && bytes + opBytes > kMaxSaveBytesPerRequest) break;
+        bytes += opBytes;
+        m_outboxByGid.erase(front.gid);
+        m_inflight.push_back(std::move(front));
+        m_outbox.pop_front();
+        ++m_outboxBaseIdx;
     }
-    m_opTokens -= static_cast<float>(taken);
+    if (m_outbox.empty()) {
+        m_outboxBaseIdx = 0;
+        m_outboxByGid.clear();
+    }
+    if (m_inflight.empty()) return;
+    m_opTokens -= static_cast<float>(m_inflight.size());
 
     if (m_syncTotal > 800) {
-        setStatus(fmt::format("Sincronizando objetos... faltan {}", m_outbox.size() + m_inflight.size()));
+        setStatus(fmt::format("Sincronizando objetos... faltan {}", m_outbox.size() + m_inflight.size()), StatusKind::Syncing);
     }
     sendInflightChunk();
 }
@@ -1451,11 +1802,12 @@ void CollabManager::sendInflightChunk() {
 
 void CollabManager::onOpsAck(bool ok, int status) {
     if (ok) {
+        m_stats.opsSent += m_inflight.size();
         m_inflight.clear();
         m_sendFailures = 0;
         if (m_outbox.empty()) {
             if (m_syncTotal > 800) {
-                setStatus(fmt::format("Sincronizacion completa ({} objetos)", m_syncTotal));
+                setStatus(fmt::format("Sincronizacion completa ({} objetos)", m_syncTotal), StatusKind::Info);
             }
             m_syncTotal = 0;
         } else {
@@ -1478,8 +1830,19 @@ void CollabManager::onOpsAck(bool ok, int status) {
         for (size_t i = m_inflight.size(); i > mid; --i) {
             auto op = std::move(m_inflight[i - 1]);
             std::string gid = op.gid;
-            m_outbox.push_front(std::move(op));
-            m_outboxByGid[gid] = m_outbox.begin();
+            // Never overwrite a newer edit for the same gid already waiting in m_outbox.
+            if (!m_outboxByGid.count(gid)) {
+                if (m_outboxBaseIdx > 0) {
+                    --m_outboxBaseIdx;
+                    m_outbox.push_front(std::move(op));
+                    m_outboxByGid[gid] = m_outboxBaseIdx;
+                } else {
+                    m_outbox.push_front(std::move(op));
+                    // Shift existing index entries by +1 when base is 0 (rare 413 path)
+                    for (auto& kv : m_outboxByGid) ++kv.second;
+                    m_outboxByGid[gid] = 0;
+                }
+            }
         }
         m_inflight.resize(mid);
         log::warn("[Collab] /api/ops 413: dividiendo chunk a {} op(s)", mid);
@@ -1563,6 +1926,7 @@ void CollabManager::openHostEditor() {
 }
 
 void CollabManager::resetEditorState() {
+    flushUndoPurge();
     m_uidToGid.clear();
     m_objects.clear();
     m_tombstones.clear();
@@ -1574,6 +1938,7 @@ void CollabManager::resetEditorState() {
     m_pendingIndexByGid.clear();
     m_pendingStructural = false;
     m_outbox.clear();
+    m_outboxBaseIdx = 0;
     m_outboxByGid.clear();
     m_inflight.clear();
     ++m_sendEpoch;
@@ -1587,6 +1952,7 @@ void CollabManager::resetEditorState() {
     m_reconcileInFlight = false;
     ++m_reconcileEpoch;
     m_applyQueue.clear();
+    m_applyBaseIdx = 0;
     m_queuedRemoteByGid.clear();
     m_sinceFlush = 0.f;
     m_seeding = false;
@@ -1597,11 +1963,17 @@ void CollabManager::resetEditorState() {
     m_seedChunkBytes = 0;
     m_seedInflight = false;
     m_seedSerializeDone = false;
+    m_inflightSeedObjects = matjson::Value::array();
+    m_inflightSeedFinal = false;
+    m_seedRetries = 0;
+    m_seedRetryTimer = 0.f;
     ++m_seedEpoch;
     m_reconcileTicks = 0;
     m_reconcileCursor = 0;
     m_sweepTicks = 0;
+    m_fastSweepPasses = 0;
     m_sweepObjectCursor = 0;
+    m_sweepGen = 0;
     m_sweepBucketCursor = 0;
     m_selectionDirty = false;
     m_sinceSelectionFlush = 0.f;
@@ -1676,13 +2048,11 @@ void CollabManager::beginResync() {
 }
 
 size_t CollabManager::seedFromEditor() {
-    if (m_seedInflight) return 0;
-
     if (!m_editor || !m_editor->m_objects) {
         if (!m_seedSerializeDone) {
             m_seedSerializeDone = true;
-            flushSeedChunk(true);
-        } else {
+            if (!m_seedInflight) flushSeedChunk(true);
+        } else if (!m_seedInflight) {
             m_seeding = false;
         }
         return 0;
@@ -1693,18 +2063,27 @@ size_t CollabManager::seedFromEditor() {
     if (m_seedTotal == 0) m_seedTotal = total;
 
     if (m_seedSerializeDone) {
-        if (m_seedChunk.isArray() && m_seedChunk.size() > 0) {
-            flushSeedChunk(true);
-        } else if (!m_seedInflight) {
-            m_seeding = false;
+        if (!m_seedInflight) {
+            if (m_seedChunk.isArray() && m_seedChunk.size() > 0) {
+                flushSeedChunk(true);
+            } else {
+                m_seeding = false;
+            }
         }
+        return 0;
+    }
+
+    // Pipeline serialization: keep filling m_seedChunk (up to cap) even while
+    // the previous chunk is in flight, hiding network RTT behind the 4ms budget.
+    if (!m_seedChunk.isArray()) m_seedChunk = matjson::Value::array();
+    if (m_seedChunk.size() >= kSeedChunkMaxObjects || m_seedChunkBytes >= kSeedChunkMaxBytes) {
+        if (!m_seedInflight) flushSeedChunk(false);
         return 0;
     }
 
     auto deadline = std::chrono::steady_clock::now() + kSeedBudget;
     size_t added = 0;
     size_t processed = 0;
-    if (!m_seedChunk.isArray()) m_seedChunk = matjson::Value::array();
 
     while (m_seedCursor < total && processed < kSeedMaxPerTick &&
            (processed == 0 || std::chrono::steady_clock::now() < deadline)) {
@@ -1744,12 +2123,12 @@ size_t CollabManager::seedFromEditor() {
             m_seedUploaded + m_seedChunk.size(),
             m_seedTotal,
             remaining
-        ));
+        ), StatusKind::Syncing);
     }
 
     bool chunkReady = m_seedChunk.size() >= kSeedChunkMaxObjects ||
                       m_seedChunkBytes >= kSeedChunkMaxBytes ||
-                      (serializeDone && (m_seedChunk.size() > 0 || m_seedUploaded == 0));
+                      (serializeDone && (m_seedChunk.size() > 0 || (m_seedUploaded == 0 && !m_seedInflight)));
     if (chunkReady && !m_seedInflight) {
         flushSeedChunk(serializeDone);
     }
@@ -1767,15 +2146,18 @@ void CollabManager::flushSeedChunk(bool finalChunk) {
     if (m_seedChunk.size() == 0 && !finalChunk) return;
 
     m_seedInflight = true;
+    m_seedRetries = 0;
+    m_seedRetryTimer = 0.f;
     uint64_t epoch = m_seedEpoch;
     size_t chunkCount = m_seedChunk.size();
-    auto objects = std::move(m_seedChunk);
+    m_inflightSeedObjects = std::move(m_seedChunk);
+    m_inflightSeedFinal = finalChunk;
     m_seedChunk = matjson::Value::array();
     m_seedChunkBytes = 0;
 
     log::info("[Collab] seed chunk: {} objetos (final={} subidos={}/{})",
               chunkCount, finalChunk, m_seedUploaded, m_seedTotal);
-    m_net.sendSeed(objects, finalChunk,
+    m_net.sendSeed(m_inflightSeedObjects, finalChunk,
         [this, epoch, finalChunk, chunkCount](bool ok, int status, int accepted, int roomTotal) {
             onSeedAck(ok, status, accepted, roomTotal, finalChunk, epoch);
             (void)chunkCount;
@@ -1787,17 +2169,34 @@ void CollabManager::onSeedAck(bool ok, int status, int accepted, int roomTotal, 
     m_seedInflight = false;
 
     if (!ok) {
-        log::warn("[Collab] seed chunk fallo HTTP {}; resincronizando desde cero", status);
-        setStatus("Error subiendo el nivel; resincronizando desde el principio...");
+        if (status == 409) {
+            log::warn("[Collab] seed chunk devolvio 409; recuperando sesion");
+            tryRecoverSession();
+            return;
+        }
+        if (m_seedRetries < kSeedChunkMaxRetries &&
+            m_inflightSeedObjects.isArray() && (m_inflightSeedObjects.size() > 0 || m_inflightSeedFinal)) {
+            ++m_seedRetries;
+            m_seedRetryTimer = 0.6f * static_cast<float>(m_seedRetries);
+            log::warn("[Collab] seed chunk fallo HTTP {}; reintento {}/{} en {:.1f}s",
+                      status, m_seedRetries, kSeedChunkMaxRetries, m_seedRetryTimer);
+            return;
+        }
+        log::warn("[Collab] seed chunk agoto reintentos HTTP {}; resincronizando desde cero", status);
+        setStatus("Error subiendo el nivel; resincronizando desde el principio...", StatusKind::Syncing);
         beginResync();
         return;
     }
 
+    m_inflightSeedObjects = matjson::Value::array();
+    m_inflightSeedFinal = false;
+    m_seedRetries = 0;
+    m_seedRetryTimer = 0.f;
     m_seedUploaded += static_cast<size_t>(std::max(0, accepted));
     if (wasFinal) {
         m_seeding = false;
         m_seedCursor = 0;
-        setStatus(fmt::format("Nivel cargado en la sala ({} objetos)", roomTotal > 0 ? roomTotal : static_cast<int>(m_seedUploaded)));
+        setStatus(fmt::format("Nivel cargado en la sala ({} objetos)", roomTotal > 0 ? roomTotal : static_cast<int>(m_seedUploaded)), StatusKind::Info);
         log::info("[Collab] seed completo: roomTotal={} localMaps={}", roomTotal, m_objects.size());
         sendLevelSettings(true);
         return;
@@ -1807,7 +2206,17 @@ void CollabManager::onSeedAck(bool ok, int status, int accepted, int roomTotal, 
         "Subiendo nivel a la sala... {}/{}",
         m_seedUploaded,
         m_seedTotal > 0 ? m_seedTotal : m_seedUploaded
-    ));
+    ), StatusKind::Syncing);
+
+    // If the next chunk was already serialized while this one was in flight, send it now.
+    if (m_seedChunk.isArray() &&
+        (m_seedChunk.size() >= kSeedChunkMaxObjects ||
+         m_seedChunkBytes >= kSeedChunkMaxBytes ||
+         (m_seedSerializeDone && m_seedChunk.size() > 0))) {
+        flushSeedChunk(m_seedSerializeDone);
+    } else if (m_seedSerializeDone) {
+        flushSeedChunk(true);
+    }
 }
 
 void CollabManager::sendCreatedObject(GameObject* object) {
@@ -1911,17 +2320,6 @@ void CollabManager::sendObjectState(GameObject* object, LocalEditKind kind, bool
     auto objIt = m_objects.find(gid);
     if (objIt == m_objects.end()) return;
 
-    if (fromReconcile) {
-        // never downgrade an unsent cheap transform into a full object recreate.
-        if (auto pIt = m_pendingIndexByGid.find(gid); pIt != m_pendingIndexByGid.end()) {
-            auto const& pOp = m_pendingOps[pIt->second];
-            if (isCheapEditKind(pOp.kind)) return;
-        }
-        if (auto oIt = m_outboxByGid.find(gid); oIt != m_outboxByGid.end()) {
-            if (isCheapEditKind(oIt->second->kind)) return;
-        }
-    }
-
     std::string save = saveObject(object);
     if (save.empty()) return;
     uint64_t newLocalHash = stringHash64(save);
@@ -1999,6 +2397,7 @@ void CollabManager::reconcileObjects(CCArray* objects) {
 
 void CollabManager::requestFastSweep() {
     m_sweepTicks = kSweepEveryTicks;
+    m_fastSweepPasses = std::max(m_fastSweepPasses, 16);
 }
 
 void CollabManager::sendSelection(CCArray* selected) {
@@ -2086,6 +2485,36 @@ void CollabManager::pollLocalSelection() {
 
     if (hash == m_selectionFingerprint) return;
     m_selectionFingerprint = hash;
+
+    std::unordered_set<GameObject*> currentPtrs;
+    if (count > 0 && count <= kReconcileMaxObjects) {
+        currentPtrs.reserve(count);
+        for (unsigned int i = 0; i < count; ++i) {
+            if (auto* object = typeinfo_cast<GameObject*>(selected->objectAtIndex(i))) {
+                currentPtrs.insert(object);
+            }
+        }
+    }
+    // Reconcile objects that just left selection (catches popup edits right before deselect).
+    if (shouldEmit()) {
+        for (auto const& prevRef : m_lastSelectedObjects) {
+            auto* prev = prevRef.data();
+            if (!prev || currentPtrs.count(prev)) continue;
+            if (m_uidToGid.count(prev->m_uniqueID)) {
+                queueObjectEdit(prev, LocalEditKind::Full, true);
+            }
+        }
+    }
+    m_lastSelectedObjects.clear();
+    if (count > 0 && count <= kReconcileMaxObjects) {
+        m_lastSelectedObjects.reserve(count);
+        for (unsigned int i = 0; i < count; ++i) {
+            if (auto* object = typeinfo_cast<GameObject*>(selected->objectAtIndex(i))) {
+                m_lastSelectedObjects.emplace_back(object);
+            }
+        }
+    }
+
     // prime localSaveHash lazily for newly selected snapshot objects so edit popups detect changes.
     if (count > 0 && count <= kReconcileMaxObjects) {
         for (unsigned int i = 0; i < count; ++i) {
@@ -2170,42 +2599,50 @@ void CollabManager::sweepEditor() {
 
     auto started = std::chrono::steady_clock::now();
     auto objectDeadline = started + kSweepBudget / 2;
-    auto deadline = started + kSweepBudget;
     auto* objects = m_editor->m_objects;
     size_t total = objects->count();
-    if (total == 0) m_sweepObjectCursor = 0;
-    else if (m_sweepObjectCursor >= total) m_sweepObjectCursor %= total;
+    if (total == 0) {
+        m_sweepObjectCursor = 0;
+        ++m_sweepGen;
+    } else {
+        if (m_sweepObjectCursor >= total) m_sweepObjectCursor = 0;
+        if (m_sweepObjectCursor == 0) ++m_sweepGen;
+    }
 
     size_t adds = 0;
     size_t checked = 0;
+    bool wrapped = (total == 0);
     while (total > 0 && checked < total && checked < kSweepMaxChecksPerPass &&
            (checked == 0 || std::chrono::steady_clock::now() < objectDeadline)) {
         size_t index = m_sweepObjectCursor;
         m_sweepObjectCursor = (m_sweepObjectCursor + 1) % total;
+        if (m_sweepObjectCursor == 0) wrapped = true;
         ++checked;
         auto* o = typeinfo_cast<GameObject*>(
             objects->objectAtIndex(static_cast<unsigned int>(index))
         );
-        if (!o || m_uidToGid.count(o->m_uniqueID)) continue;
-        sendCreatedObject(o);
-        if (++adds >= kSweepMaxAddsPerPass) break;
+        if (!o) continue;
+        auto uIt = m_uidToGid.find(o->m_uniqueID);
+        if (uIt == m_uidToGid.end()) {
+            sendCreatedObject(o);
+            if (auto newIt = m_uidToGid.find(o->m_uniqueID); newIt != m_uidToGid.end()) {
+                if (auto oIt = m_objects.find(newIt->second); oIt != m_objects.end()) {
+                    oIt->second.sweepGen = m_sweepGen;
+                }
+            }
+            if (++adds >= kSweepMaxAddsPerPass) break;
+        } else if (auto oIt = m_objects.find(uIt->second); oIt != m_objects.end()) {
+            oIt->second.sweepGen = m_sweepGen;
+        }
     }
 
     std::vector<std::string> gone;
-    size_t bucketCount = m_objects.bucket_count();
-    size_t bucketsChecked = 0;
-    size_t trackedChecked = 0;
-    while (bucketCount > 0 && bucketsChecked < bucketCount &&
-           trackedChecked < kSweepMaxChecksPerPass &&
-           std::chrono::steady_clock::now() < deadline) {
-        size_t bucket = m_sweepBucketCursor % bucketCount;
-        m_sweepBucketCursor = (bucket + 1) % bucketCount;
-        ++bucketsChecked;
-        for (auto it = m_objects.begin(bucket); it != m_objects.end(bucket); ++it) {
-            ++trackedChecked;
-            if (!it->second.object || !it->second.object->getParent()) gone.push_back(it->first);
-            if (trackedChecked >= kSweepMaxChecksPerPass ||
-                std::chrono::steady_clock::now() >= deadline) break;
+    if (wrapped) {
+        for (auto const& [gid, tracked] : m_objects) {
+            if (tracked.sweepGen == m_sweepGen) continue;
+            if (!tracked.object || !objects->containsObject(tracked.object.data())) {
+                gone.push_back(gid);
+            }
         }
     }
     for (auto const& gid : gone) {
@@ -2220,6 +2657,9 @@ void CollabManager::sweepEditor() {
 
     if (adds > 0 || !gone.empty()) {
         log::info("[Collab] sweep: +{} adds, -{} deletes", adds, gone.size());
+    }
+    if (wrapped) {
+        m_fastSweepPasses = 0;
     }
 }
 
@@ -2278,7 +2718,7 @@ void CollabManager::onReconcileBucketsResult(bool ok, int status, matjson::Value
         if (status == 409) {
             tryRecoverSession();
         } else {
-            setStatus("Desync detectado; resincronizando...");
+            setStatus("Desync detectado; resincronizando...", StatusKind::Syncing);
             beginResync();
         }
         return;
@@ -2287,7 +2727,7 @@ void CollabManager::onReconcileBucketsResult(bool ok, int status, matjson::Value
     if (body.contains("inSync") && body["inSync"].asBool().unwrapOr(false)) return;
     if (body.contains("fullResync") && body["fullResync"].asBool().unwrapOr(false)) {
         log::info("[Collab] bucket reconcile solicita resync completo");
-        setStatus("Desync detectado; resincronizando...");
+        setStatus("Desync detectado; resincronizando...", StatusKind::Syncing);
         beginResync();
         return;
     }
@@ -2322,9 +2762,13 @@ void CollabManager::onReconcileBucketsResult(bool ok, int status, matjson::Value
         }
 
         size_t pushed = 0;
+        std::vector<std::string> missingLocal;
         for (auto& [gid, tracked] : m_objects) {
             if (!mismatchSet.count(static_cast<int>(syncBucketIndex(gid)))) continue;
-            if (!tracked.object || !tracked.object->getParent()) continue;
+            if (!tracked.object || !tracked.object->getParent()) {
+                missingLocal.push_back(gid);
+                continue;
+            }
             auto sIt = serverMap.find(gid);
             std::string localHex = fmt::format("{:016x}", tracked.wireHash);
             bool matches = sIt != serverMap.end() &&
@@ -2333,23 +2777,31 @@ void CollabManager::onReconcileBucketsResult(bool ok, int status, matjson::Value
                 sIt->second.hash == localHex;
             if (matches) continue;
 
-            std::string save = saveObject(tracked.object.data());
-            if (save.empty()) continue;
-            uint32_t nextVer = std::max(tracked.version, sIt != serverMap.end() ? sIt->second.version : 0u) + 1;
-            updateObjectSyncMeta(gid, nextVer, m_clientId, objectSyncHash(gid, nextVer, save),
-                                 stringHash64(save), true);
-            enqueueOp(sIt == serverMap.end() ? "add" : "update", gid, nextVer, std::move(save));
+            // Force version bump and queue through budgeted deferred edits so
+            // large bucket repairs never stall a frame.
+            uint32_t minVer = std::max(tracked.version, sIt != serverMap.end() ? sIt->second.version : 0u);
+            tracked.version = minVer;
+            tracked.hasLocalSaveHash = false;
+            queueObjectEdit(tracked.object.data(), LocalEditKind::Full, false);
+            ++pushed;
+        }
+        for (auto const& gid : missingLocal) {
+            auto sIt = serverMap.find(gid);
+            uint32_t nextVer = std::max(knownVersion(gid), sIt != serverMap.end() ? sIt->second.version : 0u) + 1;
+            enqueueOp("delete", gid, nextVer, "");
+            unmapGid(gid, lwwOrderKey(nextVer, m_clientId));
             ++pushed;
         }
         for (auto const& [gid, se] : serverMap) {
             if (m_objects.count(gid)) continue;
             uint32_t nextVer = std::max(knownVersion(gid), se.version) + 1;
             enqueueOp("delete", gid, nextVer, "");
+            unmapGid(gid, lwwOrderKey(nextVer, m_clientId));
             ++pushed;
         }
         if (pushed > 0) {
             flushOutgoing();
-            log::info("[Collab] host bucket reconcile: {} op(s) reparadas", pushed);
+            log::info("[Collab] host bucket reconcile: {} op(s) encoladas para reparar", pushed);
         }
         return;
     }
@@ -2387,6 +2839,7 @@ void CollabManager::onReconcileBucketsResult(bool ok, int status, matjson::Value
         del.version = knownVersion(gid) + 1;
         applyRemoteDelete(del);
     }
+    flushUndoPurge();
 
     size_t queuedCount = 0;
     for (auto& [gid, so] : serverMap) {
@@ -2430,9 +2883,16 @@ void CollabManager::supersedePendingLocal(std::string const& gid, uint64_t remot
         }
     }
     if (auto oIt = m_outboxByGid.find(gid); oIt != m_outboxByGid.end()) {
-        if (lwwOrderKey(oIt->second->version, m_clientId) < remoteKey) {
-            m_outbox.erase(oIt->second);
+        if (oIt->second < m_outboxBaseIdx) {
             m_outboxByGid.erase(oIt);
+        } else {
+            size_t pos = static_cast<size_t>(oIt->second - m_outboxBaseIdx);
+            if (pos >= m_outbox.size() || m_outbox[pos].kind.empty()) {
+                m_outboxByGid.erase(oIt);
+            } else if (lwwOrderKey(m_outbox[pos].version, m_clientId) < remoteKey) {
+                m_outbox[pos].kind.clear();
+                m_outboxByGid.erase(oIt);
+            }
         }
     }
 }
@@ -2528,6 +2988,8 @@ void CollabManager::applyRemoteUpdate(ApplyObj const& op) {
     GameObject* mapped = nullptr;
     {
         TrackerGuard guard(m_applyingRemote);
+        // gd undo would remove/re-add the replaced object a second time.
+        if (existing) forgetUndoRefs(existing);
         if (existing && existing->getParent()) {
             // drop the editorui pointer before freeing the object.
             if (m_editor->m_editorUI) m_editor->m_editorUI->deselectObject(existing);
@@ -2576,6 +3038,9 @@ void CollabManager::applyRemoteMove(ApplyObj const& op) {
         if (op.hasPos) {
             existing->setPosition({op.x, op.y});
             m_editor->updateObjectSection(existing);
+            if (existing->m_isSelected && m_editor->m_editorUI) {
+                m_editor->m_editorUI->updateObjectInfoLabel();
+            }
         } else if (!op.save.empty()) {
             ApplyObj asUpdate = op;
             asUpdate.kind = "update";
@@ -2636,7 +3101,10 @@ void CollabManager::applyRemoteTransform(ApplyObj const& op) {
             applyRemoteUpdate(asUpdate);
             return;
         }
-        if (op.hasPos) m_editor->updateObjectSection(existing);
+        m_editor->updateObjectSection(existing);
+        if (existing->m_isSelected && m_editor->m_editorUI) {
+            m_editor->m_editorUI->updateObjectInfoLabel();
+        }
     }
 
     if (!op.save.empty()) {
@@ -2658,6 +3126,7 @@ void CollabManager::applyRemoteDelete(ApplyObj const& op) {
 
     supersedePendingLocal(op.gid, incomingKey);
     GameObject* existing = findTrackedObject(op.gid);
+    if (existing) forgetUndoRefs(existing);
 
     if (m_editor && existing && existing->getParent()) {
         notifyOverlayEdit(op, existing);
@@ -2767,12 +3236,16 @@ void CollabManager::sendCameraPresence() {
         mouse.x <= win.width && mouse.y <= win.height;
     auto cursor = layer->convertToNodeSpace(mouse);
     float zoom = layer->getScale();
+    int editorLayer = static_cast<int>(m_editor->m_currentLayer);
+    bool playtesting = m_editor->m_playbackMode == PlaybackMode::Playing;
     if (std::abs(cam.x - m_lastCamX) < kCameraMoveEpsilon &&
         std::abs(cam.y - m_lastCamY) < kCameraMoveEpsilon &&
         std::abs(zoom - m_lastCamZoom) < kCameraZoomEpsilon &&
         std::abs(cursor.x - m_lastCursorX) < kCursorMoveEpsilon &&
         std::abs(cursor.y - m_lastCursorY) < kCursorMoveEpsilon &&
         cursorVisible == m_lastCursorVisible &&
+        editorLayer == m_lastCamLayer &&
+        playtesting == m_lastCamPlaytesting &&
         !m_cameraDirty) {
         return;
     }
@@ -2782,6 +3255,8 @@ void CollabManager::sendCameraPresence() {
     m_lastCursorX = cursor.x;
     m_lastCursorY = cursor.y;
     m_lastCursorVisible = cursorVisible;
+    m_lastCamLayer = editorLayer;
+    m_lastCamPlaytesting = playtesting;
     m_pendingCameraJson = matjson::makeObject({
         {"t", "camera"},
         {"x", static_cast<double>(cam.x)},
@@ -2790,6 +3265,8 @@ void CollabManager::sendCameraPresence() {
         {"mx", static_cast<double>(cursor.x)},
         {"my", static_cast<double>(cursor.y)},
         {"mv", cursorVisible},
+        {"l", static_cast<int64_t>(editorLayer)},
+        {"pt", playtesting},
     });
     m_cameraDirty = true;
 }
@@ -2816,6 +3293,8 @@ void CollabManager::handlePeerCamera(matjson::Value const& msg) {
     cam.cursorX = static_cast<float>(msg["mx"].asDouble().unwrapOr(cam.x));
     cam.cursorY = static_cast<float>(msg["my"].asDouble().unwrapOr(cam.y));
     cam.cursorVisible = !msg.contains("mv") || msg["mv"].asBool().unwrapOr(true);
+    cam.layer = msg.contains("l") ? static_cast<int>(msg["l"].asInt().unwrapOr(-1)) : -1;
+    cam.playtesting = msg.contains("pt") && msg["pt"].asBool().unwrapOr(false);
     cam.age = 0.f;
     m_peerCameras[from] = cam;
 
@@ -2914,7 +3393,7 @@ void CollabManager::sendPing(float x, float y) {
     local.age = 0.f;
     m_peerPings.push_back(local);
     if (m_overlay) m_overlay->onPeerPing(local.clientId, local.name, x, y);
-    pushChatMessage({0, "", fmt::format("Ping en ({:.0f}, {:.0f})", x, y)});
+    pushChatMessage({0, "", fmt::format("Ping en ({:.0f}, {:.0f})", x, y), true, x, y});
     recordHeat(x, y, 1.4f);
 }
 
@@ -2930,7 +3409,7 @@ void CollabManager::handlePeerPing(matjson::Value const& msg) {
     if (m_peerPings.size() >= 24) m_peerPings.erase(m_peerPings.begin());
     m_peerPings.push_back(p);
     if (m_overlay) m_overlay->onPeerPing(p.clientId, p.name, p.x, p.y);
-    pushChatMessage({0, "", fmt::format("{}: mira aqui ({:.0f}, {:.0f})", p.name, p.x, p.y)});
+    pushChatMessage({0, "", fmt::format("{}: mira aqui ({:.0f}, {:.0f})", p.name, p.x, p.y), true, p.x, p.y});
     recordHeat(p.x, p.y, 1.2f);
 }
 
@@ -2975,14 +3454,71 @@ std::string CollabManager::cycleFollowPeer() {
     }
     m_followClientId = next;
     auto name = peerName(next);
-    setStatus(fmt::format("Siguiendo a {}", name.empty() ? fmt::format("#{}", next) : name));
+    setStatus(fmt::format("Siguiendo a {}", name.empty() ? fmt::format("#{}", next) : name), StatusKind::LiveFollow);
     return name;
+}
+
+void CollabManager::followPeer(int clientId) {
+    if (!connected() || clientId <= 0 || clientId == m_clientId) {
+        clearFollow();
+        return;
+    }
+    if (!m_peers.count(clientId)) return;
+    m_followClientId = clientId;
+    auto name = peerName(clientId);
+    setStatus(fmt::format("Siguiendo a {}", name.empty() ? fmt::format("#{}", clientId) : name), StatusKind::LiveFollow);
+}
+
+void CollabManager::jumpToPosition(float x, float y) {
+    if (!m_editor || !std::isfinite(x) || !std::isfinite(y)) return;
+    clearFollow();
+    paimon::editor::focusCameraOnPoint(m_editor, cocos2d::CCPoint{x, y});
+    if (m_editor->m_editorUI) m_editor->m_editorUI->updateSlider();
+}
+
+void CollabManager::jumpToPeer(int clientId) {
+    if (!m_editor || clientId <= 0) return;
+    if (auto it = m_peerCameras.find(clientId); it != m_peerCameras.end()) {
+        jumpToPosition(it->second.x, it->second.y);
+        return;
+    }
+    if (auto it = m_peerWorkZones.find(clientId); it != m_peerWorkZones.end()) {
+        jumpToPosition(it->second.x + it->second.w * 0.5f, it->second.y + it->second.h * 0.5f);
+        return;
+    }
+    if (auto it = m_peerSelections.find(clientId); it != m_peerSelections.end() && !it->second.rects.empty()) {
+        auto const& r = it->second.rects.front();
+        jumpToPosition(r.getMidX(), r.getMidY());
+    }
+}
+
+int CollabManager::currentLayer() const {
+    return m_editor ? static_cast<int>(m_editor->m_currentLayer) : -1;
+}
+
+int CollabManager::layerOwner(int layer) const {
+    auto it = m_layerOwners.find(layer);
+    return it != m_layerOwners.end() ? it->second : 0;
+}
+
+void CollabManager::releaseLayers(int layer) {
+    if (!connected() || !m_net.isOpen()) return;
+    m_net.sendReleaseLayers(layer);
+}
+
+void CollabManager::manualResync() {
+    if (!connected() || !m_editor) return;
+    setStatus("Resincronizando sala...", StatusKind::Syncing);
+    beginResync();
 }
 
 void CollabManager::clearFollow() {
     if (m_followClientId == 0) return;
     m_followClientId = 0;
-    if (connected()) setStatus(fmt::format("En sala '{}' #{}", m_roomCode, m_clientId));
+    if (connected()) {
+        setStatus(fmt::format("En sala '{}' #{}", m_roomCode, m_clientId),
+                  isViewOnly() ? StatusKind::Warning : StatusKind::Info);
+    }
 }
 
 void CollabManager::updateFollow(float dt) {

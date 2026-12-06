@@ -67,7 +67,7 @@ inline std::vector<InfoSection> getBackgroundsInfo() {
 
 inline std::vector<InfoSection> getExtrasInfo() {
     return {
-        {"Mascota (Pet)", "Un companero animado que sigue tu cursor. Configurable: escala, bounce, trail, idle animation, squish.", {255, 200, 100}},
+        {"Mascota (Pet)", "Un compañero animado que sigue tu cursor. Configurable: escala, bounce, trail, idle animation, squish.", {255, 200, 100}},
         {"Custom Cursor", "Reemplaza el cursor del sistema con imagenes propias. Estados Idle/Move/Hover/Click, trail, e importacion de cursores de Windows (.cur/.ani) y packs .zip. Se oculta en gameplay.", {100, 200, 255}},
         {"Beat Shaders", "Fondos shader animados que reaccionan al ritmo de la musica. Aplican sobre cualquier fondo (default, imagen, video, GIF).", {255, 100, 220}},
         {"Dynamic Popup", "Animaciones custom para todos los popups de Paimbnails: slide, elastic, bounce, flip, fold.", {180, 255, 140}},

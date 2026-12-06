@@ -1,5 +1,6 @@
 #include "EditorHelpers.hpp"
 
+#include "EditorAssets.hpp"
 #include "EditorEvents.hpp"
 #include "../backgrounds/services/LayerBackgroundManager.hpp"
 #include "../transitions/services/DynamicPanelTransitions.hpp"
@@ -13,6 +14,7 @@
 #include <Geode/modify/CCMouseDispatcher.hpp>
 #endif
 
+#include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCBlockLayer.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/FLAlertLayer.hpp>
@@ -20,6 +22,8 @@
 #include <Geode/modify/CCTextInputNode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
+#include <Geode/ui/NineSlice.hpp>
+#include <Geode/ui/SimpleAxisLayout.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -623,7 +627,8 @@ class $modify(PaimonEditorInitFastPath, LevelEditorLayer) {
 namespace paimon::editor {
 
 namespace {
-WeakRef<CCTextInputNode> g_focusedInput;
+// Heap-leaked so WeakRef<CCTextInputNode> never runs in atexit after WeakRefPool teardown.
+WeakRef<CCTextInputNode>& g_focusedInput = *new WeakRef<CCTextInputNode>();
 }
 
 bool hasBlockingModal(LevelEditorLayer* lel, EditorUI* ui) {
@@ -721,6 +726,100 @@ void addToolbarButton(
         ui->addChild(fallback, 100);
         registerHideableUI(ui, fallback);
     }
+}
+
+CCMenuItemSpriteExtra* addPauseSideButton(
+    CCLayer* pauseLayer,
+    std::string const& buttonID,
+    char const* labelText,
+    char const* preferredPaim,
+    std::initializer_list<char const*> fallbackIcons,
+    std::function<void()> onClick
+) {
+    if (!pauseLayer || !labelText) return nullptr;
+
+    auto* menu = typeinfo_cast<CCMenu*>(pauseLayer->getChildByID("settings-menu"));
+    bool const isRightMenu = (menu != nullptr);
+    if (!menu) menu = typeinfo_cast<CCMenu*>(pauseLayer->getChildByID("info-menu"));
+    if (!menu) return nullptr;
+
+    CCMenuItemSpriteExtra* button = nullptr;
+    if (isRightMenu) {
+        CCSize targetSize{100.f, 28.f};
+        if (auto* kids = menu->getChildren()) {
+            for (auto* child : CCArrayExt<CCNode*>(kids)) {
+                if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(child)) {
+                    auto const sz = item->getContentSize();
+                    if (sz.width >= 55.f && sz.height >= 16.f) {
+                        targetSize = sz;
+                        break;
+                    }
+                }
+            }
+        }
+
+        auto* body = CCNode::create();
+        if (!body) return nullptr;
+        body->setContentSize(targetSize);
+        body->setAnchorPoint({0.5f, 0.5f});
+
+        if (auto* bg = NineSlice::create("GJ_button_05.png")) {
+            bg->setScaleMultiplier(std::clamp(targetSize.height / 36.f, 0.45f, 0.8f));
+            bg->setContentSize(targetSize);
+            bg->setAnchorPoint({0.f, 0.f});
+            bg->setPosition({0.f, 0.f});
+            body->addChild(bg, -1);
+        }
+
+        float const iconBox = targetSize.height * 0.60f;
+        float const iconX = targetSize.width - targetSize.height * 0.44f;
+        if (auto* icon = paimon::editor::assets::iconSprite(preferredPaim, fallbackIcons)) {
+            geode::cocos::limitNodeSize(icon, {iconBox, iconBox}, 4.f, 0.01f);
+            icon->setPosition({iconX, targetSize.height * 0.5f});
+            body->addChild(icon, 1);
+        }
+
+        if (auto* label = CCLabelBMFont::create(labelText, "bigFont.fnt")) {
+            float const leftPad = targetSize.height * 0.28f;
+            float const maxLabelW = std::max(16.f, (iconX - iconBox * 0.5f - 4.f) - leftPad);
+            float const preferredScale = targetSize.height * 0.0135f;
+            label->limitLabelWidth(maxLabelW, preferredScale, 0.14f);
+            label->setAnchorPoint({0.f, 0.5f});
+            float const lift = 1.2f * (label->getScale() / 0.5f);
+            label->setPosition({leftPad, targetSize.height * 0.5f + lift});
+            body->addChild(label, 1);
+        }
+
+        button = CCMenuItemExt::createSpriteExtra(
+            body, [cb = std::move(onClick)](CCMenuItemSpriteExtra*) {
+                if (cb) cb();
+            }
+        );
+    } else {
+        auto* sprite = ButtonSprite::create(labelText, "goldFont.fnt", "GJ_button_05.png", 0.45f);
+        if (!sprite) return nullptr;
+        button = CCMenuItemExt::createSpriteExtra(
+            sprite, [cb = std::move(onClick)](CCMenuItemSpriteExtra*) {
+                if (cb) cb();
+            }
+        );
+        if (button) button->setScale(0.65f);
+    }
+
+    if (!button) return nullptr;
+    if (!buttonID.empty()) button->setID(buttonID);
+
+    if (auto* axis = typeinfo_cast<AxisLayout*>(menu->getLayout())) {
+        axis->ignoreInvisibleChildren(true);
+        axis->setGrowCrossAxis(false);
+        axis->setAutoScale(true);
+    } else if (auto* simple = typeinfo_cast<SimpleAxisLayout*>(menu->getLayout())) {
+        simple->ignoreInvisibleChildren(true);
+    }
+
+    menu->addChild(button);
+    menu->updateLayout();
+    return button;
 }
 
 void focusCameraOnPoint(LevelEditorLayer* lel, CCPoint objectSpace) {

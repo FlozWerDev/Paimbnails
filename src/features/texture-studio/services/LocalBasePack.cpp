@@ -114,7 +114,8 @@ void LocalBasePack::rebuildIndexLocked() {
                                std::string const& prefix) {
         std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec) || ec) return;
-        for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (ec) break;
             if (!entry.is_regular_file()) continue;
             auto const& p = entry.path();

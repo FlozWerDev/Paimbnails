@@ -1,4 +1,5 @@
 #include "RatePopup.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/PaimonNotification.hpp"
@@ -198,10 +199,12 @@ void RatePopup::onSubmit(CCObject* sender) {
     
     WeakRef<RatePopup> self = this;
     Ref<PaimonLoadingOverlay> spinnerRef = spinner;
+    WeakRef<CCMenuItemSpriteExtra> btnRef = btn;
     int trackedLevelID = m_levelID;
     int trackedRating = m_rating;
-    ThumbnailAPI::get().submitVote(m_levelID, m_rating, username, m_thumbnailId, [self, spinnerRef, btn, trackedLevelID, trackedRating](bool success, std::string const& msg) {
-        if (auto popup = self.lock()) {
+    ThumbnailAPI::get().submitVote(m_levelID, m_rating, username, m_thumbnailId, [self, spinnerRef, btnRef, trackedLevelID, trackedRating](bool success, std::string const& msg) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (auto popup = self.lock(); popup && popup->getParent()) {
             if (spinnerRef) spinnerRef->dismiss();
             
             if (success) {
@@ -212,7 +215,7 @@ void RatePopup::onSubmit(CCObject* sender) {
                 }
                 popup->onClose(nullptr);
             } else {
-                if (btn) btn->setEnabled(true);
+                if (auto liveBtn = btnRef.lock()) liveBtn->setEnabled(true);
                 std::string errorMsg = "Failed to submit rating";
                 if (!msg.empty()) {
                     errorMsg += ": " + msg;

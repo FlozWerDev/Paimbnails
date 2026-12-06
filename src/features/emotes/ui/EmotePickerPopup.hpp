@@ -55,17 +55,19 @@ protected:
     cocos2d::CCLabelBMFont* m_previewName = nullptr;
     cocos2d::CCLabelBMFont* m_previewCode = nullptr;
 
+    // strong refs: async thumbnail callbacks touch these after the grid may
+    // have lost the nodes; raw pointers dangled (crash in getParent()).
     struct HoverCell {
-        cocos2d::CCNode* btn = nullptr;
-        cocos2d::CCLayerColor* hoverLayer = nullptr;
-        cocos2d::CCNode* container = nullptr;
-        cocos2d::CCNode* sprite = nullptr;
-        CCMenuItemSpriteExtra* starBtn = nullptr;
+        geode::Ref<cocos2d::CCNode> btn;
+        geode::Ref<cocos2d::CCLayerColor> hoverLayer;
+        geode::Ref<cocos2d::CCNode> container;
+        geode::Ref<cocos2d::CCNode> sprite;
+        geode::Ref<CCMenuItemSpriteExtra> starBtn;
         EmoteInfo info;
         bool loadRequested = false;
         bool loaded = false;
         bool isGifSprite = false;
-        cocos2d::CCNode* placeholder = nullptr;
+        geode::Ref<cocos2d::CCNode> placeholder;
     };
     std::vector<HoverCell> m_hoverCells;
     int m_hoverFrameSkip = 0;

@@ -154,8 +154,9 @@ float jaccard(std::vector<std::string> const& a, std::vector<std::string> const&
 namespace paimon::foryou {
 
 RecommendationEngine& RecommendationEngine::get() {
-    static RecommendationEngine instance;
-    return instance;
+    // Heap-leaked so Ref<GJGameLevel/GJSearchObject> never runs in atexit after GD teardown.
+    static auto* instance = new RecommendationEngine();
+    return *instance;
 }
 
 

@@ -14,7 +14,9 @@ bool g_shiftHeld = false;
 // badges alive right now. entries whose node lost its parent are dropped on the
 // next sweep, so cells recycled by the table view do not pile up.
 std::vector<Ref<CCLabelBMFont>>& badges() {
-    static std::vector<Ref<CCLabelBMFont>> list;
+    // leaked on purpose: a label freed by a static destructor would delete its
+    // atlas buffers and textures after the gl context is gone.
+    static auto& list = *new std::vector<Ref<CCLabelBMFont>>();
     return list;
 }
 

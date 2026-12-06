@@ -1,8 +1,9 @@
 #include "ProgressionPopup.hpp"
 #include "BadgeDetailPopup.hpp"
-#include "BadgeIconNode.hpp"
-#include "GDProgressBar.hpp"
-#include "TierBadgeNode.hpp"
+#include "BadgeTileNode.hpp"
+#include "ProgressBarNode.hpp"
+#include "ProgressionUI.hpp"
+#include "TierMedalNode.hpp"
 #include "XPBarNode.hpp"
 #include "../data/ProgressionStats.hpp"
 #include "../data/ProgressionTiers.hpp"
@@ -12,9 +13,10 @@
 #include "../../../utils/ScissorClipNode.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
-#include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
+#include <Geode/binding/FLAlertLayer.hpp>
 #include <algorithm>
+#include <cmath>
 
 using namespace geode::prelude;
 using namespace cocos2d;
@@ -23,20 +25,34 @@ namespace paimon::progression {
 
 namespace {
 
-constexpr float kPopupW = 448.f;
-constexpr float kPopupH = 302.f;
-constexpr float kPageW = 420.f;
-constexpr float kPageH = 208.f;
-constexpr float kPageX = 14.f;
+constexpr float kPopupW = 456.f;
+constexpr float kPopupH = 300.f;
+constexpr float kPageW = 424.f;
+constexpr float kPageH = 222.f;
+constexpr float kPageX = (kPopupW - kPageW) / 2.f;
 constexpr float kPageY = 14.f;
 
-constexpr int kTabCount = 3;
-constexpr int kGridColumns = 7;
-constexpr float kTileSize = 46.f;
-constexpr float kTileGap = 8.f;
+constexpr float kTabTrackW = 400.f;
+constexpr float kTabTrackH = 24.f;
+constexpr float kTabY = kPopupH - 46.f;
 
-constexpr ccColor3B kIdleLabel = {178, 186, 206};
-constexpr ccColor3B kMutedText = {182, 194, 218};
+// badges page
+constexpr float kSideW = 112.f;
+constexpr float kGridGap = 6.f;
+constexpr float kGridW = kPageW - kSideW - kGridGap;
+constexpr float kGridH = kPageH - 28.f;
+constexpr int kGridColumns = 6;
+constexpr float kTileSize = 40.f;
+constexpr float kRowH = 54.f;
+// only the rows on screen at open pop in; the rest appear as they scroll.
+constexpr int kIntroRows = 4;
+
+char const* const kTabKeys[] = {
+    "progression.tab.overview",
+    "progression.tab.tiers",
+    "progression.tab.sources",
+    "progression.tab.badges",
+};
 
 ccColor3B sourceColor(ExpSource source) {
     switch (source) {
@@ -48,42 +64,58 @@ ccColor3B sourceColor(ExpSource source) {
         case ExpSource::Demons:        return {235,  90,  90};
         case ExpSource::CreatorPoints: return {130, 240, 150};
         case ExpSource::Mastery:       return {190, 140, 255};
-        case ExpSource::Versus:        return {255, 130, 200};
     }
     return {255, 255, 255};
 }
 
-CCLabelBMFont* makeLabel(std::string const& text, char const* font, float scale, ccColor3B color) {
-    auto* label = CCLabelBMFont::create(text.c_str(), font);
-    if (!label) return nullptr;
-    label->setScale(scale);
-    label->setColor(color);
-    return label;
+// flat per-unit price, 0 when the source pays by difficulty.
+int sourceRate(ExpSource source) {
+    using namespace exp_values;
+    switch (source) {
+        case ExpSource::Stars:         return kStar;
+        case ExpSource::Moons:         return kMoon;
+        case ExpSource::Diamonds:      return kDiamond;
+        case ExpSource::UserCoins:     return kUserCoin;
+        case ExpSource::SecretCoins:   return kSecretCoin;
+        case ExpSource::CreatorPoints: return kCreatorPoint;
+        case ExpSource::Demons:
+        case ExpSource::Mastery:       return 0;
+    }
+    return 0;
 }
 
-CCNode* makeTab(float width, float height, CCNode* content) {
-    auto* tab = CCNode::create();
-    tab->setContentSize({width, height});
+std::string sourceDetail(ExpEntry const& entry) {
+    int const rate = sourceRate(entry.source);
+    if (rate > 0) return fmt::format("{} x {}", formatCount(entry.count), rate);
+    if (entry.count <= 0) return "0";
+    return fmt::format("{} x ~{}", formatCount(entry.count), formatCount(entry.exp / entry.count));
+}
 
-    if (auto* offSkin = paimon::SpriteHelper::safeCreateScale9WithFrameName("GJ_tabOff_001.png")) {
-        offSkin->setContentSize({width, height});
-        offSkin->setAnchorPoint({0.f, 0.f});
-        offSkin->setID("tab-off"_spr);
-        tab->addChild(offSkin, 0);
-    }
-    if (auto* onSkin = paimon::SpriteHelper::safeCreateScale9WithFrameName("GJ_tabOn_001.png")) {
-        onSkin->setContentSize({width, height});
-        onSkin->setAnchorPoint({0.f, 0.f});
-        onSkin->setVisible(false);
-        onSkin->setID("tab-on"_spr);
-        tab->addChild(onSkin, 0);
-    }
-    if (content) {
-        content->setID("tab-label"_spr);
-        content->setPosition({width / 2.f, height / 2.f + 1.f});
-        tab->addChild(content, 1);
-    }
-    return tab;
+int percentOf(int64_t part, int64_t whole) {
+    if (whole <= 0) return 0;
+    return static_cast<int>(std::lround(100.0 * static_cast<double>(part) / static_cast<double>(whole)));
+}
+
+int badgeIndex(BadgeDef const* badge) {
+    return static_cast<int>(badge - allBadges().data());
+}
+
+CCMenu* zeroMenu(CCNode* parent, int z = 2) {
+    auto* menu = CCMenu::create();
+    menu->setPosition({0.f, 0.f});
+    menu->setAnchorPoint({0.f, 0.f});
+    menu->setContentSize(parent->getContentSize());
+    parent->addChild(menu, z);
+    return menu;
+}
+
+CCMenuItemSpriteExtra* badgeButton(BadgeState const& state, float size, unsigned flags,
+    CCObject* target, SEL_MenuHandler handler) {
+    auto* tile = BadgeTileNode::create(state, size, flags);
+    if (!tile) return nullptr;
+    auto* btn = CCMenuItemSpriteExtra::create(tile, target, handler);
+    if (btn) btn->setTag(badgeIndex(state.def));
+    return btn;
 }
 
 } // namespace
@@ -102,6 +134,7 @@ bool ProgressionPopup::init(BadgeContext const& ctx, std::string const& username
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
 
     m_ctx = ctx;
+    m_board = evaluateBadges(ctx);
 
     auto& loc = Localization::get();
     auto const& tier = tierForLevel(ctx.level);
@@ -111,19 +144,11 @@ bool ProgressionPopup::init(BadgeContext const& ctx, std::string const& username
     if (m_title) m_title->setColor(tier.accent);
 
     using namespace exp_values;
-    auto const infoBody = fmt::format(
+    this->addInfoButton(loc.getString("progression.info.title"), fmt::format(
         fmt::runtime(loc.getString("progression.info.body")),
-        kStar, kMoon, kDiamond, kUserCoin, kSecretCoin,
-        kDemonEasy, kDemonExtreme, kCreatorPoint
-    );
-    this->addInfoButton(loc.getString("progression.info.title"), infoBody);
+        kStar, kMoon, kDiamond, kUserCoin, kSecretCoin, kDemonEasy, kDemonExtreme, kCreatorPoint));
 
-    buildTabRow();
-
-    if (auto* line = paimon::ui::makeDivider(kPageW, paimon::ui::palette::gold, 115)) {
-        line->setPosition({kPopupW / 2.f, kPopupH - 61.f});
-        m_mainLayer->addChild(line, 1);
-    }
+    buildTabs();
 
     if (auto* stencil = paimon::SpriteHelper::createRectStencil(kPageW, kPageH)) {
         if (auto* clip = paimon::ScissorClipNode::create(stencil)) {
@@ -140,297 +165,494 @@ bool ProgressionPopup::init(BadgeContext const& ctx, std::string const& username
     return true;
 }
 
-void ProgressionPopup::buildTabRow() {
+// ---------------------------------------------------------------------------
+// tabs: one dark track, a sliding pill marks the open page.
+// ---------------------------------------------------------------------------
+
+void ProgressionPopup::buildTabs() {
     auto& loc = Localization::get();
+    auto const& tier = tierForLevel(m_ctx.level);
 
-    auto* menu = CCMenu::create();
-    menu->setPosition({0.f, 0.f});
+    float const left = (kPopupW - kTabTrackW) / 2.f;
+    if (auto* track = paimon::ui::makeInset({kTabTrackW, kTabTrackH}, 120)) {
+        track->setPosition({left, kTabY - kTabTrackH / 2.f});
+        m_mainLayer->addChild(track, 1);
+    }
+
+    constexpr float pad = 3.f;
+    float const segW = (kTabTrackW - pad * 2.f) / kTabCount;
+    float const segH = kTabTrackH - pad * 2.f;
+
+    m_tabPill = look::pill({segW - 2.f, segH}, look::shade(tier.base, 0.85f));
+    if (m_tabPill) {
+        m_tabPill->setAnchorPoint({0.5f, 0.5f});
+        m_tabPill->setPosition({left + pad + segW / 2.f, kTabY});
+        m_mainLayer->addChild(m_tabPill, 2);
+    }
+
+    auto* menu = zeroMenu(m_mainLayer, 3);
     menu->setID("progression-tabs"_spr);
-    m_mainLayer->addChild(menu, 2);
-
-    char const* keys[kTabCount] = {
-        "progression.tab.overview",
-        "progression.tab.sources",
-        "progression.tab.badges",
-    };
-
-    constexpr float tabW = 118.f;
-    constexpr float tabH = 26.f;
-    constexpr float gap = 8.f;
-    float const totalW = tabW * kTabCount + gap * (kTabCount - 1);
-    float const startX = (kPopupW - totalW) / 2.f + tabW / 2.f;
 
     for (int i = 0; i < kTabCount; ++i) {
-        auto* label = makeLabel(loc.getString(keys[i]).c_str(), "bigFont.fnt", 0.38f, {255, 255, 255});
-        if (label) label->limitLabelWidth(tabW - 18.f, 0.38f, 0.20f);
-        auto* tab = makeTab(tabW, tabH, label);
-        auto* btn = CCMenuItemSpriteExtra::create(tab, this, menu_selector(ProgressionPopup::onTab));
+        auto* content = CCNode::create();
+        content->setContentSize({segW, segH});
+        auto* text = look::label(loc.getString(kTabKeys[i]), "bigFont.fnt", 0.36f, segW - 14.f, look::kMuted);
+        if (text) {
+            text->setPosition({segW / 2.f, segH / 2.f + 0.5f});
+            content->addChild(text);
+        }
+        auto* btn = CCMenuItemSpriteExtra::create(content, this, menu_selector(ProgressionPopup::onTab));
         if (!btn) continue;
+        float const x = left + pad + segW * (static_cast<float>(i) + 0.5f);
         btn->setTag(i);
-        btn->setPosition({startX + (tabW + gap) * i, kPopupH - 47.f});
+        btn->setPosition({x, kTabY});
         menu->addChild(btn);
-        m_tabs.push_back(tab);
+        m_tabLabels.push_back(text);
+        m_tabCenters.push_back(x);
     }
 }
 
 void ProgressionPopup::onTab(CCObject* sender) {
     int const index = sender ? sender->getTag() : 0;
-    if (index == m_tab) return;
-    showTab(index, true);
+    if (index != m_tab) showTab(index, true);
+}
+
+CCNode* ProgressionPopup::buildPage(int index) {
+    switch (index) {
+        case 1: return buildTiers();
+        case 2: return buildSources();
+        case 3: return buildBadges();
+        default: return buildOverview();
+    }
 }
 
 void ProgressionPopup::showTab(int index, bool animated) {
     if (!m_pageHolder) return;
-
+    index = std::clamp(index, 0, kTabCount - 1);
     int const previous = m_tab;
-    m_tab = std::clamp(index, 0, kTabCount - 1);
-    for (int i = 0; i < static_cast<int>(m_tabs.size()); ++i) {
-        bool const active = (i == m_tab);
-        if (auto* off = m_tabs[i]->getChildByID("tab-off"_spr)) off->setVisible(!active);
-        if (auto* on  = m_tabs[i]->getChildByID("tab-on"_spr))  on->setVisible(active);
-        if (auto* lbl = typeinfo_cast<CCRGBAProtocol*>(m_tabs[i]->getChildByID("tab-label"_spr))) {
-            lbl->setColor(active ? ccColor3B{255, 255, 255} : kIdleLabel);
+    m_tab = index;
+    animated = animated && look::motion() && previous >= 0;
+
+    for (size_t i = 0; i < m_tabLabels.size(); ++i) {
+        if (m_tabLabels[i]) m_tabLabels[i]->setColor(static_cast<int>(i) == index ? look::kWhite : look::kMuted);
+    }
+    if (m_tabPill && index < static_cast<int>(m_tabCenters.size())) {
+        CCPoint const target{m_tabCenters[index], kTabY};
+        m_tabPill->stopAllActions();
+        if (animated) {
+            m_tabPill->runAction(CCEaseExponentialOut::create(CCMoveTo::create(look::seconds(0.32f), target)));
+        } else {
+            m_tabPill->setPosition(target);
         }
-        if (auto* parent = m_tabs[i]->getParent()) {
-            parent->setPositionY(kPopupH - (active ? 45.f : 47.f));
-            if (auto* menu = parent->getParent()) {
-                menu->reorderChild(parent, active ? 2 : 0);
-            }
-        }
     }
 
-    CCNode* page = nullptr;
-    switch (m_tab) {
-        case 1: page = buildSources(); break;
-        case 2: page = buildBadges(); break;
-        default: page = buildOverview(); break;
-    }
-    if (!page) return;
-
-    if (m_page && animated) {
-        float const exit = (m_tab > previous) ? -kPageW : kPageW;
-        m_page->runAction(CCSequence::create(
-            CCEaseSineIn::create(CCMoveTo::create(0.18f, ccp(exit, 0.f))),
-            CCRemoveSelf::create(),
-            nullptr
-        ));
-    } else if (m_page) {
-        m_page->removeFromParent();
+    // pages are built on first visit and kept; switching back is free.
+    if (!m_pages[index]) {
+        m_pages[index] = buildPage(index);
+        if (!m_pages[index]) return;
+        m_pageHolder->addChild(m_pages[index]);
     }
 
-    m_page = page;
-    m_pageHolder->addChild(page);
+    auto* page = m_pages[index];
+    auto* old = previous >= 0 && previous != index ? m_pages[previous] : nullptr;
+    float const dir = index > previous ? 1.f : -1.f;
 
-    if (animated) {
-        page->setPositionX((m_tab > previous) ? kPageW : -kPageW);
-        page->runAction(CCEaseBackOut::create(CCMoveTo::create(0.30f, ccp(0.f, 0.f))));
+    page->stopAllActions();
+    page->setVisible(true);
+    if (old) old->stopAllActions();
+
+    if (animated && old) {
+        old->runAction(CCSequence::create(
+            CCEaseSineIn::create(CCMoveTo::create(look::seconds(0.16f), ccp(-dir * kPageW, 0.f))),
+            CCHide::create(),
+            nullptr));
+        page->setPosition({dir * kPageW, 0.f});
+        page->runAction(CCEaseExponentialOut::create(CCMoveTo::create(look::seconds(0.34f), ccp(0.f, 0.f))));
+    } else {
+        if (old) old->setVisible(false);
+        page->setPosition({0.f, 0.f});
     }
 }
+
+// ---------------------------------------------------------------------------
+// overview: hero with the level, then next tier, closest goals and best badges.
+// ---------------------------------------------------------------------------
 
 CCNode* ProgressionPopup::buildOverview() {
     auto& loc = Localization::get();
     auto const& tier = tierForLevel(m_ctx.level);
+    bool const maxed = m_ctx.level >= kMaxLevel;
 
     auto* page = CCNode::create();
     page->setContentSize({kPageW, kPageH});
 
-    // Top Hero Panel
-    constexpr float heroH = 96.f;
-    auto* hero = paimon::ui::makeInset({kPageW, heroH}, 105);
-    if (hero) {
-        hero->setPosition({0.f, kPageH - heroH});
+    constexpr float heroH = 104.f;
+    constexpr float heroY = kPageH - heroH;
+    if (auto* hero = paimon::ui::makeInset({kPageW, heroH}, 110)) {
+        hero->setPosition({0.f, heroY});
         page->addChild(hero, 0);
     }
-
-    constexpr float kColX = 104.f;
-    constexpr float kColRight = kPageW - 12.f;
-
-    if (auto* badge = TierBadgeNode::create(m_ctx.level, 66.f)) {
-        badge->setProgress(levelProgress(m_ctx.exp));
-        badge->setPosition({50.f, kPageH - heroH * 0.5f});
-        badge->playIntro(0.04f);
-        page->addChild(badge, 1);
+    if (auto* strip = paimon::ui::makeInset({kPageW, 3.f}, 160, tier.base)) {
+        strip->setPosition({0.f, heroY});
+        page->addChild(strip, 0);
     }
 
-    if (auto* name = makeLabel(tier.name, "goldFont.fnt", 0.48f, {255, 255, 255})) {
-        name->setAnchorPoint({0.f, 0.5f});
-        name->limitLabelWidth(175.f, 0.48f, 0.24f);
-        name->setPosition({kColX, kPageH - 17.f});
-        page->addChild(name, 1);
+    CCPoint const medalAt{54.f, heroY + heroH / 2.f};
+    if (auto* halo = look::glow(tier.base, 58.f, 0.35f)) {
+        halo->setPosition(medalAt);
+        page->addChild(halo, 1);
+    }
+    if (auto* medal = TierMedalNode::create(m_ctx.level, 66.f)) {
+        medal->setProgress(levelProgress(m_ctx.exp));
+        medal->setPosition(medalAt);
+        medal->playIntro(0.04f);
+        page->addChild(medal, 2);
     }
 
-    if (auto* tierIndex = makeLabel(
-            fmt::format("{} {} / {}", loc.getString("progression.tier"),
-                        tier.index + 1, kTierCount),
-            "bigFont.fnt", 0.27f, kMutedText)) {
-        tierIndex->setAnchorPoint({1.f, 0.5f});
-        tierIndex->setPosition({kColRight, kPageH - 17.f});
-        page->addChild(tierIndex, 1);
+    constexpr float colL = 106.f;
+    constexpr float colR = kPageW - 12.f;
+    float const top = kPageH;
+
+    if (auto* name = look::label(tier.name, "goldFont.fnt", 0.56f, 170.f, tier.accent, {0.f, 0.5f})) {
+        name->setPosition({colL, top - 17.f});
+        page->addChild(name, 2);
+    }
+    if (auto* tierChip = look::chip(
+            fmt::format("{} {} / {}", loc.getString("progression.tier"), tier.index + 1, kTierCount),
+            15.f, look::shade(tier.base, 0.55f), look::mix(tier.accent, look::kWhite, 0.5f))) {
+        tierChip->setAnchorPoint({1.f, 0.5f});
+        tierChip->setPosition({colR, top - 17.f});
+        page->addChild(tierChip, 2);
     }
 
-    if (auto* levelWord = makeLabel(loc.getString("progression.level"),
-                                    "goldFont.fnt", 0.36f, paimon::ui::palette::gold)) {
-        levelWord->setAnchorPoint({0.f, 0.5f});
-        levelWord->setPosition({kColX, kPageH - 42.f});
-        page->addChild(levelWord, 1);
+    float levelRight = colL;
+    if (auto* word = look::label(loc.getString("progression.level"), "goldFont.fnt", 0.40f, look::kGold, {0.f, 0.5f})) {
+        word->setPosition({colL, top - 42.f});
+        page->addChild(word, 2);
+        levelRight = colL + word->getScaledContentSize().width + 6.f;
+    }
+    if (auto* value = look::label(std::to_string(m_ctx.level), "bigFont.fnt", 0.70f, look::kWhite, {0.f, 0.5f})) {
+        value->setPosition({levelRight, top - 41.f});
+        if (look::motion()) {
+            value->setScale(0.f);
+            value->runAction(CCSequence::create(
+                CCDelayTime::create(look::seconds(0.1f)),
+                CCEaseBackOut::create(CCScaleTo::create(look::seconds(0.34f), 0.70f)),
+                nullptr));
+        }
+        page->addChild(value, 2);
     }
 
-    if (auto* levelValue = makeLabel(std::to_string(m_ctx.level),
-                                     "bigFont.fnt", 0.78f, tier.accent)) {
-        levelValue->setAnchorPoint({0.f, 0.5f});
-        levelValue->setPosition({kColX + 46.f, kPageH - 42.f});
-        levelValue->setScale(0.f);
-        levelValue->runAction(CCSequence::create(
-            CCDelayTime::create(0.10f),
-            CCEaseBackOut::create(CCScaleTo::create(0.34f, 0.78f)),
-            nullptr
-        ));
-        page->addChild(levelValue, 1);
+    if (auto* totalWord = look::label(loc.getString("progression.total-xp"), "bigFont.fnt", 0.22f, look::kMuted, {1.f, 0.5f})) {
+        totalWord->setPosition({colR, top - 35.f});
+        page->addChild(totalWord, 2);
+    }
+    if (auto* total = look::label(formatCount(m_ctx.exp), "bigFont.fnt", 0.36f, 130.f, look::kXp, {1.f, 0.5f})) {
+        total->setPosition({colR, top - 48.f});
+        page->addChild(total, 2);
     }
 
-    if (auto* total = makeLabel(
-            fmt::format("{}  {}", loc.getString("progression.total-xp"),
-                        formatCount(m_ctx.exp)),
-            "bigFont.fnt", 0.28f, {255, 230, 125})) {
-        total->setAnchorPoint({1.f, 0.5f});
-        total->limitLabelWidth(155.f, 0.28f, 0.16f);
-        total->setPosition({kColRight, kPageH - 42.f});
-        page->addChild(total, 1);
-    }
-
-    if (auto* bar = XPBarNode::create(kColRight - kColX, 17.f)) {
+    if (auto* bar = XPBarNode::create(colR - colL, 17.f)) {
         bar->setTier(tier);
         bar->setExp(m_ctx.exp);
-        bar->setPosition({(kColX + kColRight) / 2.f, kPageH - 66.f});
-        page->addChild(bar, 1);
+        bar->setPosition({(colL + colR) / 2.f, top - 68.f});
+        page->addChild(bar, 2);
     }
 
-    if (auto* hint = makeLabel(
-            m_ctx.level >= kMaxLevel
-                ? loc.getString("progression.maxed")
-                : fmt::format(fmt::runtime(loc.getString("progression.to-level")),
-                              m_ctx.level + 1),
-            "bigFont.fnt", 0.24f, kMutedText)) {
-        hint->setAnchorPoint({0.f, 0.5f});
-        hint->setPosition({kColX, kPageH - 85.f});
-        page->addChild(hint, 1);
+    int64_t const toNext = maxed ? 0 : expForLevel(m_ctx.level + 1) - m_ctx.exp;
+    if (auto* hint = look::label(
+            maxed ? loc.getString("progression.maxed")
+                  : fmt::format(fmt::runtime(loc.getString("progression.xp-left")),
+                                formatCount(toNext), m_ctx.level + 1),
+            "bigFont.fnt", 0.24f, 230.f, look::kMuted, {0.f, 0.5f})) {
+        hint->setPosition({colL, top - 88.f});
+        page->addChild(hint, 2);
+    }
+    if (auto* pct = look::label(fmt::format("{}%", static_cast<int>(levelProgress(m_ctx.exp) * 100.f)),
+            "bigFont.fnt", 0.26f, tier.accent, {1.f, 0.5f})) {
+        pct->setPosition({colR, top - 88.f});
+        page->addChild(pct, 2);
     }
 
-    // Bottom Split Cards
-    constexpr float cardW = 206.f;
-    constexpr float cardH = 104.f;
+    // ----- cards -----
+    constexpr float cardH = kPageH - heroH - 8.f;
+    constexpr float gap = 6.f;
+    constexpr float nextW = 136.f;
+    constexpr float goalsW = 150.f;
+    constexpr float bestW = kPageW - nextW - goalsW - gap * 2.f;
+    constexpr float bodyH = cardH - look::kCardHeader;
 
+    auto* menu = zeroMenu(page, 5);
+
+    // next tier
     bool const lastTier = tier.index >= kTierCount - 1;
-    auto const& nextTier = tierAt(std::min(tier.index + 1, kTierCount - 1));
+    auto const& nextTier = tierAt(lastTier ? tier.index : tier.index + 1);
     int const goalLevel = nextTierLevel(tier.index);
+    if (auto* next = look::card({nextW, cardH},
+            loc.getString(lastTier ? "progression.max-tier" : "progression.next-tier").c_str(), nextTier.accent)) {
+        page->addChild(next, 1);
 
-    auto* nextCard = paimon::ui::makePanel(
-        {cardW, cardH},
-        loc.getString(lastTier ? "progression.max-tier" : "progression.next-tier").c_str(),
-        105);
-    nextCard->setPosition({0.f, 2.f});
-    page->addChild(nextCard);
-
-    if (auto* preview = TierBadgeNode::create(lastTier ? m_ctx.level : goalLevel, 40.f)) {
-        preview->setPosition({34.f, 50.f});
-        preview->playIntro(0.18f);
-        nextCard->addChild(preview);
-    }
-
-    if (auto* nextName = makeLabel(lastTier ? tier.name : nextTier.name,
-                                   "bigFont.fnt", 0.40f, nextTier.accent)) {
-        nextName->setAnchorPoint({0.f, 0.5f});
-        nextName->limitLabelWidth(128.f, 0.40f, 0.22f);
-        nextName->setPosition({64.f, 58.f});
-        nextCard->addChild(nextName);
-    }
-
-    if (!lastTier) {
-        int const tierStart = tier.index * kLevelsPerTier + 1;
-        float const span = static_cast<float>(goalLevel - tierStart);
-        float const tierProgress = span > 0.f
-            ? std::clamp((m_ctx.level - tierStart) / span, 0.f, 1.f)
-            : 1.f;
-
-        if (auto* need = makeLabel(
-                fmt::format(fmt::runtime(loc.getString("progression.at-level")), goalLevel).c_str(),
-                "bigFont.fnt", 0.24f, kMutedText)) {
-            need->setAnchorPoint({0.f, 0.5f});
-            need->setPosition({64.f, 41.f});
-            nextCard->addChild(need);
+        if (auto* medal = TierMedalNode::create(lastTier ? m_ctx.level : goalLevel, 40.f, MedalMode::Static)) {
+            medal->setPosition({30.f, bodyH / 2.f + 9.f});
+            medal->playIntro(0.16f);
+            next->addChild(medal, 1);
+        }
+        if (auto* name = look::label(nextTier.name, "bigFont.fnt", 0.34f, 76.f, nextTier.accent, {0.f, 0.5f})) {
+            name->setPosition({56.f, bodyH / 2.f + 18.f});
+            next->addChild(name, 1);
         }
 
-        if (auto* bar = GDProgressBar::create(cardW - 22.f, 11.f)) {
-            bar->setFillColor(nextTier.base);
-            bar->animateTo(tierProgress, 0.22f, 0.5f);
-            bar->setPosition({cardW / 2.f, 15.f});
-            nextCard->addChild(bar);
+        int const tierStart = tierFirstLevel(tier.index);
+        float const span = static_cast<float>(std::max(1, goalLevel - tierStart));
+        float const tierProgress = lastTier ? 1.f
+            : std::clamp(static_cast<float>(m_ctx.level - tierStart) / span, 0.f, 1.f);
+
+        auto const line1 = lastTier ? loc.getString("progression.tier.reached-plain")
+            : fmt::format(fmt::runtime(loc.getString("progression.at-level")), goalLevel);
+        if (auto* at = look::label(line1, "bigFont.fnt", 0.22f, 76.f, look::kMuted, {0.f, 0.5f})) {
+            at->setPosition({56.f, bodyH / 2.f + 5.f});
+            next->addChild(at, 1);
         }
-    }
-
-    auto* badgeCard = paimon::ui::makePanel(
-        {cardW, cardH},
-        loc.getString("progression.tab.badges").c_str(),
-        105);
-    badgeCard->setPosition({kPageW - cardW, 2.f});
-    page->addChild(badgeCard);
-
-    int const unlocked = unlockedCount(m_ctx);
-    int const totalBadges = static_cast<int>(allBadges().size());
-
-    if (auto* count = makeLabel(fmt::format("{} / {}", unlocked, totalBadges).c_str(),
-                                "bigFont.fnt", 0.42f, {255, 255, 255})) {
-        count->setAnchorPoint({0.f, 0.5f});
-        count->setPosition({12.f, 69.f});
-        badgeCard->addChild(count);
-    }
-
-    int const pct = totalBadges > 0
-        ? static_cast<int>(std::lround(100.f * static_cast<float>(unlocked) / static_cast<float>(totalBadges)))
-        : 0;
-    if (auto* pctLbl = makeLabel(fmt::format("{}%", pct).c_str(), "bigFont.fnt", 0.28f, tier.accent)) {
-        pctLbl->setAnchorPoint({1.f, 0.5f});
-        pctLbl->setPosition({cardW - 12.f, 69.f});
-        badgeCard->addChild(pctLbl);
-    }
-
-    if (auto* bar = GDProgressBar::create(cardW - 22.f, 11.f)) {
-        bar->setFillColor(tier.base);
-        bar->animateTo(totalBadges > 0
-            ? static_cast<float>(unlocked) / static_cast<float>(totalBadges) : 0.f, 0.26f, 0.5f);
-        bar->setPosition({cardW / 2.f, 52.f});
-        badgeCard->addChild(bar);
-    }
-
-    // Four rarest unlocked as clickable showcase medallions.
-    m_showcaseBadges.clear();
-    for (auto const& badge : allBadges()) {
-        if (isUnlocked(badge, m_ctx)) m_showcaseBadges.push_back(&badge);
-    }
-    std::sort(m_showcaseBadges.begin(), m_showcaseBadges.end(), [](BadgeDef const* a, BadgeDef const* b) {
-        return a->rarity > b->rarity;
-    });
-    m_showcaseBadges.resize(std::min<size_t>(m_showcaseBadges.size(), 4));
-
-    auto* showcaseMenu = CCMenu::create();
-    showcaseMenu->setPosition({0.f, 0.f});
-    badgeCard->addChild(showcaseMenu, 2);
-
-    for (size_t i = 0; i < m_showcaseBadges.size(); ++i) {
-        if (auto* icon = BadgeIconNode::create(*m_showcaseBadges[i], m_ctx, 34.f)) {
-            icon->playIntro(0.28f + 0.06f * i);
-            auto* btn = CCMenuItemSpriteExtra::create(
-                icon, this, menu_selector(ProgressionPopup::onShowcaseBadge));
-            if (btn) {
-                btn->setTag(static_cast<int>(i));
-                btn->setPosition({32.f + 47.f * static_cast<float>(i), 22.f});
-                showcaseMenu->addChild(btn);
+        if (!lastTier) {
+            if (auto* left = look::label(
+                    fmt::format(fmt::runtime(loc.getString("progression.levels-left")), goalLevel - m_ctx.level),
+                    "bigFont.fnt", 0.20f, 76.f, look::kDim, {0.f, 0.5f})) {
+                left->setPosition({56.f, bodyH / 2.f - 6.f});
+                next->addChild(left, 1);
             }
+        }
+        if (auto* bar = ProgressBarNode::create(nextW - 20.f, 10.f)) {
+            bar->setFillColor(nextTier.base);
+            bar->animateTo(tierProgress, 0.2f, 0.5f);
+            bar->setPosition({nextW / 2.f, 12.f});
+            next->addChild(bar, 1);
+        }
+    }
+
+    // closest goals: the three locked badges with the most progress.
+    if (auto* goals = look::card({goalsW, cardH}, loc.getString("progression.closest").c_str())) {
+        goals->setPosition({nextW + gap, 0.f});
+        page->addChild(goals, 1);
+
+        std::vector<BadgeState const*> locked;
+        for (auto const& state : m_board.states) {
+            if (!state.unlocked) locked.push_back(&state);
+        }
+        std::stable_sort(locked.begin(), locked.end(), [](BadgeState const* a, BadgeState const* b) {
+            return a->progress > b->progress;
+        });
+        if (locked.size() > 3) locked.resize(3);
+
+        if (locked.empty()) {
+            if (auto* done = look::label(loc.getString("progression.all-done"), "bigFont.fnt", 0.26f,
+                    goalsW - 16.f, look::kGold)) {
+                done->setPosition({goalsW / 2.f, bodyH / 2.f});
+                goals->addChild(done, 1);
+            }
+        }
+
+        float const rowH = (bodyH - 4.f) / 3.f;
+        for (size_t i = 0; i < locked.size(); ++i) {
+            auto const& state = *locked[i];
+            auto* row = CCNode::create();
+            row->setContentSize({goalsW - 8.f, rowH});
+
+            if (auto* tile = BadgeTileNode::create(state, 22.f, TileNone)) {
+                tile->setPosition({14.f, rowH / 2.f});
+                row->addChild(tile);
+            }
+            if (auto* name = look::label(state.def->name, "bigFont.fnt", 0.22f, 84.f, look::kWhite, {0.f, 0.5f})) {
+                name->setPosition({29.f, rowH / 2.f + 5.f});
+                row->addChild(name);
+            }
+            if (auto* pct = look::label(fmt::format("{}%", static_cast<int>(state.progress * 100.f)),
+                    "bigFont.fnt", 0.2f, rarityColor(state.def->rarity), {1.f, 0.5f})) {
+                pct->setPosition({goalsW - 14.f, rowH / 2.f + 5.f});
+                row->addChild(pct);
+            }
+            if (auto* bar = look::staticBar(goalsW - 45.f, 6.f, state.progress, rarityColor(state.def->rarity))) {
+                bar->setPosition({29.f + (goalsW - 45.f) / 2.f, rowH / 2.f - 5.f});
+                row->addChild(bar);
+            }
+
+            auto* btn = CCMenuItemSpriteExtra::create(row, this, menu_selector(ProgressionPopup::onBadge));
+            if (!btn) continue;
+            btn->setTag(badgeIndex(state.def));
+            btn->m_scaleMultiplier = 1.04f;
+            btn->setPosition({nextW + gap + goalsW / 2.f, bodyH - 2.f - rowH * (static_cast<float>(i) + 0.5f)});
+            menu->addChild(btn);
+        }
+    }
+
+    // best badges: count plus the four rarest unlocked.
+    if (auto* best = look::card({bestW, cardH}, loc.getString("progression.tab.badges").c_str(), tier.accent)) {
+        best->setPosition({kPageW - bestW, 0.f});
+        page->addChild(best, 1);
+
+        int const total = static_cast<int>(m_board.states.size());
+        if (auto* count = look::label(fmt::format("{} / {}", m_board.unlocked, total), "bigFont.fnt", 0.36f,
+                bestW - 50.f, look::kWhite, {0.f, 0.5f})) {
+            count->setPosition({10.f, bodyH - 10.f});
+            best->addChild(count, 1);
+        }
+        if (auto* pct = look::label(fmt::format("{}%", percentOf(m_board.unlocked, total)), "bigFont.fnt", 0.26f,
+                tier.accent, {1.f, 0.5f})) {
+            pct->setPosition({bestW - 10.f, bodyH - 10.f});
+            best->addChild(pct, 1);
+        }
+        if (auto* bar = ProgressBarNode::create(bestW - 20.f, 9.f)) {
+            bar->setFillColor(tier.base);
+            bar->animateTo(total > 0 ? static_cast<float>(m_board.unlocked) / static_cast<float>(total) : 0.f, 0.24f, 0.5f);
+            bar->setPosition({bestW / 2.f, bodyH - 26.f});
+            best->addChild(bar, 1);
+        }
+
+        std::vector<BadgeState const*> owned;
+        for (auto const& state : m_board.states) {
+            if (state.unlocked) owned.push_back(&state);
+        }
+        std::stable_sort(owned.begin(), owned.end(), [](BadgeState const* a, BadgeState const* b) {
+            return a->def->rarity > b->def->rarity;
+        });
+        if (owned.size() > 4) owned.resize(4);
+
+        if (owned.empty()) {
+            if (auto* none = look::label(loc.getString("progression.no-badges"), "bigFont.fnt", 0.22f,
+                    bestW - 16.f, look::kDim)) {
+                none->setPosition({bestW / 2.f, 20.f});
+                best->addChild(none, 1);
+            }
+        }
+        float const step = (bestW - 12.f) / 4.f;
+        for (size_t i = 0; i < owned.size(); ++i) {
+            auto* btn = badgeButton(*owned[i], 26.f, TileNone, this, menu_selector(ProgressionPopup::onBadge));
+            if (!btn) continue;
+            if (auto* tile = typeinfo_cast<BadgeTileNode*>(btn->getNormalImage())) {
+                tile->playIntro(0.26f + 0.06f * static_cast<float>(i));
+            }
+            btn->setPosition({kPageW - bestW + 6.f + step * (static_cast<float>(i) + 0.5f), 21.f});
+            menu->addChild(btn);
         }
     }
 
     return page;
 }
+
+// ---------------------------------------------------------------------------
+// tier road: all twenty tiers, reached ones in colour.
+// ---------------------------------------------------------------------------
+
+CCNode* ProgressionPopup::buildTiers() {
+    auto& loc = Localization::get();
+    int const current = tierIndexForLevel(m_ctx.level);
+
+    auto* page = CCNode::create();
+    page->setContentSize({kPageW, kPageH});
+    auto* menu = zeroMenu(page, 2);
+
+    constexpr int cols = 4;
+    constexpr int rows = (kTierCount + cols - 1) / cols;
+    constexpr float gapX = 6.f;
+    constexpr float gapY = 5.f;
+    constexpr float cellW = (kPageW - gapX * (cols - 1)) / cols;
+    constexpr float cellH = (kPageH - gapY * (rows - 1)) / rows;
+
+    for (int i = 0; i < kTierCount; ++i) {
+        auto const& tier = tierAt(i);
+        bool const reached = i <= current;
+        bool const isCurrent = i == current;
+
+        auto* cell = CCNode::create();
+        cell->setContentSize({cellW, cellH});
+
+        ccColor3B const bg = isCurrent ? look::shade(tier.base, 0.55f) : ccColor3B{0, 0, 0};
+        if (auto* inset = paimon::ui::makeInset({cellW, cellH}, isCurrent ? 230 : (reached ? 105 : 60), bg)) {
+            cell->addChild(inset, 0);
+        }
+        if (isCurrent) {
+            if (auto* frame = look::pill({cellW, 3.f}, tier.accent)) {
+                frame->setPosition({0.f, 0.f});
+                cell->addChild(frame, 1);
+            }
+        }
+
+        auto mode = reached ? MedalMode::Static : MedalMode::Locked;
+        if (auto* medal = TierMedalNode::create(tierFirstLevel(i), cellH - 10.f, mode)) {
+            medal->setPosition({cellH / 2.f + 1.f, cellH / 2.f});
+            cell->addChild(medal, 2);
+        }
+
+        float const textX = cellH + 3.f;
+        float const textW = cellW - textX - 5.f;
+        if (auto* name = look::label(tier.name, "bigFont.fnt", 0.28f, textW,
+                reached ? tier.accent : look::kDim, {0.f, 0.5f})) {
+            name->setPosition({textX, cellH / 2.f + 6.f});
+            cell->addChild(name, 2);
+        }
+
+        if (isCurrent && tierLastLevel(i) > tierFirstLevel(i)) {
+            float const span = static_cast<float>(tierLastLevel(i) + 1 - tierFirstLevel(i));
+            float const inTier = static_cast<float>(m_ctx.level - tierFirstLevel(i)) + levelProgress(m_ctx.exp);
+            if (auto* bar = look::staticBar(textW, 6.f, std::clamp(inTier / span, 0.f, 1.f), tier.base)) {
+                bar->setPosition({textX + textW / 2.f, cellH / 2.f - 7.f});
+                cell->addChild(bar, 2);
+            }
+        } else if (auto* range = look::label(
+                fmt::format(fmt::runtime(loc.getString("progression.tier.levels")), tierFirstLevel(i), tierLastLevel(i)),
+                "bigFont.fnt", 0.19f, textW, reached ? look::kMuted : look::kDim, {0.f, 0.5f})) {
+            range->setPosition({textX, cellH / 2.f - 7.f});
+            cell->addChild(range, 2);
+        }
+
+        if (!reached) {
+            if (auto* lock = look::frame("GJ_lock_001.png")) {
+                look::fit(lock, 10.f);
+                lock->setPosition({cellW - 9.f, cellH - 9.f});
+                lock->setOpacity(200);
+                cell->addChild(lock, 3);
+            }
+        }
+
+        auto* btn = CCMenuItemSpriteExtra::create(cell, this, menu_selector(ProgressionPopup::onTier));
+        if (!btn) continue;
+        btn->setTag(i);
+        btn->m_scaleMultiplier = 1.04f;
+        int const col = i % cols;
+        int const row = i / cols;
+        btn->setPosition({cellW / 2.f + (cellW + gapX) * col, kPageH - cellH / 2.f - (cellH + gapY) * row});
+        menu->addChild(btn);
+        if (look::motion()) {
+            btn->setScale(0.f);
+            btn->runAction(CCSequence::create(
+                CCDelayTime::create(look::seconds(0.015f * static_cast<float>(i))),
+                CCEaseBackOut::create(CCScaleTo::create(look::seconds(0.25f), 1.f)),
+                nullptr));
+        }
+    }
+    return page;
+}
+
+void ProgressionPopup::onTier(CCObject* sender) {
+    if (!sender) return;
+    auto& loc = Localization::get();
+    int const index = std::clamp(sender->getTag(), 0, kTierCount - 1);
+    auto const& tier = tierAt(index);
+
+    int64_t const startExp = expForLevel(tierFirstLevel(index));
+    auto const state = m_ctx.exp >= startExp
+        ? loc.getString("progression.tier.reached")
+        : fmt::format(fmt::runtime(loc.getString("progression.tier.to-go")), formatCount(startExp - m_ctx.exp));
+    auto const body = fmt::format(fmt::runtime(loc.getString("progression.tier.info-body")),
+        tierFirstLevel(index), tierLastLevel(index), formatCount(startExp), state);
+
+    if (auto* alert = FLAlertLayer::create(nullptr, tier.name, body, "OK", nullptr, 300.f)) {
+        alert->show();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// sources: every xp source as a row, biggest first.
+// ---------------------------------------------------------------------------
 
 CCNode* ProgressionPopup::buildSources() {
     auto& loc = Localization::get();
@@ -440,261 +662,327 @@ CCNode* ProgressionPopup::buildSources() {
     page->setContentSize({kPageW, kPageH});
 
     std::vector<ExpEntry> rows(report.entries.begin(), report.entries.end());
-    std::sort(rows.begin(), rows.end(), [](ExpEntry const& a, ExpEntry const& b) {
-        return a.exp > b.exp;
-    });
+    std::stable_sort(rows.begin(), rows.end(), [](ExpEntry const& a, ExpEntry const& b) { return a.exp > b.exp; });
+    int64_t const peak = std::max<int64_t>(1, rows.front().exp);
 
-    int64_t const peak = rows.empty() ? 0 : std::max<int64_t>(1, rows.front().exp);
-
-    if (auto* header = makeLabel(loc.getString("progression.sources.title").c_str(),
-                                 "goldFont.fnt", 0.42f, paimon::ui::palette::gold)) {
-        header->setAnchorPoint({0.f, 0.5f});
-        header->setPosition({6.f, kPageH - 11.f});
+    constexpr float headerH = 22.f;
+    if (auto* header = look::label(loc.getString("progression.sources.title"), "goldFont.fnt", 0.44f, 260.f,
+            look::kWhite, {0.f, 0.5f})) {
+        header->setPosition({4.f, kPageH - headerH / 2.f});
         page->addChild(header);
     }
-
-    if (auto* totalLbl = makeLabel(
-            fmt::format("{} {}", formatCount(m_ctx.exp), "XP").c_str(),
-            "bigFont.fnt", 0.28f, {255, 230, 125})) {
-        totalLbl->setAnchorPoint({1.f, 0.5f});
-        totalLbl->setPosition({kPageW - 6.f, kPageH - 11.f});
-        page->addChild(totalLbl);
+    if (auto* total = look::label(fmt::format("{} XP", formatCount(m_ctx.exp)), "bigFont.fnt", 0.30f, look::kXp,
+            {1.f, 0.5f})) {
+        total->setPosition({kPageW - 4.f, kPageH - headerH / 2.f});
+        page->addChild(total);
     }
 
-    constexpr float listW = kPageW - 4.f;
-    constexpr float listH = kPageH - 26.f;
-    if (auto* inset = paimon::ui::makeInset({listW, listH}, 90)) {
-        inset->setPosition({2.f, 2.f});
-        page->addChild(inset, 0);
-    }
+    constexpr float listH = kPageH - headerH - 2.f;
+    if (auto* inset = paimon::ui::makeInset({kPageW, listH}, 100)) page->addChild(inset, 0);
 
-    auto* scroll = ScrollLayer::create({listW, listH});
-    if (scroll) {
-        scroll->setAnchorPoint({0.f, 0.f});
-        scroll->setPosition({2.f, 2.f});
-        page->addChild(scroll, 1);
+    float const rowH = (listH - 4.f) / static_cast<float>(rows.size());
+    constexpr float barX = 138.f;
+    constexpr float barW = 196.f;
 
-        constexpr float rowH = 26.f;
-        float const totalH = std::max(listH, rowH * static_cast<float>(rows.size()));
-        auto* content = scroll->m_contentLayer;
-        content->setContentSize({listW, totalH});
+    for (size_t i = 0; i < rows.size(); ++i) {
+        auto const& entry = rows[i];
+        float const y = listH - 2.f - rowH * (static_cast<float>(i) + 0.5f);
+        bool const empty = entry.exp <= 0;
+        auto const color = empty ? look::kDim : sourceColor(entry.source);
 
-        for (size_t i = 0; i < rows.size(); ++i) {
-            auto const& entry = rows[i];
-            float const rowBottom = totalH - rowH * static_cast<float>(i + 1);
-            float const y = rowBottom + rowH * 0.5f;
-            auto const color = sourceColor(entry.source);
-
-            if (auto* stripe = paimon::ui::makeInset({listW - 4.f, rowH - 2.f}, (i % 2 == 0) ? 55 : 22)) {
-                stripe->setPosition({2.f, rowBottom + 1.f});
-                content->addChild(stripe, 0);
-            }
-
-            if (auto* icon = paimon::SpriteHelper::safeCreateWithFrameName(sourceIconFrame(entry.source))) {
-                float const source = std::max(icon->getContentSize().width, icon->getContentSize().height);
-                icon->setScale(16.f / std::max(1.f, source));
-                icon->setPosition({16.f, y});
-                content->addChild(icon, 1);
-            }
-
-            if (auto* name = makeLabel(
-                    loc.getString(std::string("progression.source.") + sourceId(entry.source)).c_str(),
-                    "bigFont.fnt", 0.32f, {240, 244, 255})) {
-                name->setAnchorPoint({0.f, 0.5f});
-                name->limitLabelWidth(94.f, 0.32f, 0.18f);
-                name->setPosition({31.f, y + 4.f});
-                content->addChild(name, 1);
-            }
-
-            if (auto* count = makeLabel(formatCount(entry.count).c_str(),
-                                        "bigFont.fnt", 0.22f, kMutedText)) {
-                count->setAnchorPoint({0.f, 0.5f});
-                count->setPosition({31.f, y - 6.5f});
-                content->addChild(count, 1);
-            }
-
-            constexpr float barW = 186.f;
-            float const ratio = peak > 0
-                ? std::clamp(static_cast<float>(entry.exp) / static_cast<float>(peak), 0.f, 1.f) : 0.f;
-
-            if (auto* bar = GDProgressBar::create(barW, 11.f)) {
-                bar->setFillColor(color);
-                bar->animateTo(ratio, 0.05f + 0.045f * static_cast<float>(i), 0.42f);
-                bar->setPosition({134.f + barW / 2.f, y});
-                content->addChild(bar, 1);
-            }
-
-            if (auto* value = makeLabel(
-                    fmt::format("{} XP", formatCount(entry.exp)).c_str(),
-                    "bigFont.fnt", 0.30f, color)) {
-                value->setAnchorPoint({1.f, 0.5f});
-                value->limitLabelWidth(84.f, 0.30f, 0.18f);
-                value->setPosition({listW - 10.f, y});
-                content->addChild(value, 1);
+        if (i % 2 == 0) {
+            if (auto* stripe = paimon::ui::makeInset({kPageW - 6.f, rowH - 1.f}, 45)) {
+                stripe->setPosition({3.f, y - rowH / 2.f + 0.5f});
+                page->addChild(stripe, 0);
             }
         }
-        scroll->scrollToTop();
-    }
+        if (auto* icon = look::frame(sourceIconFrame(entry.source))) {
+            look::fit(icon, 15.f);
+            icon->setPosition({15.f, y});
+            if (empty) icon->setOpacity(110);
+            page->addChild(icon, 1);
+        }
+        if (auto* name = look::label(loc.getString(std::string("progression.source.") + sourceId(entry.source)),
+                "bigFont.fnt", 0.28f, 98.f, empty ? look::kDim : look::kWhite, {0.f, 0.5f})) {
+            name->setPosition({29.f, y + 4.5f});
+            page->addChild(name, 1);
+        }
+        if (auto* detail = look::label(sourceDetail(entry), "bigFont.fnt", 0.19f, 98.f, look::kDim, {0.f, 0.5f})) {
+            detail->setPosition({29.f, y - 5.5f});
+            page->addChild(detail, 1);
+        }
 
-    if (auto* borders = ListBorders::create()) {
-        borders->setContentSize({listW + 4.f, listH + 2.f});
-        borders->setAnchorPoint({0.f, 0.f});
-        borders->setPosition({0.f, 1.f});
-        page->addChild(borders, 2);
+        float const ratio = std::clamp(static_cast<float>(entry.exp) / static_cast<float>(peak), 0.f, 1.f);
+        if (auto* bar = ProgressBarNode::create(barW, 10.f)) {
+            bar->setFillColor(color);
+            bar->animateTo(ratio, 0.04f + 0.04f * static_cast<float>(i), 0.42f);
+            bar->setPosition({barX + barW / 2.f, y});
+            page->addChild(bar, 1);
+        }
+        if (auto* value = look::label(fmt::format("{} XP", formatCount(entry.exp)), "bigFont.fnt", 0.27f, 70.f,
+                color, {1.f, 0.5f})) {
+            value->setPosition({kPageW - 10.f, y + 4.5f});
+            page->addChild(value, 1);
+        }
+        if (auto* share = look::label(fmt::format("{}%", percentOf(entry.exp, report.total)), "bigFont.fnt", 0.19f,
+                look::kDim, {1.f, 0.5f})) {
+            share->setPosition({kPageW - 10.f, y - 5.5f});
+            page->addChild(share, 1);
+        }
     }
-
     return page;
 }
+
+// ---------------------------------------------------------------------------
+// badges: categories on the left, filters and the grid on the right.
+// ---------------------------------------------------------------------------
 
 CCNode* ProgressionPopup::buildBadges() {
     auto* page = CCNode::create();
     page->setContentSize({kPageW, kPageH});
-    m_categoryBtns.clear();
 
-    auto* menu = CCMenu::create();
-    menu->setPosition({0.f, 0.f});
-    page->addChild(menu, 3);
+    buildCategoryList(page, kSideW, kPageH);
 
-    auto const& categories = allCategories();
-    int const buttonCount = static_cast<int>(categories.size()) + 1;
-    std::vector<CCMenuItem*> catItems;
+    float const gridX = kSideW + kGridGap;
+    float const headY = kPageH - 11.f;
 
-    for (int i = 0; i < buttonCount; ++i) {
-        auto* spr = ButtonSprite::create(" ", 28, true, "bigFont.fnt", "GJ_button_04.png", 30.f, 0.7f);
-        if (!spr) continue;
-
-        CCNode* content = nullptr;
-        if (i == 0) {
-            content = makeLabel("*", "bigFont.fnt", 0.56f, {255, 255, 255});
-        } else if (auto* glyph = paimon::SpriteHelper::safeCreateWithFrameName(categories[i - 1].glyph)) {
-            float const source = std::max(glyph->getContentSize().width, glyph->getContentSize().height);
-            glyph->setScale(18.f / std::max(1.f, source));
-            content = glyph;
-        }
-        if (content) {
-            auto const sprSize = spr->getContentSize();
-            content->setPosition({sprSize.width * 0.5f, sprSize.height * 0.5f + 1.f});
-            spr->addChild(content, 5);
-        }
-
-        auto* btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ProgressionPopup::onCategory));
-        if (!btn) continue;
-        btn->setTag(i - 1);
-        btn->setScale(0.76f);
-        btn->m_baseScale = 0.76f;
-        menu->addChild(btn);
-        m_categoryBtns.push_back(btn);
-        catItems.push_back(btn);
+    m_gridTitle = look::label("", "goldFont.fnt", 0.42f, look::kWhite, {0.f, 0.5f});
+    if (m_gridTitle) {
+        m_gridTitle->setPosition({gridX + 4.f, headY});
+        page->addChild(m_gridTitle, 2);
     }
+    m_gridCount = look::label("", "bigFont.fnt", 0.22f, look::kMuted, {0.f, 0.5f});
+    if (m_gridCount) page->addChild(m_gridCount, 2);
 
-    paimon::ui::layoutButtonRow(catItems, 2.f, kPageW - 2.f, kPageH - 14.f, 5.f, paimon::ui::RowAlign::Center);
+    buildFilterRow(page, gridX + 150.f, kPageW, headY);
 
-    constexpr float gridW = kPageW - 4.f;
-    constexpr float gridH = kPageH - 36.f;
-    if (auto* panel = paimon::ui::makeInset({gridW, gridH}, 90)) {
-        panel->setPosition({2.f, 2.f});
-        page->addChild(panel, 0);
+    if (auto* inset = paimon::ui::makeInset({kGridW, kGridH}, 100)) {
+        inset->setPosition({gridX, 0.f});
+        page->addChild(inset, 0);
     }
-
-    m_grid = ScrollLayer::create({gridW, gridH});
+    m_grid = ScrollLayer::create({kGridW, kGridH});
     if (m_grid) {
         m_grid->setAnchorPoint({0.f, 0.f});
-        m_grid->setPosition({2.f, 2.f});
+        m_grid->setPosition({gridX, 0.f});
         page->addChild(m_grid, 1);
     }
-
-    if (auto* borders = ListBorders::create()) {
-        borders->setContentSize({gridW + 4.f, gridH + 2.f});
-        borders->setAnchorPoint({0.f, 0.f});
-        borders->setPosition({0.f, 1.f});
-        page->addChild(borders, 2);
+    m_gridEmpty = look::label(Localization::get().getString("progression.empty-filter"), "bigFont.fnt", 0.3f,
+        look::kDim);
+    if (m_gridEmpty) {
+        m_gridEmpty->setPosition({gridX + kGridW / 2.f, kGridH / 2.f});
+        m_gridEmpty->setVisible(false);
+        page->addChild(m_gridEmpty, 3);
     }
 
-    rebuildBadgeGrid();
+    refreshBadgeControls();
+    rebuildGrid();
     return page;
+}
+
+void ProgressionPopup::buildCategoryList(CCNode* page, float width, float height) {
+    auto& loc = Localization::get();
+    auto const& categories = allCategories();
+
+    if (auto* inset = paimon::ui::makeInset({width, height}, 100)) page->addChild(inset, 0);
+
+    int const count = static_cast<int>(categories.size()) + 1;
+    float const rowH = (height - 6.f) / static_cast<float>(count);
+
+    m_categoryPill = look::pill({width - 6.f, rowH - 1.f}, {255, 255, 255});
+    if (m_categoryPill) {
+        m_categoryPill->setAnchorPoint({0.5f, 0.5f});
+        page->addChild(m_categoryPill, 1);
+    }
+
+    auto* menu = zeroMenu(page, 2);
+    for (int i = 0; i < count; ++i) {
+        int const category = i - 1;
+        char const* glyph = category < 0 ? "GJ_sStarsIcon_001.png" : categories[category].glyph;
+        auto const name = category < 0 ? loc.getString("progression.category.all")
+                                       : categoryLabel(categories[category].id);
+
+        int owned = 0;
+        int total = 0;
+        for (auto const& state : m_board.states) {
+            if (category >= 0 && std::string_view(state.def->category) != categories[category].id) continue;
+            ++total;
+            if (state.unlocked) ++owned;
+        }
+
+        auto* row = CCNode::create();
+        row->setContentSize({width - 6.f, rowH});
+        if (auto* icon = look::frame(glyph)) {
+            look::fit(icon, rowH - 5.f);
+            icon->setPosition({9.f, rowH / 2.f});
+            row->addChild(icon);
+        }
+        auto* text = look::label(name, "bigFont.fnt", 0.22f, 58.f, look::kMuted, {0.f, 0.5f});
+        if (text) {
+            text->setPosition({19.f, rowH / 2.f + 0.5f});
+            row->addChild(text);
+        }
+        if (auto* tally = look::label(fmt::format("{}/{}", owned, total), "bigFont.fnt", 0.17f,
+                owned == total ? look::kGold : look::kDim, {1.f, 0.5f})) {
+            tally->setPosition({width - 10.f, rowH / 2.f});
+            row->addChild(tally);
+        }
+
+        auto* btn = CCMenuItemSpriteExtra::create(row, this, menu_selector(ProgressionPopup::onCategory));
+        if (!btn) continue;
+        btn->setTag(category);
+        btn->m_scaleMultiplier = 1.05f;
+        btn->setPosition({width / 2.f, height - 3.f - rowH * (static_cast<float>(i) + 0.5f)});
+        menu->addChild(btn);
+        m_categoryRows.push_back(btn);
+        m_categoryNames.push_back(text);
+    }
+}
+
+void ProgressionPopup::buildFilterRow(CCNode* page, float left, float right, float y) {
+    auto& loc = Localization::get();
+    char const* const keys[] = {"progression.filter.all", "progression.filter.owned", "progression.filter.locked"};
+    constexpr int count = 3;
+    constexpr float gap = 3.f;
+    float const w = (right - left - gap * (count - 1)) / count;
+    constexpr float h = 16.f;
+
+    auto* menu = zeroMenu(page, 3);
+    for (int i = 0; i < count; ++i) {
+        auto* content = CCNode::create();
+        content->setContentSize({w, h});
+        auto* bg = look::pill({w, h}, {40, 40, 50});
+        if (bg) content->addChild(bg, 0);
+        auto* text = look::label(loc.getString(keys[i]), "bigFont.fnt", 0.22f, w - 8.f, look::kMuted);
+        if (text) {
+            text->setPosition({w / 2.f, h / 2.f + 0.5f});
+            content->addChild(text, 1);
+        }
+        auto* btn = CCMenuItemSpriteExtra::create(content, this, menu_selector(ProgressionPopup::onFilter));
+        if (!btn) continue;
+        btn->setTag(i);
+        btn->setPosition({left + w / 2.f + (w + gap) * i, y});
+        menu->addChild(btn);
+        m_filterBgs.push_back(bg);
+        m_filterLabels.push_back(text);
+    }
+}
+
+void ProgressionPopup::refreshBadgeControls() {
+    auto& loc = Localization::get();
+    auto const& categories = allCategories();
+    ccColor3B const accent = m_category >= 0 ? categories[m_category].color : look::kGold;
+
+    for (size_t i = 0; i < m_categoryRows.size(); ++i) {
+        bool const active = m_categoryRows[i]->getTag() == m_category;
+        if (m_categoryNames[i]) m_categoryNames[i]->setColor(active ? look::kWhite : look::kMuted);
+        if (active && m_categoryPill) {
+            m_categoryPill->setColor(look::shade(accent, 0.55f));
+            m_categoryPill->setPosition(m_categoryRows[i]->getPosition());
+        }
+    }
+
+    int const filter = static_cast<int>(m_filter);
+    for (size_t i = 0; i < m_filterBgs.size(); ++i) {
+        bool const active = static_cast<int>(i) == filter;
+        if (m_filterBgs[i]) m_filterBgs[i]->setColor(active ? look::shade(accent, 0.7f) : ccColor3B{40, 40, 50});
+        if (m_filterLabels[i]) m_filterLabels[i]->setColor(active ? look::kWhite : look::kMuted);
+    }
+
+    if (m_gridTitle) {
+        m_gridTitle->setString((m_category >= 0 ? categoryLabel(categories[m_category].id)
+                                                : loc.getString("progression.category.all")).c_str());
+        m_gridTitle->setColor(accent);
+        m_gridTitle->setScale(0.42f);
+        float const maxW = 96.f;
+        float const width = m_gridTitle->getScaledContentSize().width;
+        if (width > maxW) m_gridTitle->setScale(0.42f * maxW / width);
+    }
 }
 
 void ProgressionPopup::onCategory(CCObject* sender) {
     int const index = sender ? sender->getTag() : -1;
     if (index == m_category) return;
     m_category = index;
-    rebuildBadgeGrid();
+    refreshBadgeControls();
+    rebuildGrid();
 }
 
-void ProgressionPopup::rebuildBadgeGrid() {
+void ProgressionPopup::onFilter(CCObject* sender) {
+    auto const filter = static_cast<Filter>(std::clamp(sender ? sender->getTag() : 0, 0, 2));
+    if (filter == m_filter) return;
+    m_filter = filter;
+    refreshBadgeControls();
+    rebuildGrid();
+}
+
+void ProgressionPopup::rebuildGrid() {
     if (!m_grid || !m_grid->m_contentLayer) return;
 
-    for (auto* btn : m_categoryBtns) {
-        bool const active = btn && btn->getTag() == m_category;
-        paimon::ui::setButtonSkin(btn, active ? paimon::ui::Btn::Green : paimon::ui::Btn::Gray);
+    std::vector<BadgeState const*> shown;
+    char const* categoryId = m_category >= 0 ? allCategories()[m_category].id : nullptr;
+    for (auto const& state : m_board.states) {
+        if (categoryId && std::string_view(state.def->category) != categoryId) continue;
+        if (m_filter == Filter::Owned && !state.unlocked) continue;
+        if (m_filter == Filter::Locked && state.unlocked) continue;
+        shown.push_back(&state);
     }
+    // locked view is a to-do list: nearest goals first.
+    if (m_filter == Filter::Locked) {
+        std::stable_sort(shown.begin(), shown.end(), [](BadgeState const* a, BadgeState const* b) {
+            return a->progress > b->progress;
+        });
+    }
+
+    int owned = 0;
+    for (auto const* state : shown) owned += state->unlocked ? 1 : 0;
+    if (m_gridCount && m_gridTitle) {
+        m_gridCount->setString(fmt::format("{}/{}", owned, shown.size()).c_str());
+        m_gridCount->setPosition({m_gridTitle->getPositionX() + m_gridTitle->getScaledContentSize().width + 5.f,
+                                  m_gridTitle->getPositionY() - 1.f});
+    }
+    if (m_gridEmpty) m_gridEmpty->setVisible(shown.empty());
 
     auto* layer = m_grid->m_contentLayer;
     layer->removeAllChildren();
 
-    std::vector<BadgeDef const*> shown;
-    for (auto const& badge : allBadges()) {
-        if (m_category >= 0) {
-            auto const& category = allCategories()[m_category];
-            if (std::string_view(badge.category) != category.id) continue;
-        }
-        shown.push_back(&badge);
-    }
-
-    auto const viewSize = m_grid->getContentSize();
     int const rows = (static_cast<int>(shown.size()) + kGridColumns - 1) / kGridColumns;
-    float const gridH = std::max(viewSize.height, rows * (kTileSize + kTileGap) + kTileGap);
-    layer->setContentSize({viewSize.width, gridH});
+    float const contentH = std::max(kGridH, rows * kRowH + 6.f);
+    layer->setContentSize({kGridW, contentH});
 
-    auto* menu = CCMenu::create();
-    menu->setPosition({0.f, 0.f});
-    menu->setContentSize({viewSize.width, gridH});
-    menu->setLayout(
-        RowLayout::create()
-            ->setGap(kTileGap)
-            ->setGrowCrossAxis(true)
-            ->setCrossAxisOverflow(false)
-            ->setAutoScale(false)
-            ->setAxisAlignment(AxisAlignment::Center)
-            ->setCrossAxisAlignment(AxisAlignment::End)
-    );
-    layer->addChild(menu);
+    float const cellW = kGridW / kGridColumns;
+    // one menu per row: the scroll layer hides rows off screen, which skips their draw and touches.
+    for (int r = 0; r < rows; ++r) {
+        auto* rowMenu = CCMenu::create();
+        rowMenu->ignoreAnchorPointForPosition(false);
+        rowMenu->setAnchorPoint({0.f, 0.f});
+        rowMenu->setContentSize({kGridW, kRowH});
+        rowMenu->setPosition({0.f, contentH - 3.f - kRowH * static_cast<float>(r + 1)});
+        layer->addChild(rowMenu);
 
-    for (size_t i = 0; i < shown.size(); ++i) {
-        auto* icon = BadgeIconNode::create(*shown[i], m_ctx, kTileSize);
-        if (!icon) continue;
-        auto* btn = CCMenuItemSpriteExtra::create(icon, this, menu_selector(ProgressionPopup::onBadge));
-        if (!btn) continue;
-        btn->setTag(static_cast<int>(i));
-        // stagger only first rows; rest reveal on scroll anyway.
-        if (i < kGridColumns * 3) icon->playIntro(0.02f * static_cast<float>(i));
-        menu->addChild(btn);
+        for (int c = 0; c < kGridColumns; ++c) {
+            size_t const i = static_cast<size_t>(r * kGridColumns + c);
+            if (i >= shown.size()) break;
+            auto* btn = badgeButton(*shown[i], kTileSize, TileGoal | TileProgress, this,
+                menu_selector(ProgressionPopup::onBadge));
+            if (!btn) continue;
+            btn->setPosition({cellW * (static_cast<float>(c) + 0.5f), kRowH / 2.f + 3.f});
+            rowMenu->addChild(btn);
+            if (r < kIntroRows) {
+                if (auto* tile = typeinfo_cast<BadgeTileNode*>(btn->getNormalImage())) {
+                    tile->playIntro(0.018f * static_cast<float>(i));
+                }
+            }
+        }
     }
-
-    menu->updateLayout();
     m_grid->scrollToTop();
-
-    m_gridBadges = std::move(shown);
 }
 
 void ProgressionPopup::onBadge(CCObject* sender) {
     if (!sender) return;
+    auto const& all = allBadges();
     int const index = sender->getTag();
-    if (index < 0 || index >= static_cast<int>(m_gridBadges.size())) return;
-
-    if (auto* popup = BadgeDetailPopup::create(*m_gridBadges[index], m_ctx)) {
-        popup->show();
-    }
-}
-
-void ProgressionPopup::onShowcaseBadge(CCObject* sender) {
-    if (!sender) return;
-    int const index = sender->getTag();
-    if (index < 0 || index >= static_cast<int>(m_showcaseBadges.size())) return;
-
-    if (auto* popup = BadgeDetailPopup::create(*m_showcaseBadges[index], m_ctx)) {
-        popup->show();
-    }
+    if (index < 0 || index >= static_cast<int>(all.size())) return;
+    if (auto* popup = BadgeDetailPopup::create(all[index], m_ctx, m_board)) popup->show();
 }
 
 } // namespace paimon::progression

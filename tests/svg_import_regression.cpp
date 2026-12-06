@@ -150,7 +150,7 @@ bool testModeUsesSvgConversionPolicy() {
         modeUsesSvgConversion(ImportMode::Render) &&
         modeUsesSvgConversion(ImportMode::Free) &&
         modeUsesSvgConversion(ImportMode::Vert) &&
-        modeUsesSvgConversion(ImportMode::VertX) &&
+        !modeUsesSvgConversion(ImportMode::VertX) &&
         modeUsesSvgConversion(ImportMode::Svg);
     return check(ok, "modeUsesSvgConversion excludes only Blocks(pixel), Blur, Circles");
 }
@@ -221,6 +221,161 @@ bool testAnimatedSvgPlanSharedStaticPaletteAndTriggers() {
     return check(ok, "animated SVG plan shares static backdrop, deduplicates frames, unifies palette, exact triggers");
 }
 
+bool testRoundedRectAndCapsuleExactPrimitives() {
+    // Pure rounded rectangle (path with 4 circular arcs -> 2 Blocks + 4 Circles = 6 objs, 0 tris)
+    // and pure capsule (path with 2 semicircular ends -> 1 Block + 2 Circles = 3 objs, 0 tris).
+    std::string const svg = R"svg(
+        <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="200" height="200" fill="#ffffff"/>
+            <rect x="20" y="20" width="160" height="80" rx="20" ry="20" fill="#3060d0"/>
+            <rect x="30" y="130" width="140" height="40" rx="20" ry="20" fill="#e04050"/>
+        </svg>
+    )svg";
+    SvgOptions opt;
+    opt.dimension = 200;
+    opt.maxColors = 4;
+    auto res = buildSvgPlan(svg, opt);
+    if (!res) return check(false, "rounded rect + capsule build failed");
+
+    int tris = 0, blks = 0, cirs = 0;
+    for (auto const& o : res.plan.staticObjects) {
+        if (o.kind == PrimitiveKind::Triangle) ++tris;
+        else if (o.kind == PrimitiveKind::Block) ++blks;
+        else if (o.kind == PrimitiveKind::Circle) ++cirs;
+    }
+    auto px = renderPlanFrame(res.plan, 0, 1, false);
+    auto rgbAt = [&](int x, int y) {
+        std::size_t i = (static_cast<std::size_t>(y) * res.plan.width + x) * 4;
+        return std::array<int, 3>{px[i], px[i + 1], px[i + 2]};
+    };
+    auto insideRounded = rgbAt(100, 60);
+    auto cornerRounded = rgbAt(22, 22); // outside rounded corner -> white backdrop!
+    auto insideCapsule = rgbAt(100, 150);
+    auto capEnd = rgbAt(35, 150);
+
+    bool ok =
+        tris == 0 &&
+        res.plan.staticObjects.size() <= 10 && // 1 backdrop + 6 rounded rect + 3 capsule
+        blks >= 3 && cirs >= 6 &&
+        insideRounded[2] > 170 && insideRounded[0] < 90 &&
+        cornerRounded[0] > 230 && cornerRounded[1] > 230 && cornerRounded[2] > 230 &&
+        insideCapsule[0] > 180 && insideCapsule[2] < 110 &&
+        capEnd[0] > 180 && capEnd[2] < 110;
+    return check(ok, "rounded rect (<=6 objs) and capsule (<=3 objs) emit Blocks+Circles with 0 triangles");
+}
+
+bool testPositiveRotationWrappingInSerializer() {
+    // Allium v1.0.10 fix: GD loses 0.01 precision on negative rotations when saving.
+    // Verify fields 6, 131, and 132 always serialize in [0, 360).
+    Primitive p{};
+    p.x = 50.f;
+    p.y = 50.f;
+    p.width = 40.f;
+    p.height = 20.f;
+    p.rotation = -37.25f;
+    p.skew = -22.5f;
+    p.kind = PrimitiveKind::Triangle;
+    p.color = 0;
+    p.layer = 1;
+
+    std::string out;
+    PrimitiveStyle style{defaultShapes()[shapeIndex(p.kind)], 1, nullptr};
+    PrimitivePlacement placement;
+    placement.imageHeight = 100;
+    appendSerializedPrimitive(out, p, style, placement);
+
+    bool hasKey6 = false, hasKey131 = false, hasKey132 = false;
+    bool allPositive = true;
+    std::size_t pos = 0;
+    while (pos < out.size()) {
+        std::size_t c1 = out.find(',', pos);
+        if (c1 == std::string::npos) break;
+        std::size_t c2 = out.find(',', c1 + 1);
+        std::string key = out.substr(pos, c1 - pos);
+        std::string val = (c2 == std::string::npos) ? out.substr(c1 + 1) : out.substr(c1 + 1, c2 - c1 - 1);
+        if (key == "6" || key == "131" || key == "132") {
+            float v = std::stof(val);
+            if (key == "6") hasKey6 = true;
+            if (key == "131") hasKey131 = true;
+            if (key == "132") hasKey132 = true;
+            if (v < 0.f || v >= 360.f) allPositive = false;
+        }
+        if (c2 == std::string::npos) break;
+        pos = c2 + 1;
+    }
+    return check(hasKey6 && hasKey131 && hasKey132 && allPositive,
+                 "serializer wraps negative rotation/skew fields (6,131,132) into [0, 360)");
+}
+
+bool testOverlappingSameColorPruningNoHole() {
+    // Two overlapping same-color shapes at different Z-layers over a contrasting backdrop:
+    // the top shape must NOT mutually annihilate with the bottom shape during pruning!
+    std::string const svg = R"svg(
+        <svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="120" height="120" fill="#101010"/>
+            <rect x="20" y="20" width="80" height="80" fill="#f05070"/>
+            <rect x="20" y="20" width="80" height="80" fill="#f05070"/>
+            <circle cx="60" cy="60" r="24" fill="#f05070"/>
+        </svg>
+    )svg";
+    SvgOptions opt;
+    opt.dimension = 120;
+    opt.maxColors = 4;
+    auto res = buildSvgPlan(svg, opt);
+    if (!res) return check(false, "overlapping same-color build failed");
+
+    auto px = renderPlanFrame(res.plan, 0, 1, false);
+    auto atR = [&](int x, int y) {
+        return px[(static_cast<std::size_t>(y) * res.plan.width + x) * 4];
+    };
+    bool ok =
+        res.plan.staticObjects.size() <= 3 &&
+        atR(60, 60) > 200 && // center solidly pink (no mutual-annihilation hole!)
+        atR(30, 30) > 200 &&
+        atR(5, 5) < 40;
+    return check(ok, "overlapping same-color primitives prune cleanly without leaving holes");
+}
+
+bool testCurvedArcChopperAndCompactDShape() {
+    // A D-shape (flat left edge + large semicircular right arc): convex arc chopper should
+    // replace the curved arc with a Circle and keep total objects very compact with skew <= 74.5!
+    std::string const svg = R"svg(
+        <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="200" height="200" fill="#ffffff"/>
+            <path d="M 20 30 L 100 30 A 70 70 0 0 1 100 170 L 20 170 Z" fill="#20a080"/>
+        </svg>
+    )svg";
+    SvgOptions opt;
+    opt.dimension = 200;
+    opt.maxColors = 4;
+    auto res = buildSvgPlan(svg, opt);
+    if (!res) return check(false, "D-shape build failed");
+
+    int cirs = 0;
+    float maxSkew = 0.f;
+    for (auto const& o : res.plan.staticObjects) {
+        if (o.kind == PrimitiveKind::Circle) ++cirs;
+        maxSkew = std::max(maxSkew, std::abs(o.skew));
+    }
+    auto px = renderPlanFrame(res.plan, 0, 1, false);
+    auto rgbAt = [&](int x, int y) {
+        std::size_t i = (static_cast<std::size_t>(y) * res.plan.width + x) * 4;
+        return std::array<int, 3>{px[i], px[i + 1], px[i + 2]};
+    };
+    auto midLeft = rgbAt(60, 100);
+    auto midArc = rgbAt(155, 100);
+    auto outsideTopRight = rgbAt(175, 35);
+
+    bool ok =
+        cirs >= 1 &&
+        res.plan.staticObjects.size() <= 6 && // 1 backdrop + 1 Block + 1 Circle (+ at most minor core)
+        maxSkew <= 74.5f &&
+        midLeft[1] > 120 && midLeft[0] < 80 &&
+        midArc[1] > 120 && midArc[0] < 80 &&
+        outsideTopRight[0] > 230 && outsideTopRight[1] > 230 && outsideTopRight[2] > 230;
+    return check(ok, "D-shape convex arc chops into Circle + compact core with <=6 objs and skew<=74.5");
+}
+
 } // namespace
 
 int main() {
@@ -232,5 +387,9 @@ int main() {
     ok &= testCurvedPathNoExtremeSkewAndValidSerialization();
     ok &= testModeUsesSvgConversionPolicy();
     ok &= testAnimatedSvgPlanSharedStaticPaletteAndTriggers();
+    ok &= testRoundedRectAndCapsuleExactPrimitives();
+    ok &= testPositiveRotationWrappingInSerializer();
+    ok &= testOverlappingSameColorPruningNoHole();
+    ok &= testCurvedArcChopperAndCompactDShape();
     return ok ? 0 : 1;
 }

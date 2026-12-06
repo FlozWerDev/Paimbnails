@@ -121,7 +121,7 @@ bool ExtendedInfoPopup::init(GJGameLevel* level) {
     }
 
     this->addInfoButton("Informacion del nivel",
-        "Pestana <cy>Resumen</c> con portada, stats y aprobacion; las demas listan "
+        "Pestaña <cy>Resumen</c> con portada, stats y aprobacion; las demas listan "
         "cada campo. Toca una fila para <cg>copiarla</c> o abrir lo que apunta "
         "(<co>flecha</c>). El buscador filtra por campo y la <co>flecha</c> de arriba "
         "despliega la lista a pantalla completa.",

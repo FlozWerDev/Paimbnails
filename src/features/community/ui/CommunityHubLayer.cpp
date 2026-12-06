@@ -244,9 +244,9 @@ namespace {
     }
 }
 
-CommunityHubLayer* CommunityHubLayer::create() {
+CommunityHubLayer* CommunityHubLayer::create(Tab initialTab) {
     auto ret = new CommunityHubLayer();
-    if (ret && ret->init()) {
+    if (ret && ret->init(initialTab)) {
         ret->autorelease();
         return ret;
     }
@@ -254,10 +254,10 @@ CommunityHubLayer* CommunityHubLayer::create() {
     return nullptr;
 }
 
-CCScene* CommunityHubLayer::scene() {
+CCScene* CommunityHubLayer::scene(Tab initialTab) {
     if (!paimon::modules::isEnabled("paimbnails.community.menu")) return nullptr;
     auto scene = CCScene::create();
-    scene->addChild(CommunityHubLayer::create());
+    scene->addChild(CommunityHubLayer::create(initialTab));
     return scene;
 }
 
@@ -273,9 +273,14 @@ CommunityHubLayer::~CommunityHubLayer() {
 }
 
 bool CommunityHubLayer::init() {
+    return init(Tab::Moderators);
+}
+
+bool CommunityHubLayer::init(Tab initialTab) {
     if (!CCLayer::init()) return false;
     log::info("[CommunityHub] init");
 
+    m_currentTab = initialTab;
     buildChrome();
     showLoading();
 
@@ -291,7 +296,7 @@ bool CommunityHubLayer::init() {
     applyCaveEffect();
     this->scheduleUpdate();
 
-    loadTab(Tab::Moderators);
+    loadTab(m_currentTab);
     playIntro();
     return true;
 }
@@ -304,7 +309,7 @@ void CommunityHubLayer::buildChrome() {
         paimon::ui::decorateScene(this);
     }
 
-    m_accent = m_accentTarget = accentFor(Tab::Moderators);
+    m_accent = m_accentTarget = accentFor(m_currentTab);
     m_fxLayer = CCNode::create();
     this->addChild(m_fxLayer, 0);
 
@@ -410,8 +415,11 @@ void CommunityHubLayer::buildChrome() {
         m_tabsMenu->addChild(tab);
     }
 
-    m_tabs.front()->toggle(true);
-    m_tabs.front()->setZOrder(2);
+    if (!m_tabs.empty()) {
+        size_t activeIdx = std::min(static_cast<size_t>(m_currentTab), m_tabs.size() - 1);
+        m_tabs[activeIdx]->toggle(true);
+        m_tabs[activeIdx]->setZOrder(2);
+    }
 
     buildHeader();
     buildToolbar();

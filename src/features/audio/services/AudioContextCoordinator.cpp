@@ -35,8 +35,9 @@ namespace {
 }
 
 AudioContextCoordinator& AudioContextCoordinator::get() {
-    static AudioContextCoordinator instance;
-    return instance;
+    // Heap-leaked so Ref<GJGameLevel> never runs in atexit after GD teardown.
+    static auto* instance = new AudioContextCoordinator();
+    return *instance;
 }
 
 void AudioContextCoordinator::claimDynamicAudio() {

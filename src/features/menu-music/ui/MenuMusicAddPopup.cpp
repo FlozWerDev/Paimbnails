@@ -137,9 +137,9 @@ void MenuMusicAddPopup::buildUrlSection() {
         m_urlSubContainer->addChild(m_ytDlpLabel, 3);
     }
 
-    m_urlInput = TextInput::create(panelSize.width * 0.62f, "Pega enlace de YouTube (youtube.com / youtu.be)");
+    m_urlInput = TextInput::create(panelSize.width * 0.62f, "Pega enlace de YouTube (youtube.com / youtu.be)", "chatFont.fnt");
     if (m_urlInput) {
-        m_urlInput->setCommonFilter(geode::CommonFilter::Any);
+        m_urlInput->setCommonFilter(geode::CommonFilter::Text);
         m_urlInput->setMaxCharCount(2048);
         m_urlInput->setPosition({panelSize.width * 0.38f, 18.f});
         m_urlInput->setID("url-input"_spr);
@@ -306,7 +306,7 @@ void MenuMusicAddPopup::onAddSpotifyTrack() {
                 self->m_statusLabel->setColor(paimon::ui::palette::success);
             }
             if (self->m_spotifyTrackInput) self->m_spotifyTrackInput->setString("");
-            Notification::create("Cancion de Spotify anadida con banner al disco!", NotificationIcon::Success, 3.5f)->show();
+            Notification::create("Cancion de Spotify añadida con banner al disco!", NotificationIcon::Success, 3.5f)->show();
         } else {
             if (self->m_statusLabel) {
                 self->m_statusLabel->setString("Error al obtener datos de Spotify.");
@@ -385,9 +385,9 @@ void MenuMusicAddPopup::buildLocalSection() {
         panel->addChild(m_coverPathLabel, 3);
     }
 
-    m_nameInput = TextInput::create(panelSize.width * 0.8f, "Display name (optional)");
+    m_nameInput = TextInput::create(panelSize.width * 0.8f, "Display name (optional)", "chatFont.fnt");
     if (m_nameInput) {
-        m_nameInput->setCommonFilter(geode::CommonFilter::Any);
+        m_nameInput->setCommonFilter(geode::CommonFilter::Text);
         m_nameInput->setMaxCharCount(120);
         m_nameInput->setPosition({panelSize.width / 2.f, innerTop - 72.f});
         m_nameInput->setID("name-input"_spr);
@@ -596,7 +596,7 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
     // intercept Spotify links to direct users to account linking
     if (url.find("spotify.com") != std::string::npos) {
         Notification::create(
-            "Spotify requiere vincular tu cuenta (pestana Spotify). No admite descarga directa.",
+            "Spotify requiere vincular tu cuenta (pestaña Spotify). No admite descarga directa.",
             NotificationIcon::Warning, 4.0f
         )->show();
         switchSourceTab(MusicSourceTab::Spotify);

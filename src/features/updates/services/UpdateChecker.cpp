@@ -85,9 +85,9 @@ namespace {
 std::atomic<bool> s_updateCheckerInitialized{false};
 } // namespace
 
-// toNonVString keeps the bare "1.2.5"; the UI adds the "v" prefix, as it does for remoteVersion.
+// toNonVString(true) preserves prerelease tags like "1.3.0-beta.1"; the UI adds the "v" prefix.
 UpdateChecker::UpdateChecker()
-    : m_localVersion(Mod::get()->getVersion().toNonVString(false)) {}
+    : m_localVersion(Mod::get()->getVersion().toNonVString(true)) {}
 
 bool UpdateChecker::isInitialized() {
     return s_updateCheckerInitialized.load(std::memory_order_acquire);
@@ -162,7 +162,7 @@ void UpdateChecker::checkAsync(bool force, std::function<void(bool, std::string)
     m_checkLaunched = true;
     m_state.store(State::Checking);
 
-    m_localVersion = Mod::get()->getVersion().toNonVString(false);
+    m_localVersion = Mod::get()->getVersion().toNonVString(true);
 
     auto req = web::WebRequest()
         .timeout(asp::Duration::fromSecs(15))

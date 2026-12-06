@@ -78,8 +78,17 @@ inline void appendSerializedPrimitive(std::string& output, Primitive const& obje
     auto const* stamp = style.stamp;
     float const boxWidth = object.width * placement.pixelSize;
     float const boxHeight = object.height * placement.pixelSize;
-    float const offsetX = stamp ? stamp->offsetX * object.width : 0.f;
-    float const offsetY = stamp ? stamp->offsetY * object.height : 0.f;
+    float offsetX = stamp ? stamp->offsetX * object.width : 0.f;
+    float offsetY = stamp ? stamp->offsetY * object.height : 0.f;
+    if (stamp && std::abs(object.rotation) > 0.001f && (offsetX != 0.f || offsetY != 0.f)) {
+        float const rad = object.rotation * 3.14159265358979323846f / 180.f;
+        float const c = std::cos(rad);
+        float const s = std::sin(rad);
+        float const rx = offsetX * c - offsetY * s;
+        float const ry = offsetX * s + offsetY * c;
+        offsetX = rx;
+        offsetY = ry;
+    }
     float const x = placement.originX + (object.x + offsetX) * placement.pixelSize;
     float const y = placement.originY +
         (placement.imageHeight - object.y - offsetY) * placement.pixelSize;
@@ -90,18 +99,27 @@ inline void appendSerializedPrimitive(std::string& output, Primitive const& obje
         scaleX = (quarter ? boxHeight : boxWidth) / (quarter ? stamp->baseHeight : stamp->baseWidth);
         scaleY = (quarter ? boxWidth : boxHeight) / (quarter ? stamp->baseWidth : stamp->baseHeight);
     }
-    float const rotation = stamp ? stamp->rotation : object.rotation +
-        ((object.kind == PrimitiveKind::Triangle || object.kind == PrimitiveKind::WideTriangle) ? 180.f : 0.f);
+    auto wrapPositiveDeg = [](float deg) {
+        float r = std::fmod(deg, 360.f);
+        if (r < 0.f) r += 360.f;
+        if (r >= 360.f - 0.0005f || r < 0.0005f) r = 0.f;
+        return r;
+    };
+    float const rawRotation = stamp
+        ? (stamp->rotation + object.rotation)
+        : object.rotation +
+            ((object.kind == PrimitiveKind::Triangle || object.kind == PrimitiveKind::WideTriangle) ? 180.f : 0.f);
+    float const rotation = wrapPositiveDeg(rawRotation);
     output += "1," + std::to_string(stamp ? stamp->objectId : shape.id);
     serialization::field(output, 2, x);
     serialization::field(output, 3, y);
     serialization::field(output, 21, style.channel);
-    output += ",64,1,67,1,121,1,134,1";
+    output += ",64,1,67,1,96,1,121,1,134,1";
     serialization::field(output, 128, scaleX);
     serialization::field(output, 129, scaleY);
-    if (std::abs(rotation) > 0.001f) serialization::field(output, 6, rotation);
+    if (rotation > 0.001f) serialization::field(output, 6, rotation);
     if (!stamp && std::abs(object.skew) > 0.001f) {
-        serialization::field(output, 131, rotation + object.skew);
+        serialization::field(output, 131, wrapPositiveDeg(rawRotation + object.skew));
         serialization::field(output, 132, rotation);
     }
     if (stamp && stamp->flipX) output += ",4,1";
@@ -112,6 +130,78 @@ inline void appendSerializedPrimitive(std::string& output, Primitive const& obje
         serialization::field(output, 24, layer != 0 ? layer : -1);
     }
     if (placement.group > 0) serialization::field(output, 57, placement.group);
+    output += ';';
+}
+
+inline void appendSerializedGradientAnchor(
+    std::string& output,
+    float wx,
+    float wy,
+    int blockId,
+    int colorChannel,
+    int groupId
+) {
+    output += "1," + std::to_string(blockId);
+    serialization::field(output, 2, wx);
+    serialization::field(output, 3, wy);
+    serialization::field(output, 21, colorChannel);
+    output += ",64,1,67,1,96,1,121,1,128,0.050000,129,0.050000,134,1,135,1";
+    if (groupId > 0) serialization::field(output, 57, groupId);
+    output += ';';
+}
+
+inline void appendSerializedGradientTrigger(
+    std::string& output,
+    float tx,
+    float ty,
+    int gradientID,
+    int baseChannel,
+    int detailChannel,
+    int blGroup,
+    int brGroup,
+    int tlGroup,
+    int trGroup,
+    GradientBlendMode blend,
+    int triggerLayer,
+    int eventGroup = 0
+) {
+    output += "1,2903";
+    serialization::field(output, 2, tx);
+    serialization::field(output, 3, ty);
+    serialization::field(output, 21, baseChannel);
+    serialization::field(output, 22, detailChannel);
+    serialization::field(output, 174, static_cast<int>(blend));
+    serialization::field(output, 202, triggerLayer);
+    serialization::field(output, 203, blGroup);
+    serialization::field(output, 204, brGroup);
+    serialization::field(output, 205, tlGroup);
+    serialization::field(output, 206, trGroup);
+    output += ",207,1";
+    serialization::field(output, 209, gradientID);
+    output += ",456,1";
+    if (eventGroup > 0) {
+        output += ",62,1,87,1";
+        serialization::field(output, 57, eventGroup);
+    }
+    output += ';';
+}
+
+inline void appendSerializedGradientDisable(
+    std::string& output,
+    float tx,
+    float ty,
+    int gradientID,
+    int eventGroup = 0
+) {
+    output += "1,2903";
+    serialization::field(output, 2, tx);
+    serialization::field(output, 3, ty);
+    output += ",208,1";
+    serialization::field(output, 209, gradientID);
+    if (eventGroup > 0) {
+        output += ",62,1,87,1";
+        serialization::field(output, 57, eventGroup);
+    }
     output += ';';
 }
 

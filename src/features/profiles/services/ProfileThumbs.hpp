@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <Geode/DefaultInclude.hpp>
 #include <Geode/utils/cocos.hpp>
 #include <Geode/utils/function.hpp>
@@ -146,6 +146,7 @@ private:
     int m_activeDownloads = 0;
     const int MAX_CONCURRENT_DOWNLOADS = 10;
     bool m_batchInFlight = false;
+    bool m_queueFlushScheduled = false;
     std::deque<int> m_binaryQueue;
     std::unordered_map<int, ProfileConfig> m_batchConfigs;
 

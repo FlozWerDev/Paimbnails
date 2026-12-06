@@ -22,11 +22,14 @@ constexpr int kSheenTexSize   = 384;
 constexpr int kShadowTexSize  = 192;
 constexpr int kSpindleTexSize = 128;
 
-std::vector<VinylDisc*> s_activeDiscs;
-std::unordered_map<std::uint64_t, geode::Ref<CCTexture2D>> s_discTexCache;
-std::unordered_map<std::uint64_t, geode::Ref<CCTexture2D>> s_sheenTexCache;
-std::unordered_map<int, geode::Ref<CCTexture2D>> s_spindleTexCache;
-geode::Ref<CCTexture2D> s_shadowTex;
+std::vector<VinylDisc*>& s_activeDiscs = *new std::vector<VinylDisc*>();
+std::unordered_map<std::uint64_t, geode::Ref<CCTexture2D>>& s_discTexCache =
+    *new std::unordered_map<std::uint64_t, geode::Ref<CCTexture2D>>();
+std::unordered_map<std::uint64_t, geode::Ref<CCTexture2D>>& s_sheenTexCache =
+    *new std::unordered_map<std::uint64_t, geode::Ref<CCTexture2D>>();
+std::unordered_map<int, geode::Ref<CCTexture2D>>& s_spindleTexCache =
+    *new std::unordered_map<int, geode::Ref<CCTexture2D>>();
+geode::Ref<CCTexture2D>& s_shadowTex = *new geode::Ref<CCTexture2D>();
 
 struct Vec3 {
     float r, g, b;

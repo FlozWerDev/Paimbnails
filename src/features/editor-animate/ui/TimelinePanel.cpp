@@ -122,6 +122,12 @@ TimelinePanel::~TimelinePanel() {
 }
 
 void TimelinePanel::onExit() {
+    this->unscheduleAllSelectors();
+    if (auto* dir = CCDirector::get()) {
+        if (auto* td = dir->getTouchDispatcher()) {
+            td->removeDelegate(this);
+        }
+    }
     CCLayer::onExit();
     session().stopPlayback();
 }

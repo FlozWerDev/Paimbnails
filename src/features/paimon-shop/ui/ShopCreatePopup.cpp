@@ -25,10 +25,7 @@ ShopCreatePopup* ShopCreatePopup::create(std::function<void()> onCreated) {
     return popup.release();
 }
 
-ShopCreatePopup::~ShopCreatePopup() {
-    paimon::ui::detachGeodeTextInput(m_name);
-    paimon::ui::detachGeodeTextInput(m_description);
-}
+ShopCreatePopup::~ShopCreatePopup() = default;
 
 bool ShopCreatePopup::init(std::function<void()> onCreated) {
     if (!PaimonPopup::init(440.f, 280.f)) return false;

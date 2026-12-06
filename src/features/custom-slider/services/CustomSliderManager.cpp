@@ -70,8 +70,10 @@ ImageLoadHelper::LoadedImage loadThumbTexture(std::filesystem::path const& path)
 }
 
 CustomSliderManager& CustomSliderManager::get() {
-    static CustomSliderManager instance;
-    return instance;
+    // leaked on purpose: m_imageTexture must not be released by a static
+    // destructor after the gl context is gone.
+    static auto* instance = new CustomSliderManager();
+    return *instance;
 }
 
 std::filesystem::path CustomSliderManager::configPath() const {

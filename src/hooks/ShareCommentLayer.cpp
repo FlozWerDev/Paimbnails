@@ -317,7 +317,14 @@ class $modify(PaimonShareComment, ShareCommentLayer) {
         this->updateCharCountLabel();
 
         if (m_commentInput) {
-            m_commentInput->m_allowedChars = geode::getCommonFilterAllowedChars(geode::CommonFilter::TextEmojis);
+            std::string allowed = geode::getCommonFilterAllowedChars(geode::CommonFilter::TextEmojis);
+            static constexpr std::string_view kSpanish =
+                "\xC3\xB1\xC3\x91\xC3\xA1\xC3\xA9\xC3\xAD\xC3\xB3\xC3\xBA\xC3\x81\xC3\x89\xC3\x8D\xC3\x93\xC3\x9A\xC3\xBC\xC3\x9C\xC2\xBF\xC2\xA1";
+            for (std::size_t i = 0; i + 1 < kSpanish.size(); i += 2) {
+                auto seq = kSpanish.substr(i, 2);
+                if (allowed.find(seq) == std::string::npos) allowed.append(seq);
+            }
+            m_commentInput->m_allowedChars = std::move(allowed);
         }
 
         auto* layer = m_mainLayer;

@@ -47,6 +47,45 @@ constexpr float kWellCornerShare = 0.7f;
 // nothing, and its visibility stays its owner's.
 constexpr ccBlendFunc kNoDraw{GL_ZERO, GL_ONE};
 
+// press response: an underdamped spring rises in ~0.1 s and overshoots ~8 %
+// so the glass pops, then a softer, critically damped one lets the light
+// fade out after release.
+constexpr float kPressStiffness = 420.f;
+constexpr float kPressDamping = 26.f;
+constexpr float kReleaseStiffness = 180.f;
+constexpr float kReleaseDamping = 26.8f;
+constexpr float kSpringStep = 1.f / 120.f;
+// hover light fade rate, per second.
+constexpr float kHoverRate = 12.f;
+
+void stepSpring(float& value, float& velocity, float target, float dt) {
+    bool const rising = target > value;
+    float const stiffness = rising ? kPressStiffness : kReleaseStiffness;
+    float const damping = rising ? kPressDamping : kReleaseDamping;
+    for (float left = dt; left > 0.f; left -= kSpringStep) {
+        float const h = std::min(left, kSpringStep);
+        velocity += (stiffness * (target - value) - damping * velocity) * h;
+        value += velocity * h;
+    }
+    // settle once the remaining light is below a quarter of an 8-bit step.
+    if (std::abs(target - value) < 5e-3f && std::abs(velocity) < 5e-2f) {
+        value = target;
+        velocity = 0.f;
+    }
+}
+
+// signed distance to a rounded box anchored at (0, 0); <= 0 is inside.
+// hover hit test, desktop only.
+[[maybe_unused]] float roundedBoxDistance(CCPoint const& p, CCSize const& size, float radius) {
+    float const hx = size.width * 0.5f;
+    float const hy = size.height * 0.5f;
+    radius = std::min(radius, std::min(hx, hy));
+    float const qx = std::abs(p.x - hx) - hx + radius;
+    float const qy = std::abs(p.y - hy) - hy + radius;
+    float const outside = std::hypot(std::max(qx, 0.f), std::max(qy, 0.f));
+    return outside + std::min(std::max(qx, qy), 0.f) - radius;
+}
+
 bool isNoDraw(ccBlendFunc const& blend) {
     return blend.src == kNoDraw.src && blend.dst == kNoDraw.dst;
 }
@@ -79,13 +118,17 @@ struct PlateProgram {
     GLint light = -1;
     GLint shadow = -1;
     GLint state = -1;
+    GLint finish = -1;
+    GLint pointer = -1;
     GLint spriteMap0 = -1;
     GLint spriteMap1 = -1;
     GLint spriteOpts = -1;
 };
 
 PlateProgram& plateProgram() {
-    static PlateProgram program;
+    // leaked on purpose: the program must not be released by a static
+    // destructor after the gl context is gone.
+    static auto& program = *new PlateProgram();
     return program;
 }
 
@@ -94,7 +137,7 @@ PlateProgram* ensurePlateProgram() {
     if (plate.program) return &plate;
     if (plate.failed) return nullptr;
     auto* program = paimon::shaders::loadShader(
-        "paimbnails/glass-ui-v5", "glass_plate_vertex.glsl", "liquid_glass_ui.glsl", nullptr, nullptr);
+        "paimbnails/glass-ui-v6", "glass_plate_vertex.glsl", "liquid_glass_ui.glsl", nullptr, nullptr);
     if (!program) {
         // without the material the original art simply stays visible.
         plate.failed = true;
@@ -117,6 +160,8 @@ PlateProgram* ensurePlateProgram() {
     plate.light = location("u_light");
     plate.shadow = location("u_shadow");
     plate.state = location("u_state");
+    plate.finish = location("u_finish");
+    plate.pointer = location("u_pointer");
     plate.spriteMap0 = location("u_spriteMap0");
     plate.spriteMap1 = location("u_spriteMap1");
     plate.spriteOpts = location("u_spriteOpts");
@@ -134,6 +179,15 @@ void bindUnit(GLuint unit, GLuint texture) {
     glBindTexture(GL_TEXTURE_2D, texture);
     ccGLBindTexture2DN(unit, texture);
     glActiveTexture(GL_TEXTURE0);
+}
+
+bool isIconShape(GlassShape shape) {
+    return shape == GlassShape::IconCircle || shape == GlassShape::IconTile;
+}
+
+// shapes drawn from the host sprite's texture: they need a usable quad.
+bool readsSprite(GlassShape shape) {
+    return shape == GlassShape::SpriteMask || isIconShape(shape);
 }
 
 bool spriteMaskQuadReady(CCSprite* sprite) {
@@ -285,6 +339,33 @@ bool GlassNode::syncToHost() {
                 origin = CCPoint{quad.bl.vertices.x, quad.bl.vertices.y};
                 size = CCSize{qw, qh};
             }
+        } else if (isIconShape(m_shape)) {
+            // the art box inside the trimmed quad: the baked drop shadow
+            // below and right of it stays out. Insets are in image space,
+            // so a flipped sprite swaps them.
+            auto const quad = sprite->getQuad();
+            float const qw = quad.tr.vertices.x - quad.bl.vertices.x;
+            float const qh = quad.tr.vertices.y - quad.bl.vertices.y;
+            if (qw > 0.5f && qh > 0.5f && std::isfinite(qw) && std::isfinite(qh)) {
+                bool const flipX = sprite->isFlipX();
+                bool const flipY = sprite->isFlipY();
+                float const left = flipX ? m_art.right : m_art.left;
+                float const right = flipX ? m_art.left : m_art.right;
+                float const bottom = flipY ? m_art.top : m_art.bottom;
+                float const top = flipY ? m_art.bottom : m_art.top;
+                float w = qw * std::max(0.1f, 1.f - left - right);
+                float h = qh * std::max(0.1f, 1.f - top - bottom);
+                float x = quad.bl.vertices.x + qw * left;
+                float y = quad.bl.vertices.y + qh * bottom;
+                if (m_shape == GlassShape::IconCircle) {
+                    float const side = std::min(w, h);
+                    x += (w - side) * 0.5f;
+                    y += (h - side) * 0.5f;
+                    w = h = side;
+                }
+                origin = CCPoint{x, y};
+                size = CCSize{w, h};
+            }
         } else if (m_shape == GlassShape::Circle || (m_shape == GlassShape::Auto && m_kind == GlassKind::Button)) {
             // a round button: a circle centred on the sprite's art.
             float const fill = m_fill < 0.999f ? m_fill : kRoundButtonFill;
@@ -400,6 +481,8 @@ void GlassNode::syncArt(std::vector<CCNode*> const& wanted) {
 void GlassNode::resolveRoot() {
     m_rootDirty = false;
     m_root = nullptr;
+    m_modal = nullptr;
+    resolveItem();
     bool gameplay = false;
     // Buttons inside a scroll list row (LevelCell, CommentCell, virtual rows)
     // keep their own menu as root because each row draws its own background
@@ -421,6 +504,8 @@ void GlassNode::resolveRoot() {
         if (typeinfo_cast<FLAlertLayer*>(node) || typeinfo_cast<GJDropDownLayer*>(node) ||
             typeinfo_cast<DialogLayer*>(node)) {
             if (!m_root) m_root = node;
+            // the outermost one is what the scene's input routing sees.
+            m_modal = node;
             // keep walking up to be sure we are not inside a gameplay layer.
             continue;
         }
@@ -462,7 +547,19 @@ float GlassNode::wellFill() {
     switch (m_hostType) {
         case kNineSliceHost:
         case kScale9Host: own = static_cast<float>(static_cast<CCNodeRGBA*>(m_host)->getOpacity()); break;
-        case kLayerHost: own = static_cast<float>(static_cast<CCLayerColor*>(m_host)->getOpacity()); break;
+        case kLayerHost: {
+            auto* layer = static_cast<CCLayerColor*>(m_host);
+            own = static_cast<float>(layer->getOpacity());
+            // rows made see-through on purpose keep only the frame.
+            if (m_listRow && GlassRuntime::get().transparentRows()) return 0.f;
+            if (m_listRow && own > 0.f) {
+                // darker rows shade deeper; GD alternates two browns.
+                auto const c = layer->getColor();
+                float const luma = (0.299f * c.r + 0.587f * c.g + 0.114f * c.b) / 255.f;
+                return (0.10f + 0.36f * (1.f - luma)) * own / 255.f;
+            }
+            break;
+        }
         case kSpriteHost: return 0.34f; // recessed groove (e.g. slider track)
         default: return 0.f; // drawn over its content: frame only
     }
@@ -470,19 +567,36 @@ float GlassNode::wellFill() {
     return std::min(0.42f, 0.08f + 0.36f * own / 255.f);
 }
 
-bool GlassNode::hostPressed(bool& disabled) {
-    disabled = false;
-    if (m_kind != GlassKind::Button || !m_host) return false;
+void GlassNode::resolveItem() {
+    m_item = nullptr;
+    m_itemDepth = -1;
+    if (m_kind != GlassKind::Button || !m_host) return;
     // a ButtonSprite background sits two levels below its menu item, a
     // sprite button one level, and a toggler child up to three levels.
-    CCMenuItem* item = nullptr;
     CCNode* node = m_host->getParent();
-    for (int depth = 0; node && depth < 3 && !item; ++depth, node = node->getParent()) {
-        item = typeinfo_cast<CCMenuItem*>(node);
+    for (int depth = 0; node && depth < 3; ++depth, node = node->getParent()) {
+        if (auto* item = typeinfo_cast<CCMenuItem*>(node)) {
+            m_item = item;
+            m_itemDepth = depth;
+            return;
+        }
     }
-    if (!item) return false;
-    disabled = !item->isEnabled();
-    return item->isSelected();
+}
+
+bool GlassNode::hostPressed(bool& disabled) {
+    disabled = false;
+    if (m_itemDepth < 0 || !m_host) return false;
+    // the cached item is only dereferenced while it is still the host's
+    // ancestor at the same depth, which keeps it alive; per frame this
+    // costs a few pointer hops instead of a cast per level.
+    CCNode* node = m_host->getParent();
+    for (int depth = 0; node && depth < m_itemDepth; ++depth) node = node->getParent();
+    if (node != m_item) {
+        resolveItem();
+        if (!m_item) return false;
+    }
+    disabled = !m_item->isEnabled();
+    return m_item->isSelected();
 }
 
 void GlassNode::visit() {
@@ -494,7 +608,7 @@ void GlassNode::visit() {
     if (m_hostBound) {
         bool const attached = m_host && getParent() == m_host;
         if (active && (!attached ||
-                       (m_hostType == kSpriteHost && m_shape == GlassShape::SpriteMask &&
+                       (m_hostType == kSpriteHost && readsSprite(m_shape) &&
                         !spriteMaskQuadReady(static_cast<CCSprite*>(m_host))) ||
                        !syncToHost())) {
             active = false;
@@ -508,10 +622,15 @@ void GlassNode::visit() {
     bool disabled = false;
     bool const pressed = m_selected || hostPressed(disabled);
     m_disabled = disabled;
+    m_pressedNow = pressed;
     float const target = pressed ? 1.f : 0.f;
-    float const dt = sanitizeGlassFloat(CCDirector::get()->getDeltaTime(), 0.f, 0.f, 0.1f);
-    float const rate = runtime.reducedMotion() ? 1.f : std::min(1.f, dt * 14.f);
-    m_press += (target - m_press) * rate;
+    if (runtime.reducedMotion()) {
+        m_press = target;
+        m_pressVelocity = 0.f;
+    } else if (m_press != target || m_pressVelocity != 0.f) {
+        float const dt = sanitizeGlassFloat(CCDirector::get()->getDeltaTime(), 0.f, 0.f, 0.1f);
+        stepSpring(m_press, m_pressVelocity, target, dt);
+    }
 
     CCNodeRGBA::visit();
 }
@@ -524,11 +643,13 @@ void GlassNode::draw() {
     float const opacity = std::clamp(hostOpacity(), 0.f, 1.f);
     if (opacity <= 0.004f) return;
 
-    bool const spriteMode = m_hostBound && m_hostType == kSpriteHost &&
-        m_shape == GlassShape::SpriteMask && m_host && getParent() == m_host;
+    bool const spriteHost = m_hostBound && m_hostType == kSpriteHost && m_host && getParent() == m_host;
+    bool const spriteMode = spriteHost && m_shape == GlassShape::SpriteMask;
+    // an icon plate: geometric glass with the host's baked icon on top.
+    bool const iconMode = spriteHost && isIconShape(m_shape);
     CCTexture2D* spriteTex = nullptr;
     ccV3F_C4B_T2F_Quad spriteQuad{};
-    if (spriteMode) {
+    if (spriteMode || iconMode) {
         auto* sprite = static_cast<CCSprite*>(m_host);
         if (!spriteMaskQuadReady(sprite)) return;
         spriteTex = sprite->getTexture();
@@ -574,13 +695,18 @@ void GlassNode::draw() {
     } else if (well) {
         radius = m_shape == GlassShape::Pill
             ? halfMin
-            : std::min(s.cornerRadius * kWellCornerShare * unitsPerPoint, halfMin);
+            : std::min((m_cornerPoints >= 0.f ? m_cornerPoints : s.cornerRadius * kWellCornerShare) * unitsPerPoint,
+                       halfMin);
         bevel = onePx;
     } else if (spriteMode) {
         radius = halfMin * 0.6f;
         bevel = chromeSprite
             ? std::clamp(halfMin * 0.65f, 3.f * onePx, std::max(3.f * onePx, halfMin * 0.8f))
             : std::clamp(halfMin * 0.45f, 3.f * onePx, std::max(3.f * onePx, halfMin * 0.65f));
+    } else if (iconMode) {
+        // icon tiles get a squircle corner close to an app icon's.
+        radius = m_shape == GlassShape::IconCircle ? halfMin : halfMin * 0.36f;
+        bevel = std::max(radius * 0.8f, 2.f * onePx);
     } else {
         bool const pill = m_shape == GlassShape::Circle || m_shape == GlassShape::Pill ||
             (m_shape == GlassShape::Auto && (m_hostType == kSpriteHost || size.width >= size.height * 1.25f));
@@ -599,12 +725,26 @@ void GlassNode::draw() {
     float tintB = static_cast<float>(s.tintB) / 255.f;
     float tintAmount = s.tintOpacity;
     float brightness = 1.f;
-    if (m_kind == GlassKind::Button && !chromeSprite) {
+    bool const interactive = m_kind == GlassKind::Button && !chromeSprite;
+    // finish: volume sheen, luminosity-tint share, legibility fold, dither.
+    float const sheen = panel ? 0.3f : (interactive ? 1.f : 0.f);
+    float luminousTint = 0.3f;
+    float const legibility = (panel || chromeSprite) ? 1.f : 0.6f;
+    if (interactive) {
         if (s.coloredButtons && m_skin) {
             tintR = static_cast<float>(m_skin->r) / 255.f;
             tintG = static_cast<float>(m_skin->g) / 255.f;
             tintB = static_cast<float>(m_skin->b) / 255.f;
-            tintAmount = (tabSprite ? 0.24f : 0.30f) + s.tintOpacity * 0.6f;
+            if (spriteMode) {
+                // contour glass keeps the baked art's colour; a light tint suffices.
+                tintAmount = (tabSprite ? 0.24f : 0.30f) + s.tintOpacity * 0.6f;
+            } else {
+                // a skin colour carries meaning (green confirm, red cancel), so
+                // plain plates wear it as tinted glass that keeps its hue over
+                // any backdrop instead of drifting toward the colour behind it.
+                tintAmount = 0.54f + s.tintOpacity * 0.45f;
+                luminousTint = 0.85f;
+            }
         }
         bool const rgbaHost = m_hostType == kNineSliceHost || m_hostType == kScale9Host ||
             m_hostType == kSpriteHost;
@@ -624,16 +764,41 @@ void GlassNode::draw() {
     // fixed top-left light; on desktop it leans toward the cursor.
     float lightX = -0.55f;
     float lightY = 0.83f;
+    // buttons answer the pointer: a soft light follows the cursor while it
+    // hovers (desktop) and a bloom spreads from where the press began.
+    CCPoint const middle{size.width * 0.5f, size.height * 0.5f};
+    CCPoint pointer = middle;
+    float hoverTarget = 0.f;
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
-    if (profile.interactiveLight && !runtime.reducedMotion()) {
+    bool const leanLight = profile.interactiveLight && !runtime.reducedMotion();
+    if (interactive || leanLight) {
+        auto const toWorld = nodeToWorldTransform();
         auto const mouse = geode::cocos::getMousePos();
-        auto const center = convertToWorldSpace(size * 0.5f);
-        float const dx = mouse.x - center.x;
-        float const dy = mouse.y - center.y;
-        float const len = std::hypot(dx, dy);
-        if (len > 1.f && std::isfinite(len)) {
-            lightX = lightX * 0.35f + dx / len * 0.65f;
-            lightY = lightY * 0.35f + dy / len * 0.65f;
+        if (leanLight) {
+            auto const center = CCPointApplyAffineTransform(middle, toWorld);
+            float const dx = mouse.x - center.x;
+            float const dy = mouse.y - center.y;
+            float const len = std::hypot(dx, dy);
+            if (len > 1.f && std::isfinite(len)) {
+                lightX = lightX * 0.35f + dx / len * 0.65f;
+                lightY = lightY * 0.35f + dy / len * 0.65f;
+            }
+        }
+        if (interactive) {
+            auto const local = CCPointApplyAffineTransform(mouse, CCAffineTransformInvert(toWorld));
+            if (std::isfinite(local.x) && std::isfinite(local.y)) {
+                pointer = local;
+                // only the popup on top takes input: buttons under it stay still.
+                hoverTarget = !m_disabled && runtime.inputRoot() == m_modal &&
+                    roundedBoxDistance(local, size, radius) <= 0.f ? 1.f : 0.f;
+            }
+        }
+    }
+#else
+    if (interactive && m_pressedNow && !m_anchorLatched) {
+        if (auto const touch = runtime.lastTouch()) {
+            auto const local = convertToNodeSpace(*touch);
+            if (std::isfinite(local.x) && std::isfinite(local.y)) pointer = local;
         }
     }
 #endif
@@ -641,12 +806,34 @@ void GlassNode::draw() {
     lightX /= lightLen;
     lightY /= lightLen;
 
+    if (interactive) {
+        if (m_pressedNow && !m_anchorLatched) {
+            // a press outside the glass (a keyboard or a stray touch) blooms from the middle.
+            bool const onGlass = pointer.x >= -0.25f * size.width && pointer.x <= 1.25f * size.width &&
+                pointer.y >= -0.25f * size.height && pointer.y <= 1.25f * size.height;
+            m_pressAnchor = onGlass ? pointer : middle;
+            m_anchorLatched = true;
+        } else if (!m_pressedNow) {
+            m_anchorLatched = false;
+        }
+        if (runtime.reducedMotion()) {
+            m_hover = hoverTarget;
+        } else {
+            float const dt = sanitizeGlassFloat(CCDirector::get()->getDeltaTime(), 0.f, 0.f, 0.1f);
+            m_hover += (hoverTarget - m_hover) * std::min(1.f, dt * kHoverRate);
+            if (hoverTarget <= 0.f && m_hover < 1e-3f) m_hover = 0.f;
+        }
+    }
+    CCPoint const lightAt = m_press > 0.01f ? m_pressAnchor : pointer;
+
     // panels and buttons cast a soft shadow below; a well shades its own
     // inside, under the edges that face the light.
     float shadowOffset = (panel ? 2.5f : 1.2f) * unitsPerPoint;
     float shadowSoft = (panel ? 9.f : 4.f) * unitsPerPoint;
     float shadowStrength = panel ? 0.30f : 0.22f;
-    float margin = shadowSoft + shadowOffset + 2.f * onePx;
+    // a pressed button rises: its shadow spreads by up to 35 % and drops 50 % further.
+    float margin = interactive ? shadowSoft * 1.35f + shadowOffset * 1.5f + 2.f * onePx
+                               : shadowSoft + shadowOffset + 2.f * onePx;
     if (well) {
         shadowOffset = 0.f;
         shadowSoft = 5.f * unitsPerPoint;
@@ -665,7 +852,10 @@ void GlassNode::draw() {
     // the sharp copy was overwritten by a later one: blend the blur only.
     if (view && !view->sharpValid) frost = 1.f;
 
-    float const mode = well ? 1.f : (spriteMode ? 2.f : 0.f);
+    float const mode = well ? 1.f
+        : spriteMode ? 2.f
+        : iconMode ? (m_shape == GlassShape::IconCircle ? 3.f : 4.f)
+        : 0.f;
 
     ccGLEnable(m_eGLServerState);
     plate->program->use();
@@ -685,7 +875,11 @@ void GlassNode::draw() {
     glUniform4f(plate->material, frost, thickness, dispersion, vibrancy);
     glUniform4f(plate->light, lightX, lightY, s.rim, s.rim * (panel ? 0.85f : 1.f));
     glUniform4f(plate->shadow, shadowOffset, shadowSoft, shadowStrength, static_cast<float>(m_glyph));
-    glUniform4f(plate->state, m_press * 0.9f, view ? 0.f : 1.f, brightness, well ? wellFill() : 0.f);
+    float const press = interactive ? m_press : 0.f;
+    glUniform4f(plate->state, std::clamp(press, 0.f, 1.f) * 0.5f, view ? 0.f : 1.f, brightness,
+                well ? wellFill() : 0.f);
+    glUniform4f(plate->finish, sheen, luminousTint, legibility, 1.f / 255.f);
+    glUniform4f(plate->pointer, lightAt.x, lightAt.y, interactive ? m_hover : 0.f, press);
     if (spriteMode && spriteTex) {
         float const ox = spriteQuad.bl.texCoords.u;
         float const oy = spriteQuad.bl.texCoords.v;
@@ -701,6 +895,32 @@ void GlassNode::draw() {
             float const premul = spriteTex->hasPremultipliedAlpha() ? 1.f : 0.f;
             float const styleId = static_cast<float>(m_spriteStyle);
             glUniform4f(plate->spriteOpts, colored, iconStr, premul, styleId);
+        }
+        bindUnit(2, spriteTex->getName());
+    } else if (iconMode && spriteTex) {
+        // map the plate onto the part of the sprite quad it covers (the art box).
+        float const qx = spriteQuad.bl.vertices.x;
+        float const qy = spriteQuad.bl.vertices.y;
+        float const qw = std::max(1e-3f, spriteQuad.tr.vertices.x - qx);
+        float const qh = std::max(1e-3f, spriteQuad.tr.vertices.y - qy);
+        auto const at = getPosition();
+        float const fx0 = (at.x - qx) / qw;
+        float const fy0 = (at.y - qy) / qh;
+        float const fw = size.width / qw;
+        float const fh = size.height / qh;
+        float const ox = spriteQuad.bl.texCoords.u;
+        float const oy = spriteQuad.bl.texCoords.v;
+        float const ax = spriteQuad.br.texCoords.u - ox;
+        float const ay = spriteQuad.br.texCoords.v - oy;
+        float const bx = spriteQuad.tl.texCoords.u - ox;
+        float const by = spriteQuad.tl.texCoords.v - oy;
+        if (plate->spriteMap0 >= 0) {
+            glUniform4f(plate->spriteMap0, ox + fx0 * ax + fy0 * bx, oy + fx0 * ay + fy0 * by, ax * fw, ay * fw);
+        }
+        if (plate->spriteMap1 >= 0) glUniform4f(plate->spriteMap1, bx * fh, by * fh, 0.f, 0.f);
+        if (plate->spriteOpts >= 0) {
+            float const premul = spriteTex->hasPremultipliedAlpha() ? 1.f : 0.f;
+            glUniform4f(plate->spriteOpts, s.coloredButtons ? 1.f : 0.f, 0.f, premul, m_secondBodyHue);
         }
         bindUnit(2, spriteTex->getName());
     }

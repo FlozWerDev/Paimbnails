@@ -360,6 +360,22 @@ static int runAndCapture(const std::string& cmdLine,
 }
 #endif
 
+#ifdef GEODE_IS_WINDOWS
+static std::filesystem::path resolveSystemWhereExe() {
+    wchar_t sysDir[MAX_PATH]{};
+    UINT const n = GetSystemDirectoryW(sysDir, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        return std::filesystem::path(std::wstring(sysDir, n)) / L"where.exe";
+    }
+    wchar_t sysRoot[MAX_PATH]{};
+    DWORD const r = GetEnvironmentVariableW(L"SystemRoot", sysRoot, MAX_PATH);
+    if (r > 0 && r < MAX_PATH) {
+        return std::filesystem::path(std::wstring(sysRoot, r)) / L"System32" / L"where.exe";
+    }
+    return {};
+}
+#endif
+
 static std::filesystem::path resolveScoopPath() {
 #ifdef GEODE_IS_WINDOWS
     char* buf = nullptr;
@@ -404,11 +420,13 @@ static std::string detectYtDlp() {
     }
 
 #ifdef GEODE_IS_WINDOWS
-    std::string whereOut;
-    runAndCapture("where yt-dlp.exe", [&](const std::string& line) {
-        if (whereOut.empty()) whereOut = line;
-    });
-    if (!whereOut.empty() && fileExists(whereOut)) return whereOut;
+    if (auto whereExe = resolveSystemWhereExe(); !whereExe.empty() && fileExists(whereExe)) {
+        std::string whereOut;
+        runAndCaptureArgv({paimon::paths::toUtf8(whereExe), "yt-dlp.exe"}, [&](const std::string& line) {
+            if (whereOut.empty()) whereOut = line;
+        });
+        if (!whereOut.empty() && fileExists(whereOut)) return whereOut;
+    }
 #else
     std::string whichOut;
     runAndCapture("which yt-dlp", [&](const std::string& line) {
@@ -571,6 +589,7 @@ void YtDlpDownloader::download(
     // keep user-controlled values in argv; neither platform path invokes a shell.
     std::vector<std::string> argv = {
         binary,
+        "--ignore-config",
         "--no-playlist",
         "-f", formatSelector,
         "-x",
@@ -656,7 +675,8 @@ void YtDlpDownloader::download(
             std::error_code ec;
             log::debug("[yt-dlp] scanning {} for stem '{}' (expected {})",
                 paimon::paths::toUtf8(tracksDir), trackId, expectedExt);
-            for (auto& e : std::filesystem::directory_iterator(tracksDir, ec)) {
+            for (std::filesystem::directory_iterator paimonDirIt(tracksDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+                auto& e = *paimonDirIt;
                 if (paimon::isRuntimeShuttingDown()) {
                     m_activeJobs.fetch_sub(1, std::memory_order_relaxed);
                     return;

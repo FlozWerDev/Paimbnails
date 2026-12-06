@@ -1,6 +1,7 @@
 #include "GlassDecorator.hpp"
 #include "GlassNode.hpp"
 #include "GlassStyle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/AchievementBar.hpp>
 #include <Geode/binding/BoomListView.hpp>
@@ -22,6 +23,7 @@
 #include <Geode/binding/Slider.hpp>
 #include <Geode/binding/SliderThumb.hpp>
 #include <Geode/binding/SliderTouchLogic.hpp>
+#include <Geode/binding/TableViewCell.hpp>
 #include <Geode/binding/TextAlertPopup.hpp>
 #include <Geode/binding/UILayer.hpp>
 #include <Geode/cocos/extensions/GUI/CCControlExtension/CCScale9Sprite.h>
@@ -66,30 +68,107 @@ constexpr int kChromeDepth = 8;
 constexpr int kMaxChromeNodes = 800;
 constexpr int kMaxScrollNodes = 400;
 
-bool isSliceHost(CCNode* node) {
-    return node && (typeinfo_cast<NineSlice*>(node) || typeinfo_cast<extension::CCScale9Sprite*>(node));
-}
-
-bool hasGlassPlate(CCNode* node) {
-    return node && node->getChildByID("paimon-glass-node"_spr) != nullptr;
-}
 
 bool hasValidChildren(CCNode* node) {
     auto* children = node ? node->m_pChildren : nullptr;
     return children && children->data && children->data->arr && children->data->num > 0;
 }
 
+// What the scanner needs to know about a node's dynamic type. On Windows a
+// failed typeinfo_cast compares the target's name with every base class of
+// the object, and a scan asked ~25 such questions per node every 0.15 s.
+// The answers only depend on the type, so they are computed once per
+// vtable and then cost one hash lookup per node.
+enum NodeTrait : std::uint32_t {
+    kTraitGameplay = 1u << 0,     // gameplay layers, editor UI, player / difficulty / item art
+    kTraitOverlay = 1u << 1,      // FLAlertLayer, GJDropDownLayer, DialogLayer
+    kTraitLabel = 1u << 2,
+    kTraitBatch = 1u << 3,
+    kTraitGlass = 1u << 4,
+    kTraitButtonSprite = 1u << 5,
+    kTraitMenuItemSprite = 1u << 6,
+    kTraitSlider = 1u << 7,
+    kTraitScrollbar = 1u << 8,
+    kTraitTextInput = 1u << 9,
+    kTraitListBorders = 1u << 10,
+    kTraitSongWidget = 1u << 11,
+    kTraitCommentList = 1u << 12,
+    kTraitListLayer = 1u << 13,
+    kTraitSlice = 1u << 14,
+    kTraitSprite = 1u << 15,
+    kTraitScroll = 1u << 16,
+    kTraitTableCell = 1u << 17,   // list rows (LevelCell, CommentCell, score cells...)
+};
+
+std::uint32_t computeTraits(CCNode* node) {
+    std::uint32_t traits = 0;
+    auto set = [&traits](bool on, std::uint32_t bit) {
+        if (on) traits |= bit;
+    };
+    set(typeinfo_cast<GJBaseGameLayer*>(node) || typeinfo_cast<MenuGameLayer*>(node) ||
+        typeinfo_cast<UILayer*>(node) || typeinfo_cast<EditorUI*>(node) ||
+        typeinfo_cast<SimplePlayer*>(node) || typeinfo_cast<GJItemIcon*>(node) ||
+        typeinfo_cast<GJDifficultySprite*>(node), kTraitGameplay);
+    set(typeinfo_cast<FLAlertLayer*>(node) || typeinfo_cast<GJDropDownLayer*>(node) ||
+        typeinfo_cast<DialogLayer*>(node), kTraitOverlay);
+    set(typeinfo_cast<CCLabelBMFont*>(node), kTraitLabel);
+    set(typeinfo_cast<CCSpriteBatchNode*>(node), kTraitBatch);
+    set(typeinfo_cast<GlassNode*>(node), kTraitGlass);
+    set(typeinfo_cast<ButtonSprite*>(node), kTraitButtonSprite);
+    set(typeinfo_cast<CCMenuItemSprite*>(node), kTraitMenuItemSprite);
+    set(typeinfo_cast<Slider*>(node), kTraitSlider);
+    set(typeinfo_cast<Scrollbar*>(node), kTraitScrollbar);
+    set(typeinfo_cast<TextInput*>(node), kTraitTextInput);
+    set(typeinfo_cast<ListBorders*>(node), kTraitListBorders);
+    set(typeinfo_cast<CustomSongWidget*>(node), kTraitSongWidget);
+    set(typeinfo_cast<GJCommentListLayer*>(node), kTraitCommentList);
+    set(typeinfo_cast<GJListLayer*>(node), kTraitListLayer);
+    set(typeinfo_cast<NineSlice*>(node) || typeinfo_cast<extension::CCScale9Sprite*>(node), kTraitSlice);
+    set(typeinfo_cast<CCSprite*>(node), kTraitSprite);
+    set(typeinfo_cast<CCScrollLayerExt*>(node), kTraitScroll);
+    set(typeinfo_cast<TableViewCell*>(node), kTraitTableCell);
+    return traits;
+}
+
+// keyed by the vtable pointer, the same word typeinfo_cast itself reads:
+// it identifies the most-derived type of a fully constructed object.
+std::uint32_t traitsOf(CCNode* node) {
+    if (!node) return 0;
+    static std::unordered_map<void const*, std::uint32_t> cache;
+    static void const* lastType = nullptr;
+    static std::uint32_t lastTraits = 0;
+    void const* const type = *reinterpret_cast<void const* const*>(node);
+    if (type == lastType) return lastTraits;
+    auto it = cache.find(type);
+    if (it == cache.end()) it = cache.emplace(type, computeTraits(node)).first;
+    lastType = type;
+    lastTraits = it->second;
+    return lastTraits;
+}
+
+bool hasTrait(CCNode* node, std::uint32_t traits) {
+    return (traitsOf(node) & traits) != 0;
+}
+
 // Strict gameplay & non-UI-content exclusion: Liquid Glass NEVER touches
 // gameplay layers, editor canvas/HUD, animated menu gameplay or player/difficulty art.
 bool isGameplayOrContentNode(CCNode* node) {
-    return !node ||
-        typeinfo_cast<GJBaseGameLayer*>(node) != nullptr ||
-        typeinfo_cast<MenuGameLayer*>(node) != nullptr ||
-        typeinfo_cast<UILayer*>(node) != nullptr ||
-        typeinfo_cast<EditorUI*>(node) != nullptr ||
-        typeinfo_cast<SimplePlayer*>(node) != nullptr ||
-        typeinfo_cast<GJItemIcon*>(node) != nullptr ||
-        typeinfo_cast<GJDifficultySprite*>(node) != nullptr;
+    return !node || hasTrait(node, kTraitGameplay);
+}
+
+bool isSliceHost(CCNode* node) {
+    return node && hasTrait(node, kTraitSlice);
+}
+
+bool hasGlassPlate(CCNode* node) {
+    return node && node->getChildByID("paimon-glass-node"_spr) != nullptr;
+}
+
+// a ButtonSprite whose background already carries its plate.
+bool buttonSpriteDecorated(ButtonSprite* button) {
+    if (!button) return false;
+    if (button->m_BGSprite) return hasGlassPlate(button->m_BGSprite);
+    return button->m_subBGSprite && hasGlassPlate(button->m_subBGSprite);
 }
 
 // Cached lookup tables from CCTexture2D* and (CCTexture2D*, quantized rect, rotated)
@@ -224,7 +303,9 @@ struct SkinFrame {
 };
 
 std::vector<SkinFrame>& skinFrames() {
-    static std::vector<SkinFrame> frames;
+    // leaked on purpose: the retained frames keep their sheet textures alive,
+    // which must not be released by a static destructor after the gl context is gone.
+    static auto& frames = *new std::vector<SkinFrame>();
     return frames;
 }
 
@@ -404,6 +485,7 @@ GlassButtonSpec classifyButtonSpriteImage(CCSprite* image) {
         spec.shape = GlassShape::SpriteMask;
         spec.glyph = GlassGlyph::None;
         spec.requiresOverlayChild = false;
+        spec.overlayFallback = true;
     }
     if (spec.mirrorArrow && image->isFlipX()) {
         spec.glyph = GlassGlyph::ChevronRight;
@@ -417,6 +499,9 @@ void applySpriteSpec(GlassNode* plate, CCSprite* image, GlassButtonSpec const& s
     plate->setSpriteStyle(spec.spriteStyle);
     plate->setGlyph(spec.glyph);
     plate->setSkinColor(spec.color);
+    plate->setOverlayFallback(spec.overlayFallback);
+    plate->setArtBox(spec.art);
+    plate->setSecondBodyHue(spec.secondBodyHue);
     if (spec.shape == GlassShape::Circle) {
         plate->setFillFactor(0.86f);
     } else if (spec.shape == GlassShape::RoundedSquare || spec.shape == GlassShape::Pill) {
@@ -428,12 +513,21 @@ void applySpriteSpec(GlassNode* plate, CCSprite* image, GlassButtonSpec const& s
 }
 
 bool decorateButtonLeaf(CCNode* node) {
-    if (!node || isGameplayOrContentNode(node)) return false;
-    if (auto* bs = typeinfo_cast<ButtonSprite*>(node)) {
-        decorateButtonSprite(bs);
+    if (!node) return false;
+    std::uint32_t const traits = traitsOf(node);
+    if (traits & kTraitGameplay) return false;
+    if (traits & kTraitButtonSprite) {
+        auto* bs = typeinfo_cast<ButtonSprite*>(node);
+        if (!buttonSpriteDecorated(bs)) decorateButtonSprite(bs);
         return true;
     }
-    if (isSliceHost(node)) {
+    // a plate re-classifies its sprite itself when the frame changes, so a
+    // rescan skips the string matching. Only contour glass chosen for lack
+    // of an overlay child is looked at again, in case the child arrived.
+    if (auto* plate = typeinfo_cast<GlassNode*>(node->getChildByID("paimon-glass-node"_spr))) {
+        if (!plate->overlayFallback() || !hasVisibleOverlayChild(node)) return true;
+    }
+    if (traits & kTraitSlice) {
         auto* tex = sliceTexture(node);
         if (!tex) return false;
         auto const texName = textureNameOf(tex);
@@ -449,7 +543,7 @@ bool decorateButtonLeaf(CCNode* node) {
         }
         return true;
     }
-    auto* image = typeinfo_cast<CCSprite*>(node);
+    auto* image = (traits & kTraitSprite) ? typeinfo_cast<CCSprite*>(node) : nullptr;
     if (!image || image->getBatchNode() || !image->getTexture()) return false;
     auto const size = effectiveUiSize(image);
     float const minSide = std::min(std::abs(size.width), std::abs(size.height));
@@ -477,12 +571,14 @@ void decorateSpriteButtonImage(CCNode* node) {
 
 void decorateMenuItem(CCMenuItemSprite* item) {
     if (!item || !GlassRuntime::get().allows(GlassScope::Buttons)) return;
-    decorateSpriteButtonImage(item->getNormalImage());
-    if (auto* sel = item->getSelectedImage(); sel && sel != item->getNormalImage()) {
+    auto* normal = paimon::safeNormalImage(item);
+    auto* sel = paimon::safeSelectedImage(item);
+    auto* dis = paimon::safeDisabledImage(item);
+    decorateSpriteButtonImage(normal);
+    if (sel && sel != normal) {
         decorateSpriteButtonImage(sel);
     }
-    if (auto* dis = item->getDisabledImage();
-        dis && dis != item->getNormalImage() && dis != item->getSelectedImage()) {
+    if (dis && dis != normal && dis != sel) {
         decorateSpriteButtonImage(dis);
     }
 }
@@ -507,6 +603,22 @@ void decorateListLayer(CCLayerColor* list, GlassKind kind) {
                 borderPlate->setFillFactor(1.f);
             }
         }
+    }
+}
+
+// a list row's flat fill becomes a recessed glass row: its children
+// (labels, buttons, Paimbnails thumbnails inside the background) stay on top.
+void decorateListRow(TableViewCell* cell) {
+    // transparent list mode hides the fill by squashing it, so keep away.
+    if (GlassRuntime::get().transparentRows()) return;
+    auto* bg = cell ? cell->m_backgroundLayer : nullptr;
+    if (!bg || !bg->isVisible() || bg->getOpacity() < 120 || typeinfo_cast<CCLayerGradient*>(bg)) return;
+    auto const size = bg->getScaledContentSize();
+    if (std::min(std::abs(size.width), std::abs(size.height)) < 14.f) return;
+    if (auto* plate = attachGlass(bg, GlassKind::Well, GlassScope::Popups)) {
+        // rows tile edge to edge; their inner shadow and hairline separate them.
+        plate->setCornerRadius(0.f);
+        plate->setListRow(true);
     }
 }
 
@@ -535,7 +647,7 @@ void decorateSlider(Slider* slider) {
     }
     if (runtime.allows(GlassScope::Buttons) && slider->m_touchLogic && slider->m_touchLogic->m_thumb) {
         auto* thumb = slider->m_touchLogic->m_thumb;
-        for (CCNode* img : {thumb->getNormalImage(), thumb->getSelectedImage()}) {
+        for (CCNode* img : {paimon::safeNormalImage(thumb), paimon::safeSelectedImage(thumb)}) {
             auto* spr = typeinfo_cast<CCSprite*>(img);
             if (!spr || spr->getBatchNode() || !spr->getTexture()) continue;
             auto const texName = textureNameOf(spr->getTexture());
@@ -633,30 +745,38 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
 
         // Skip plates, gameplay layers, nested overlays (watched separately),
         // bitmap labels and sprite batches.
-        if (typeinfo_cast<GlassNode*>(node) || isGameplayOrContentNode(node) ||
-            typeinfo_cast<FLAlertLayer*>(node) || typeinfo_cast<GJDropDownLayer*>(node) ||
-            typeinfo_cast<DialogLayer*>(node) || typeinfo_cast<CCLabelBMFont*>(node) ||
-            typeinfo_cast<CCSpriteBatchNode*>(node)) {
+        std::uint32_t const traits = traitsOf(node);
+        if (traits & (kTraitGlass | kTraitGameplay | kTraitOverlay | kTraitLabel | kTraitBatch)) {
+            continue;
+        }
+        // a plain node (CCMenu, CCNode, CCLayer...) only leads to its children.
+        constexpr std::uint32_t kInteresting = kTraitButtonSprite | kTraitMenuItemSprite |
+            kTraitSlider | kTraitScrollbar | kTraitTextInput | kTraitListBorders | kTraitSongWidget |
+            kTraitCommentList | kTraitListLayer | kTraitSlice | kTraitSprite | kTraitTableCell;
+        if (!(traits & kInteresting)) {
+            pushChildren(node, depth + 1, item.inScroll || (traits & kTraitScroll) != 0);
             continue;
         }
 
-        if (auto* bs = typeinfo_cast<ButtonSprite*>(node)) {
-            if (allowButtons) decorateButtonSprite(bs);
+        if (traits & kTraitButtonSprite) {
+            auto* bs = typeinfo_cast<ButtonSprite*>(node);
+            // decorated buttons keep their plate; skin swaps go through updateBGImage.
+            if (allowButtons && !buttonSpriteDecorated(bs)) decorateButtonSprite(bs);
             continue;
         }
-        if (auto* itemSprite = typeinfo_cast<CCMenuItemSprite*>(node)) {
-            if (allowButtons) decorateMenuItem(itemSprite);
+        if (traits & kTraitMenuItemSprite) {
+            if (allowButtons) decorateMenuItem(typeinfo_cast<CCMenuItemSprite*>(node));
             continue;
         }
-        if (auto* slider = typeinfo_cast<Slider*>(node)) {
-            decorateSlider(slider);
+        if (traits & kTraitSlider) {
+            decorateSlider(typeinfo_cast<Slider*>(node));
             continue;
         }
-        if (auto* scrollbar = typeinfo_cast<Scrollbar*>(node)) {
-            decorateScrollbar(scrollbar);
+        if (traits & kTraitScrollbar) {
+            decorateScrollbar(typeinfo_cast<Scrollbar*>(node));
             continue;
         }
-        if (auto* input = typeinfo_cast<TextInput*>(node)) {
+        if (auto* input = (traits & kTraitTextInput) ? typeinfo_cast<TextInput*>(node) : nullptr) {
             if (decorateNestedPanels) {
                 if (auto* bg = input->getBGSprite(); bg && bg->isVisible() && bg->getOpacity() >= 10) {
                     attachGlass(bg, nestedContainerKind, GlassScope::Popups);
@@ -664,28 +784,33 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
             }
             continue;
         }
-        if (auto* borders = typeinfo_cast<ListBorders*>(node)) {
+        if (auto* borders = (traits & kTraitListBorders) ? typeinfo_cast<ListBorders*>(node) : nullptr) {
             if (decorateNestedPanels) decorateListBorders(borders);
             continue;
         }
-        if (auto* songWidget = typeinfo_cast<CustomSongWidget*>(node)) {
+        if (auto* songWidget = (traits & kTraitSongWidget) ? typeinfo_cast<CustomSongWidget*>(node) : nullptr) {
             if (decorateNestedPanels && songWidget->m_bgSpr && songWidget->m_bgSpr->isVisible()) {
                 attachGlass(songWidget->m_bgSpr, nestedContainerKind, GlassScope::Popups);
             }
             pushChildren(node, depth + 1, item.inScroll);
             continue;
         }
-        if (auto* commentList = typeinfo_cast<GJCommentListLayer*>(node)) {
+        if (auto* commentList = (traits & kTraitCommentList) ? typeinfo_cast<GJCommentListLayer*>(node) : nullptr) {
             if (decorateNestedPanels) decorateListLayer(commentList, nestedContainerKind);
             pushChildren(node, depth + 1, item.inScroll);
             continue;
         }
-        if (auto* listLayer = typeinfo_cast<GJListLayer*>(node)) {
+        if (traits & kTraitTableCell) {
+            if (decorateNestedPanels && item.inScroll) decorateListRow(typeinfo_cast<TableViewCell*>(node));
+            pushChildren(node, depth + 1, item.inScroll);
+            continue;
+        }
+        if (auto* listLayer = (traits & kTraitListLayer) ? typeinfo_cast<GJListLayer*>(node) : nullptr) {
             if (decorateNestedPanels) decorateListLayer(listLayer, nestedContainerKind);
             pushChildren(node, depth + 1, item.inScroll);
             continue;
         }
-        if (isSliceHost(node)) {
+        if (traits & kTraitSlice) {
             if (decorateNestedPanels && node != opts.mainBackground && !hasGlassPlate(node) &&
                 isEligibleUiPanelSlice(node, !opts.inPopup)) {
                 attachGlass(node, nestedContainerKind, GlassScope::Popups);
@@ -693,14 +818,14 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
             pushChildren(node, depth + 1, item.inScroll);
             continue;
         }
-        if (auto* sprite = typeinfo_cast<CCSprite*>(node)) {
-            if (opts.outCorners && isCornerArt(sprite)) {
+        if (opts.outCorners && (traits & kTraitSprite)) {
+            auto* sprite = typeinfo_cast<CCSprite*>(node);
+            if (isCornerArt(sprite)) {
                 opts.outCorners->push_back(sprite);
                 continue;
             }
         }
-        bool const childInScroll = item.inScroll || (typeinfo_cast<CCScrollLayerExt*>(node) != nullptr);
-        pushChildren(node, depth + 1, childInScroll);
+        pushChildren(node, depth + 1, item.inScroll || (traits & kTraitScroll) != 0);
     }
 }
 
@@ -799,28 +924,26 @@ std::size_t layoutOf(CCNode* container) {
     auto* children = container->getChildren();
     std::size_t hash = children ? children->count() : 0;
     if (!children) return hash;
+    constexpr std::uint32_t kOpaque = kTraitLabel | kTraitGlass | kTraitBatch;
     for (auto* child : CCArrayExt<CCNode*>(children)) {
         hash = hash * 1099511628211ull + reinterpret_cast<std::uintptr_t>(child);
-        if (!child || typeinfo_cast<CCLabelBMFont*>(child) ||
-            typeinfo_cast<GlassNode*>(child) || typeinfo_cast<CCSpriteBatchNode*>(child) ||
-            isGameplayOrContentNode(child)) {
-            continue;
-        }
+        std::uint32_t const traits = traitsOf(child);
+        if (!child || (traits & (kOpaque | kTraitGameplay))) continue;
         hash += child->getChildrenCount();
         if (hasValidChildren(child)) {
             for (auto* grand : CCArrayExt<CCNode*>(child->getChildren())) {
                 hash = hash * 1099511628211ull + reinterpret_cast<std::uintptr_t>(grand);
-                if (grand && !typeinfo_cast<CCLabelBMFont*>(grand) &&
-                    !typeinfo_cast<GlassNode*>(grand) && !typeinfo_cast<CCSpriteBatchNode*>(grand)) {
+                if (grand && !(traitsOf(grand) & kOpaque)) {
                     hash += grand->getChildrenCount();
                 }
             }
         }
-        if (auto* list = typeinfo_cast<GJListLayer*>(child)) {
-            if (list->m_listView && hasValidChildren(list->m_listView)) {
+        if (traits & kTraitListLayer) {
+            auto* list = typeinfo_cast<GJListLayer*>(child);
+            if (list && list->m_listView && hasValidChildren(list->m_listView)) {
                 hash = hash * 1099511628211ull + list->m_listView->getChildrenCount();
             }
-        } else if (auto* commentList = typeinfo_cast<GJCommentListLayer*>(child)) {
+        } else if (auto* commentList = (traits & kTraitCommentList) ? typeinfo_cast<GJCommentListLayer*>(child) : nullptr) {
             if (commentList->m_list && hasValidChildren(commentList->m_list)) {
                 hash = hash * 1099511628211ull + commentList->m_list->getChildrenCount();
             }
@@ -900,6 +1023,22 @@ void watchNode(CCNode* root, unsigned frame) {
         retry->host = newHost;
         retry->layout = layoutOf(tracked);
     }
+}
+
+// the visible popup / dropdown / dialog drawn last among `parent`'s children.
+CCNode* topOverlayOf(CCNode* parent) {
+    if (!hasValidChildren(parent)) return nullptr;
+    CCNode* top = nullptr;
+    int topZ = 0;
+    for (auto* child : CCArrayExt<CCNode*>(parent->getChildren())) {
+        if (!child || !child->isVisible() || !hasTrait(child, kTraitOverlay)) continue;
+        int const z = child->getZOrder();
+        if (!top || z >= topZ) {
+            top = child;
+            topZ = z;
+        }
+    }
+    return top;
 }
 
 void watchScene(CCScene* scene, unsigned frame) {
@@ -1007,6 +1146,7 @@ void decorateButtonSprite(ButtonSprite* button) {
             spec.shape = GlassShape::SpriteMask;
             spec.glyph = GlassGlyph::None;
             spec.requiresOverlayChild = false;
+            spec.overlayFallback = true;
         }
         if (auto* plate = attachGlass(subBg, GlassKind::Button, GlassScope::Buttons)) {
             applySpriteSpec(plate, subBg, spec);
@@ -1109,8 +1249,13 @@ void watchPopups() {
     auto* scene = director ? director->getRunningScene() : nullptr;
     if (!scene || !GlassRuntime::get().active()) {
         watches.clear();
+        GlassRuntime::get().setInputRoot(nullptr);
         return;
     }
+    // overlays draw above the scene, so their popups take input first.
+    CCNode* input = topOverlayOf(OverlayManager::get());
+    if (!input) input = topOverlayOf(scene);
+    GlassRuntime::get().setInputRoot(input);
 
     unsigned const frame = director->getTotalFrames();
     watchScene(scene, frame);

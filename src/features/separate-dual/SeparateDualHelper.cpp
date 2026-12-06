@@ -80,8 +80,9 @@ constexpr ExhaustAnim kExhaustAnims[] = {
 } // namespace
 
 DualKitVault* DualKitVault::get() {
-    static DualKitVault instance;
-    return &instance;
+    // Heap-leaked so WeakRef members never run in atexit after GD/WeakRefPool teardown.
+    static auto* instance = new DualKitVault();
+    return instance;
 }
 
 void DualKitVault::resetRunState() {

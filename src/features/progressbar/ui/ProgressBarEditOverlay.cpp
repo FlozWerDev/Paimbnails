@@ -22,8 +22,9 @@ struct DetachedEntry {
     geode::WeakRef<cocos2d::CCNode> parent;       // checked on re-attach, may die mid-edit
     int                         zOrder = 0;
 };
-std::vector<DetachedEntry> s_detached;
-Ref<ProgressBarEditOverlay> s_activeOverlay;
+// Heap-leaked so Ref/WeakRef<CCNode> never run in atexit after GD/WeakRefPool teardown.
+std::vector<DetachedEntry>& s_detached = *new std::vector<DetachedEntry>();
+Ref<ProgressBarEditOverlay>& s_activeOverlay = *new Ref<ProgressBarEditOverlay>();
 
 CCNode* findProgressBar(CCNode* root) {
     return ProgressBarManager::get().getActiveBarNode(root);

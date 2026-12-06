@@ -1,5 +1,6 @@
 #include "ChatImageViewerPopup.hpp"
 
+#include "../../core/ModAuthFlow.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
 #include "../../utils/AnimatedGIFSprite.hpp"
 #include "../../utils/ClipboardImage.hpp"
@@ -125,7 +126,7 @@ bool ChatImageViewerPopup::initViewer(
     // Bottom action buttons
     auto idOpt = paimon::community::currentIdentity();
     bool const isOwner = idOpt && m_senderAccountID > 0 && idOpt->accountID == m_senderAccountID;
-    bool const isMod = !HttpClient::get().getModCode().empty();
+    bool const isMod = paimon::modauth::isVerified() || !HttpClient::get().getModCode().empty();
     bool const canDelete = isOwner || isMod;
 
     std::vector<CCMenuItemSpriteExtra*> actions;

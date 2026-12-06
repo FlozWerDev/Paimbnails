@@ -10,11 +10,13 @@
 #include "../../../utils/HttpClient.hpp"
 #include "../../../utils/ThreadPool.hpp"
 
+#include <Geode/loader/Dirs.hpp>
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/ui/PopupManager.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 
 using namespace geode::prelude;
 
@@ -76,7 +78,8 @@ void pruneDiskCache(std::filesystem::path const& dir) {
     if (!std::filesystem::exists(dir, ec) || ec) return;
 
     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> entries;
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (paimon::isRuntimeShuttingDown()) return;
         if (ec) break;
         if (!entry.is_regular_file(ec)) continue;
@@ -205,7 +208,7 @@ void LevelThumbsClient::fetchThumbnail(int levelID, Quality quality, DataCallbac
         return;
     }
 
-    if (isNotFound(levelID) || !isLevelThumbsModActive()) {
+    if (isNotFound(levelID) || !isLevelThumbsModInstalled()) {
         Loader::get()->queueInMainThread([callback = std::move(callback)]() mutable {
             if (paimon::isRuntimeShuttingDown()) return;
             callback(false, {});
@@ -363,18 +366,63 @@ void LevelThumbsClient::clearDiskCache() {
     }
 }
 
+namespace {
+
+bool scanModsDirForLevelThumbs() {
+    auto const modsDir = paimon::paths::toStdPath(geode::dirs::getModsDir());
+    if (modsDir.empty()) return false;
+
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(modsDir / "cdc.level_thumbnails.geode", ec) && !ec) {
+        return true;
+    }
+
+    ec.clear();
+    if (!std::filesystem::is_directory(modsDir, ec) || ec) return false;
+
+    for (std::filesystem::directory_iterator it(modsDir, ec), end; it != end; it.increment(ec)) {
+        if (ec) break;
+        std::error_code fileEc;
+        if (!it->is_regular_file(fileEc) || fileEc) continue;
+        auto name = paimon::paths::toUtf8(it->path().filename());
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (name == "cdc.level_thumbnails.geode" ||
+            ((name.starts_with("cdc.level_thumbnails-") || name.starts_with("cdc.level_thumbnails_")) &&
+             name.ends_with(".geode"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasLevelThumbsInModsDirCached() {
+    static auto* s_mutex = new std::mutex();
+    static bool s_cached = false;
+    static std::chrono::steady_clock::time_point s_lastCheck{};
+
+    auto const now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(*s_mutex);
+    if (s_lastCheck.time_since_epoch().count() != 0 &&
+        now - s_lastCheck < std::chrono::seconds(3)) {
+        return s_cached;
+    }
+    s_cached = scanModsDirForLevelThumbs();
+    s_lastCheck = now;
+    return s_cached;
+}
+
+} // namespace
+
 bool isLevelThumbsModInstalled() {
+    if (hasLevelThumbsInModsDirCached()) return true;
     auto* loader = Loader::get();
     return loader && loader->isModInstalled(kLevelThumbsMod);
 }
 
-bool isLevelThumbsModActive() {
-    auto* loader = Loader::get();
-    return loader && loader->isModLoaded(kLevelThumbsMod);
-}
-
 bool fallbackEnabled() {
-    return paimon::modules::isEnabled(kModuleID) && isLevelThumbsModActive();
+    return paimon::modules::isEnabled(kModuleID) && isLevelThumbsModInstalled();
 }
 
 void maybePromptToInstallLevelThumbs() {
@@ -386,32 +434,23 @@ void maybePromptToInstallLevelThumbs() {
 
     Loader::get()->queueInMainThread([]() {
         if (paimon::isRuntimeShuttingDown()) return;
-        // installed and enabled while the prompt was queued: nothing to ask.
-        if (isLevelThumbsModActive()) {
+        // installed while the prompt was queued: nothing to ask.
+        if (isLevelThumbsModInstalled()) {
             s_promptQueued.store(false, std::memory_order_release);
             return;
         }
 
-        bool const installed = isLevelThumbsModInstalled();
         auto popup = PopupManager::get().quickPopup(
             paimon::loc::tr("levelthumbs.prompt.title", "Level Thumbnails"),
-            installed
-                ? paimon::loc::tr("levelthumbs.prompt.body_disabled",
-                    "The thumbnail fallback uses the <cg>Level Thumbnails</c> mod, which is installed but disabled.\n\nEnable it and restart the game to show thumbnails for levels that have none in Paimbnails.")
-                : paimon::loc::tr("levelthumbs.prompt.body_missing",
-                    "The thumbnail fallback uses the <cg>Level Thumbnails</c> mod, which is not installed.\n\nDownload it to show thumbnails for levels that have none in Paimbnails."),
+            paimon::loc::tr("levelthumbs.prompt.body_missing",
+                "The thumbnail fallback uses the <cg>Level Thumbnails</c> mod, which is not installed.\n\nDownload it to show thumbnails for levels that have none in Paimbnails."),
             paimon::loc::tr("levelthumbs.prompt.later", "Not Now"),
-            installed ? paimon::loc::tr("levelthumbs.prompt.open", "Open Mod")
-                      : paimon::loc::tr("levelthumbs.prompt.download", "Download"),
+            paimon::loc::tr("levelthumbs.prompt.download", "Download"),
             [](FLAlertLayer*, bool btn2) {
                 if (!btn2) return;
-                if (auto* mod = Loader::get()->getInstalledMod(kLevelThumbsMod)) {
-                    geode::openInfoPopup(mod);
-                } else {
-                    // not installed: Geode resolves the server page, which
-                    // is where the download button lives.
-                    (void)geode::openInfoPopup(std::string(kLevelThumbsMod));
-                }
+                // not installed: Geode resolves the server page, which
+                // is where the download button lives.
+                (void)geode::openInfoPopup(std::string(kLevelThumbsMod));
             },
             380.f
         );
@@ -421,7 +460,7 @@ void maybePromptToInstallLevelThumbs() {
 
 bool shouldFallback(int levelID) {
     if (levelID <= 0 || !paimon::modules::isEnabled(kModuleID)) return false;
-    if (!isLevelThumbsModActive()) {
+    if (!isLevelThumbsModInstalled()) {
         maybePromptToInstallLevelThumbs();
         return false;
     }

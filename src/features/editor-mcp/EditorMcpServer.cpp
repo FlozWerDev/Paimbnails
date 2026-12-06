@@ -1,5 +1,9 @@
 #ifdef GEODE_IS_WINDOWS
 #include <winsock.h>
+// winsock.h (pulled in by the pch) lacks this winsock2.h constant
+#ifndef SO_EXCLUSIVEADDRUSE
+#define SO_EXCLUSIVEADDRUSE ((int)(~SO_REUSEADDR))
+#endif
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -42,6 +46,9 @@ constexpr char const* kPortSetting = "editor-mcp-port";
 constexpr uint16_t kDefaultPort = 21690;
 constexpr int kListenBacklog = 16;
 constexpr size_t kMaxRequestBodyBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxRequestHeaderBytes = 64 * 1024;
+// total budget for reading one request across every recv(); the accept loop is serial
+constexpr auto kRequestReadBudget = std::chrono::seconds(5);
 
 #ifdef GEODE_IS_WINDOWS
 using SocketHandle = SOCKET;
@@ -69,6 +76,25 @@ void setSocketTimeouts(SocketHandle s, int recvMs, int sendMs) {
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &r, sizeof(r));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &w, sizeof(w));
 #endif
+}
+
+void setRecvTimeout(SocketHandle s, int recvMs) {
+#ifdef GEODE_IS_WINDOWS
+    DWORD r = static_cast<DWORD>(recvMs);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char const*>(&r), sizeof(r));
+#else
+    timeval r{recvMs / 1000, (recvMs % 1000) * 1000};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &r, sizeof(r));
+#endif
+}
+
+// recv() that never waits past the shared request deadline; returns -1 once it has expired
+int recvBefore(SocketHandle s, char* buf, size_t len, std::chrono::steady_clock::time_point deadline) {
+    auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - std::chrono::steady_clock::now()).count();
+    if (left <= 0) return -1;
+    setRecvTimeout(s, static_cast<int>(std::min<long long>(left, 3000)));
+    return ::recv(s, buf, static_cast<int>(len), 0);
 }
 
 bool sendAll(SocketHandle client, std::string_view data) {
@@ -101,14 +127,23 @@ std::string trimAscii(std::string_view sv) {
     return std::string(sv.substr(a, b - a));
 }
 
+// exact loopback host:port only; a missing Host is rejected so dns rebinding cannot slip through
 bool isValidLocalHost(std::string const& hostHeader, uint16_t port) {
-    if (hostHeader.empty()) return true; // non-browser local clients may omit Host
     std::string const h = toLowerCopy(trimAscii(hostHeader));
+    if (h.empty()) return false;
     std::string const portStr = std::to_string(port);
-    return h == "localhost" || h == "127.0.0.1" || h == "[::1]" ||
-           h == ("localhost:" + portStr) ||
-           h == ("127.0.0.1:" + portStr) ||
-           h == ("[::1]:" + portStr);
+    return h == ("localhost:" + portStr) || h == ("127.0.0.1:" + portStr);
+}
+
+// json-rpc must arrive as application/json; text/plain etc. are cors "simple" requests a web page can send
+bool isJsonContentType(std::unordered_map<std::string, std::string> const& headers) {
+    auto it = headers.find("content-type");
+    if (it == headers.end()) return false;
+    std::string const ct = toLowerCopy(trimAscii(it->second));
+    std::string_view const kJson = "application/json";
+    if (!ct.starts_with(kJson)) return false;
+    return ct.size() == kJson.size() || ct[kJson.size()] == ';' ||
+           ct[kJson.size()] == ' ' || ct[kJson.size()] == '\t';
 }
 
 std::string buildHttpResponse(
@@ -124,10 +159,6 @@ std::string buildHttpResponse(
         "Content-Length: {}\r\n"
         "Connection: close\r\n"
         "Cache-Control: no-store\r\n"
-        "Access-Control-Allow-Origin: *\r\n"
-        "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n"
-        "Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id, Last-Event-ID\r\n"
-        "Access-Control-Expose-Headers: Mcp-Session-Id\r\n"
         "{}\r\n",
         code, reason, contentType, body.size(), extraHeaders
     );
@@ -145,6 +176,7 @@ bool decodeChunkedBody(std::string_view raw, std::string& outBody) {
         size_t semi = sizeLine.find(';');
         if (semi != std::string_view::npos) sizeLine = sizeLine.substr(0, semi);
         size_t chunkSize = 0;
+        bool hasDigit = false;
         for (char c : sizeLine) {
             if (c == ' ' || c == '\t') continue;
             int digit = -1;
@@ -152,12 +184,15 @@ bool decodeChunkedBody(std::string_view raw, std::string& outBody) {
             else if (c >= 'a' && c <= 'f') digit = 10 + (c - 'a');
             else if (c >= 'A' && c <= 'F') digit = 10 + (c - 'A');
             else return false;
+            hasDigit = true;
+            if (chunkSize > kMaxRequestBodyBytes) return false;
             chunkSize = (chunkSize << 4) | static_cast<size_t>(digit);
         }
+        if (!hasDigit) return false;
         pos = lineEnd + 2;
         if (chunkSize == 0) return true;
-        if (outBody.size() + chunkSize > kMaxRequestBodyBytes) return false;
-        if (pos + chunkSize + 2 > raw.size()) return false;
+        if (chunkSize > kMaxRequestBodyBytes - outBody.size()) return false;
+        if (pos > raw.size() || chunkSize > raw.size() - pos || raw.size() - pos - chunkSize < 2) return false;
         outBody.append(raw.substr(pos, chunkSize));
         pos += chunkSize + 2;
     }
@@ -292,8 +327,9 @@ struct EditorMcpServer::Impl {
     ) {
         totalRequests.fetch_add(1, std::memory_order_relaxed);
 
+        // no cors: browsers are not mcp clients, so preflights are refused
         if (method == "OPTIONS") {
-            return buildHttpResponse(204, "No Content", "text/plain", "");
+            return buildHttpResponse(403, "Forbidden", "text/plain; charset=utf-8", "CORS is not supported");
         }
 
         std::string path = rawTarget;
@@ -354,7 +390,7 @@ struct EditorMcpServer::Impl {
                         return buildHttpResponse(
                             405, "Method Not Allowed", "text/plain; charset=utf-8",
                             "SSE stream on GET /mcp is not offered; use POST /mcp.",
-                            "Allow: POST, DELETE, OPTIONS\r\n"
+                            "Allow: POST, DELETE\r\n"
                         );
                     }
                 }
@@ -374,6 +410,10 @@ struct EditorMcpServer::Impl {
         }
 
         if (method == "POST" && (path == "/mcp" || path == "/")) {
+            if (!isJsonContentType(headers)) {
+                return buildHttpResponse(415, "Unsupported Media Type", "text/plain; charset=utf-8",
+                    "Content-Type must be application/json");
+            }
             auto rpc = dispatchMcpJsonRpc(body);
             std::string extra = fmt::format("Mcp-Session-Id: {}\r\n", sessionId);
             if (rpc.httpStatus == 202 || rpc.body.empty()) {
@@ -388,14 +428,15 @@ struct EditorMcpServer::Impl {
 
     void handleClient(SocketHandle client) {
         setSocketTimeouts(client, 3000, 10000);
+        auto const deadline = std::chrono::steady_clock::now() + kRequestReadBudget;
 
         std::string raw;
         raw.reserve(4096);
         char buf[4096];
         size_t headerEnd = std::string::npos;
 
-        while (raw.size() < 64 * 1024) {
-            int n = ::recv(client, buf, sizeof(buf), 0);
+        while (raw.size() < kMaxRequestHeaderBytes) {
+            int n = recvBefore(client, buf, sizeof(buf), deadline);
             if (n <= 0) break;
             raw.append(buf, static_cast<size_t>(n));
             headerEnd = raw.find("\r\n\r\n");
@@ -430,8 +471,14 @@ struct EditorMcpServer::Impl {
             hPos = next + 2;
         }
 
-        if (auto it = headers.find("host"); it != headers.end() && !isValidLocalHost(it->second, activePort.load())) {
+        auto const hostIt = headers.find("host");
+        if (hostIt == headers.end() || !isValidLocalHost(hostIt->second, activePort.load())) {
             sendAll(client, buildHttpResponse(421, "Misdirected Request", "text/plain", "Invalid Host"));
+            return;
+        }
+        // mcp clients are not browsers; any Origin means a web page is talking to us
+        if (headers.contains("origin")) {
+            sendAll(client, buildHttpResponse(403, "Forbidden", "text/plain", "Origin not allowed"));
             return;
         }
 
@@ -445,7 +492,7 @@ struct EditorMcpServer::Impl {
                     sendAll(client, buildHttpResponse(413, "Payload Too Large", "text/plain", "Body too large"));
                     return;
                 }
-                int n = ::recv(client, buf, sizeof(buf), 0);
+                int n = recvBefore(client, buf, sizeof(buf), deadline);
                 if (n <= 0) break;
                 body.append(buf, static_cast<size_t>(n));
             }
@@ -462,9 +509,13 @@ struct EditorMcpServer::Impl {
                 return;
             }
             while (body.size() < contentLen) {
-                int n = ::recv(client, buf, sizeof(buf), 0);
+                int n = recvBefore(client, buf, sizeof(buf), deadline);
                 if (n <= 0) break;
                 body.append(buf, static_cast<size_t>(n));
+            }
+            if (body.size() < contentLen) {
+                sendAll(client, buildHttpResponse(408, "Request Timeout", "text/plain", "Incomplete body"));
+                return;
             }
             if (body.size() > contentLen) body.resize(contentLen);
         }
@@ -504,7 +555,8 @@ struct EditorMcpServer::Impl {
 
         int reuse = 1;
 #ifdef GEODE_IS_WINDOWS
-        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<char const*>(&reuse), sizeof(reuse));
+        // windows SO_REUSEADDR lets another process steal the bound port; take it exclusively
+        setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char const*>(&reuse), sizeof(reuse));
 #else
         setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 #endif

@@ -166,9 +166,14 @@ void CollabPresence::scheduleRetry(uint64_t gen, int ms) {
 void CollabPresence::handleInvite(std::string const& room, std::string const& fromName) {
     if (room.empty()) return;
 
+    std::string normRoom;
+    normRoom.reserve(room.size());
+    for (unsigned char c : room) {
+        if (std::isalnum(c)) normRoom.push_back(static_cast<char>(std::toupper(c)));
+    }
     // ignore self-invites to our own room; never interrupt an active session.
     auto& mgr = CollabManager::get();
-    if (mgr.connected() && mgr.roomCode() == room) return;
+    if (mgr.connected() && mgr.roomCode() == normRoom) return;
 
     queueInMainThread([room, fromName]() {
         CollabInviteBanner::present(room, fromName);

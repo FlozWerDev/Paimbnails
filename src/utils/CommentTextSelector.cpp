@@ -12,7 +12,8 @@ using namespace cocos2d;
 using namespace paimon;
 
 namespace {
-WeakRef<CommentTextSelector> g_activeSelector;
+// Heap-leaked so WeakRef<CommentTextSelector> never runs in atexit after WeakRefPool teardown.
+WeakRef<CommentTextSelector>& g_activeSelector = *new WeakRef<CommentTextSelector>();
 constexpr float kMinSelectionDistance = 6.f;
 #ifndef GEODE_IS_DESKTOP
 constexpr float kLongPressDelay = 0.35f;

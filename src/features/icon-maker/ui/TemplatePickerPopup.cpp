@@ -64,7 +64,7 @@ bool TemplatePickerPopup::init(IconType type, PickedCallback onPicked,
     addInfoButton("Elegir forma",
         "Toca un icono para copiar su forma. Usa las <cy>flechas</c> para pasar "
         "de pagina o escribe el <cg>numero</c> del icono para saltar directo. Si "
-        "ya tienes otros iconos de este gamemode, la pestana <cy>Mis iconos</c> "
+        "ya tienes otros iconos de este gamemode, la pestaña <cy>Mis iconos</c> "
         "te deja reutilizar sus formas.");
 
     auto const size = m_mainLayer->getContentSize();

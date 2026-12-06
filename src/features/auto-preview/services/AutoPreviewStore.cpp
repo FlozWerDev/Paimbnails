@@ -45,7 +45,8 @@ void AutoPreviewStore::ensureScanned() {
     auto d = dir();
     std::error_code ec;
     if (!std::filesystem::exists(d, ec)) return;
-    for (auto const& entry : std::filesystem::directory_iterator(d, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (ec) break;
         if (!entry.is_regular_file()) continue;
         if (entry.path().extension() != ".rgb") continue;
@@ -203,7 +204,8 @@ void AutoPreviewStore::clearAll() {
         std::error_code ec;
         auto d = dir();
         if (std::filesystem::exists(d, ec)) {
-            for (auto const& entry : std::filesystem::directory_iterator(d, ec)) {
+            for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+                auto const& entry = *paimonDirIt;
                 if (ec) break;
                 if (entry.is_regular_file() && entry.path().extension() == ".rgb") {
                     std::error_code rmEc;

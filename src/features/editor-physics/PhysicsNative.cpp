@@ -676,7 +676,7 @@ GraphValidation validateNativeTriggerGraph(
                     blocks.insert(node.blockID);
                 }
                 if (node.size.x <= 0.f || node.size.y <= 0.f) {
-                    result.errors.emplace_back("Un Collision Block tiene tamano nulo.");
+                    result.errors.emplace_back("Un Collision Block tiene tamaño nulo.");
                 }
                 break;
             case NativeNodeKind::CollisionTrigger:

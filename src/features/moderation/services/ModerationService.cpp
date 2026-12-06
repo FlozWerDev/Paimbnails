@@ -127,7 +127,7 @@ void ModerationService::postQueueAction(std::string const& endpoint, matjson::Va
 
 void ModerationService::addModerator(std::string const& username, std::string const& adminUser, ActionCallback callback) {
     postModeratorChange("/api/admin/add-moderator", username, adminUser,
-                        "moderador anadido con exito", std::move(callback));
+                        "moderador añadido con exito", std::move(callback));
 }
 
 void ModerationService::removeModerator(std::string const& username, std::string const& adminUser, ActionCallback callback) {

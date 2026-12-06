@@ -63,8 +63,21 @@ CPP_TESTS = {
         "src/core/modules/ModuleCatalog.cpp",
         "src/core/modules/ModuleRegistry.cpp",
     ],
+    "paimon_mods_kernel_regression": [
+        "src/features/paimon-mods/kernel/PaiBlockCatalog.cpp",
+        "src/features/paimon-mods/kernel/PaiAst.cpp",
+        "src/features/paimon-mods/kernel/PaiLang.cpp",
+        "src/features/paimon-mods/kernel/PaiCompiler.cpp",
+        "src/features/paimon-mods/kernel/PaiVM.cpp",
+        "src/features/paimon-mods/kernel/StarterMods.cpp",
+        "src/features/paimon-mods/forge/PaiGraph.cpp",
+    ],
     "menu_loop_scan_regression": [],
     "gif_import_regression": [],
+    "gif_import_history_regression": [
+        "src/utils/AtomicFileWrite.cpp",
+        "src/features/gif-import/services/GifImportHistory.cpp",
+    ],
     "image_to_editor_regression": [],
     "packgen_image_regression": ["src/utils/AtomicFileWrite.cpp"],
     "packgen_paint_regression": [],
@@ -260,7 +273,7 @@ def main():
             ("paimon_shop_regression.py", []),
         ):
             run(Path(name).stem, python_command(name, *arguments))
-        if os.name == "nt":
+        if os.name == "nt" or sys.platform.startswith("linux"):
             run("glass_shader_regression", python_command("glass_shader_regression.py"))
         run("review_behavior_regression", python_command("review_behavior_regression.py",
             "--build-dir", str(build)), timeout=240)

@@ -95,4 +95,40 @@ public:
     }
 };
 
+// Pure pointer-identity check against parent->getChildren(); never dereferences candidate.
+inline bool isDirectChildOf(cocos2d::CCNode* parent, cocos2d::CCNode const* candidate) {
+    if (!parent || !candidate) return false;
+    auto* children = parent->getChildren();
+    if (!children) return false;
+    auto const count = children->count();
+    for (unsigned int i = 0; i < count; ++i) {
+        if (children->objectAtIndex(i) == static_cast<cocos2d::CCObject const*>(candidate)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// CCMenuItemSprite stores m_pNormalImage/m_pSelectedImage/m_pDisabledImage as raw pointers.
+// If another mod removes a child directly without calling setNormalImage, those getters can
+// return a dangling pointer. Verify membership in item->getChildren() before dereferencing.
+inline cocos2d::CCNode* safeMenuItemImage(
+    cocos2d::CCMenuItemSprite* item,
+    cocos2d::CCNode* candidate
+) {
+    return isDirectChildOf(item, candidate) ? candidate : nullptr;
+}
+
+inline cocos2d::CCNode* safeNormalImage(cocos2d::CCMenuItemSprite* item) {
+    return item ? safeMenuItemImage(item, item->getNormalImage()) : nullptr;
+}
+
+inline cocos2d::CCNode* safeSelectedImage(cocos2d::CCMenuItemSprite* item) {
+    return item ? safeMenuItemImage(item, item->getSelectedImage()) : nullptr;
+}
+
+inline cocos2d::CCNode* safeDisabledImage(cocos2d::CCMenuItemSprite* item) {
+    return item ? safeMenuItemImage(item, item->getDisabledImage()) : nullptr;
+}
+
 } // namespace paimon

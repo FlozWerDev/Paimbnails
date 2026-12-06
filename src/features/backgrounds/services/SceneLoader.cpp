@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -570,8 +571,17 @@ void halveRgba(std::vector<uint8_t>& pixels, int& width, int& height) {
     pixels.resize(static_cast<size_t>(width) * height * 4);
 }
 
+// read the header first so a forged size is rejected before stb allocates for it
+bool encodedSizeAllowed(uint8_t const* data, size_t size) {
+    if (size == 0 || size > static_cast<size_t>(std::numeric_limits<int>::max())) return false;
+    int w = 0, h = 0, comp = 0;
+    if (!stbi_info_from_memory(data, static_cast<int>(size), &w, &h, &comp)) return false;
+    return w >= 1 && h >= 1 && w <= 16384 && h <= 16384 && uint64_t(w) * h <= 64ull * 1024 * 1024;
+}
+
 bool decodeEncoded(SceneTexture& texture) {
     if (!texture.encoded) return true;
+    if (!encodedSizeAllowed(texture.pixels.data(), texture.pixels.size())) return false;
     int width = 0, height = 0, components = 0;
     auto* pixels = stbi_load_from_memory(texture.pixels.data(),
         static_cast<int>(texture.pixels.size()), &width, &height, &components, 4);
@@ -608,6 +618,7 @@ std::optional<SceneTexture> loadTexture(ScenePackage const& package, std::string
         if (!texture->video && !decodeEncoded(*texture)) return std::nullopt;
         return texture;
     }
+    if (!encodedSizeAllowed(bytes.data(), bytes.size())) return std::nullopt;
     int w = 0, h = 0, comp = 0;
     auto* pixels = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &comp, 4);
     if (!pixels) return std::nullopt;
@@ -740,7 +751,8 @@ void pruneVideoCache(std::filesystem::path const& folder, std::filesystem::path 
     struct File { std::filesystem::path path; std::filesystem::file_time_type time; uintmax_t size; };
     std::vector<File> files;
     uintmax_t total = 0;
-    for (auto const& entry : std::filesystem::directory_iterator(folder, ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(folder, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        auto const& entry = *paimonDirIt;
         if (!entry.is_regular_file(ec)) continue;
         auto const& path = entry.path();
         if (path.extension() == ".tmp") {

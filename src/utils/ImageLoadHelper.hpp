@@ -127,11 +127,22 @@ namespace ImageLoadHelper {
 
     enum class StbDecodeError { None, UnsupportedFormat, InvalidDimensions, DecodeFailed };
 
+    // Only allow PNG/JPEG/GIF/BMP into stb_image for untrusted/network bytes so
+    // exotic stb decoders (TGA/PSD/HDR/PIC/PNM) are not exposed to remote inputs.
+    inline bool isSafeStbMagic(uint8_t const* data, size_t size) {
+        auto const fmt = paimon::format::detect(data, size);
+        return fmt == paimon::format::ImageFormat::PNG ||
+               fmt == paimon::format::ImageFormat::JPEG ||
+               fmt == paimon::format::ImageFormat::GIF ||
+               fmt == paimon::format::ImageFormat::BMP;
+    }
+
     // cpu-only stb decode to rgba32: no gl calls, safe off the main thread.
     // validated against kMaxImageDim before and after decode.
+    // defaults to remote-safe magic allowlist (PNG/JPEG/GIF/BMP + WebP).
     inline std::unique_ptr<unsigned char, decltype(&stbi_image_free)> decodeRGBAFromMemory(
         uint8_t const* fileData, size_t fileSize, int& outW, int& outH,
-        StbDecodeError* outError = nullptr) {
+        StbDecodeError* outError = nullptr, bool allowExoticFormats = false) {
         auto fail = [outError](StbDecodeError error) {
             if (outError) *outError = error;
             return std::unique_ptr<unsigned char, decltype(&stbi_image_free)>(nullptr, &stbi_image_free);
@@ -167,6 +178,9 @@ namespace ImageLoadHelper {
             return std::unique_ptr<unsigned char, decltype(&stbi_image_free)>(raw, &stbi_image_free);
         }
 #endif
+        if (!allowExoticFormats && !isSafeStbMagic(fileData, fileSize)) {
+            return fail(StbDecodeError::UnsupportedFormat);
+        }
         if (!stbi_info_from_memory(fileData, dataSize, &outW, &outH, &channels)) {
             return fail(StbDecodeError::UnsupportedFormat);
         }
@@ -183,7 +197,8 @@ namespace ImageLoadHelper {
         return data;
     }
 
-    inline LoadedImage loadWithSTBFromMemory(uint8_t const* fileData, size_t fileSize, bool copyBuffer = true) {
+    inline LoadedImage loadWithSTBFromMemory(
+        uint8_t const* fileData, size_t fileSize, bool copyBuffer = true, bool allowExoticFormats = false) {
         LoadedImage result;
 
         if (!fileData || fileSize == 0 || fileSize > static_cast<size_t>(std::numeric_limits<int>::max())) {
@@ -193,7 +208,7 @@ namespace ImageLoadHelper {
 
         int w = 0, h = 0;
         StbDecodeError decodeError = StbDecodeError::None;
-        auto data = decodeRGBAFromMemory(fileData, fileSize, w, h, &decodeError);
+        auto data = decodeRGBAFromMemory(fileData, fileSize, w, h, &decodeError, allowExoticFormats);
         if (!data) {
             result.error = decodeError == StbDecodeError::UnsupportedFormat ? "unsupported_image_format"
                 : decodeError == StbDecodeError::InvalidDimensions ? "invalid_dimensions"
@@ -218,7 +233,7 @@ namespace ImageLoadHelper {
             return result;
         }
 
-        return loadWithSTBFromMemory(fileData.data(), fileData.size());
+        return loadWithSTBFromMemory(fileData.data(), fileData.size(), /*copyBuffer=*/true, /*allowExoticFormats=*/true);
     }
 
     // decode a static image, stb_image first, then ccimage.
@@ -246,7 +261,7 @@ namespace ImageLoadHelper {
         }
 
         {
-            auto stbResult = loadWithSTBFromMemory(fileData.data(), fileData.size(), copyBuffer);
+            auto stbResult = loadWithSTBFromMemory(fileData.data(), fileData.size(), copyBuffer, /*allowExoticFormats=*/true);
             if (stbResult.success) return stbResult;
             if (stbResult.error == "invalid_image_data" || stbResult.error == "invalid_dimensions") return stbResult;
         }

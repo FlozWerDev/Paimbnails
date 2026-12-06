@@ -7,6 +7,8 @@
 #include <Geode/utils/cocos.hpp>
 #include "../utils/SpriteHelper.hpp"
 #include "../utils/PaimonDrawNode.hpp"
+#include "../utils/SafeNodeHandle.hpp"
+#include "../core/RuntimeLifecycle.hpp"
 #include "../core/modules/ModuleRegistry.hpp"
 #include "../features/scorecell/ScoreCellSettings.hpp"
 #include "../features/scorecell/fx/ScoreGradientDesign.hpp"
@@ -149,13 +151,13 @@ struct LevelScoreCellHoverData {
 // self-scheduled for reliable updates
 class PaimonLevelScoreCellHelper : public CCNode {
 public:
-    GJLevelScoreCell* m_cell = nullptr;
+    paimon::SafeNodeHandle<GJLevelScoreCell> m_cell;
     LevelScoreCellHoverData m_data;
 
     static PaimonLevelScoreCellHelper* create(GJLevelScoreCell* cell) {
         auto* n = new PaimonLevelScoreCellHelper();
         if (n && n->init()) {
-            n->m_cell = cell;
+            n->m_cell.reset(cell);
             n->autorelease();
             n->scheduleUpdate();
             return n;
@@ -166,11 +168,13 @@ public:
 
     void update(float dt) override {
         CCNode::update(dt);
-        if (!m_cell || !m_cell->getParent()) return;
+        if (paimon::isRuntimeShuttingDown()) return;
+        auto* cell = m_cell.get();
+        if (!cell || !cell->getParent()) return;
         dt = std::clamp(dt, 0.f, 0.05f);
 
         auto& d = m_data;
-        float const target = isPointerOver(m_cell) ? 1.f : 0.f;
+        float const target = isPointerOver(cell) ? 1.f : 0.f;
         if (d.hoverLerp == target && d.pop == target && d.popVel == 0.f) return;
 
         // fast ease in, slightly slower release

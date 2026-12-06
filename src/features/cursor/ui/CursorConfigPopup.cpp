@@ -351,7 +351,7 @@ void CursorConfigPopup::buildGalleryTab() {
     // cells live in geode's contentlayer.
 
     m_emptyGalleryLabel = CCLabelBMFont::create(
-        "Aun no hay cursores aqui.\nUsa + Anadir para importar imagenes, cursores .cur/.ani o un pack .zip.",
+        "Aun no hay cursores aqui.\nUsa + Añadir para importar imagenes, cursores .cur/.ani o un pack .zip.",
         "bigFont.fnt"
     );
     if (m_emptyGalleryLabel) {
@@ -362,7 +362,7 @@ void CursorConfigPopup::buildGalleryTab() {
         m_galleryTab->addChild(m_emptyGalleryLabel, 2);
     }
 
-    auto addSpr = ButtonSprite::create("+ Anadir", "goldFont.fnt", "GJ_button_01.png", 0.7f);
+    auto addSpr = ButtonSprite::create("+ Añadir", "goldFont.fnt", "GJ_button_01.png", 0.7f);
     addSpr->setScale(0.5f);
     auto addBtn = CCMenuItemSpriteExtra::create(addSpr, this, menu_selector(CursorConfigPopup::onAddImage));
     addBtn->setPosition({cx - 55.f, 22.f});
@@ -778,7 +778,7 @@ void CursorConfigPopup::onAddImage(CCObject*) {
         auto* p = static_cast<CursorConfigPopup*>(popup.data());
 
         if (imported.size() == 1) {
-            PaimonNotify::show("Cursor anadido!", NotificationIcon::Success);
+            PaimonNotify::show("Cursor añadido!", NotificationIcon::Success);
         } else {
             PaimonNotify::show(
                 fmt::format("Se importaron {} cursores en un pack nuevo!", imported.size()),
@@ -825,7 +825,7 @@ void CursorConfigPopup::buildSettingsTab() {
 
     auto* lookCard = kit::makeCard(scrollW, "Apariencia", {120, 210, 255}, {
         kit::makeSliderRow(innerW,
-            "Tamano", "Que tan grande se ve el cursor.",
+            "Tamaño", "Que tan grande se ve el cursor.",
             cfg.scale, CURSOR_SCALE_MIN, CURSOR_SCALE_MAX,
             [](double v) { return fmt::format("x{:.2f}", v); },
             [this](double v) {
@@ -870,7 +870,7 @@ void CursorConfigPopup::buildSettingsTab() {
     });
 
     auto* footer = kit::makeHint(scrollW,
-        "Consejo: en la pestana Avanzado puedes cambiar el cursor segun lo que "
+        "Consejo: en la pestaña Avanzado puedes cambiar el cursor segun lo que "
         "toques (botones, texto...) y darle movimiento con retraso.");
 
     m_scrollLayer = kit::makeScrollStack({scrollW, scrollH},
@@ -908,7 +908,7 @@ void CursorConfigPopup::buildAdvancedTab() {
 
     auto* statesCard = kit::makeCard(scrollW, "Estados del cursor", {255, 140, 220}, {
         kit::makeHint(innerW,
-            "Cada estado usa la imagen que le asignes en la pestana Galeria. "
+            "Cada estado usa la imagen que le asignes en la pestaña Galeria. "
             "Si un estado no tiene imagen, se usa la de Normal."),
         kit::makeToggleRow(innerW,
             "Cambiar sobre botones",
@@ -1196,7 +1196,7 @@ void CursorConfigPopup::rebuildTrailControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Tamano", "Grosor de la cinta o de las particulas.",
+            "Tamaño", "Grosor de la cinta o de las particulas.",
             t.size, fx::kSizeMin, fx::kSizeMax,
             [](double v) { return fmt::format("{:.1f}", v); },
             [touch](double v) {
@@ -1919,7 +1919,7 @@ void CursorConfigPopup::rebuildClickControls() {
 
     auto* tuneCard = kit::makeCard(scrollW, "Ajuste fino", {130, 240, 170}, {
         kit::makeSliderRow(innerW,
-            "Tamano", "Escala de las particulas, ondas y rayos.",
+            "Tamaño", "Escala de las particulas, ondas y rayos.",
             c.size, fx::kClickSizeMin, fx::kClickSizeMax,
             [](double value) { return fmt::format("x{:.2f}", value); },
             [touch](double value) {
@@ -1981,7 +1981,7 @@ void CursorConfigPopup::rebuildClickControls() {
     auto* footer = kit::makeHint(scrollW,
         "Funcionan aunque el cursor personalizado este apagado, y en telefono salen donde tocas. "
         "Se dibujan encima de todo y se apagan solos durante el gameplay. "
-        "El engranaje de cada efecto guarda su propio tamano y velocidad.");
+        "El engranaje de cada efecto guarda su propio tamaño y velocidad.");
 
     m_clickScroll = kit::makeScrollStack({scrollW, scrollH},
         {enabled, presetCard, burstCard, holdCard, animCard, soundCard, colorCard,

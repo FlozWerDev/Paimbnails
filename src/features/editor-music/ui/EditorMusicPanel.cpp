@@ -5,6 +5,7 @@
 #include "../services/EditorMusicPlayer.hpp"
 #include "../../menu-music/services/MenuMusicLibrary.hpp"
 #include "../../menu-music/services/SongCoverCache.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
@@ -217,17 +218,37 @@ EditorMusicPanel::~EditorMusicPanel() {
         EditorMusicPlayer::get().removeListener(m_playerListenerToken);
         m_playerListenerToken = 0;
     }
+    if (!paimon::isRuntimeShuttingDown()) {
+        if (auto* dir = CCDirector::get()) {
+            if (auto* td = dir->getTouchDispatcher()) {
+                td->removeDelegate(this);
+            }
+        }
+    }
     EditorMusicPlayer::get().stop();
 }
 
 void EditorMusicPanel::onExit() {
     ++m_coverGen;
+    this->unscheduleAllSelectors();
+    if (auto* dir = CCDirector::get()) {
+        if (auto* td = dir->getTouchDispatcher()) {
+            td->removeDelegate(this);
+        }
+    }
     if (m_playerListenerToken) {
         EditorMusicPlayer::get().removeListener(m_playerListenerToken);
         m_playerListenerToken = 0;
     }
     CCLayer::onExit();
     if (s_instance == this) s_instance = nullptr;
+}
+
+void EditorMusicPanel::cleanup() {
+    // a mod that edits the editor's children inside onExit can make cocos skip
+    // ours; finish it here or the touch handlers (ours + menus) keep us alive.
+    if (this->isRunning()) this->onExit();
+    CCLayer::cleanup();
 }
 
 void EditorMusicPanel::registerWithTouchDispatcher() {

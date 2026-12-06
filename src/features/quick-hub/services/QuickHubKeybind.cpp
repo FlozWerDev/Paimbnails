@@ -30,7 +30,8 @@ struct HoldState {
     WeakRef<CCNode> progressFill;
 };
 
-static HoldState s_hold;
+// Heap-leaked so WeakRef<CCNode> fields never run in atexit after WeakRefPool teardown.
+static HoldState& s_hold = *new HoldState();
 
 void cleanupProgressBar() {
     if (auto bar = s_hold.progressBar.lock()) bar->removeFromParent();

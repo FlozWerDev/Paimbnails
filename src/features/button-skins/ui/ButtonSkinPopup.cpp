@@ -155,10 +155,10 @@ bool ButtonSkinPopup::init() {
     this->addInfoButton("Personalizar boton",
         "Cambia como se ve y suena este boton del juego.\n\n"
         "<cy>Relleno</c>: pinta una <cg>imagen</c>, un <cg>color</c> o un <cg>degradado</c> "
-        "que se acopla a la forma del boton, como si lo pintaras. Ajusta encaje, tamano, "
+        "que se acopla a la forma del boton, como si lo pintaras. Ajusta encaje, tamaño, "
         "posicion, giro, mezcla y opacidad.\n"
         "<cj>Original</c>: tine, aclara u oculta el dibujo del juego.\n"
-        "<co>Forma</c>: tamano, giro y posicion del boton entero.\n"
+        "<co>Forma</c>: tamaño, giro y posicion del boton entero.\n"
         "<cy>Sonido</c>: sonido propio al pulsar o silencio.\n\n"
         "<cg>Aplicar a</c> elige si cambia solo este boton, los iguales de esta pantalla "
         "o los iguales de todo el juego.");
@@ -394,7 +394,7 @@ std::vector<CCNode*> ButtonSkinPopup::buildFillTab(float width) {
                     m_skin.fit = static_cast<SkinFit>(index);
                     markDirty();
                 }),
-            kit::makeSliderRow(inner, "Tamano", nullptr, m_skin.fillScale,
+            kit::makeSliderRow(inner, "Tamaño", nullptr, m_skin.fillScale,
                 limits::kFillScaleMin, limits::kFillScaleMax, percent,
                 [this](double v) { m_skin.fillScale = static_cast<float>(v); markDirty(); }),
             kit::makeSliderRow(inner, "Mover X", nullptr, m_skin.fillOffsetX,
@@ -462,7 +462,7 @@ std::vector<CCNode*> ButtonSkinPopup::buildShapeTab(float width) {
     float const inner = kit::cardInnerWidth(width);
     return {
         kit::makeCard(width, "Boton completo", kShapeAccent, {
-            kit::makeSliderRow(inner, "Tamano", "El area de click crece con el boton.",
+            kit::makeSliderRow(inner, "Tamaño", "El area de click crece con el boton.",
                 m_skin.scale, limits::kScaleMin, limits::kScaleMax, percent,
                 [this](double v) { m_skin.scale = static_cast<float>(v); markDirty(); }),
             kit::makeSliderRow(inner, "Giro", nullptr, m_skin.rotation, -180.0, 180.0, degrees,

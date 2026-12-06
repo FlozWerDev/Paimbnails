@@ -14,7 +14,7 @@
 #include <Geode/binding/GameManager.hpp>
 #include "../utils/Localization.hpp"
 #include "../utils/Debug.hpp"
-#include "../layers/UserThumbnailsLayer.hpp"
+#include "../features/community/ui/CommunityHubLayer.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -46,6 +46,7 @@
 #include "../features/profile-music/ui/ProfileMusicPopup.hpp"
 #include "../features/profiles/ui/RateProfilePopup.hpp"
 #include "../features/profiles/ui/ProfileReviewsPopup.hpp"
+#include "../features/collab-credits/ui/ProfileCollabStat.hpp"
 #include "../features/profiles/services/ProfileImageService.hpp"
 #include "../features/profiles/services/ProfileImageCache.hpp"
 #include "../core/Settings.hpp"
@@ -78,10 +79,11 @@
 #include "../features/profiles/ui/ProfileBgGradientPopup.hpp"
 #include "../features/profiles/services/ProfileGradientEffects.hpp"
 #include "../features/forum/services/ForumApi.hpp"
-#include "../features/profiles/ui/CommentBgSettingsPopup.hpp"
+#include "../features/comment-cards/ui/CommentCardStudioPopup.hpp"
 #include "../features/profiles/ui/CustomBadgePickerPopup.hpp"
 #include "../features/profiles/services/CustomBadgeService.hpp"
 #include "../features/profiles/services/ProfileIdentityStore.hpp"
+#include "../features/profiles/ui/ProfileIdentityPopup.hpp"
 #include "../features/foryou/services/TasteProfile.hpp"
 #include "../features/profiles/ui/ProfileViewsPopup.hpp"
 #include "../features/global-icon/GlobalIconRender.hpp"
@@ -127,6 +129,27 @@ bool profileImgCacheIsLarge(int accountID) {
     auto const size = std::filesystem::file_size(getProfileImgCachePath(accountID), ec);
     return !ec && size > kProfileImgSyncReadLimit;
 }
+
+struct CachedThumbStats {
+    int uploadCount = 0;
+    int creatorRank = 0;
+};
+std::mutex s_thumbStatsCacheMutex;
+std::unordered_map<int, CachedThumbStats> s_thumbStatsCache;
+
+std::optional<CachedThumbStats> cachedThumbStats(int accountID) {
+    if (accountID <= 0) return std::nullopt;
+    std::lock_guard lock(s_thumbStatsCacheMutex);
+    auto it = s_thumbStatsCache.find(accountID);
+    if (it == s_thumbStatsCache.end()) return std::nullopt;
+    return it->second;
+}
+
+void storeThumbStats(int accountID, int uploadCount, int creatorRank) {
+    if (accountID <= 0) return;
+    std::lock_guard lock(s_thumbStatsCacheMutex);
+    s_thumbStatsCache[accountID] = {std::max(0, uploadCount), std::max(0, creatorRank)};
+}
 }
 
 class $modify(PaimonProfilePage, ProfilePage) {
@@ -139,6 +162,12 @@ class $modify(PaimonProfilePage, ProfilePage) {
         None,
         Media,
         Gradient,
+    };
+
+    enum class ThumbnailCountState : uint8_t {
+        Loading,
+        Ready,
+        Unavailable,
     };
 
     struct Fields {
@@ -162,8 +191,6 @@ class $modify(PaimonProfilePage, ProfilePage) {
         bool m_pausedForTemporaryExit = false;
         bool m_audioCleanedUp = false;
         uint32_t m_audioSessionToken = 0;
-        // statsmenu can be rebuilt by other mods; no raw label pointer
-        WeakRef<CCLabelBMFont> m_thumbCountLabel;
         int64_t m_statusLastSeen = 0;
         bool m_statusOnline = false;
 
@@ -177,6 +204,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
         // strong refs: duplicate ids confuse weakref tracking
         Ref<GJCommentListLayer> m_commentListCached = nullptr;
         Ref<CCNode> m_iconBackgroundCached = nullptr;
+        Ref<CCNode> m_iconBackgroundBorderCached = nullptr;
         Ref<CCNode> m_specialBorderCached = nullptr;
         bool m_styleTargetsResolved = false;
         int m_cacheAccountID = 0;
@@ -231,7 +259,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
             std::string const& assetKey, std::string const& primaryFrame,
             geode::CopyableFunction<CCSprite*()> factory, cocos2d::SEL_MenuHandler selector) {
         if (!menu || slot.data()) return;
-        if (menu->getChildByID(id)) return;
+        if (this->getChildByIDRecursive(id)) return;
         auto spr = Assets::loadButtonSprite(assetKey, primaryFrame, std::move(factory));
         scaleToFit(spr, 26.f);
         auto btn = CCMenuItemSpriteExtra::create(spr, this, selector);
@@ -314,7 +342,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
     void createBanButtonInto(CCMenu* menu) {
         if (!menu) return;
-        if (auto* existing = typeinfo_cast<CCMenuItemSpriteExtra*>(menu->getChildByID("ban-user-button"_spr))) {
+        if (auto* existing = typeinfo_cast<CCMenuItemSpriteExtra*>(this->getChildByIDRecursive("ban-user-button"_spr))) {
             m_fields->m_banBtn = existing;
             return;
         }
@@ -378,18 +406,14 @@ class $modify(PaimonProfilePage, ProfilePage) {
             }
         }
 
-        if (auto* usernameMenu = getUsernameMenu()) {
-            if (auto* dot = usernameMenu->getChildByID("paimon-user-status-dot"_spr)) {
-                if (dot->getParent() != usernameMenu) {
-                    dot->retain();
-                    dot->removeFromParent();
-                    usernameMenu->addChild(dot);
-                    dot->release();
-                    if (paimon::settings::profiles::redesignEnabled()) {
-                        if (auto menuNode = typeinfo_cast<CCMenu*>(usernameMenu)) {
-                            menuNode->updateLayout();
-                        }
-                    } else {
+        if (!paimon::settings::profiles::redesignEnabled()) {
+            if (auto* usernameMenu = getUsernameMenu()) {
+                if (auto* dot = this->getChildByIDRecursive("paimon-user-status-dot"_spr)) {
+                    if (dot->getParent() != usernameMenu) {
+                        dot->retain();
+                        dot->removeFromParentAndCleanup(false);
+                        usernameMenu->addChild(dot);
+                        dot->release();
                         paimon::profiles::normalizeVanillaUsernameMenu(this->m_mainLayer, getPopupSize());
                     }
                 }
@@ -547,152 +571,251 @@ class $modify(PaimonProfilePage, ProfilePage) {
         });
     }
 
-    void addCustomBadgeToProfile(std::string const& emoteName) {
-        if (emoteName.empty()) return;
+    static char const* globalRankTrophyFrame(int rank) {
+        if (rank <= 1) return "rankIcon_1_001.png";
+        if (rank <= 10) return "rankIcon_top10_001.png";
+        if (rank <= 50) return "rankIcon_top50_001.png";
+        if (rank <= 100) return "rankIcon_top100_001.png";
+        if (rank <= 200) return "rankIcon_top200_001.png";
+        if (rank <= 500) return "rankIcon_top500_001.png";
+        if (rank <= 1000) return "rankIcon_top1000_001.png";
+        return "rankIcon_all_001.png";
+    }
 
-        // the redesigned header keeps the name row clean; the badge lives in the name popup.
-        if (paimon::settings::profiles::redesignEnabled()) {
-            if (auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer, true)) {
-                store->set({"custom-badge", 2, nullptr, nullptr, emoteName});
+    static CCNode* buildGlobalRankChip(int rank, float height) {
+        auto* root = CCNode::create();
+        if (!root) return nullptr;
+        root->setAnchorPoint({0.5f, 0.5f});
+
+        auto* icon = paimon::SpriteHelper::safeCreateWithFrameName(globalRankTrophyFrame(rank));
+        if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
+
+        auto textStr = fmt::format("Global Rank #{}", GameToolbox::pointsToString(rank));
+        auto* label = CCLabelBMFont::create(textStr.c_str(), "bigFont.fnt");
+        if (!label) return nullptr;
+        label->setScale(std::clamp((height * 0.52f) / std::max(label->getContentHeight(), 1.f), 0.25f, 0.50f));
+        label->setColor({255, 226, 92});
+
+        float const iconTarget = height * 0.85f;
+        float iconW = 0.f;
+        if (icon) {
+            float maxDim = std::max(icon->getContentWidth(), icon->getContentHeight());
+            if (maxDim > 0.f) icon->setScale(iconTarget / maxDim);
+            iconW = icon->getScaledContentSize().width;
+        }
+        float const gap = icon ? 6.f : 0.f;
+        float const labelW = label->getScaledContentSize().width;
+        float const totalW = iconW + gap + labelW;
+
+        root->setContentSize({totalW, height});
+        if (icon) {
+            icon->setAnchorPoint({0.5f, 0.5f});
+            icon->setPosition({iconW * 0.5f, height * 0.5f});
+            root->addChild(icon);
+        }
+        label->setAnchorPoint({0.f, 0.5f});
+        label->setPosition({iconW + gap, height * 0.5f});
+        root->addChild(label);
+        return root;
+    }
+
+    void registerGlobalRankInIdentity(GJUserScore* score) {
+        if (!this->m_mainLayer) return;
+        if (auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer, true)) {
+            store->remove("global-rank");
+            if (score && score->m_globalRank > 0) {
+                int const rank = score->m_globalRank;
+                store->set({
+                    "global-rank", 1,
+                    [rank](float height) { return buildGlobalRankChip(rank, height); },
+                    nullptr,
+                    ""
+                });
+            }
+        }
+    }
+
+    static CCNode* buildThumbnailCountChip(ThumbnailCountState state, int uploadCount, int creatorRank, float height) {
+        auto* root = CCNode::create();
+        if (!root) return nullptr;
+        root->setAnchorPoint({0.5f, 0.5f});
+
+        auto* icon = paimon::SpriteHelper::safeCreate("paim_ui_viewThumb.png"_spr);
+        if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_bigStar_001.png");
+        if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
+
+        auto& loc = Localization::get();
+        std::string const titleKey = loc.getString("profile.identity.thumbnails");
+        std::string textStr;
+        ccColor3B textColor = {205, 212, 224};
+        if (state == ThumbnailCountState::Loading) {
+            textStr = fmt::format("{}: ...", titleKey);
+            textColor = {185, 190, 205};
+        } else if (state == ThumbnailCountState::Unavailable) {
+            textStr = fmt::format("{}: --", titleKey);
+            textColor = {185, 190, 205};
+        } else {
+            textStr = fmt::format("{}: {}", titleKey, GameToolbox::pointsToString(std::max(0, uploadCount)));
+            textColor = uploadCount > 0 ? ccColor3B{110, 235, 255} : ccColor3B{205, 212, 224};
+        }
+
+        auto* label = CCLabelBMFont::create(textStr.c_str(), "bigFont.fnt");
+        if (!label) return nullptr;
+        label->setScale(std::clamp((height * 0.50f) / std::max(label->getContentHeight(), 1.f), 0.25f, 0.46f));
+        label->setColor(textColor);
+
+        CCLabelBMFont* subLabel = nullptr;
+        if (state == ThumbnailCountState::Ready && creatorRank > 0) {
+            auto subStr = fmt::format("Top #{} {}", creatorRank, loc.getString("profile.identity.thumbnails_creators"));
+            subLabel = CCLabelBMFont::create(subStr.c_str(), "chatFont.fnt");
+            if (subLabel) {
+                subLabel->setScale(0.50f);
+                subLabel->setColor({255, 215, 95});
+            }
+        }
+
+        float const chipH = subLabel ? std::max(height, 30.f) : height;
+        float const iconTarget = height * 0.92f;
+        float iconW = 0.f;
+        if (icon) {
+            float maxDim = std::max(icon->getContentWidth(), icon->getContentHeight());
+            if (maxDim > 0.f) icon->setScale(iconTarget / maxDim);
+            iconW = icon->getScaledContentSize().width;
+        }
+        float const gap = icon ? 7.f : 0.f;
+        float const labelW = label->getScaledContentSize().width;
+        float const subW = subLabel ? subLabel->getScaledContentSize().width : 0.f;
+        float const totalW = iconW + gap + std::max(labelW, subW);
+
+        root->setContentSize({totalW, chipH});
+        if (icon) {
+            icon->setAnchorPoint({0.5f, 0.5f});
+            icon->setPosition({iconW * 0.5f, chipH * 0.5f});
+            root->addChild(icon);
+        }
+        label->setAnchorPoint({0.f, 0.5f});
+        if (subLabel) {
+            label->setPosition({iconW + gap, chipH * 0.68f});
+            subLabel->setAnchorPoint({0.f, 0.5f});
+            subLabel->setPosition({iconW + gap, chipH * 0.18f});
+            root->addChild(subLabel);
+        } else {
+            label->setPosition({iconW + gap, chipH * 0.5f});
+        }
+        root->addChild(label);
+        return root;
+    }
+
+    void registerThumbnailsInIdentity(ThumbnailCountState state, int uploadCount, int creatorRank) {
+        if (!this->m_mainLayer) return;
+        if (auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer, true)) {
+            std::function<void()> openCreators;
+            if (paimon::modules::isEnabled("paimbnails.community.menu")) {
+                openCreators = []() {
+                    if (auto* scene = CommunityHubLayer::scene(CommunityHubLayer::Tab::TopCreators)) {
+                        CCDirector::sharedDirector()->pushScene(CCTransitionFade::create(0.35f, scene));
+                    }
+                };
+            }
+            store->set({
+                "thumbnails", 2,
+                [state, uploadCount, creatorRank](float height) {
+                    return buildThumbnailCountChip(state, uploadCount, creatorRank, height);
+                },
+                std::move(openCreators),
+                ""
+            });
+        }
+    }
+
+    void onOpenIdentityPopup(CCObject*) {
+        std::string const name = getViewedUsername();
+        auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer);
+        if (store && !store->entries().empty()) {
+            if (auto* popup = ProfileIdentityPopup::create(name, store)) {
+                popup->show();
             }
             return;
         }
-
-        auto menu = getUsernameMenu();
-        if (!menu) return;
-
-        if (this->getChildByIDRecursive("paimon-custom-badge"_spr)) return;
-
-        auto emoteOpt = paimon::emotes::EmoteService::get().getEmoteByName(emoteName);
-        if (!emoteOpt) return;
-
-        auto emoteInfo = *emoteOpt;
-        float targetHeight = 16.0f;
-
-        Ref<PaimonProfilePage> self = this;
-
-        paimon::emotes::EmoteCache::get().loadEmote(emoteInfo,
-            [self, targetHeight, emoteName](cocos2d::CCTexture2D* tex, bool isGif, std::vector<uint8_t> const& gifData) {
-                if (!tex && !(isGif && !gifData.empty())) return;
-
-                if (isGif && !gifData.empty()) {
-                    auto dataCopy = gifData;
-                    Loader::get()->queueInMainThread([self, targetHeight, emoteName, dataCopy = std::move(dataCopy)]() mutable {
-                        if (paimon::isRuntimeShuttingDown()) return;
-                        if (!self->getParent()) return;
-                        AnimatedGIFSprite::createAsync(dataCopy, emoteName, [self, targetHeight](AnimatedGIFSprite* gifSpr) {
-                            if (!gifSpr || !self->getParent()) return;
-                            auto menu = self->getUsernameMenu();
-                            if (!menu) return;
-                            if (menu->getChildByID("paimon-custom-badge"_spr)) return;
-                            float maxDim = std::max(gifSpr->getContentWidth(), gifSpr->getContentHeight());
-                            if (maxDim > 0) gifSpr->setScale(targetHeight / maxDim);
-                            auto btn = CCMenuItemSpriteExtra::create(gifSpr, self, nullptr);
-                            btn->setID("paimon-custom-badge"_spr);
-                            menu->addChild(btn);
-                            paimon::profiles::normalizeVanillaUsernameMenu(self->m_mainLayer, self->getPopupSize());
-                        });
-                    });
-                } else {
-                    geode::Ref<cocos2d::CCTexture2D> texRef = tex;
-                    Loader::get()->queueInMainThread([self, texRef, targetHeight]() {
-                        if (paimon::isRuntimeShuttingDown()) return;
-                        if (!self->getParent()) return;
-                        auto menu = self->getUsernameMenu();
-                        if (!menu) return;
-                        if (menu->getChildByID("paimon-custom-badge"_spr)) return;
-                        auto* spr = CCSprite::createWithTexture(texRef.data());
-                        if (!spr) return;
-                        float maxDim = std::max(spr->getContentWidth(), spr->getContentHeight());
-                        if (maxDim > 0) spr->setScale(targetHeight / maxDim);
-                        auto btn = CCMenuItemSpriteExtra::create(spr, self, nullptr);
-                        btn->setID("paimon-custom-badge"_spr);
-                        menu->addChild(btn);
-                        paimon::profiles::normalizeVanillaUsernameMenu(self->m_mainLayer, self->getPopupSize());
-                    });
-                }
-            });
-    }
-
-    void onThumbnailCountClicked(CCObject*) {
-        std::string username = getViewedUsername();
-        int accountID = this->m_accountID;
-        
-        if (username.empty() || accountID <= 0) {
-            PaimonNotify::show("Unable to load thumbnails", NotificationIcon::Warning);
-            return;
+        if (!name.empty()) {
+            geode::utils::clipboard::write(name);
+            Notification::create(Localization::get().getString("profile.identity.copied"),
+                NotificationIcon::Info, 1.0f)->show();
         }
-        
-        
-        auto scene = UserThumbnailsLayer::scene(username, accountID);
-        CCDirector::sharedDirector()->pushScene(CCTransitionFade::create(0.5f, scene));
     }
 
-    void addThumbnailCountBadge(int uploadCount) {
-        if (!this->m_mainLayer) return;
+    void disableVanillaCopyUsernameButton() {
+        auto disableItem = [](CCNode* node) {
+            if (!node) return;
+            node->setVisible(false);
+            if (auto* item = typeinfo_cast<CCMenuItem*>(node)) {
+                item->setEnabled(false);
+            }
+        };
+        if (this->m_buttonMenu) {
+            disableItem(this->m_buttonMenu->getChildByID("copy-username-button"));
+        }
+        if (this->m_mainLayer) {
+            disableItem(this->m_mainLayer->getChildByIDRecursive("copy-username-button"));
+        }
+    }
 
-        auto* statsMenu = this->m_mainLayer->getChildByIDRecursive("stats-menu");
-        if (!statsMenu) {
+    void attachVanillaUsernameIdentityButton() {
+        if (paimon::settings::profiles::redesignEnabled() || !this->m_mainLayer) return;
+        auto* label = typeinfo_cast<CCLabelBMFont*>(this->m_mainLayer->getChildByIDRecursive("username-label"));
+        if (!label) return;
+
+        // Already wrapped in our clickable button on this page load; resize hitbox after reload/SWR.
+        if (auto* parent = typeinfo_cast<CCMenuItemSpriteExtra*>(label->getParent());
+            parent && parent->getID() == "paimon-vanilla-username-btn"_spr) {
+            auto const sz = label->getScaledContentSize();
+            if (sz.width > 1.f && sz.height > 1.f) {
+                parent->setContentSize(sz);
+                label->setAnchorPoint({0.5f, 0.5f});
+                label->setPosition({sz.width * 0.5f, sz.height * 0.5f});
+            }
+            disableVanillaCopyUsernameButton();
+            paimon::profiles::normalizeVanillaUsernameMenu(this->m_mainLayer, getPopupSize());
             return;
         }
 
-        if (this->getChildByIDRecursive("paimon-thumb-count-btn"_spr)) return;
-
-        if (uploadCount <= 0) return;
-
-        auto* statsMenuCC = typeinfo_cast<CCMenu*>(statsMenu);
-        if (!statsMenuCC) return;
-
-        auto* iconSprite = paimon::SpriteHelper::safeCreateWithFrameName("GJ_bigStar_001.png");
-        if (!iconSprite) iconSprite = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
-        if (!iconSprite) iconSprite = CCSprite::create();
-        
-        auto* countLabel = CCLabelBMFont::create(
-            fmt::format("{}", uploadCount).c_str(),
-            "bigFont.fnt"
-        );
-        countLabel->setScale(0.5f);
-
-        float const iconTarget = 16.f;
-        float const gap = 3.f;
-        float const labelWidth = countLabel->getScaledContentSize().width;
-        float const totalWidth = (iconSprite ? (iconTarget + gap) : 0.f) + labelWidth + 4.f;
-        float const totalHeight = 20.f;
-
-        auto* combinedSprite = CCNode::create();
-        combinedSprite->setAnchorPoint({0.5f, 0.5f});
-        combinedSprite->setContentSize({totalWidth, totalHeight});
-
-        if (iconSprite) {
-            scaleToFit(iconSprite, iconTarget);
-            iconSprite->setAnchorPoint({0.5f, 0.5f});
-            iconSprite->setPosition({2.f + iconTarget * 0.5f, totalHeight * 0.5f});
-            combinedSprite->addChild(iconSprite);
+        // If another mod or GD already wrapped username-label in a CCMenuItemSprite, route its click.
+        if (auto* existingItem = typeinfo_cast<CCMenuItemSprite*>(label->getParent())) {
+            existingItem->setTarget(this, menu_selector(PaimonProfilePage::onOpenIdentityPopup));
+            disableVanillaCopyUsernameButton();
+            return;
         }
 
-        countLabel->setAnchorPoint({0.f, 0.5f});
-        countLabel->setPosition({iconSprite ? (2.f + iconTarget + gap) : 2.f, totalHeight * 0.5f});
-        combinedSprite->addChild(countLabel);
-
-        auto* thumbBtn = CCMenuItemSpriteExtra::create(
-            combinedSprite,
-            this,
-            menu_selector(PaimonProfilePage::onThumbnailCountClicked)
-        );
-        thumbBtn->setID("paimon-thumb-count-btn"_spr);
-
-        thumbBtn->setLayoutOptions(AxisLayoutOptions::create()
-            ->setScaleLimits(0.0f, 1.0f)
-        );
-
-        statsMenuCC->addChild(thumbBtn);
-        if (paimon::settings::profiles::redesignEnabled()) {
-            statsMenuCC->updateLayout();
-        } else {
-            paimon::profiles::normalizeVanillaStatsMenu(this->m_mainLayer, getPopupSize());
+        auto* usernameMenu = getUsernameMenu();
+        if (usernameMenu && label->getParent() == usernameMenu) {
+            while (auto* stale = usernameMenu->getChildByID("paimon-vanilla-username-btn"_spr)) {
+                stale->removeFromParent();
+            }
+            int const z = label->getZOrder();
+            label->retain();
+            label->removeFromParentAndCleanup(false);
+            auto* btn = CCMenuItemSpriteExtra::create(label, this, menu_selector(PaimonProfilePage::onOpenIdentityPopup));
+            label->release();
+            if (btn) {
+                btn->setID("paimon-vanilla-username-btn"_spr);
+                usernameMenu->addChild(btn, z);
+                disableVanillaCopyUsernameButton();
+                paimon::profiles::normalizeVanillaUsernameMenu(this->m_mainLayer, getPopupSize());
+            }
         }
+    }
 
-        m_fields->m_thumbCountLabel = countLabel;
+    void addCustomBadgeToProfile(std::string const& emoteName) {
+        if (emoteName.empty()) return;
+
+        // Keep the profile header clean in both vanilla and redesigned modes:
+        // the custom badge lives inside the username identity popup.
+        if (auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer, true)) {
+            store->set({"custom-badge", 3, nullptr, nullptr, emoteName});
+        }
+        while (auto* old = this->getChildByIDRecursive("paimon-custom-badge"_spr)) {
+            old->removeFromParent();
+        }
     }
 
     std::string getViewedUsername() {
@@ -868,7 +991,10 @@ class $modify(PaimonProfilePage, ProfilePage) {
     void mountProfileBackdropClip(CCClippingNode* clip, CCSize const& imgArea, CCNode* layer, ProfileBackdropKind kind) {
         if (!paimonProfilesEnabled()) return;
         addProfileImgDarkOverlay(clip, imgArea);
-        layer->addChild(clip, paimon::settings::profiles::profileImgZLayer());
+        int clipZ = static_cast<int>(paimon::settings::profiles::profileImgZLayer());
+        int const maxSafeZ = this->m_buttonMenu ? (this->m_buttonMenu->getZOrder() - 1) : -1;
+        if (clipZ > maxSafeZ) clipZ = maxSafeZ;
+        layer->addChild(clip, clipZ);
         auto f = m_fields.self();
         f->m_profileImgClip = clip;
         f->m_hasProfileBackdrop = true;
@@ -1400,6 +1526,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
         auto f = m_fields.self();
         f->m_commentListCached = nullptr;
         f->m_iconBackgroundCached = nullptr;
+        f->m_iconBackgroundBorderCached = nullptr;
         f->m_specialBorderCached = nullptr;
 
         auto walk = [&](auto const& self, CCNode* parent) -> void {
@@ -1416,6 +1543,8 @@ class $modify(PaimonProfilePage, ProfilePage) {
                 auto const id = child->getID();
                 if (id == "icon-background") {
                     f->m_iconBackgroundCached = child;
+                } else if (id == "icon-background-border") {
+                    f->m_iconBackgroundBorderCached = child;
                 } else if (id == "alphalaneous.happy_textures/special-border") {
                     f->m_specialBorderCached = child;
                 }
@@ -1442,8 +1571,29 @@ class $modify(PaimonProfilePage, ProfilePage) {
         if (auto* iconBg = f->m_iconBackgroundCached.data()) {
             iconBg->setVisible(false);
         }
+        if (auto* iconBorder = f->m_iconBackgroundBorderCached.data()) {
+            iconBorder->setVisible(false);
+        }
         if (auto* border = f->m_specialBorderCached.data()) {
             border->setVisible(false);
+        }
+        // Fallback if a texture pack / GD version draws an unnamed Scale9 border around player-menu.
+        if (auto* playerMenu = root->getChildByID("player-menu")) {
+            auto pBox = playerMenu->boundingBox();
+            if (auto* kids = root->getChildren()) {
+                for (auto* ch : CCArrayExt<CCNode*>(kids)) {
+                    if (!ch || ch == playerMenu) continue;
+                    auto cid = ch->getID();
+                    if (cid == "background" || cid.view().find("paimon-") != std::string_view::npos) continue;
+                    if (!typeinfo_cast<CCScale9Sprite*>(ch)) continue;
+                    auto b = ch->boundingBox();
+                    if (b.size.width > 180.f && b.size.width < 410.f &&
+                        b.size.height > 20.f && b.size.height < 80.f &&
+                        std::abs(b.getMidY() - pBox.getMidY()) < 22.f) {
+                        ch->setVisible(false);
+                    }
+                }
+            }
         }
         if (commentList) {
             styleCommentList(commentList);
@@ -1613,6 +1763,10 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
         ProfilePage::loadPageFromUserInfo(score);
 
+        paimon::profiles::ensureNativeButtonIDs(
+            this->m_mainLayer, this->m_buttonMenu,
+            this->m_leftArrow, this->m_rightArrow, this->m_followBtn);
+
         invalidateStyleTargets();
 
         if (score) m_fields->m_iconSet = paimon::iconcopy::snapshot(score);
@@ -1675,7 +1829,6 @@ class $modify(PaimonProfilePage, ProfilePage) {
         while (auto* btn = this->getChildByIDRecursive("paimon-thumb-count-btn"_spr)) {
             btn->removeFromParent();
         }
-        m_fields->m_thumbCountLabel = nullptr;
 
         ensureReviewsButton(menu);
         ensureInfoButton(menu);
@@ -1805,10 +1958,41 @@ class $modify(PaimonProfilePage, ProfilePage) {
             socialsMenu->updateLayout();
         } else {
             paimon::profiles::normalizeVanillaSocialsMenu(this->m_mainLayer, popSize);
+            if (score && this->m_accountID > 0) {
+                paimon::collabs::attachVanillaProfileCollabStat(
+                    this->m_mainLayer, this->m_accountID, std::string(score->m_userName), popSize);
+            } else {
+                paimon::profiles::normalizeVanillaStatsMenu(this->m_mainLayer, popSize);
+            }
+            paimon::profiles::normalizeVanillaUsernameMenu(this->m_mainLayer, popSize);
+        }
+
+        if (score && this->m_accountID > 0) {
+            int collabAccID = this->m_accountID;
+            Ref<PaimonProfilePage> collabSelf = this;
+            paimon::collabs::CollabCreditsService::get().fetchUserSummary(
+                collabAccID,
+                [collabSelf, collabAccID](bool ok, paimon::collabs::UserCollabSummary const& summary, std::string const&) {
+                    if (!ok || paimon::isRuntimeShuttingDown()) return;
+                    if (!collabSelf || !collabSelf->getParent() || !collabSelf->m_mainLayer) return;
+                    if (collabSelf->m_accountID != collabAccID) return;
+                    paimon::collabs::updateProfileCollabPointsStat(collabSelf->m_mainLayer, summary.collabPoints);
+                },
+                false
+            );
         }
 
         if (auto* store = paimon::profiles::IdentityStore::get(this->m_mainLayer)) {
             store->remove("custom-badge");
+            store->remove("thumbnails");
+        }
+        registerGlobalRankInIdentity(score);
+        if (score && this->m_accountID > 0) {
+            if (auto cached = cachedThumbStats(this->m_accountID)) {
+                registerThumbnailsInIdentity(ThumbnailCountState::Ready, cached->uploadCount, cached->creatorRank);
+            } else {
+                registerThumbnailsInIdentity(ThumbnailCountState::Loading, 0, 0);
+            }
         }
 
         if (auto* usernameMenu = getUsernameMenu()) {
@@ -1817,6 +2001,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
             while (auto* old = usernameMenu->getChildByID("paimon-user-status-dot"_spr))
                 old->removeFromParent();
         }
+        attachVanillaUsernameIdentityButton();
 
         if (this->m_accountID > 0) {
             ensureUserStatusDot();
@@ -1857,22 +2042,25 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
             HttpClient::get().downloadProfileBundle(viewedAccountID, badgeUsername,
                 [bundleSelf, viewedAccountID, badgeUsername](bool success, std::string const& response) {
-                    auto queueMusicFallback = [bundleSelf, viewedAccountID]() {
+                    auto queueBundleFallback = [bundleSelf, viewedAccountID]() {
                         Loader::get()->queueInMainThread([bundleSelf, viewedAccountID]() {
                             if (paimon::isRuntimeShuttingDown()) return;
                             if (!bundleSelf || !bundleSelf->getParent()) return;
                             if (bundleSelf->m_accountID != viewedAccountID) return;
+                            if (!cachedThumbStats(viewedAccountID)) {
+                                bundleSelf->registerThumbnailsInIdentity(ThumbnailCountState::Unavailable, 0, 0);
+                            }
                             bundleSelf->checkAndPlayProfileMusic(viewedAccountID, std::nullopt, false, true);
                         });
                     };
 
                     if (!success || response.empty()) {
-                        queueMusicFallback();
+                        queueBundleFallback();
                         return;
                     }
                     auto parsed = matjson::parse(response);
                     if (!parsed.isOk() || !parsed.unwrap().isObject()) {
-                        queueMusicFallback();
+                        queueBundleFallback();
                         return;
                     }
                     auto const& json = parsed.unwrap();
@@ -1902,9 +2090,13 @@ class $modify(PaimonProfilePage, ProfilePage) {
                     }
                     CustomBadgeService::get().updateCacheFromBundle(viewedAccountID, emoteName);
 
+                    bool hasStats = json.contains("stats") && json["stats"].isObject();
                     int uploadCount = 0;
-                    if (json.contains("stats") && json["stats"].isObject()) {
+                    int creatorRank = 0;
+                    if (hasStats) {
                         uploadCount = std::max(0, paimon::json::integerOr<int>(json["stats"]["uploadCount"]));
+                        creatorRank = std::max(0, paimon::json::integerOr<int>(json["stats"]["rank"]));
+                        storeThumbStats(viewedAccountID, uploadCount, creatorRank);
                     }
 
                     if (json.contains("config") && json["config"].isObject()) {
@@ -1931,7 +2123,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
                         }
                     }
 
-                    Loader::get()->queueInMainThread([bundleSelf, viewedAccountID, isMod, isAdmin, isVip, isHelper, isIdea, emoteName, uploadCount, bundleMusicConfig, hasBundleMusicConfig, isOwnProfileMusic]() {
+                    Loader::get()->queueInMainThread([bundleSelf, viewedAccountID, isMod, isAdmin, isVip, isHelper, isIdea, emoteName, hasStats, uploadCount, creatorRank, bundleMusicConfig, hasBundleMusicConfig, isOwnProfileMusic]() {
                         if (paimon::isRuntimeShuttingDown()) return;
                         if (!bundleSelf || !bundleSelf->getParent()) return;
                         if (bundleSelf->m_accountID != viewedAccountID) return;
@@ -1950,7 +2142,11 @@ class $modify(PaimonProfilePage, ProfilePage) {
                             bundleSelf->addCustomBadgeToProfile(emoteName);
                         }
 
-                        bundleSelf->addThumbnailCountBadge(uploadCount);
+                        if (hasStats) {
+                            bundleSelf->registerThumbnailsInIdentity(ThumbnailCountState::Ready, uploadCount, creatorRank);
+                        } else if (!cachedThumbStats(viewedAccountID)) {
+                            bundleSelf->registerThumbnailsInIdentity(ThumbnailCountState::Unavailable, 0, 0);
+                        }
 
                         if (isOwnProfileMusic) {
                             bundleSelf->checkAndPlayProfileMusic(viewedAccountID, std::nullopt, false, true);
@@ -2056,7 +2252,11 @@ class $modify(PaimonProfilePage, ProfilePage) {
                                 if (isAdmin) {
                                     page->ensureAddModeratorButton(leftMenu);
                                 }
-                                leftMenu->updateLayout();
+                                if (paimon::settings::profiles::redesignEnabled()) {
+                                    leftMenu->updateLayout();
+                                } else {
+                                    paimon::profiles::normalizeVanillaLeftMenu(page->m_mainLayer, page->getPopupSize());
+                                }
                             }
                         });
                     });
@@ -2656,14 +2856,9 @@ class $modify(PaimonProfilePage, ProfilePage) {
             });
         });
         popup->setOnCommentBgCallback([self]() {
-            auto page = self.lock();
-            if (!page) return;
-            int accID = page->m_accountID;
-            ThumbnailAPI::get().downloadProfileConfig(accID, [accID](bool success, ProfileConfig const& config) {
-                ProfileConfig effectiveConfig = success ? config : ProfileConfig();
-                auto popup = CommentBgSettingsPopup::create(accID, effectiveConfig);
-                if (popup) popup->show();
-            });
+            // the studio reads the card itself: a failed profile read can no longer
+            // reset every other profile setting on save.
+            if (self.lock()) paimon::commentcards::CommentCardStudioPopup::open();
         });
         popup->setOnGlobalIconCallback([self](bool link, paimon::globalicon::LinkOptions options) {
             auto page = self.lock();
@@ -2749,6 +2944,18 @@ class $modify(PaimonProfilePage, ProfilePage) {
         }
     }
 
+    void setMusicPauseButtonVisible(bool visible) {
+        if (!m_fields->m_musicPauseBtn) return;
+        m_fields->m_musicPauseBtn->setVisible(visible);
+        if (paimon::settings::profiles::redesignEnabled()) {
+            if (auto* parent = m_fields->m_musicPauseBtn->getParent()) {
+                parent->updateLayout();
+            }
+        } else {
+            paimon::profiles::normalizeVanillaSocialsMenu(this->m_mainLayer, getPopupSize());
+        }
+    }
+
     void checkAndPlayProfileMusic(int accountID,
                                   std::optional<ProfileMusicManager::ProfileMusicConfig> resolvedConfig = std::nullopt,
                                   bool hasResolvedConfig = false,
@@ -2788,10 +2995,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
             ? !cachedConfig.videoAudioPath.empty()
             : (hasCachedConfig && musicMgr.isCached(accountID));
         if (playableFromCache && dataReady) {
-            if (m_fields->m_musicPauseBtn) {
-                m_fields->m_musicPauseBtn->setVisible(true);
-                if (auto* sm = getSocialsMenu()) sm->updateLayout();
-            }
+            setMusicPauseButtonVisible(true);
 
             bool alreadyHandlingThisProfile = musicMgr.getCurrentPlayingProfile() == accountID &&
                 (musicMgr.isPlaying() || musicMgr.isPaused() || musicMgr.isFadingOut());
@@ -2832,12 +3036,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
                     ProfileMusicManager::get().stopProfileMusic();
                     page->m_fields->m_musicPlaying = false;
                 }
-                if (page->m_fields->m_musicPauseBtn) {
-                    page->m_fields->m_musicPauseBtn->setVisible(false);
-                    if (auto* socialsMenu = page->getSocialsMenu()) {
-                        socialsMenu->updateLayout();
-                    }
-                }
+                page->setMusicPauseButtonVisible(false);
                 page->m_fields->m_menuMusicPaused = false;
                 return;
             }
@@ -2852,22 +3051,12 @@ class $modify(PaimonProfilePage, ProfilePage) {
                 || cachedCopy->videoAudioPath != config.videoAudioPath;
 
             if (!configChanged && page->m_fields->m_musicPlaying) {
-                if (page->m_fields->m_musicPauseBtn) {
-                    page->m_fields->m_musicPauseBtn->setVisible(true);
-                    if (auto* socialsMenu = page->getSocialsMenu()) {
-                        socialsMenu->updateLayout();
-                    }
-                }
+                page->setMusicPauseButtonVisible(true);
                 page->updatePauseButtonSprite(!ProfileMusicManager::get().isPaused());
                 return;
             }
 
-            if (page->m_fields->m_musicPauseBtn) {
-                page->m_fields->m_musicPauseBtn->setVisible(true);
-                if (auto* socialsMenu = page->getSocialsMenu()) {
-                    socialsMenu->updateLayout();
-                }
-            }
+            page->setMusicPauseButtonVisible(true);
 
             AudioContextCoordinator::get().updateProfileMusicConfig(accountID, config);
             page->m_fields->m_audioSessionToken = AudioContextCoordinator::get().getCurrentProfileSessionToken();
@@ -2996,16 +3185,22 @@ class $modify(PaimonProfilePage, ProfilePage) {
     }
 
     void hideHintLabels(float) {
+        if (!paimon::settings::profiles::redesignEnabled()) return;
         if (auto* n = this->getChildByIDRecursive("my-levels-hint"))
             n->setVisible(false);
         if (auto* n = this->getChildByIDRecursive("my-lists-hint"))
             n->setVisible(false);
-        CCNode* bg = this->getChildByID("background");
-        if (!bg && this->getChildren()) {
-            for (auto* child : CCArrayExt<CCNode*>(this->getChildren())) {
+        CCNode* root = this->m_mainLayer ? static_cast<CCNode*>(this->m_mainLayer) : this;
+        CCNode* bg = root->getChildByID("background");
+        if (!bg && root->getChildren()) {
+            for (auto* child : CCArrayExt<CCNode*>(root->getChildren())) {
+                if (!child || !child->isVisible()) continue;
                 if (typeinfo_cast<cocos2d::extension::CCScale9Sprite*>(child)) {
-                    bg = child;
-                    break;
+                    auto const sz = child->getScaledContentSize();
+                    if (sz.width > 120.f && sz.height > 120.f) {
+                        bg = child;
+                        break;
+                    }
                 }
             }
         }

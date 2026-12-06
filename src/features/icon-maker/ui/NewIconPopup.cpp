@@ -199,7 +199,7 @@ bool NewIconPopup::init(CreatedCallback onCreated) {
         "Elige el <cy>modo</c> (cubo, nave, bola...), ponle un <cy>nombre</c> y "
         "decide de donde partir:\n"
         "- <cg>Oficial</c>: copia un icono del juego para editarlo.\n"
-        "- <cg>Forma base</c>: empieza con un diseno geometrico + ojos listo.\n"
+        "- <cg>Forma base</c>: empieza con un diseño geometrico + ojos listo.\n"
         "- <cg>En blanco</c>: lienzo vacio para crear desde cero.");
 
     auto size = m_mainLayer->getContentSize();

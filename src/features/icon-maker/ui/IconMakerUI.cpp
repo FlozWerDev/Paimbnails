@@ -77,7 +77,9 @@ float scaledHeight(CCLabelBMFont* l) {
 
 }
 
-Ref<CCTexture2D> s_checker;
+// leaked on purpose: the board must not be released by a static destructor
+// after the gl context is gone.
+Ref<CCTexture2D>& s_checker = *new Ref<CCTexture2D>();
 
 CCTexture2D* checkerTexture() {
     if (s_checker) return s_checker;

@@ -19,10 +19,7 @@ RequestQueueToolsPopup* RequestQueueToolsPopup::create() {
     return popup.release();
 }
 
-RequestQueueToolsPopup::~RequestQueueToolsPopup() {
-    paimon::ui::detachGeodeTextInput(m_requestInput);
-    paimon::ui::detachGeodeTextInput(m_requesterInput);
-}
+RequestQueueToolsPopup::~RequestQueueToolsPopup() = default;
 
 bool RequestQueueToolsPopup::init() {
     if (!PaimonPopup::init(390.f, 280.f)) return false;

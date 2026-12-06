@@ -27,6 +27,8 @@
 #include "HttpUrl.hpp"
 #include "BanVerdict.hpp"
 #include "SafeText.hpp"
+#include "BoundedFileRead.hpp"
+#include "AtomicFileWrite.hpp"
 #include "../core/BanPolicy.hpp"
 
 using namespace geode::prelude;
@@ -116,6 +118,7 @@ HttpClient::HttpClient() {
 
     m_modCode = Mod::get()->getSavedValue<std::string>("mod-code", "");
     m_viewerToken = Mod::get()->getSavedValue<std::string>("viewer-token", "");
+    m_viewerTokenAccountID = static_cast<int>(Mod::get()->getSavedValue<int64_t>("viewer-token-account", 0));
     m_sessionToken = Mod::get()->getSavedValue<std::string>("session-token", "");
     m_sessionUsername = Mod::get()->getSavedValue<std::string>("session-user", "");
     m_sessionAccountID = static_cast<int>(Mod::get()->getSavedValue<int64_t>("session-account", 0));
@@ -165,6 +168,26 @@ void HttpClient::cleanTasks(bool allowNewRequests) {
         m_inflightModChecks.clear();
     }
 
+    std::vector<std::vector<GenericCallback>> inflightGets;
+    {
+        std::lock_guard<std::mutex> lock(m_getCacheMutex);
+        inflightGets.reserve(m_inflightGets.size());
+        for (auto& [key, callbacks] : m_inflightGets) {
+            inflightGets.push_back(std::move(callbacks));
+        }
+        m_inflightGets.clear();
+    }
+
+    std::vector<std::vector<DownloadCallback>> inflightRaws;
+    {
+        std::lock_guard<std::mutex> lock(m_rawCacheMutex);
+        inflightRaws.reserve(m_inflightRawDownloads.size());
+        for (auto& [key, callbacks] : m_inflightRawDownloads) {
+            inflightRaws.push_back(std::move(callbacks));
+        }
+        m_inflightRawDownloads.clear();
+    }
+
     bool const invokeCallbacks = allowNewRequests && !paimon::isRuntimeShuttingDown();
     if (invokeCallbacks) {
         for (auto& cb : manifestCallbacks) {
@@ -179,6 +202,16 @@ void HttpClient::cleanTasks(bool allowNewRequests) {
         for (auto& callbacks : modChecks) {
             for (auto& cb : callbacks) {
                 if (cb) cb(false, false);
+            }
+        }
+        for (auto& callbacks : inflightGets) {
+            for (auto& cb : callbacks) {
+                if (cb) cb(false, std::string("Cancelled"));
+            }
+        }
+        for (auto& callbacks : inflightRaws) {
+            for (auto& cb : callbacks) {
+                if (cb) cb(false, empty, 0, 0);
             }
         }
     }
@@ -198,6 +231,7 @@ void HttpClient::cleanTasks(bool allowNewRequests) {
 void HttpClient::setServerURL(std::string const& url) {
     m_serverURL = url;
     trimTrailingSlash(m_serverURL);
+    clearGetCache();
     PaimonDebug::log("[HttpClient] Server URL updated to: {}", m_serverURL);
 }
 
@@ -226,12 +260,18 @@ std::string HttpClient::buildAssetURL(std::string const& path, std::string const
 void HttpClient::setForumServerURL(std::string const& url) {
     m_forumServerURL = url;
     trimTrailingSlash(m_forumServerURL);
+    clearGetCache();
     PaimonDebug::log("[HttpClient] Forum server URL updated to: {}", m_forumServerURL);
 }
 
 namespace {
 void trimTrailingSlash(std::string& url) {
     if (!url.empty() && url.back() == '/') url.pop_back();
+}
+
+bool isSafeHttpsUrl(std::string const& url) {
+    auto parsed = paimon::net::parseHttpUrl(url);
+    return parsed && parsed->scheme == "https" && HttpClient::isUrlSafe(url);
 }
 
 std::string encodeQueryParamImpl(std::string const& value, bool spaceAsPlus) {
@@ -283,8 +323,27 @@ std::string HttpClient::activeModCode() const {
     if (m_modCode.empty()) return {};
     int const storedAccount = static_cast<int>(Mod::get()->getSavedValue<int64_t>("mod-credential-account", 0));
     int const currentID = getSafeAccountID();
-    if (storedAccount > 0 && currentID > 0 && storedAccount != currentID) return {};
+    if (storedAccount <= 0 || currentID <= 0 || storedAccount != currentID) return {};
     return m_modCode;
+}
+
+std::string HttpClient::activeViewerToken() const {
+    if (m_viewerToken.empty() || m_viewerTokenAccountID <= 0) return {};
+    int const currentID = getSafeAccountID();
+    if (currentID <= 0 || currentID != m_viewerTokenAccountID) return {};
+    return m_viewerToken;
+}
+
+std::string HttpClient::getModCode() const {
+    return activeModCode();
+}
+
+std::string HttpClient::getViewerToken() const {
+    return activeViewerToken();
+}
+
+bool HttpClient::hasViewerToken() const {
+    return !activeViewerToken().empty() || hasSessionToken();
 }
 
 std::string HttpClient::getSessionToken() const {
@@ -305,6 +364,7 @@ void HttpClient::setSessionToken(std::string const& token, std::string const& us
     mod->setSavedValue("session-user", m_sessionUsername);
     mod->setSavedValue<int64_t>("session-account", m_sessionAccountID);
     mod->setSavedValue<int64_t>("session-expires-at", m_sessionExpiresAt);
+    clearGetCache();
     PaimonDebug::log("[HttpClient] Unified session {}.", token.empty() ? "cleared" : "updated");
 }
 
@@ -353,7 +413,7 @@ void HttpClient::logoutAuthSession(GenericCallback callback) {
     std::string const token = activeSessionToken();
     if (token.empty()) {
         clearAllAuthTokens();
-        if (callback) callback(true, R"({"success":true,"revoked":false})");
+        if (callback) callback(false, R"({"success":true,"revoked":false})");
         return;
     }
     std::vector<std::string> headers = {
@@ -364,22 +424,46 @@ void HttpClient::logoutAuthSession(GenericCallback callback) {
     };
     performRequest(m_serverURL + "/api/auth/logout", "POST", "{}", headers,
         [this, callback = std::move(callback)](bool ok, std::string const& response) {
+            bool serverConfirmed = false;
+            if (ok) {
+                auto parsed = matjson::parse(response);
+                if (parsed.isOk() && parsed.unwrap().isObject()) {
+                    auto const& json = parsed.unwrap();
+                    serverConfirmed = json["success"].asBool().unwrapOr(false)
+                        && json["revoked"].asBool().unwrapOr(false);
+                }
+            }
             clearAllAuthTokens();
-            if (callback) callback(ok, response);
+            if (callback) callback(serverConfirmed, response);
         }, false);
 }
 
 void HttpClient::setModCode(std::string const& code) {
     paimon::modauth::clearVerifiedSession();
     m_modCode = code;
-    Mod::get()->setSavedValue("mod-code", code);
+    auto* mod = Mod::get();
+    mod->setSavedValue("mod-code", code);
+    if (code.empty()) {
+        mod->setSavedValue<int64_t>("mod-code-expires-at", 0);
+        mod->setSavedValue<int64_t>("mod-credential-account", 0);
+        mod->setSavedValue("mod-credential-user", std::string());
+    }
+    clearGetCache();
     PaimonDebug::log("[HttpClient] Mod code updated.");
 }
 
-void HttpClient::setViewerToken(std::string const& token) {
-    m_viewerToken = token;
-    Mod::get()->setSavedValue("viewer-token", token);
-    PaimonDebug::log("[HttpClient] Viewer token {}.", token.empty() ? "cleared" : "updated");
+void HttpClient::setViewerToken(std::string const& token, int accountID) {
+    if (token.empty() || accountID <= 0) {
+        m_viewerToken.clear();
+        m_viewerTokenAccountID = 0;
+    } else {
+        m_viewerToken = token;
+        m_viewerTokenAccountID = accountID;
+    }
+    auto* mod = Mod::get();
+    mod->setSavedValue("viewer-token", m_viewerToken);
+    mod->setSavedValue<int64_t>("viewer-token-account", m_viewerTokenAccountID);
+    PaimonDebug::log("[HttpClient] Viewer token {}.", m_viewerToken.empty() ? "cleared" : "updated");
 }
 
 void HttpClient::startAccountVerification(std::string const& username, GenericCallback callback) {
@@ -393,8 +477,15 @@ void HttpClient::startAccountVerification(std::string const& username, GenericCa
                    std::move(callback), false);
 }
 
-void HttpClient::checkAccountVerification(std::string const& username, GenericCallback callback) {
-    matjson::Value body = matjson::makeObject({ {"username", username} });
+void HttpClient::checkAccountVerification(std::string const& username, std::string const& challengeToken, GenericCallback callback) {
+    if (challengeToken.empty()) {
+        if (callback) callback(false, R"({"error":"Missing verification challenge","code":"CHALLENGE_REQUIRED"})");
+        return;
+    }
+    matjson::Value body = matjson::makeObject({
+        {"username", username},
+        {"challengeToken", challengeToken}
+    });
     std::vector<std::string> headers = {
         "X-API-Key: " + m_apiKey,
         "Content-Type: application/json",
@@ -404,9 +495,13 @@ void HttpClient::checkAccountVerification(std::string const& username, GenericCa
         [callback = std::move(callback)](bool success, std::string const& response) {
             if (success) {
                 auto parsed = matjson::parse(response);
-                if (parsed.isOk()) {
-                    auto token = parsed.unwrap()["token"].asString().unwrapOr("");
-                    if (!token.empty()) HttpClient::get().setViewerToken(token);
+                if (parsed.isOk() && parsed.unwrap().isObject()) {
+                    auto const& root = parsed.unwrap();
+                    auto token = root["token"].asString().unwrapOr("");
+                    int acctId = static_cast<int>(root["accountID"].asInt().unwrapOr(0));
+                    if (!token.empty() && acctId > 0 && acctId == getSafeAccountID()) {
+                        HttpClient::get().setViewerToken(token, acctId);
+                    }
                 }
             }
             if (callback) callback(success, response);
@@ -514,11 +609,12 @@ void HttpClient::performRequest(
     std::string const& postData,
     std::vector<std::string> const& headers,
     geode::CopyableFunction<void(bool, std::string const&)> callback,
-    bool includeStoredModCode
+    bool includeStoredModCode,
+    int timeoutSeconds
 ) {
     auto callbackGate = m_callbackGate;
     auto req = web::WebRequest();
-    req.timeout(asp::Duration::fromSecs(10));
+    req.timeout(asp::Duration::fromSecs(std::max(1, timeoutSeconds)));
     req.acceptEncoding("gzip, deflate");
 
     ExplicitHeaderFlags headerFlags;
@@ -529,6 +625,7 @@ void HttpClient::performRequest(
 
     auto const sessionToken = activeSessionToken();
     auto const modCode = activeModCode();
+    auto const viewerToken = activeViewerToken();
     if (trustedHost) {
         // Attach each credential header at most once; Geode's WebRequest::header appends duplicates.
         if (includeStoredModCode && !headerFlags.hasSessionToken && !sessionToken.empty()) {
@@ -537,8 +634,8 @@ void HttpClient::performRequest(
         if (includeStoredModCode && !headerFlags.hasModCode && !modCode.empty()) {
             req.header("X-Mod-Code", modCode);
         }
-        if (!headerFlags.hasViewerToken && !m_viewerToken.empty()) {
-            req.header("X-Viewer-Token", m_viewerToken);
+        if (!headerFlags.hasViewerToken && !viewerToken.empty()) {
+            req.header("X-Viewer-Token", viewerToken);
         }
     }
 
@@ -546,11 +643,18 @@ void HttpClient::performRequest(
         req.bodyString(postData);
     }
 
+    bool isWorkerOrigin = false;
+    if (auto parsedUrl = paimon::net::parseHttpUrl(url),
+        parsedServer = paimon::net::parseHttpUrl(m_serverURL);
+        parsedUrl && parsedServer) {
+        isWorkerOrigin = parsedUrl->sameOrigin(*parsedServer);
+    }
+
     // capture stable state: workers may outlive the singleton.
     auto workerExhaustedRef = &m_workerExhausted;
     auto exhaustedAtRef = &m_exhaustedAt;
     auto consecutiveFailuresRef = &m_consecutiveWorkerFailures;
-    WebHelper::dispatch(std::move(req), method, url, [callbackGate, callback, workerExhaustedRef, exhaustedAtRef, consecutiveFailuresRef](web::WebResponse res) {
+    WebHelper::dispatch(std::move(req), method, url, [callbackGate, callback, workerExhaustedRef, exhaustedAtRef, consecutiveFailuresRef, isWorkerOrigin](web::WebResponse res) {
         if (!callbackGate || !callbackGate->load(std::memory_order_acquire)) {
             return;
         }
@@ -561,32 +665,34 @@ void HttpClient::performRequest(
             ? body
             : ("HTTP " + std::to_string(res.code()) + ": " + (body.empty() ? std::string("Unknown error") : body));
 
-        if (success) {
-            consecutiveFailuresRef->store(0, std::memory_order_release);
-            if (workerExhaustedRef->load(std::memory_order_acquire)) {
-                workerExhaustedRef->store(false, std::memory_order_release);
-                PaimonDebug::log("[HttpClient] Worker recovery: success response, clearing exhaustion flag");
+        if (isWorkerOrigin) {
+            if (success) {
+                consecutiveFailuresRef->store(0, std::memory_order_release);
+                if (workerExhaustedRef->load(std::memory_order_acquire)) {
+                    workerExhaustedRef->store(false, std::memory_order_release);
+                    PaimonDebug::log("[HttpClient] Worker recovery: success response, clearing exhaustion flag");
+                }
             }
-        }
 
-        // count repeated server failures, but keep app rate limits transient.
-        if (!success && res.code() == 503) {
-            int newCount = consecutiveFailuresRef->fetch_add(1, std::memory_order_acq_rel) + 1;
-            if (newCount >= EXHAUSTION_THRESHOLD) {
-                workerExhaustedRef->store(true, std::memory_order_release);
-                exhaustedAtRef->store(static_cast<int64_t>(std::time(nullptr)), std::memory_order_release);
-                PaimonDebug::warn("[HttpClient] Worker marked exhausted after {} consecutive 503s", newCount);
-            }
-        } else if (!success && res.code() == 429) {
-            // app limiter vs platform quota failure.
-            bool isAppRateLimit = body.find("RATE_LIMITED") != std::string::npos
-                || body.find("Rate limit exceeded") != std::string::npos;
-            if (!isAppRateLimit) {
+            // count repeated server failures, but keep app rate limits transient.
+            if (!success && res.code() == 503) {
                 int newCount = consecutiveFailuresRef->fetch_add(1, std::memory_order_acq_rel) + 1;
                 if (newCount >= EXHAUSTION_THRESHOLD) {
                     workerExhaustedRef->store(true, std::memory_order_release);
                     exhaustedAtRef->store(static_cast<int64_t>(std::time(nullptr)), std::memory_order_release);
-                    PaimonDebug::warn("[HttpClient] Worker marked exhausted after {} consecutive 429s", newCount);
+                    PaimonDebug::warn("[HttpClient] Worker marked exhausted after {} consecutive 503s", newCount);
+                }
+            } else if (!success && res.code() == 429) {
+                // app limiter vs platform quota failure.
+                bool isAppRateLimit = body.find("RATE_LIMITED") != std::string::npos
+                    || body.find("Rate limit exceeded") != std::string::npos;
+                if (!isAppRateLimit) {
+                    int newCount = consecutiveFailuresRef->fetch_add(1, std::memory_order_acq_rel) + 1;
+                    if (newCount >= EXHAUSTION_THRESHOLD) {
+                        workerExhaustedRef->store(true, std::memory_order_release);
+                        exhaustedAtRef->store(static_cast<int64_t>(std::time(nullptr)), std::memory_order_release);
+                        PaimonDebug::warn("[HttpClient] Worker marked exhausted after {} consecutive 429s", newCount);
+                    }
                 }
             }
         }
@@ -763,8 +869,11 @@ void HttpClient::performUpload(
         if (auto const sessionToken = activeSessionToken(); !headerFlags.hasSessionToken && !sessionToken.empty()) {
             req.header("X-Session-Token", sessionToken);
         }
-        if (!headerFlags.hasViewerToken && !m_viewerToken.empty()) {
-            req.header("X-Viewer-Token", m_viewerToken);
+        if (auto const modCode = activeModCode(); !headerFlags.hasModCode && !modCode.empty()) {
+            req.header("X-Mod-Code", modCode);
+        }
+        if (auto const viewerToken = activeViewerToken(); !headerFlags.hasViewerToken && !viewerToken.empty()) {
+            req.header("X-Viewer-Token", viewerToken);
         }
     }
 
@@ -829,8 +938,22 @@ void HttpClient::uploadProfileMedia(int accountID, std::vector<uint8_t> const& d
 }
 
 void HttpClient::uploadProfile(int accountID, std::vector<uint8_t> const& pngData, std::string const& username, UploadCallback callback) {
+    char const* ext = "png";
+    char const* contentType = "image/png";
+    switch (paimon::format::detect(pngData.data(), pngData.size())) {
+        case paimon::format::ImageFormat::JPEG:
+            ext = "jpg";
+            contentType = "image/jpeg";
+            break;
+        case paimon::format::ImageFormat::WebP:
+            ext = "webp";
+            contentType = "image/webp";
+            break;
+        default:
+            break;
+    }
     uploadProfileMedia(accountID, pngData, username, std::move(callback),
-        "/api/backgrounds/upload", "png", "image/png", "", true);
+        "/api/backgrounds/upload", ext, contentType, "", true);
 }
 
 void HttpClient::uploadProfileGIF(int accountID, std::vector<uint8_t> const& gifData, std::string const& username, UploadCallback callback) {
@@ -943,12 +1066,17 @@ void HttpClient::uploadProfileConfig(int accountID, std::string const& jsonConfi
     auto req = web::WebRequest();
     req.acceptEncoding("gzip, deflate");
     req.followRedirects(false);
-    req.header("X-API-Key", m_apiKey);
-    if (!m_modCode.empty()) {
-        req.header("X-Mod-Code", m_modCode);
-    }
-    if (!m_viewerToken.empty()) {
-        req.header("X-Viewer-Token", m_viewerToken);
+    if (isTrustedBackendUrl(url)) {
+        req.header("X-API-Key", m_apiKey);
+        if (auto const st = activeSessionToken(); !st.empty()) {
+            req.header("X-Session-Token", st);
+        }
+        if (auto const mc = activeModCode(); !mc.empty()) {
+            req.header("X-Mod-Code", mc);
+        }
+        if (auto const vt = activeViewerToken(); !vt.empty()) {
+            req.header("X-Viewer-Token", vt);
+        }
     }
     req.bodyMultipart(form);
 
@@ -1066,8 +1194,8 @@ void HttpClient::uploadLevelMedia(int levelId, std::vector<uint8_t> const& data,
         "X-API-Key: " + m_apiKey
     };
     // x-mod-code sends moderator uploads directly; others use the pending queue.
-    if (!m_modCode.empty()) {
-        headers.push_back("X-Mod-Code: " + m_modCode);
+    if (auto const mc = activeModCode(); !mc.empty()) {
+        headers.push_back("X-Mod-Code: " + mc);
     }
 
     performUpload(url, "image", filename, data, formFields, headers,
@@ -1318,7 +1446,7 @@ bool HttpClient::parseManifestEntry(std::string const& key, matjson::Value& val,
     }
 
     if (entryOut.cdnUrl.empty()) return false;
-    if (!isUrlSafe(entryOut.cdnUrl)) return false;
+    if (!isSafeHttpsUrl(entryOut.cdnUrl)) return false;
     levelIdOut = levelId;
     return true;
 }
@@ -1341,9 +1469,13 @@ std::vector<int> HttpClient::updateManifestFromJson(std::string const& json) {
 
     if (root.contains("_cdnBaseUrl")) {
         auto keyVal = root["_cdnBaseUrl"].asString();
-        if (keyVal.isOk() && !keyVal.unwrap().empty() && isUrlSafe(keyVal.unwrap())) {
-            m_cdnBaseURL = keyVal.unwrap();
-            PaimonDebug::log("[HttpClient] Got CDN base URL from manifest: {}", m_cdnBaseURL);
+        if (keyVal.isOk()) {
+            auto candidate = keyVal.unwrap();
+            trimTrailingSlash(candidate);
+            if (!candidate.empty() && isSafeHttpsUrl(candidate)) {
+                m_cdnBaseURL = std::move(candidate);
+                PaimonDebug::log("[HttpClient] Got CDN base URL from manifest: {}", m_cdnBaseURL);
+            }
         }
     }
 
@@ -1474,8 +1606,12 @@ void HttpClient::loadManifestFromDisk() {
 
     if (root.contains("_cdnBaseUrl")) {
         auto keyVal = root["_cdnBaseUrl"].asString();
-        if (keyVal.isOk() && !keyVal.unwrap().empty() && isUrlSafe(keyVal.unwrap())) {
-            m_cdnBaseURL = keyVal.unwrap();
+        if (keyVal.isOk()) {
+            auto candidate = keyVal.unwrap();
+            trimTrailingSlash(candidate);
+            if (!candidate.empty() && isSafeHttpsUrl(candidate)) {
+                m_cdnBaseURL = std::move(candidate);
+            }
         }
     }
 
@@ -1533,7 +1669,7 @@ void HttpClient::fetchViaWorker(int levelId, bool dropManifestEntry) {
 }
 
 void HttpClient::fetchViaCdn(int levelId, std::string const& cdnUrl, bool dropManifestEntry, bool bestEffort) {
-    if (!isUrlSafe(cdnUrl)) {
+    if (!isSafeHttpsUrl(cdnUrl)) {
         PaimonDebug::warn("[HttpClient] Refusing unsafe CDN URL for level {}", levelId);
         resolveInflight(levelId, false, {});
         return;
@@ -1804,21 +1940,24 @@ void HttpClient::checkModeratorAccount(std::string const& username, int accountI
     auto sessionGate = m_callbackGate;
     auto attempts = std::make_shared<int>(0);
     auto tryOnce = std::make_shared<std::function<void()>>();
-    *tryOnce = [this, endpoint, key, username, accountID, credential, sessionGate, attempts, tryOnce]() {
+    std::weak_ptr<std::function<void()>> const weakRetry = tryOnce;
+    *tryOnce = [this, endpoint, key, username, accountID, credential, sessionGate, attempts, weakRetry]() {
         if (paimon::isRuntimeShuttingDown()) return;
+        auto retry = weakRetry.lock();
+        if (!retry) return;
         auto currentGate = m_callbackGate;
         if (!sessionGate || !currentGate || currentGate != sessionGate ||
             !currentGate->load(std::memory_order_acquire)) {
             return;
         }
-        get(endpoint, [this, key, username, accountID, credential, sessionGate, attempts, tryOnce](bool success, std::string const& response) {
+        get(endpoint, [this, key, username, accountID, credential, sessionGate, attempts, retry = std::move(retry)](bool success, std::string const& response) {
             if (!success && *attempts < kVerdictMaxAttempts - 1 && !isRateLimitFailure(response) &&
                 !paimon::isRuntimeShuttingDown()) {
                 float delay = kModCheckRetryDelays[*attempts];
                 (*attempts)++;
                 PaimonDebug::log("[HttpClient] checkModeratorAccount retry {}/{} in {:.1f}s",
                     *attempts + 1, kVerdictMaxAttempts, delay);
-                paimon::scheduleMainThreadDelay(delay, [tryOnce]() { (*tryOnce)(); });
+                paimon::scheduleMainThreadDelay(delay, [retry]() { (*retry)(); });
                 return;
             }
             bool isMod = false;
@@ -1961,7 +2100,7 @@ void HttpClient::checkBanned(BanCheckCallback callback) {
         req.header("Pragma", "no-cache");
         // extra ownership proof; empty tokens are omitted.
         if (auto const st = activeSessionToken(); !st.empty()) req.header("X-Session-Token", st);
-        if (!m_viewerToken.empty()) req.header("X-Viewer-Token", m_viewerToken);
+        if (auto const vt = activeViewerToken(); !vt.empty()) req.header("X-Viewer-Token", vt);
         WebHelper::dispatch(std::move(req), "GET", url,
             [reqUser, reqAccountID, nonce, attempts, sharedCb, retry](web::WebResponse res) {
             if (paimon::isRuntimeShuttingDown()) return;
@@ -2121,6 +2260,39 @@ void HttpClient::checkUserRoles(std::string const& username, int accountID, User
     }, false);
 }
 
+void HttpClient::getRoleDirectory(RoleDirectoryCallback callback) {
+    std::string url = m_serverURL + "/api/roles";
+    std::vector<std::string> headers = {
+        "X-API-Key: " + m_apiKey,
+        "Accept: application/json"
+    };
+
+    performRequest(url, "GET", "", headers, [callback = std::move(callback)](bool success, std::string const& response) {
+        RoleDirectory directory;
+        if (paimon::isRuntimeShuttingDown() || !success) { callback(false, directory); return; }
+
+        auto res = matjson::parse(response);
+        if (!res.isOk() || !res.unwrap().isObject()) { callback(false, directory); return; }
+        auto const& json = res.unwrap();
+        // older servers answer unknown routes with something else; require the versioned shape.
+        if (!json.contains("version") || !json["mod"].isArray()) { callback(false, directory); return; }
+
+        auto readList = [&json](char const* key, std::vector<std::string>& out) {
+            if (!json[key].isArray()) return;
+            for (auto const& item : json[key].asArray().unwrap()) {
+                auto name = item.asString().unwrapOr("");
+                if (!name.empty()) out.push_back(geode::utils::string::toLower(name));
+            }
+        };
+        readList("admin", directory.admin);
+        readList("mod", directory.mod);
+        readList("vip", directory.vip);
+        readList("helper", directory.helper);
+        readList("idea", directory.idea);
+        callback(true, directory);
+    }, false);
+}
+
 void HttpClient::postRoleChange(char const* endpoint, std::string const& role, std::string const& username, int targetAccountID, GenericCallback callback) {
     int adminAccountID = 0;
     std::string adminUser;
@@ -2160,7 +2332,12 @@ void HttpClient::getRoleMembers(std::string const& role, GenericCallback callbac
         "X-Admin-User: " + adminUser,
         "Accept: application/json"
     };
-    if (!m_modCode.empty()) headers.push_back("X-Mod-Code: " + m_modCode);
+    if (auto const st = activeSessionToken(); !st.empty()) {
+        headers.push_back("X-Session-Token: " + st);
+    }
+    if (auto const mc = activeModCode(); !mc.empty()) {
+        headers.push_back("X-Mod-Code: " + mc);
+    }
 
     performRequest(url, "GET", "", headers, std::move(callback), false);
 }
@@ -2187,7 +2364,7 @@ void HttpClient::getTopThumbnails(GenericCallback callback) {
 
 void HttpClient::getUserUploads(std::string const& username, GenericCallback callback) {
     PaimonDebug::log("[HttpClient] Getting uploads for user {}", username);
-    std::string url = m_serverURL + "/api/user/" + username + "/uploads";
+    std::string url = m_serverURL + "/api/user/" + encodeQueryParam(username) + "/uploads";
     std::vector<std::string> headers = { "X-API-Key: " + m_apiKey, "Accept: application/json" };
     performRequest(url, "GET", "", headers, callback, false);
 }
@@ -2286,15 +2463,258 @@ void HttpClient::downloadFromUrl(std::string const& url, DownloadCallback callba
     });
 }
 
+namespace {
+constexpr size_t kMaxRawCacheEntries = 64;
+constexpr size_t kMaxRawCacheBytes = 16 * 1024 * 1024;
+constexpr size_t kMaxRawDiskFileBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxRawDiskFiles = 100;
+constexpr int kRawCacheTtlSeconds = 10 * 60;
+constexpr size_t kMaxGetCacheEntries = 128;
+
+std::string pmodMediaCacheFilename(std::string const& url) {
+    static constexpr std::string_view kMarker = "/api/pmod-media/";
+    auto pos = url.find(kMarker);
+    if (pos == std::string::npos) return {};
+    std::string rest = url.substr(pos + kMarker.size());
+    if (auto q = rest.find_first_of("?#"); q != std::string::npos) rest.resize(q);
+    auto slash = rest.find('/');
+    if (slash == std::string::npos) return {};
+    std::string raw = rest.substr(0, slash) + "_" + rest.substr(slash + 1);
+    std::string safe;
+    safe.reserve(raw.size());
+    for (unsigned char c : raw) {
+        if (std::isalnum(c) || c == '_' || c == '-' || c == '.') safe.push_back(static_cast<char>(c));
+    }
+    if (safe.size() < 5 || safe.find("..") != std::string::npos) return {};
+    return safe;
+}
+
+std::filesystem::path pmodMediaCacheDir() {
+    return paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "cache" / "pmod-media";
+}
+
+void prunePmodMediaDiskCache(std::filesystem::path const& dir) {
+    struct Entry {
+        std::filesystem::path path;
+        std::filesystem::file_time_type mtime;
+    };
+    std::vector<Entry> entries;
+    paimon::paths::forEachDirectoryEntry(dir, [&](std::filesystem::directory_entry const& de) {
+        std::error_code ec;
+        if (!de.is_regular_file(ec) || ec) return;
+        auto t = de.last_write_time(ec);
+        if (!ec) entries.push_back({de.path(), t});
+    });
+    if (entries.size() <= kMaxRawDiskFiles) return;
+    std::sort(entries.begin(), entries.end(), [](Entry const& a, Entry const& b) {
+        return a.mtime < b.mtime;
+    });
+    size_t toRemove = entries.size() - kMaxRawDiskFiles;
+    for (size_t i = 0; i < toRemove; ++i) {
+        std::error_code ec;
+        std::filesystem::remove(entries[i].path, ec);
+    }
+}
+
+std::string extractPathOnly(std::string const& endpoint) {
+    std::string s = endpoint;
+    if (auto scheme = s.find("://"); scheme != std::string::npos) {
+        auto slash = s.find('/', scheme + 3);
+        s = (slash != std::string::npos) ? s.substr(slash) : "/";
+    }
+    if (auto q = s.find('?'); q != std::string::npos) s.resize(q);
+    return s;
+}
+} // namespace
+
 void HttpClient::downloadFromUrlRaw(std::string const& url, DownloadCallback callback) {
     if (!guardUrlSafe(url, callback)) return;
+    auto const now = std::chrono::steady_clock::now();
+    auto callbackGate = m_callbackGate;
+
+    // 1. Check in-memory media cache
+    {
+        std::lock_guard<std::mutex> lock(m_rawCacheMutex);
+        if (auto it = m_rawDownloadCache.find(url); it != m_rawDownloadCache.end()) {
+            if (now < it->second.expiresAt) {
+                auto cachedBytes = it->second.data;
+                geode::queueInMainThread([callbackGate, callback = std::move(callback), bytes = std::move(cachedBytes)]() mutable {
+                    if (callbackGate && !callbackGate->load(std::memory_order_acquire)) return;
+                    if (paimon::isRuntimeShuttingDown() || !callback) return;
+                    callback(true, bytes, 0, 0);
+                });
+                return;
+            }
+            m_rawDownloadCacheBytes -= std::min(m_rawDownloadCacheBytes, it->second.data.size());
+            m_rawDownloadCache.erase(it);
+        }
+    }
+
+    // 2. Check temp disk cache for immutable /api/pmod-media/ assets
+    std::string const mediaFile = pmodMediaCacheFilename(url);
+    if (!mediaFile.empty()) {
+        auto const diskPath = pmodMediaCacheDir() / mediaFile;
+        auto diskBytes = paimon::file::readBytes(diskPath, kMaxRawDiskFileBytes);
+        if (!diskBytes.empty()) {
+            {
+                std::lock_guard<std::mutex> lock(m_rawCacheMutex);
+                while ((m_rawDownloadCache.size() >= kMaxRawCacheEntries ||
+                        m_rawDownloadCacheBytes + diskBytes.size() > kMaxRawCacheBytes) &&
+                       !m_rawDownloadCache.empty()) {
+                    auto oldest = m_rawDownloadCache.begin();
+                    for (auto it = m_rawDownloadCache.begin(); it != m_rawDownloadCache.end(); ++it) {
+                        if (it->second.expiresAt < oldest->second.expiresAt) oldest = it;
+                    }
+                    m_rawDownloadCacheBytes -= std::min(m_rawDownloadCacheBytes, oldest->second.data.size());
+                    m_rawDownloadCache.erase(oldest);
+                }
+                m_rawDownloadCacheBytes += diskBytes.size();
+                m_rawDownloadCache[url] = CachedBinaryEntry{diskBytes, now + std::chrono::seconds(kRawCacheTtlSeconds)};
+            }
+            geode::queueInMainThread([callbackGate, callback = std::move(callback), bytes = std::move(diskBytes)]() mutable {
+                if (callbackGate && !callbackGate->load(std::memory_order_acquire)) return;
+                if (paimon::isRuntimeShuttingDown() || !callback) return;
+                callback(true, bytes, 0, 0);
+            });
+            return;
+        }
+    }
+
+    // 3. Coalesce concurrent requests for the same URL
+    {
+        std::lock_guard<std::mutex> lock(m_rawCacheMutex);
+        auto& waiting = m_inflightRawDownloads[url];
+        waiting.push_back(std::move(callback));
+        if (waiting.size() > 1) {
+            return;
+        }
+    }
+
+    std::string urlKey = url;
     performBinaryRequestEx(url, urlDownloadHeaders(url),
-        [callback = std::move(callback)](bool success, std::vector<uint8_t> const& data, int) {
-            if (callback) callback(success && !data.empty(), data, 0, 0);
+        [this, callbackGate, urlKey, mediaFile](bool success, std::vector<uint8_t> const& data, int) {
+            bool const ok = success && !data.empty();
+            if (ok && data.size() <= kMaxRawDiskFileBytes) {
+                auto const tNow = std::chrono::steady_clock::now();
+                {
+                    std::lock_guard<std::mutex> lock(m_rawCacheMutex);
+                    if (auto prev = m_rawDownloadCache.find(urlKey); prev != m_rawDownloadCache.end()) {
+                        m_rawDownloadCacheBytes -= std::min(m_rawDownloadCacheBytes, prev->second.data.size());
+                        m_rawDownloadCache.erase(prev);
+                    }
+                    while ((m_rawDownloadCache.size() >= kMaxRawCacheEntries ||
+                            m_rawDownloadCacheBytes + data.size() > kMaxRawCacheBytes) &&
+                           !m_rawDownloadCache.empty()) {
+                        auto oldest = m_rawDownloadCache.begin();
+                        for (auto it = m_rawDownloadCache.begin(); it != m_rawDownloadCache.end(); ++it) {
+                            if (it->second.expiresAt < oldest->second.expiresAt) oldest = it;
+                        }
+                        m_rawDownloadCacheBytes -= std::min(m_rawDownloadCacheBytes, oldest->second.data.size());
+                        m_rawDownloadCache.erase(oldest);
+                    }
+                    m_rawDownloadCacheBytes += data.size();
+                    m_rawDownloadCache[urlKey] = CachedBinaryEntry{data, tNow + std::chrono::seconds(kRawCacheTtlSeconds)};
+                }
+                if (!mediaFile.empty()) {
+                    auto const dir = pmodMediaCacheDir();
+                    std::error_code ec;
+                    std::filesystem::create_directories(dir, ec);
+                    if (!ec) {
+                        paimon::file::writeAtomically(dir / mediaFile, std::span<uint8_t const>(data));
+                        prunePmodMediaDiskCache(dir);
+                    }
+                }
+            }
+
+            std::vector<DownloadCallback> callbacks;
+            {
+                std::lock_guard<std::mutex> lock(m_rawCacheMutex);
+                if (auto it = m_inflightRawDownloads.find(urlKey); it != m_inflightRawDownloads.end()) {
+                    callbacks = std::move(it->second);
+                    m_inflightRawDownloads.erase(it);
+                }
+            }
+            if (callbackGate && !callbackGate->load(std::memory_order_acquire)) return;
+            if (paimon::isRuntimeShuttingDown()) return;
+            for (auto& cb : callbacks) {
+                if (cb) cb(ok, data, 0, 0);
+            }
         }, 30, false, false);
 }
 
+int HttpClient::getCacheTtlSeconds(std::string const& endpoint) {
+    std::string path = extractPathOnly(endpoint);
+    if (path.starts_with("/api/auth/")
+        || path.starts_with("/api/request-verify/")
+        || path.starts_with("/api/moderator/check")
+        || path.starts_with("/api/queue/")
+        || path.starts_with("/api/admin/")
+        || path.starts_with("/api/mods/moderation/")) {
+        return 0;
+    }
+    if (path.starts_with("/api/mods/") && path.ends_with("/bundle")) return 120;
+    if (path == "/api/moderators"
+        || path == "/api/daily/current"
+        || path == "/api/weekly/current"
+        || path == "/api/top-creators"
+        || path == "/api/top-thumbnails"
+        || path.starts_with("/api/modly/")
+        || path == "/api/pet-shop/list") {
+        return 120;
+    }
+    if (path.starts_with("/api/comment-cards/")) return 60;
+    if (path.starts_with("/api/community/") || path.starts_with("/community/") || path.starts_with("/api/collabs/")) return 45;
+    if (path == "/api/mods" || path.starts_with("/api/mods/")
+        || path == "/api/ideas" || path.starts_with("/api/ideas/")
+        || path.starts_with("/api/forum/")) {
+        return 30;
+    }
+    return 0;
+}
+
+void HttpClient::invalidateCachePrefix(std::string const& prefix) {
+    if (prefix.empty()) return;
+    std::lock_guard<std::mutex> lock(m_getCacheMutex);
+    for (auto it = m_getCache.begin(); it != m_getCache.end(); ) {
+        if (it->first.find(prefix) != std::string::npos) {
+            it = m_getCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void HttpClient::clearGetCache() {
+    std::lock_guard<std::mutex> lock(m_getCacheMutex);
+    m_getCache.clear();
+}
+
+void HttpClient::invalidateCacheForMutationEndpoint(std::string const& endpoint) {
+    if (endpoint.find("/api/auth/") != std::string::npos) {
+        clearGetCache();
+        return;
+    }
+    if (endpoint.find("/api/mods") != std::string::npos) invalidateCachePrefix("/api/mods");
+    if (endpoint.find("/api/ideas") != std::string::npos) invalidateCachePrefix("/api/ideas");
+    if (endpoint.find("/api/community") != std::string::npos || endpoint.find("/community/") != std::string::npos) {
+        invalidateCachePrefix("/api/community");
+        invalidateCachePrefix("/community/");
+    }
+    if (endpoint.find("/api/forum") != std::string::npos) invalidateCachePrefix("/api/forum");
+    if (endpoint.find("/api/collabs") != std::string::npos) invalidateCachePrefix("/api/collabs");
+    if (endpoint.find("/api/comment-cards") != std::string::npos) invalidateCachePrefix("/api/comment-cards");
+    if (endpoint.find("/api/pet-shop") != std::string::npos) invalidateCachePrefix("/api/pet-shop");
+}
+
 void HttpClient::get(std::string const& endpoint, GenericCallback callback) {
+    getInternal(endpoint, std::move(callback), false);
+}
+
+void HttpClient::getFresh(std::string const& endpoint, GenericCallback callback) {
+    getInternal(endpoint, std::move(callback), true);
+}
+
+void HttpClient::getInternal(std::string const& endpoint, GenericCallback callback, bool forceRefresh) {
     if (isWorkerExhausted() && !m_cdnBaseURL.empty()) {
         static const std::unordered_map<std::string, std::string> cdnEndpoints = {
             {"/api/daily/current", "/system/public/api/daily/current.json"},
@@ -2322,17 +2742,112 @@ void HttpClient::get(std::string const& endpoint, GenericCallback callback) {
     if (!url.starts_with("http://") && !url.starts_with("https://")) {
         url = m_serverURL + endpoint;
     }
+
+    std::string const st = activeSessionToken();
+    std::string const mc = activeModCode();
+    int const ttlSec = getCacheTtlSeconds(endpoint);
+    auto callbackGate = m_callbackGate;
+
+    std::string authTag;
+    if (!st.empty()) {
+        authTag = "s:" + std::to_string(st.size()) + ":" + (st.size() > 8 ? st.substr(st.size() - 8) : st);
+    } else if (!mc.empty()) {
+        authTag = "m:" + std::to_string(mc.size());
+    } else {
+        authTag = "anon";
+    }
+    std::string cacheKey = url + "|" + authTag;
+
+    if (ttlSec > 0) {
+        if (!forceRefresh) {
+            auto const now = std::chrono::steady_clock::now();
+            std::lock_guard<std::mutex> lock(m_getCacheMutex);
+            if (auto it = m_getCache.find(cacheKey); it != m_getCache.end()) {
+                if (now < it->second.expiresAt) {
+                    std::string cachedBody = it->second.body;
+                    geode::queueInMainThread([callbackGate, callback = std::move(callback), body = std::move(cachedBody)]() mutable {
+                        if (callbackGate && !callbackGate->load(std::memory_order_acquire)) return;
+                        if (paimon::isRuntimeShuttingDown() || !callback) return;
+                        callback(true, body);
+                    });
+                    return;
+                }
+                m_getCache.erase(it);
+            }
+            auto& waiting = m_inflightGets[cacheKey];
+            waiting.push_back(std::move(callback));
+            if (waiting.size() > 1) {
+                return;
+            }
+        }
+    }
+
     std::vector<std::string> headers = {
         "X-API-Key: " + m_apiKey,
         "Accept: application/json"
     };
-    if (auto const st = activeSessionToken(); !st.empty()) {
+    if (!st.empty()) {
         headers.push_back("X-Session-Token: " + st);
     }
-    if (auto const mc = activeModCode(); !mc.empty()) {
+    if (!mc.empty()) {
         headers.push_back("X-Mod-Code: " + mc);
     }
-    performRequest(url, "GET", "", headers, callback, false);
+
+    if (ttlSec <= 0) {
+        performRequest(url, "GET", "", headers, std::move(callback), false);
+        return;
+    }
+
+    if (forceRefresh) {
+        performRequest(url, "GET", "", headers,
+            [this, callbackGate, cacheKey, ttlSec, cb = std::move(callback)](bool ok, std::string const& resp) {
+                if (ok && !resp.empty()) {
+                    auto const exp = std::chrono::steady_clock::now() + std::chrono::seconds(ttlSec);
+                    std::lock_guard<std::mutex> lock(m_getCacheMutex);
+                    while (m_getCache.size() >= kMaxGetCacheEntries) {
+                        auto oldest = m_getCache.begin();
+                        for (auto it = m_getCache.begin(); it != m_getCache.end(); ++it) {
+                            if (it->second.expiresAt < oldest->second.expiresAt) oldest = it;
+                        }
+                        m_getCache.erase(oldest);
+                    }
+                    m_getCache[cacheKey] = CachedGetEntry{resp, exp};
+                }
+                if (callbackGate && !callbackGate->load(std::memory_order_acquire)) return;
+                if (paimon::isRuntimeShuttingDown()) return;
+                if (cb) cb(ok, resp);
+            }, false);
+        return;
+    }
+
+    performRequest(url, "GET", "", headers,
+        [this, callbackGate, cacheKey, ttlSec](bool ok, std::string const& resp) {
+            if (ok && !resp.empty()) {
+                auto const exp = std::chrono::steady_clock::now() + std::chrono::seconds(ttlSec);
+                std::lock_guard<std::mutex> lock(m_getCacheMutex);
+                while (m_getCache.size() >= kMaxGetCacheEntries) {
+                    auto oldest = m_getCache.begin();
+                    for (auto it = m_getCache.begin(); it != m_getCache.end(); ++it) {
+                        if (it->second.expiresAt < oldest->second.expiresAt) oldest = it;
+                    }
+                    m_getCache.erase(oldest);
+                }
+                m_getCache[cacheKey] = CachedGetEntry{resp, exp};
+            }
+            std::vector<GenericCallback> callbacks;
+            {
+                std::lock_guard<std::mutex> lock(m_getCacheMutex);
+                if (auto it = m_inflightGets.find(cacheKey); it != m_inflightGets.end()) {
+                    callbacks = std::move(it->second);
+                    m_inflightGets.erase(it);
+                }
+            }
+            if (callbackGate && !callbackGate->load(std::memory_order_acquire)) return;
+            if (paimon::isRuntimeShuttingDown()) return;
+            for (auto& cb : callbacks) {
+                if (cb) cb(ok, resp);
+            }
+        }, false);
 }
 
 void HttpClient::getProfileStats(int accountID, GenericCallback callback) {
@@ -2462,9 +2977,13 @@ void HttpClient::fetchInit(std::string const& username, int accountID, std::vect
         }
 
         if (json.contains("cdnBaseUrl")) {
-            result.cdnBaseUrl = json["cdnBaseUrl"].asString().unwrapOr("");
-            if (!result.cdnBaseUrl.empty()) {
-                m_cdnBaseURL = result.cdnBaseUrl;
+            auto candidate = json["cdnBaseUrl"].asString().unwrapOr("");
+            trimTrailingSlash(candidate);
+            if (!candidate.empty() && isSafeHttpsUrl(candidate)) {
+                result.cdnBaseUrl = candidate;
+                m_cdnBaseURL = std::move(candidate);
+            } else if (!candidate.empty()) {
+                PaimonDebug::warn("[HttpClient] Refusing unsafe or non-HTTPS cdnBaseUrl from /api/init: {}", candidate);
             }
         }
 
@@ -2643,6 +3162,7 @@ void HttpClient::fetchBatchProfileBundle(std::vector<std::pair<int, std::string>
 }
 
 void HttpClient::post(std::string const& endpoint, std::string const& data, GenericCallback callback) {
+    invalidateCacheForMutationEndpoint(endpoint);
     std::string url = endpoint;
     if (!url.starts_with("http://") && !url.starts_with("https://")) {
         url = m_serverURL + endpoint;
@@ -2655,7 +3175,8 @@ void HttpClient::post(std::string const& endpoint, std::string const& data, Gene
     performRequest(url, "POST", data, headers, callback);
 }
 
-void HttpClient::postWithAuth(std::string const& endpoint, std::string const& data, GenericCallback callback) {
+void HttpClient::postWithAuth(std::string const& endpoint, std::string const& data, GenericCallback callback, int timeoutSeconds) {
+    invalidateCacheForMutationEndpoint(endpoint);
     std::string url = endpoint;
     if (!url.starts_with("http://") && !url.starts_with("https://")) {
         url = m_serverURL + endpoint;
@@ -2697,10 +3218,11 @@ void HttpClient::postWithAuth(std::string const& endpoint, std::string const& da
             success = parsed.unwrap()["success"].asBool().unwrapOr(false);
         }
         callback(success, response);
-    }, false);
+    }, false, timeoutSeconds);
 }
 
-void HttpClient::postWithoutModCode(std::string const& endpoint, std::string const& data, GenericCallback callback) {
+void HttpClient::postWithoutModCode(std::string const& endpoint, std::string const& data, GenericCallback callback, int timeoutSeconds) {
+    invalidateCacheForMutationEndpoint(endpoint);
     std::string url = endpoint;
     if (!url.starts_with("http://") && !url.starts_with("https://")) {
         url = m_serverURL + endpoint;
@@ -2710,7 +3232,7 @@ void HttpClient::postWithoutModCode(std::string const& endpoint, std::string con
         "Content-Type: application/json",
         "Accept: application/json"
     };
-    performRequest(url, "POST", data, headers, callback, false);
+    performRequest(url, "POST", data, headers, callback, false, timeoutSeconds);
 }
 
 void HttpClient::uploadMultipart(std::string const& endpoint,
@@ -2719,7 +3241,7 @@ void HttpClient::uploadMultipart(std::string const& endpoint,
     std::vector<uint8_t> const& data, std::string const& contentType,
     GenericCallback callback) {
     std::vector<std::string> headers = { "X-API-Key: " + m_apiKey, "Accept: application/json" };
-    if (!m_modCode.empty()) headers.push_back("X-Mod-Code: " + m_modCode);
+    if (auto const mc = activeModCode(); !mc.empty()) headers.push_back("X-Mod-Code: " + mc);
     performUpload(m_serverURL + endpoint, fileField, filename, data, fields, headers,
         std::move(callback), contentType);
 }
@@ -2733,7 +3255,7 @@ void HttpClient::getBinaryWithAuth(std::string const& endpoint,
 void HttpClient::getRawBinaryWithAuth(std::string const& endpoint,
     geode::CopyableFunction<void(bool, std::vector<uint8_t> const&, int)> callback) {
     std::vector<std::string> headers = { "X-API-Key: " + m_apiKey };
-    if (!m_viewerToken.empty()) headers.push_back("X-Viewer-Token: " + m_viewerToken);
+    if (auto const vt = activeViewerToken(); !vt.empty()) headers.push_back("X-Viewer-Token: " + vt);
     performBinaryRequestEx(m_serverURL + endpoint, headers, std::move(callback), 25, true, false);
 }
 
@@ -2764,7 +3286,8 @@ void HttpClient::uploadPetShopItem(std::string const& name, std::string const& c
 
     std::vector<std::pair<std::string, std::string>> fields = {
         {"name", name},
-        {"creator", creator}
+        {"creator", creator},
+        {"accountID", std::to_string(getSafeAccountID())}
     };
     std::vector<std::string> headers = {
         "X-API-Key: " + m_apiKey

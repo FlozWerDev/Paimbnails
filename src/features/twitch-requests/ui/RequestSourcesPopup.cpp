@@ -62,7 +62,7 @@ public:
     }
 
 private:
-    ~RequestQueuePopup() override { paimon::ui::detachGeodeTextInput(m_input); }
+    ~RequestQueuePopup() override = default;
 
     bool init(std::string const& value, std::function<void(std::string)> callback) {
         if (!PaimonPopup::init(320.f, 160.f)) return false;
@@ -108,11 +108,7 @@ public:
     }
 
 private:
-    ~RequestRoutePopup() override {
-        paimon::ui::detachGeodeTextInput(m_key);
-        paimon::ui::detachGeodeTextInput(m_name);
-        paimon::ui::detachGeodeTextInput(m_queue);
-    }
+    ~RequestRoutePopup() override = default;
 
     bool init(RequestRoute route, size_t index, std::function<void()> callback) {
         if (!PaimonPopup::init(400.f, 300.f)) return false;

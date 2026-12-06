@@ -11,7 +11,6 @@
 #include "../utils/WebSocketClient.hpp"
 #include "../features/collab-editor/CollabManager.hpp"
 #include "../features/thumb-alerts/services/ThumbFeedSocket.hpp"
-#include "../features/versus/services/VersusNet.hpp"
 #include "../features/onboarding/WelcomeFlow.hpp"
 #include "../features/moderation/ui/BannedPopup.hpp"
 #include <Geode/Geode.hpp>
@@ -466,8 +465,6 @@ void stopOnlineSessions() {
     g_onlineSessionsActive = false;
     paimon::thumbalerts::ThumbFeedSocket::get().stop();
     paimon::collab::CollabManager::get().disconnect();
-    paimon::versus::net::setRival(0);
-    paimon::versus::net::stopListening();
     paimon::net::WebSocketClient::shutdownAll();
 }
 
@@ -544,7 +541,28 @@ void monitorBanStatus() {
     auto const account = currentIdentity();
     auto const now = paimon::ban::Session::Clock::now();
     if (account != g_monitoredAccount) {
+        auto const prevAccountID = g_monitoredAccount.accountID;
         g_monitoredAccount = account;
+        if (account.accountID != prevAccountID) {
+            auto* mod = Mod::get();
+            bool clearedCreds = false;
+            auto const modAccount = static_cast<int>(mod->getSavedValue<int64_t>("mod-credential-account", 0));
+            if (!mod->getSavedValue<std::string>("mod-code", "").empty() &&
+                (account.accountID <= 0 || modAccount <= 0 || modAccount != account.accountID)) {
+                HttpClient::get().setModCode("");
+                clearedCreds = true;
+            }
+            auto const viewerAccount = static_cast<int>(mod->getSavedValue<int64_t>("viewer-token-account", 0));
+            if (!mod->getSavedValue<std::string>("viewer-token", "").empty() &&
+                (account.accountID <= 0 || viewerAccount <= 0 || viewerAccount != account.accountID)) {
+                HttpClient::get().setViewerToken("", 0);
+                clearedCreds = true;
+            }
+            paimon::modauth::clearVerifiedSession();
+            if (clearedCreds) {
+                paimon::requestDeferredModSave();
+            }
+        }
         g_checkInFlight = false;
         ++g_checkGeneration;
         g_nextCheck = {};

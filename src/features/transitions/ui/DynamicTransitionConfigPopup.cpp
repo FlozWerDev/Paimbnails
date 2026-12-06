@@ -564,7 +564,7 @@ bool DynamicTransitionConfigPopup::init() {
     addInfoButton(text("Transicion dinamica", "Dynamic Transition"),
         text("Cada layer se abre como una app desde el boton que lo lanzo.\n\n"
             "La <cg>vista previa</c> usa el mismo compositor que la transicion real y se repite sola. "
-            "En la pestana <cy>Paneles</c> muestra como se abren los popups. "
+            "En la pestaña <cy>Paneles</c> muestra como se abren los popups. "
             "<cy>Pantalla completa</c> prueba el efecto sobre esta pantalla, desde el boton pulsado.\n\n"
             "Los cambios se guardan al instante.",
             "Open each layer like an app from the button that launched it.\n\n"
@@ -837,7 +837,7 @@ void DynamicTransitionConfigPopup::rebuild() {
             kit::makeToggleRow(inner, text("Popups de otros mods", "Other mods' popups"), text("Permite el efecto en ventanas creadas con Geode.", "Allows the effect in windows created with Geode."),
                 m_config.animateOtherMods, [this](bool value) { m_config.animateOtherMods = value; persist(); }),
         }));
-        items.push_back(kit::makeHint(width, text("La vista previa muestra un popup mientras esta pestana esta abierta. Los popups propios de Paimon usan Dynamic Popups.",
+        items.push_back(kit::makeHint(width, text("La vista previa muestra un popup mientras esta pestaña esta abierta. Los popups propios de Paimon usan Dynamic Popups.",
             "The preview shows a popup while this tab is open. Paimon's own popups use Dynamic Popups.")));
     }
     m_scroll = kit::makeScrollStack({width, 156.f}, items, 6.f);

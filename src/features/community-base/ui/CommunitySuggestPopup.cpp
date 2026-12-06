@@ -69,10 +69,7 @@ CommunitySuggestPopup* CommunitySuggestPopup::create(std::string const& type) {
     return popup.release();
 }
 
-CommunitySuggestPopup::~CommunitySuggestPopup() {
-    paimon::ui::detachGeodeTextInput(m_title);
-    paimon::ui::detachGeodeTextInput(m_description);
-}
+CommunitySuggestPopup::~CommunitySuggestPopup() = default;
 
 bool CommunitySuggestPopup::init(std::string const& type) {
     constexpr float W = 420.f, H = 270.f;

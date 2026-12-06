@@ -129,7 +129,8 @@ bool EmotePickerPopup::init(
         emoteService.fetchAllEmotes([self](bool success) {
             if (!success || paimon::isRuntimeShuttingDown()) return;
             Loader::get()->queueInMainThread([self]() {
-                if (auto* popup = self.lock().data(); popup && popup->getParent()) {
+                if (paimon::isRuntimeShuttingDown()) return;
+                if (auto popup = self.lock(); popup && popup->getParent()) {
                     popup->rebuildTabStrip();
                     popup->refreshGrid();
                 }
@@ -888,7 +889,7 @@ void EmotePickerPopup::update(float dt) {
 
         // unschedule offscreen gif ticks; this is the main fps win.
         if (hc.isGifSprite) {
-            if (auto* gif = typeinfo_cast<AnimatedGIFSprite*>(hc.sprite)) {
+            if (auto* gif = typeinfo_cast<AnimatedGIFSprite*>(hc.sprite.data())) {
                 if (offscreen && gif->isPlaying()) gif->pause();
                 else if (!offscreen && !gif->isPlaying()) gif->play();
             }
@@ -1003,8 +1004,9 @@ void EmotePickerPopup::attachLoadedThumbnail(size_t cellIdx,
         hc.loaded = true;
         AnimatedGIFSprite::createAsync(gifData, hc.info.filename,
             [selfWeak, idx, gen, cell](AnimatedGIFSprite* gifSprite) {
+                if (paimon::isRuntimeShuttingDown()) return;
                 auto self = selfWeak.lock();
-                if (!self) return;
+                if (!self || !self->getParent()) return;
                 if (self->m_gridGeneration != gen) return;
                 if (idx >= self->m_hoverCells.size()) return;
                 auto& cellRef = self->m_hoverCells[idx];
@@ -1012,9 +1014,9 @@ void EmotePickerPopup::attachLoadedThumbnail(size_t cellIdx,
                 if (!gifSprite) { cellRef.loaded = false; return; }
 
                 float maxD = cell - 6.f;
-                float sc = maxD / std::max(gifSprite->getContentSize().width,
-                                           gifSprite->getContentSize().height);
-                gifSprite->setScale(sc);
+                float maxDim = std::max(gifSprite->getContentSize().width,
+                                        gifSprite->getContentSize().height);
+                if (maxDim > 0.f) gifSprite->setScale(maxD / maxDim);
                 gifSprite->setPosition({cell / 2, cell / 2});
                 cellRef.container->addChild(gifSprite, 2);
                 cellRef.sprite = gifSprite;
@@ -1028,9 +1030,9 @@ void EmotePickerPopup::attachLoadedThumbnail(size_t cellIdx,
         auto sprite = CCSprite::createWithTexture(tex);
         if (sprite) {
             float maxD = cell - 6.f;
-            float sc = maxD / std::max(sprite->getContentSize().width,
-                                       sprite->getContentSize().height);
-            sprite->setScale(sc);
+            float maxDim = std::max(sprite->getContentSize().width,
+                                    sprite->getContentSize().height);
+            if (maxDim > 0.f) sprite->setScale(maxD / maxDim);
             sprite->setPosition({cell / 2, cell / 2});
             hc.container->addChild(sprite, 2);
             hc.sprite = sprite;

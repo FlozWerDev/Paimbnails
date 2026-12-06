@@ -50,8 +50,10 @@ TransitionManager::TransitionManager() {
 }
 
 TransitionManager& TransitionManager::get() {
-    static TransitionManager instance;
-    return instance;
+    // leaked on purpose: m_preloadedMedia owns textures that must not be
+    // released by a static destructor after the gl context is gone.
+    static auto* instance = new TransitionManager();
+    return *instance;
 }
 
 void TransitionManager::tripCustomSafeMode(std::string const& reason) {

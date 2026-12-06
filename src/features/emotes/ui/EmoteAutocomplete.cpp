@@ -166,8 +166,8 @@ void EmoteAutocomplete::rebuildSuggestions(
                 }
 
                 if (sprite) {
-                    float scale = EMOTE_SZ / std::max(sprite->getContentSize().width, sprite->getContentSize().height);
-                    sprite->setScale(scale);
+                    float maxDim = std::max(sprite->getContentSize().width, sprite->getContentSize().height);
+                    if (maxDim > 0.f) sprite->setScale(EMOTE_SZ / maxDim);
                     sprite->setAnchorPoint({0.5f, 0.5f});
                     sprite->setPosition({EMOTE_SZ / 2.f, EMOTE_SZ / 2.f});
                     phRef->addChild(sprite);

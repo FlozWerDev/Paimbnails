@@ -2,7 +2,6 @@
 // EditorPauseLayer button, playtest suspend/resume bridge, and auto-play on enter.
 
 #include <Geode/Geode.hpp>
-#include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/loader/SettingV3.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
@@ -151,25 +150,15 @@ class $modify(PaimonEditorMusicPauseLayer, EditorPauseLayer) {
         if (!EditorPauseLayer::init(editor)) return false;
         if (!editorMusicEnabled()) return true;
 
-        auto* menu = typeinfo_cast<CCMenu*>(this->getChildByID("info-menu"));
-        if (!menu) menu = typeinfo_cast<CCMenu*>(this->getChildByID("settings-menu"));
-        if (!menu) return true;
-
-        auto* sprite = ButtonSprite::create("Music", "goldFont.fnt", "GJ_button_05.png", 0.45f);
-        if (!sprite) return true;
-        auto* button = CCMenuItemSpriteExtra::create(
-            sprite, this, menu_selector(PaimonEditorMusicPauseLayer::onOpenEditorMusic)
+        paimon::editor::addPauseSideButton(
+            this,
+            "editor-music-pause-btn"_spr,
+            "Music",
+            "paim_editor_music.png",
+            { "GJ_musicOnBtn_001.png", "GJ_playMusicBtn_001.png", "GJ_optionsBtn_001.png" },
+            [] { openMusicMenu(); }
         );
-        if (!button) return true;
-        button->setID("editor-music-pause-btn"_spr);
-        button->setScale(0.65f);
-        menu->addChild(button);
-        menu->updateLayout();
         return true;
-    }
-
-    void onOpenEditorMusic(CCObject*) {
-        openMusicMenu();
     }
 };
 

@@ -311,7 +311,7 @@ void SmoothUIConfigPopup::rebuild() {
                 [](double v) { ssaved<double>("smooth-ui-button-press-scale", v); }),
             kit::makeToggleRow(innerW,
                 "Rebotar al soltar",
-                "Pequeno rebote al soltar el boton.",
+                "Pequeño rebote al soltar el boton.",
                 gsaved<bool>("smooth-ui-button-release-bounce", true),
                 [](bool v) { ssaved<bool>("smooth-ui-button-release-bounce", v); }),
         }));

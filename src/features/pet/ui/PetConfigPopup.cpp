@@ -684,13 +684,13 @@ void PetConfigPopup::onAddImage(CCObject*) {
 
         auto filename = PetManager::get().addToGallery(*pathOpt);
         if (!filename.empty()) {
-            PaimonNotify::show("Imagen anadida a la galeria!", NotificationIcon::Success);
+            PaimonNotify::show("Imagen añadida a la galeria!", NotificationIcon::Success);
             if (PetManager::get().config().selectedImage.empty()) {
                 PetManager::get().setImage(filename);
             }
             popup->refreshGallery();
         } else {
-            PaimonNotify::show("No se pudo anadir la imagen", NotificationIcon::Error);
+            PaimonNotify::show("No se pudo añadir la imagen", NotificationIcon::Error);
         }
     });
 }
@@ -803,7 +803,7 @@ void PetConfigPopup::buildSettingsTab() {
             applyLive();
             if (v && c.selectedImage.empty()) {
                 PaimonNotify::show(
-                    "Elige primero una imagen en la pestana Imagen.",
+                    "Elige primero una imagen en la pestaña Imagen.",
                     NotificationIcon::Info
                 );
             }
@@ -812,7 +812,7 @@ void PetConfigPopup::buildSettingsTab() {
 
     auto* lookCard = kit::makeCard(scrollW, "Apariencia", {120, 210, 255}, {
         kit::makeSliderRow(innerW,
-            "Tamano", "Que tan grande se ve la mascota.",
+            "Tamaño", "Que tan grande se ve la mascota.",
             cfg.scale, 0.1, 3.0, fmtTimes,
             [this](double v) {
                 PetManager::get().config().scale = static_cast<float>(v);
@@ -1106,7 +1106,7 @@ void PetConfigPopup::buildAdvancedTab() {
                 applyLive();
             }),
         kit::makeSliderRow(innerW,
-            "Tamano de la sombra", "Relativo al tamano de la mascota.",
+            "Tamaño de la sombra", "Relativo al tamaño de la mascota.",
             cfg.shadowScale, 0.5, 2.0, fmtTimes,
             [this](double v) {
                 PetManager::get().config().shadowScale = static_cast<float>(v);
@@ -1154,7 +1154,7 @@ void PetConfigPopup::buildAdvancedTab() {
                 applyLive();
             }),
         kit::makeSliderRow(innerW,
-            "Tamano", "Tamano de cada particula.",
+            "Tamaño", "Tamaño de cada particula.",
             cfg.particleSize, 1.0, 10.0, fmtF1,
             [this](double v) {
                 PetManager::get().config().particleSize = static_cast<float>(v);
@@ -1203,7 +1203,7 @@ void PetConfigPopup::buildAdvancedTab() {
             }),
         kit::makeButtonRow(innerW,
             "Audios de click y gestos",
-            "Anade varios audios aleatorios al click y a cada gesto.",
+            "Añade varios audios aleatorios al click y a cada gesto.",
             "Configurar",
             [this] { openAudioGesturesEditor(0); },
             paimon::ui::Btn::Cyan),
@@ -1289,7 +1289,7 @@ void PetConfigPopup::buildAdvancedTab() {
             }),
         kit::makeButtonRow(innerW,
             "Editar dialogos y pesos",
-            "Cambia textos, anade frases, ajusta probabilidades y audio por frase.",
+            "Cambia textos, añade frases, ajusta probabilidades y audio por frase.",
             "Editar",
             [this] { openDialoguesEditor(PetDialogueCategory::Idle); },
             paimon::ui::Btn::Green),
@@ -1316,7 +1316,7 @@ void PetConfigPopup::buildAdvancedTab() {
                 applyLive();
             }),
         kit::makeSliderRow(innerW,
-            "Tamano de la burbuja", "Escala del globo de texto.",
+            "Tamaño de la burbuja", "Escala del globo de texto.",
             cfg.speechBubbleScale, 0.2, 1.0, fmtTimes,
             [this](double v) {
                 PetManager::get().config().speechBubbleScale = static_cast<float>(v);
@@ -1345,7 +1345,7 @@ void PetConfigPopup::buildAdvancedTab() {
             }),
     });
 
-    auto* sleepCard = kit::makeCard(scrollW, "Sueno", {200, 180, 255}, {
+    auto* sleepCard = kit::makeCard(scrollW, "Sueño", {200, 180, 255}, {
         kit::makeToggleRow(innerW,
             "Dormirse si no haces nada",
             "Tras un rato quieta se duerme con un Zzz. Se despierta al mover el raton.",
@@ -1487,7 +1487,7 @@ void PetConfigPopup::pickIconStateImage(int stateIdx) {
             p->refreshIconStateLabels();
             p->refreshGallery();
         } else {
-            PaimonNotify::show("No se pudo anadir la imagen", NotificationIcon::Error);
+            PaimonNotify::show("No se pudo añadir la imagen", NotificationIcon::Error);
         }
     });
 }

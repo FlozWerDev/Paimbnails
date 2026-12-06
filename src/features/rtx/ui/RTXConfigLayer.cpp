@@ -383,7 +383,7 @@ void RTXConfigLayer::rebuild() {
             kit::makeSliderRow(innerW, "Aberracion cromatica", "Separacion de canales hacia los bordes.",
                 cfg.chromatic, 0.0, 2.0, times,
                 [this](double v) { RTXManager::get().config().chromatic = static_cast<float>(v); touched(false); }),
-            kit::makeSliderRow(innerW, "Vineteado", "Oscurecido de las esquinas.",
+            kit::makeSliderRow(innerW, "Viñeteado", "Oscurecido de las esquinas.",
                 cfg.vignette, 0.0, 2.0, times,
                 [this](double v) { RTXManager::get().config().vignette = static_cast<float>(v); touched(false); }),
             kit::makeSliderRow(innerW, "Grano", "Ruido de pelicula sobre la imagen final.",
@@ -418,7 +418,7 @@ void RTXConfigLayer::rebuild() {
         }));
 
         items.push_back(kit::makeHint(scrollW,
-            "El historial acompana a la camara y se descarta cuando cambia la imagen. "
+            "El historial acompaña a la camara y se descarta cuando cambia la imagen. "
             "Si aun ves rastros, "
             "baja la <cy>dureza del recorte</c> antes que la acumulacion."));
     }

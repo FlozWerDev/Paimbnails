@@ -1,5 +1,6 @@
 #include "SettingsCategoryBuilder.hpp"
 #include "SettingsControls.hpp"
+#include "../../crash-reports/services/CrashReporter.hpp"
 #include "../services/SettingsPanelManager.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../keybinds/ui/ManagerCutPopup.hpp"
@@ -82,9 +83,16 @@ void buildGeneral(CCNode* c, float w) {
         [](bool v){ sset<bool>("enable-debug-logs", v); },
         w));
 
-    c->addChild(createToggleRow("Send Crash Reports",
-        gset<bool>("crash-reports-enable"),
-        [](bool v){ sset<bool>("crash-reports-enable", v); },
+    c->addChild(createToggleRow(
+        paimon::crash::isBetaBuild() ? "Send Crash Reports (Beta)" : "Send Crash Reports",
+        paimon::crash::isCrashReportingEnabled(),
+        [](bool v) {
+            if (!v && paimon::crash::isBetaBuild()) {
+                sset<bool>("crash-reports-enable", true);
+                return;
+            }
+            sset<bool>("crash-reports-enable", v);
+        },
         w));
 
     c->addChild(createSectionHeader("Controls & Gestures", w));

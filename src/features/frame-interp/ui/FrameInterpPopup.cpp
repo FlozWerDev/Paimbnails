@@ -53,7 +53,7 @@ bool FrameInterpPopup::init() {
            "<cy>Smooth</c> adds one tick of delay and never guesses; <cy>Instant</c> has no "
            "delay but can overshoot on bounces.",
            "Dibuja el juego entre pasos de fisica para un movimiento fluido a cualquier tasa. "
-           "<cy>Suave</c> anade un paso de retraso y nunca adivina; <cy>Sin retardo</c> no tiene "
+           "<cy>Suave</c> añade un paso de retraso y nunca adivina; <cy>Sin retardo</c> no tiene "
            "retraso pero puede pasarse en los rebotes."));
 
     FrameInterpolator::get().init();
@@ -233,7 +233,7 @@ void FrameInterpPopup::rebuild() {
         tr("Smooth adds one physics tick of delay (about 4 ms) and never guesses. "
            "Instant draws the present by extending the last tick, which can overshoot "
            "on bounces.",
-           "Suave anade un paso de fisica de retraso (unos 4 ms) y nunca adivina. "
+           "Suave añade un paso de fisica de retraso (unos 4 ms) y nunca adivina. "
            "Sin retardo dibuja el presente prolongando el ultimo paso, y puede pasarse "
            "en los rebotes.")));
 

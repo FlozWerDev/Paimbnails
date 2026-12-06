@@ -1,4 +1,5 @@
 #include "WhitelistPopup.hpp"
+#include "../../../core/ModAuthFlow.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/PaimonNotification.hpp"
@@ -187,8 +188,9 @@ void WhitelistPopup::onAdd(CCObject*) {
         return;
     }
 
-    if (HttpClient::get().getModCode().empty()) {
-        PaimonNotify::show("Mod Code required", NotificationIcon::Error);
+    auto const& http = HttpClient::get();
+    if (!paimon::modauth::isVerified() && !http.hasSessionToken() && http.getModCode().empty()) {
+        PaimonNotify::show("Moderator authentication required", NotificationIcon::Error);
         return;
     }
 
@@ -217,8 +219,9 @@ void WhitelistPopup::onRemove(CCObject* sender) {
 
     std::string target = strObj->getCString();
 
-    if (HttpClient::get().getModCode().empty()) {
-        PaimonNotify::show("Mod Code required", NotificationIcon::Error);
+    auto const& http = HttpClient::get();
+    if (!paimon::modauth::isVerified() && !http.hasSessionToken() && http.getModCode().empty()) {
+        PaimonNotify::show("Moderator authentication required", NotificationIcon::Error);
         return;
     }
 

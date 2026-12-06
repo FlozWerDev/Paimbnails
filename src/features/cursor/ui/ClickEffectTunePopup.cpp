@@ -51,7 +51,7 @@ bool ClickEffectTunePopup::init() {
     this->setTitle(m_titleText);
     this->addInfoButton("Ajuste del efecto",
         "Afina <cy>solo este efecto</c> de click.\n\n"
-        "<cg>Tamano</c>: multiplica su escala.\n"
+        "<cg>Tamaño</c>: multiplica su escala.\n"
         "<cg>Velocidad</c>: que tan rapido y lejos sale.\n\n"
         "Usa <cg>Probar</c> para ver los cambios sin cerrar.");
 
@@ -65,7 +65,7 @@ bool ClickEffectTunePopup::init() {
 
     auto* card = kit::makeCard(cardW, "Este efecto", {150, 220, 255}, {
         kit::makeSliderRow(innerW,
-            "Tamano", "Multiplica el tamano solo de este efecto.",
+            "Tamaño", "Multiplica el tamaño solo de este efecto.",
             m_size, fx::kClickTuneMin, fx::kClickTuneMax,
             formatTune,
             [this, push](double value) {

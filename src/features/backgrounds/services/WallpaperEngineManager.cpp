@@ -290,7 +290,8 @@ std::optional<WallpaperItem> WallpaperEngineManager::inspectWallpaperFolder(std:
     // cannot be mistaken for the original wallpaper.
     if (item.type != WallpaperType::Web && item.type != WallpaperType::Scene &&
         (item.entryFile.empty() || !std::filesystem::exists(item.entryFile, ec))) {
-        for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (entry.is_regular_file(ec)) {
                 if (entry.path().filename() == "index.html") {
                     item.entryFile = entry.path();
@@ -399,7 +400,8 @@ std::vector<WallpaperItem> WallpaperEngineManager::scanWallpapers(ScanRequest co
             continue;
         }
 
-        for (auto const& entry : std::filesystem::directory_iterator(searchDir, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(searchDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
             if (entry.is_directory(ec)) {
                 auto itemOpt = inspectWallpaperFolder(entry.path());
                 if (itemOpt.has_value()) {

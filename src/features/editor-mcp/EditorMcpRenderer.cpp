@@ -198,6 +198,15 @@ RenderResult renderEditor1To1(RenderRequest const& req) {
         return res;
     }
 
+    // nan/inf pass through std::clamp unchanged; reject them before touching the camera
+    if (!std::isfinite(req.zoom) ||
+        (req.hasCenter && (!std::isfinite(req.centerX) || !std::isfinite(req.centerY))) ||
+        (req.hasBounds && (!std::isfinite(req.boundsMinX) || !std::isfinite(req.boundsMaxX) ||
+                           !std::isfinite(req.boundsMinY) || !std::isfinite(req.boundsMaxY)))) {
+        res.error = "Invalid render parameters: zoom, center and bounds must be finite numbers.";
+        return res;
+    }
+
     int const totalObjects = lel->m_objects ? static_cast<int>(lel->m_objects->count()) : 0;
 
     // Resolve target camera center & zoom in m_objectLayer space (internalY = worldY + 90).
@@ -256,6 +265,11 @@ RenderResult renderEditor1To1(RenderRequest const& req) {
         float const spanW = std::max(60.f, (maxX - minX) * 1.15f);
         float const spanH = std::max(60.f, (maxY - minY) * 1.15f);
         targetZoom = std::clamp(std::min(designW / spanW, kDesignHeight / spanH), kMinZoom, kMaxZoom);
+    }
+
+    if (!std::isfinite(targetX) || !std::isfinite(targetY) || !std::isfinite(targetZoom)) {
+        res.error = "Invalid render camera state: non-finite target coordinates or zoom.";
+        return res;
     }
 
     EditorVisualGuard guard(lel);

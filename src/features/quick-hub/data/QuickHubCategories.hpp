@@ -162,6 +162,8 @@ inline std::vector<RadialOptionDef> getAllAvailableOptions() {
         {"pet-shop",             "Tienda Paimon",    "GJ_storeBtn_001.png",       {255, 220, 100}},
 
         {"hub",                  "Paimon Hub",       "GJ_menuBtn_001.png",        {255, 220, 130}},
+        {"paimon-mods",          "Paimon Mods",      "GJ_hammerIcon_001.png",     {145, 255, 175}},
+        {"paimon-forge",         "PaiForge",         "GJ_creatorBtn_001.png",     {175, 140, 255}},
         {"paidraw",              "PaiDraw",          "GJ_creatorBtn_001.png",     {255, 200, 160}},
         {"support",              "Soporte",          "GJ_infoBtn_001.png",        {255, 180, 120}},
         {"full-config",          "Editor Fondos",    "GJ_paintBtn_001.png",       {180, 255, 140}},

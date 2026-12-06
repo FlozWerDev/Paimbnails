@@ -126,13 +126,14 @@ namespace {
 }
 
 ProfileThumbs& ProfileThumbs::get() {
-    static ProfileThumbs inst; 
+    // Heap-leaked so cached Ref<CCTexture2D> never runs in atexit after OpenGL teardown.
+    static auto* inst = new ProfileThumbs();
     static bool initialized = false;
     if (!initialized) {
         initialized = true;
         pruneProfileThumbsDiskCache();
     }
-    return inst;
+    return *inst;
 }
 
 std::string ProfileThumbs::makePath(int accountID) const {
@@ -378,6 +379,7 @@ void ProfileThumbs::clearPendingDownloads() {
     m_binaryQueue.clear();
     m_batchConfigs.clear();
     m_batchInFlight = false;
+    m_queueFlushScheduled = false;
     m_usernameMap.clear();
     m_visibilityMap.clear();
     m_activeDownloads = 0;
@@ -625,7 +627,16 @@ void ProfileThumbs::queueLoad(int accountID, std::string const& username, geode:
     
     m_usernameMap[accountID] = username;
 
-    processQueue();
+    // Coalesce cells created in the same frame into a single batch-check request
+    // instead of sending a 1-account request on the very first cell.
+    if (!m_queueFlushScheduled) {
+        m_queueFlushScheduled = true;
+        Loader::get()->queueInMainThread([this]() {
+            m_queueFlushScheduled = false;
+            if (profileThumbsShouldAbort()) return;
+            processQueue();
+        });
+    }
 }
 
 void ProfileThumbs::notifyVisible(int accountID) {
@@ -643,14 +654,12 @@ void ProfileThumbs::notifyVisible(int accountID) {
 
 void ProfileThumbs::processQueue() {
     if (ProfileThumbs::s_shutdownMode.load(std::memory_order_acquire)) return;
-    if (m_batchInFlight) return;
 
     if (!m_binaryQueue.empty()) {
         processBinaryQueue();
-        return;
     }
 
-    if (m_downloadQueue.empty()) return;
+    if (m_batchInFlight || m_downloadQueue.empty()) return;
 
     auto now = std::chrono::steady_clock::now();
     std::stable_partition(m_downloadQueue.begin(), m_downloadQueue.end(),
@@ -659,7 +668,7 @@ void ProfileThumbs::processQueue() {
             return found != m_visibilityMap.end() && now - found->second < VISIBILITY_DURATION;
         });
 
-    static constexpr int MAX_BATCH_SIZE = 16;
+    static constexpr int MAX_BATCH_SIZE = 32;
     std::vector<int> batchIDs;
     while (!m_downloadQueue.empty() && static_cast<int>(batchIDs.size()) < MAX_BATCH_SIZE) {
         batchIDs.push_back(m_downloadQueue.front());
@@ -704,6 +713,11 @@ void ProfileThumbs::processQueue() {
 
             for (int id : batchIDs) {
                 if (found.count(id)) {
+                    // batch-check already checked profiles/config/<id>.json; avoid redundant GETs
+                    // when no custom config exists for this account.
+                    if (m_batchConfigs.find(id) == m_batchConfigs.end()) {
+                        m_batchConfigs[id] = ProfileConfig{};
+                    }
                     m_binaryQueue.push_back(id);
                 }
             }

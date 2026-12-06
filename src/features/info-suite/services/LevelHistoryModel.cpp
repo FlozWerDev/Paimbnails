@@ -405,10 +405,10 @@ std::vector<HistoryField> describeEntry(HistoryEntry const& entry) {
 
     auto const& stringInfo = record["level_string_info"];
     if (auto fileSize = number(stringInfo["file_size"]); fileSize > 0) {
-        add("Tamano del archivo", fmt::format("{} KB", formatThousands(fileSize / 1024)));
+        add("Tamaño del archivo", fmt::format("{} KB", formatThousands(fileSize / 1024)));
     }
     if (auto rawSize = number(stringInfo["decompressed_file_size"]); rawSize > 0) {
-        add("Tamano descomprimido", fmt::format("{} KB", formatThousands(rawSize / 1024)));
+        add("Tamaño descomprimido", fmt::format("{} KB", formatThousands(rawSize / 1024)));
     }
     if (auto hash = paimon::json::stringOr(stringInfo["sha256"]); hash.size() > 16) {
         add("SHA256", hash.substr(0, 16) + "...");
@@ -416,7 +416,7 @@ std::vector<HistoryField> describeEntry(HistoryEntry const& entry) {
 
     addCount("Daily ID", record["daily_id"]);
     if (auto password = number(record["password"]); password > 0) {
-        add("Contrasena", password == 1 ? "Copia libre" : fmt::format("{}", password % 1000000));
+        add("Contraseña", password == 1 ? "Copia libre" : fmt::format("{}", password % 1000000));
     }
 
     if (entry.invalid) add("Registro invalido", "Si");

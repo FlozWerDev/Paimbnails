@@ -111,7 +111,7 @@ bool WebRequestSource::sendFeedback(std::string const& requestID, int levelID,
     std::string decision, int percent, std::string note, std::string reason,
     std::string image, std::function<void(bool, std::string)> callback) {
     auto token = savedToken();
-    if (m_stopped || m_slug.empty() || token.empty() || requestID.empty()) return false;
+    if (m_stopped || m_slug.empty() || token.empty() || requestID.empty() || !parseServer(m_serverBase)) return false;
     auto body = matjson::makeObject({
         {"requestId", requestID}, {"levelId", levelID}, {"decision", decision},
         {"percent", percent}, {"note", note}, {"reason", reason}, {"image", image}
@@ -121,6 +121,7 @@ bool WebRequestSource::sendFeedback(std::string const& requestID, int levelID,
         .header("X-API-Key", HttpClient::get().getApiKey())
         .header("X-Request-Host", m_slug)
         .header("Authorization", "Bearer " + token)
+        .followRedirects(false)
         .timeout(asp::Duration::fromSecs(30))
         .bodyString(body.dump(matjson::NO_INDENTATION));
     WebHelper::dispatch(std::move(request), "POST", m_serverBase + "/api/request-host/feedback",
@@ -133,12 +134,17 @@ bool WebRequestSource::sendFeedback(std::string const& requestID, int levelID,
 }
 
 std::string WebRequestSource::savedToken() const {
+    if (m_accountID <= 0) return {};
     auto token = Mod::get()->getSavedValue<std::string>(tokenKey(m_accountID), "");
     if (token.empty()) token = Mod::get()->getSavedValue<std::string>(kLegacyTokenKey, "");
     return token;
 }
 
 void WebRequestSource::registerHost() {
+    if (!parseServer(m_serverBase)) {
+        fail("La direccion del servidor de requests no es valida");
+        return;
+    }
     // the server checks the account against robtop's servers, so send the
     // name as is: it decides the url one.
     auto token = savedToken();
@@ -149,6 +155,7 @@ void WebRequestSource::registerHost() {
     web::WebRequest request;
     request.header("Content-Type", "application/json")
         .header("X-API-Key", HttpClient::get().getApiKey())
+        .followRedirects(false)
         .timeout(asp::Duration::fromSecs(12))
         .bodyString(body.dump(matjson::NO_INDENTATION));
     if (!token.empty()) request.header("Authorization", "Bearer " + token);

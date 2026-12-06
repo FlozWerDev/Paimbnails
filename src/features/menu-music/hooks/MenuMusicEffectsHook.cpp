@@ -1,4 +1,5 @@
 #include "../services/MenuMusicEffects.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 
 #include <Geode/modify/FMODAudioEngine.hpp>
 
@@ -12,6 +13,7 @@ class $modify(PaimonMenuMusicEffectsFMOD, FMODAudioEngine) {
     $override
     void playMusic(std::string path, bool shouldLoop, float fadeInTime, int channel) {
         FMODAudioEngine::playMusic(path, shouldLoop, fadeInTime, channel);
+        if (paimon::isRuntimeShuttingDown()) return;
         paimon::menumusic::MenuMusicEffects::get().onMusicStarted(
             static_cast<std::string>(path));
     }
@@ -19,6 +21,7 @@ class $modify(PaimonMenuMusicEffectsFMOD, FMODAudioEngine) {
     $override
     void update(float dt) {
         FMODAudioEngine::update(dt);
+        if (paimon::isRuntimeShuttingDown()) return;
         paimon::menumusic::MenuMusicEffects::get().tick(dt);
     }
 };

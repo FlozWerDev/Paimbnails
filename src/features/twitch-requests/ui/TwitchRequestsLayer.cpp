@@ -1305,7 +1305,7 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
     } else if (allFiltered) {
         hintText = fmt::format("{} pedidos ocultos por los filtros", manager.filteredCount());
     } else if (emptyView) {
-        hintText = "Cambia de pestana para ver el resto";
+        hintText = "Cambia de pestaña para ver el resto";
     } else {
         hintText = fmt::format("Escribe {} y una ID en tu chat", firstCommand());
     }
@@ -1838,7 +1838,7 @@ void TwitchRequestsLayer::openMessage(int64_t entryID) {
 }
 
 void TwitchRequestsLayer::openVideo(std::string url) {
-    if (url.empty()) return;
+    if (url.empty() || !isValidVideoUrl(url)) return;
     if (isYouTubeUrl(url)) {
         web::openLinkInBrowser(url);
         return;
@@ -1946,11 +1946,14 @@ bool TwitchRequestsLayer::scrollWheel(float x, float y) {
 
 }
 
-TwitchRequestsLayer::~TwitchRequestsLayer() {
-    if (m_searchInput) m_searchInput->setCallback(nullptr);
-    paimon::ui::detachGeodeTextInput(m_channelInput);
-    paimon::ui::detachGeodeTextInput(m_commandInput);
-    paimon::ui::detachGeodeTextInput(m_searchInput);
+TwitchRequestsLayer::~TwitchRequestsLayer() = default;
+
+void TwitchRequestsLayer::onExit() {
+    paimon::ui::detachGeodeTextInputsRecursive(this);
+    m_channelInput = nullptr;
+    m_commandInput = nullptr;
+    m_searchInput = nullptr;
+    CCLayer::onExit();
 }
 
 void TwitchRequestsLayer::keyBackClicked() {

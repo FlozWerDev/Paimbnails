@@ -32,6 +32,28 @@ public:
         return nullptr;
     }
 
+    // stencil-less instances: vanilla ccclippingnode lifecycle derefs the
+    // stencil unconditionally (null crash in onEnter on android).
+    void onEnter() override {
+        if (this->getStencil()) cocos2d::CCClippingNode::onEnter();
+        else cocos2d::CCNode::onEnter();
+    }
+
+    void onEnterTransitionDidFinish() override {
+        if (this->getStencil()) cocos2d::CCClippingNode::onEnterTransitionDidFinish();
+        else cocos2d::CCNode::onEnterTransitionDidFinish();
+    }
+
+    void onExitTransitionDidStart() override {
+        if (this->getStencil()) cocos2d::CCClippingNode::onExitTransitionDidStart();
+        else cocos2d::CCNode::onExitTransitionDidStart();
+    }
+
+    void onExit() override {
+        if (this->getStencil()) cocos2d::CCClippingNode::onExit();
+        else cocos2d::CCNode::onExit();
+    }
+
     void visit() override {
         if (!this->isVisible()) return;
 

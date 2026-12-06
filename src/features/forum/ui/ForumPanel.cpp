@@ -174,7 +174,7 @@ protected:
 
         WeakRef<CustomTagPopup> self = this;
         auto* addBtn = paimon::ui::makeButton(
-            tf("pai.hub.forum.create", "Add", "Anadir").c_str(),
+            tf("pai.hub.forum.create", "Add", "Añadir").c_str(),
             [self] {
                 if (auto p = self.lock()) p->submit();
             },
@@ -218,13 +218,12 @@ ForumPanel* ForumPanel::create(CCSize size, bool gdMode) {
     return nullptr;
 }
 
-ForumPanel::~ForumPanel() {
-    paimon::ui::detachGeodeTextInput(m_searchInput);
-}
+ForumPanel::~ForumPanel() = default;
 
 void ForumPanel::onExit() {
     this->unscheduleUpdate();
     paimon::ui::detachGeodeTextInput(m_searchInput);
+    m_searchInput = nullptr;
     CCNodeRGBA::onExit();
 }
 

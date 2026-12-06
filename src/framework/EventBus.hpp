@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <algorithm>
 #include <functional>
@@ -77,8 +77,9 @@ private:
 class EventBus {
 public:
     static EventBus& get() {
-        static EventBus instance;
-        return instance;
+        // Heap-leaked so subscriber lambdas holding WeakRef/Ref never run in atexit after WeakRefPool teardown.
+        static auto* instance = new EventBus();
+        return *instance;
     }
 
     template <typename Event>

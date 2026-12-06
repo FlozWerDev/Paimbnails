@@ -58,6 +58,7 @@ tools/migrate_bunny_to_b2.mjs
 tools/salvage_local_cache.mjs
 tools/seed_b2_from_local_cache.mjs
 tools/sync_bunny_b2.mjs
+tools/gen_pmod_web.py
 docs/bunny-to-b2-migration.md
 docs/PAIMIND_*.md
 docs/KAGGLE_PAIMIND.md

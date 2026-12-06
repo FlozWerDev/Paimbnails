@@ -90,9 +90,7 @@ ChatImageSendPopup* ChatImageSendPopup::createWithClipboard(
     return nullptr;
 }
 
-ChatImageSendPopup::~ChatImageSendPopup() {
-    paimon::ui::detachGeodeTextInput(m_captionInput);
-}
+ChatImageSendPopup::~ChatImageSendPopup() = default;
 
 bool ChatImageSendPopup::initWithData(
     int threadID,

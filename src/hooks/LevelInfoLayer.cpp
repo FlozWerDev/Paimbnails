@@ -53,6 +53,8 @@
 #include "../features/main-menu-layout/ui/MainMenuLayoutEditor.hpp"
 #include "../features/main-menu-layout/services/MainMenuLayoutManager.hpp"
 #include "../features/moderation/ui/SetDailyWeeklyPopup.hpp"
+#include "../features/collab-credits/services/CollabCreditsService.hpp"
+#include "../features/collab-credits/ui/CollabCreditsPopup.hpp"
 #include "../framework/state/SessionState.hpp"
 #include "../framework/compat/CDCThumbsCompat.hpp"
 
@@ -368,6 +370,8 @@ class $modify(PaimonLevelInfoLayer, LevelInfoLayer) {
         Ref<CCMenuItemSpriteExtra> m_acceptThumbBtn = nullptr;
         Ref<CCMenuItemSpriteExtra> m_editModeBtn = nullptr;
         Ref<CCMenuItemSpriteExtra> m_uploadLocalBtn = nullptr;
+        Ref<CCMenuItemSpriteExtra> m_collabButton = nullptr;
+        Ref<CCLabelBMFont> m_collabBadgeLabel = nullptr;
         Ref<CCMenu> m_extraMenu = nullptr;
         bool m_thumbnailRequested = false;
         bool m_imageWarningQueued = false;
@@ -1191,8 +1195,10 @@ int m_fallbackOrigin = -1;
                 }
             } else {
                 Ref<LevelInfoLayer> self = this;
+                Ref<CCTexture2D> texRef = tex;
                 int gifToken = m_fields->m_bgRequestToken;
-                AnimatedGIFSprite::createAsync(gifPath, [self, applyEffects, installBackgroundSprite, tex, gifToken](AnimatedGIFSprite* anim) {
+                AnimatedGIFSprite::createAsync(gifPath, [self, applyEffects, installBackgroundSprite, texRef, gifToken](AnimatedGIFSprite* anim) {
+                    if (paimon::isRuntimeShuttingDown()) return;
                     auto* layer = static_cast<PaimonLevelInfoLayer*>(self.data());
                     if (!layer || !layer->getParent()) {
                         return;
@@ -1202,8 +1208,10 @@ int m_fallbackOrigin = -1;
                     if (anim) {
                         anim->play();
                         installBackgroundSprite(anim, true);
-                    } else if (auto fallbackSprite = CCSprite::createWithTexture(tex)) {
-                        installBackgroundSprite(fallbackSprite, false);
+                    } else if (texRef) {
+                        if (auto fallbackSprite = CCSprite::createWithTexture(texRef.data())) {
+                            installBackgroundSprite(fallbackSprite, false);
+                        }
                     }
                 });
             }
@@ -1883,7 +1891,7 @@ int m_fallbackOrigin = -1;
 
             m_fields->m_extraMenu = static_cast<CCMenu*>(leftMenu);
             
-            CCSprite* iconSprite = paimon::SpriteHelper::safeCreate("paim_ui_showThumb.png"_spr);
+            CCSprite* iconSprite = paimon::SpriteHelper::safeCreate("paim_ui_viewThumb.png"_spr);
             if (!iconSprite) iconSprite = paimon::SpriteHelper::safeCreateWithFrameName("GJ_infoIcon_001.png");
             if (!iconSprite) iconSprite = paimon::SpriteHelper::safeCreateWithFrameName("GJ_plusBtn_001.png");
             if (!iconSprite) return true;
@@ -1963,6 +1971,7 @@ int m_fallbackOrigin = -1;
             this->refreshGalleryData(level->m_levelID.value(), !skipBgRefresh);
 
             leftMenu->addChild(button);
+            this->addCollabCreditsButton(leftMenu, level);
             leftMenu->updateLayout();
 
             {
@@ -1996,6 +2005,90 @@ int m_fallbackOrigin = -1;
             applyLayoutsToEditableMenus();
 
         return true;
+    }
+
+    void updateCollabBadge(int count) {
+        if (!m_fields->m_collabBadgeLabel) return;
+        if (count > 0) {
+            m_fields->m_collabBadgeLabel->setString(std::to_string(count).c_str());
+            m_fields->m_collabBadgeLabel->setVisible(true);
+        } else {
+            m_fields->m_collabBadgeLabel->setVisible(false);
+        }
+    }
+
+    void addCollabCreditsButton(CCMenu* leftMenu, GJGameLevel* level) {
+        if (!leftMenu || !level || m_fields->m_collabButton) return;
+        int const levelID = level->m_levelID.value();
+        if (levelID <= 0) return;
+
+        CCSprite* icon = paimon::SpriteHelper::safeCreate("paim_collab.png"_spr);
+        if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("accountBtn_friends_001.png");
+        if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_sFriendsIcon_001.png");
+        if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_hammerIcon_001.png");
+        if (!icon) return;
+
+        auto* btnSprite = CircleButtonSprite::create(
+            icon,
+            CircleBaseColor::Cyan,
+            CircleBaseSize::Medium
+        );
+        if (!btnSprite) return;
+
+        auto* badge = CCLabelBMFont::create("", "bigFont.fnt");
+        badge->setScale(0.32f);
+        badge->setColor({95, 245, 255});
+        badge->setPosition({btnSprite->getContentWidth() - 5.f, btnSprite->getContentHeight() - 5.f});
+        badge->setVisible(false);
+        btnSprite->addChild(badge, 10);
+        m_fields->m_collabBadgeLabel = badge;
+
+        auto* collabBtn = CCMenuItemSpriteExtra::create(
+            btnSprite,
+            this,
+            menu_selector(PaimonLevelInfoLayer::onCollabCreditsButton)
+        );
+        if (!collabBtn) return;
+
+        collabBtn->setID("collab-credits-button"_spr);
+        PaimonButtonHighlighter::registerButton(collabBtn);
+        leftMenu->addChild(collabBtn);
+        m_fields->m_collabButton = collabBtn;
+
+        if (auto cached = paimon::collabs::CollabCreditsService::get().peekLevelCollabs(levelID)) {
+            this->updateCollabBadge(static_cast<int>(cached->participants.size()));
+        }
+
+        Ref<LevelInfoLayer> selfRef = this;
+        paimon::collabs::CollabCreditsService::get().fetchLevelCollabs(
+            levelID,
+            [selfRef, levelID](bool ok, paimon::collabs::LevelCollabResponse const& data, std::string const&) {
+                if (!ok) return;
+                auto* self = static_cast<PaimonLevelInfoLayer*>(selfRef.data());
+                if (!self || !self->getParent() || !self->m_level) return;
+                if (self->m_level->m_levelID.value() != levelID) return;
+                self->updateCollabBadge(static_cast<int>(data.participants.size()));
+            },
+            false
+        );
+    }
+
+    void onCollabCreditsButton(CCObject*) {
+        if (!m_level) return;
+        int const levelID = m_level->m_levelID.value();
+        if (levelID <= 0) return;
+
+        Ref<LevelInfoLayer> selfRef = this;
+        if (auto* popup = paimon::collabs::CollabCreditsPopup::create(
+                m_level,
+                [selfRef, levelID](int count) {
+                    auto* self = static_cast<PaimonLevelInfoLayer*>(selfRef.data());
+                    if (!self || !self->getParent() || !self->m_level) return;
+                    if (self->m_level->m_levelID.value() != levelID) return;
+                    self->updateCollabBadge(count);
+                })) {
+            popup->show();
+        }
     }
 
     void onThumbnailButton(CCObject*) {

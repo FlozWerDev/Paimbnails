@@ -37,12 +37,13 @@ struct PendingOpen {
     Plan plan;
 };
 
-std::vector<PanelRoute> s_panelRoutes;
-std::vector<PendingOpen> s_pendingOpen;
-std::vector<WeakRef<CCNode>> s_moving;
-std::vector<WeakRef<CCNode>> s_ghosts;
+// Heap-leaked so WeakRef<CCNode> destructors never run in atexit after GD/WeakRefPool teardown.
+std::vector<PanelRoute>& s_panelRoutes = *new std::vector<PanelRoute>();
+std::vector<PendingOpen>& s_pendingOpen = *new std::vector<PendingOpen>();
+std::vector<WeakRef<CCNode>>& s_moving = *new std::vector<WeakRef<CCNode>>();
+std::vector<WeakRef<CCNode>>& s_ghosts = *new std::vector<WeakRef<CCNode>>();
 // a hidden-then-removed panel must not leave a second ghost.
-std::vector<WeakRef<CCNode>> s_closed;
+std::vector<WeakRef<CCNode>>& s_closed = *new std::vector<WeakRef<CCNode>>();
 unsigned s_openDepth = 0;
 std::atomic<int> s_fastBypassDepth{0};
 

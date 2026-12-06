@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // centralized scene locators using id -> type -> heuristic fallbacks.
 
@@ -36,7 +36,7 @@ struct InfoLayerLocator {
         bool found = false;
     };
 
-    // background id, then the first ccscale9sprite.
+    // background id, then the largest visible popup-sized ccscale9sprite.
     static PopupGeometry findPopupGeometry(cocos2d::CCNode* mainLayer) {
         if (!mainLayer) return {};
 
@@ -51,12 +51,20 @@ struct InfoLayerLocator {
             return geo;
         }
 
+        float bestArea = 0.f;
         for (auto* child : CCArrayExt<cocos2d::CCNode*>(mainLayer->getChildren())) {
+            if (!child || !child->isVisible()) continue;
             if (typeinfo_cast<cocos2d::extension::CCScale9Sprite*>(child)) {
-                geo.size   = child->getScaledContentSize();
-                geo.center = child->getPosition();
-                geo.found  = true;
-                return geo;
+                auto const sz = child->getScaledContentSize();
+                if (sz.width > 120.f && sz.height > 120.f) {
+                    float const area = sz.width * sz.height;
+                    if (area > bestArea) {
+                        bestArea = area;
+                        geo.size   = sz;
+                        geo.center = child->getPosition();
+                        geo.found  = true;
+                    }
+                }
             }
         }
 

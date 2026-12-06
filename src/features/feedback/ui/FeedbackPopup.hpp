@@ -6,16 +6,27 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/TextInput.hpp>
 
+#include <string>
 #include <vector>
 
 class PaimonDrawNode;
 
 namespace paimon::feedback {
 
-// one drawn stroke; points live in screenshot pixel space.
+enum class StrokeKind {
+    Freehand,
+    Highlighter,
+    Arrow,
+    Rect,
+    Circle,
+    Censor,
+};
+
+// one drawn annotation; points live in screenshot pixel space.
 struct FeedbackStroke {
+    StrokeKind kind = StrokeKind::Freehand;
     std::vector<cocos2d::CCPoint> points;
-    cocos2d::ccColor4F color;
+    cocos2d::ccColor4F color{ 1.f, 0.27f, 0.27f, 1.f };
     float radius = 6.f;
 };
 
@@ -26,25 +37,48 @@ public:
     static FeedbackPopup* getActive();
 
 protected:
-    enum class Tool { Pencil, Eraser };
+    enum class Tool {
+        Pencil,
+        Highlighter,
+        Arrow,
+        Rect,
+        Circle,
+        Censor,
+        Eraser,
+    };
+
+    enum class Category {
+        Bug,
+        Idea,
+        UI,
+        Other,
+    };
 
     FeedbackShot m_shot;
+    FeedbackMeta m_meta;
 
     cocos2d::CCSprite* m_shotSprite = nullptr;
     PaimonDrawNode* m_drawNode = nullptr;
+    PaimonDrawNode* m_cursorNode = nullptr;
     PaimonDrawNode* m_brushPreview = nullptr;
+    cocos2d::CCNode* m_excludedOverlay = nullptr;
     cocos2d::CCPoint m_shotOrigin;          // bottom-left of the fitted capture
+    cocos2d::CCSize m_shotDrawSize;
     float m_shotScale = 1.f;
 
     geode::TextInput* m_textInput = nullptr;
+    cocos2d::CCLabelBMFont* m_charCounter = nullptr;
+    cocos2d::CCLabelBMFont* m_hintLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_statsLabel = nullptr;
 
-    CCMenuItemSpriteExtra* m_pencilBtn = nullptr;
-    CCMenuItemSpriteExtra* m_eraserBtn = nullptr;
+    std::vector<CCMenuItemSpriteExtra*> m_categoryBtns;
+    std::vector<CCMenuItemSpriteExtra*> m_toolBtns;
     std::vector<CCMenuItemSpriteExtra*> m_sizeBtns;
     CCMenuItemSpriteExtra* m_undoBtn = nullptr;
     CCMenuItemSpriteExtra* m_redoBtn = nullptr;
     CCMenuItemSpriteExtra* m_clearBtn = nullptr;
-    cocos2d::CCLabelBMFont* m_hintLabel = nullptr;
+    CCMenuItemSpriteExtra* m_submitBtn = nullptr;
+    CCMenuItemToggler* m_includeShotToggle = nullptr;
     std::vector<CCMenuItemSpriteExtra*> m_colorBtns;
     std::vector<cocos2d::CCSprite*> m_colorRings;
     std::vector<cocos2d::CCSprite*> m_colorChips;
@@ -55,40 +89,61 @@ protected:
     std::vector<FeedbackStroke> m_touchSnapshot;
 
     Tool m_tool = Tool::Pencil;
+    Category m_category = Category::Bug;
+    bool m_includeImage = true;
     bool m_drawing = false;
     bool m_submitting = false;
     bool m_touchChanged = false;
     int m_colorIndex = 0;
     int m_sizeIndex = 1;
     cocos2d::CCPoint m_lastStrokePoint;
+    cocos2d::CCPoint m_smoothedPoint;
     cocos2d::CCPoint m_lastErasePoint;
     cocos2d::CCTouch* m_activeTouch = nullptr;
+
+    // computed layout metrics (in m_mainLayer local space)
+    float m_pad = 12.f;
+    float m_dockWidth = 124.f;
+    float m_footerY = 16.f;
+    float m_composerY = 30.f;
+    float m_composerH = 40.f;
+    float m_studioY = 75.f;
+    float m_studioH = 168.f;
+    float m_topStripY = 247.f;
+    float m_topStripH = 22.f;
 
     static FeedbackPopup* s_active;
 
     bool init(FeedbackShot shot);
+    void computeLayout();
+    void buildTopStrip();
+    void buildDock();
     void buildViewer();
-    void buildToolbar();
-    void buildTextInput();
-    void buildButtons();
+    void buildComposer();
+    void buildFooter();
 
     float panelWidth() const;
-    float inputRowY() const;
-    float toolbarRowY() const;
-    float viewerRowY() const;
-    float viewerRowHeight() const;
     float brushScale() const;
+    float currentBrushRadiusPx() const;
+    float currentEraserRadiusPx() const;
 
+    void drawSingleStroke(PaimonDrawNode* node, FeedbackStroke const& stroke) const;
     void drawStrokes(PaimonDrawNode* node) const;
     void redrawAnnotations();
+    void drawCursorAt(cocos2d::CCPoint const& pixel, bool visible);
 
     void setTool(Tool tool);
+    void setCategory(Category category);
+    void setIncludeImage(bool include);
+    void updateCategoryVisuals();
     void updateToolVisuals();
     void updateColorVisuals();
     void updateSizeVisuals();
     void updateHistoryVisuals();
-    void updateHint();
+    void updateHintAndStats();
     void updateBrushPreview();
+    void updateCharCounter(std::string const& text);
+    void onTextChanged(std::string const& text);
 
     void beginTouchHistory();
     void commitTouchHistory();
@@ -115,7 +170,12 @@ protected:
 
     void onClose(cocos2d::CCObject* sender) override;
 
-    std::vector<uint8_t> renderAnnotatedPng() const;
+    struct EncodedImage {
+        std::vector<uint8_t> bytes;
+        std::string mime;
+        std::string ext;
+    };
+    EncodedImage renderAnnotatedImage() const;
 
 public:
     ~FeedbackPopup() override;

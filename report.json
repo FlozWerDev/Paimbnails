@@ -1,9 +1,9 @@
 {
   "head_sha": "a5aa6e0bd3861cc820587220478f857f7670b0e4",
-  "run_id": "48382432294",
+  "run_id": "48382432255",
   "run_attempt": "1",
   "stage": "Android64",
-  "status": "in_progress",
-  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48382432294",
-  "updated_at": "2026-12-09T19:09:21.769953+00:00"
+  "status": "failure",
+  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48382432255",
+  "updated_at": "2026-12-09T19:22:58.141628+00:00"
 }

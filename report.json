@@ -1,0 +1,53 @@
+{
+  "head_sha": "2480ca076e6591e776a4d3bda9449f361cd52435",
+  "run_id": "48394764202",
+  "run_attempt": "1",
+  "stage": "summary",
+  "status": "success",
+  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48394764202",
+  "updated_at": "2026-12-09T20:28:50.129643+00:00",
+  "jobs": [
+    {
+      "id": 148628007677,
+      "name": "Windows",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48394764202/job/148628007677"
+    },
+    {
+      "id": 148628008439,
+      "name": "Android32",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48394764202/job/148628008439"
+    },
+    {
+      "id": 148628008634,
+      "name": "Android64",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48394764202/job/148628008634"
+    },
+    {
+      "id": 148638543164,
+      "name": "Package Windows and Android",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48394764202/job/148638543164"
+    },
+    {
+      "id": 148639535568,
+      "name": "Build Windows Installer",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48394764202/job/148639535568"
+    },
+    {
+      "id": 148639990383,
+      "name": "Create official release",
+      "status": "completed",
+      "conclusion": "skipped",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/48394764202/job/148639990383"
+    }
+  ]
+}

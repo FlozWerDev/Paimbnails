@@ -84,11 +84,33 @@ class $modify(PaimonReferenceLevelIdentity, GJGameLevel) {
     }
 
     void encodeWithCoder(DS_Dictionary* dict) override {
-        GJGameLevel::encodeWithCoder(dict);
         if (!dict) return;
+        if (this->m_lastBuildSave) {
+            std::vector<std::string> badStrKeys;
+            std::vector<intptr_t> badIntKeys;
+            if (this->m_lastBuildSave->m_eDictType == CCDictionary::kCCDictStr) {
+                for (auto [k, v] : CCDictionaryExt<std::string_view, CCObject*>(this->m_lastBuildSave)) {
+                    if (!v) badStrKeys.emplace_back(k);
+                }
+                for (auto const& k : badStrKeys) {
+                    this->m_lastBuildSave->removeObjectForKey(k);
+                }
+            } else if (this->m_lastBuildSave->m_eDictType == CCDictionary::kCCDictInt) {
+                for (auto [k, v] : CCDictionaryExt<intptr_t, CCObject*>(this->m_lastBuildSave)) {
+                    if (!v) badIntKeys.push_back(k);
+                }
+                for (auto k : badIntKeys) {
+                    this->m_lastBuildSave->removeObjectForKey(k);
+                }
+            }
+        }
+        GJGameLevel::encodeWithCoder(dict);
         if (auto* identity = typeinfo_cast<CCString*>(
                 getUserObject(paimon::editorref::kLevelIdentityKey))) {
-            dict->setStringForKey(paimon::editorref::kLevelIdentityKey, identity->getCString());
+            auto const* cstr = identity->getCString();
+            if (cstr && cstr[0] != '\0') {
+                dict->setStringForKey(paimon::editorref::kLevelIdentityKey, cstr);
+            }
         }
     }
 

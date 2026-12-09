@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <Geode/Geode.hpp>
 #include "../../dynamic-songs/services/DynamicSongManager.hpp"
@@ -40,6 +40,8 @@ public:
     void suspendDynamicForProfileMusicIfNeeded();
     void claimDynamicAudio();
     void clearDynamicAudio();
+    void markMenuAudioOwner();
+    bool retryPlayDynamicForCurrentContext();
     void claimProfileAudio(uint32_t sessionToken);
     void claimPreviewAudio(uint32_t sessionToken);
     void releaseProfileLikeAudio(uint32_t sessionToken);

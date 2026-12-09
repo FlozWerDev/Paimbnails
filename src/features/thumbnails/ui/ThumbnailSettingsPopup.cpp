@@ -1,5 +1,6 @@
 #include "ThumbnailSettingsPopup.hpp"
 
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/SpriteHelper.hpp"
@@ -128,10 +129,11 @@ bool ThumbnailSettingsPopup::init() {
 }
 
 void ThumbnailSettingsPopup::scheduleRebuild() {
-    retain();
-    Loader::get()->queueInMainThread([this] {
-        if (getParent()) rebuild();
-        release();
+    if (paimon::isRuntimeShuttingDown()) return;
+    geode::Ref<ThumbnailSettingsPopup> self = this;
+    Loader::get()->queueInMainThread([self] {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (self->getParent()) self->rebuild();
     });
 }
 

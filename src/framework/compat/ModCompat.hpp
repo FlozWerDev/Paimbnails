@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // detect active mods at call time so runtime toggles are respected.
 
@@ -11,6 +11,14 @@ struct ModCompat {
         return geode::Loader::get()->isModLoaded("hiimjustin000.more_icons");
     }
 
+    static bool isExternalIconGradientsLoaded() {
+        return geode::Loader::get()->isModLoaded("zilko.icon_gradients");
+    }
+
+    static bool isExternalSeparateDualLoaded() {
+        return geode::Loader::get()->isModLoaded("weebify.separate_dual_icons");
+    }
+
 // known conflicts: lower hook priority or cede ui ownership.
 
 // cdc level thumbnails are incompatible.
@@ -20,7 +28,8 @@ struct ModCompat {
 
 // compactlists owns compact mode when active.
     static bool isCompactListsLoaded() {
-        return geode::Loader::get()->isModLoaded("cvolton.compactlists-geode");
+        return geode::Loader::get()->isModLoaded("cvolton.compactlists-geode") ||
+               geode::Loader::get()->isModLoaded("cvolton.compact_lists");
     }
 
 // compact pause menu requires our song-widget hook to run after it.

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "../model/MenuMusicTypes.hpp"
 #include <Geode/Geode.hpp>
@@ -18,11 +18,13 @@ public:
 
     bool playPrevious();
 
-    bool playSpecific(const std::string& trackId);
+    bool playSpecific(const std::string& trackId, bool userInitiated = true);
 
     bool swapHeldTrack();
     const std::string& heldTrackId() const { return m_heldTrackId; }
     bool isManagingPlayback() const;
+    bool ensureAudible(bool userInitiated = true);
+    bool isActuallyPlaying() const;
 
     void pause();
     void resume();

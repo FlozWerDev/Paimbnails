@@ -10,6 +10,7 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/HashKey.hpp"
 #include "../../../utils/ImageConverter.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../video/VideoPlayer.hpp"
@@ -489,6 +490,7 @@ public:
     }
 
 private:
+    using CCNode::init;
     bool init(std::shared_ptr<SceneParticleDesc const> desc, CCTexture2D* texture,
         std::vector<std::array<float, 4>> frames, float frameDuration, ccBlendFunc blend, bool premultiplied, uint32_t seed) {
         if (!CCNode::init() || !desc) return false;
@@ -736,7 +738,7 @@ void SceneWallpaperNode::showPoster(Ref<CCTexture2D> texture) {
 void SceneWallpaperNode::requestPoster() {
     if (m_posterKey.empty() || m_posterShown) return;
     m_posterShown = true;
-    WeakRef<SceneWallpaperNode> weak = this;
+    paimon::SafeNodeHandle<SceneWallpaperNode> weak(this);
     auto const path = posterPath(m_posterKey);
     paimon::ThreadTracker::get().spawn([weak, path]() {
         geode::utils::thread::setName("ScenePosterLoad");
@@ -868,7 +870,7 @@ void SceneWallpaperNode::startAsyncLoad(std::shared_ptr<SceneData const> descrip
 
     auto job = [root = m_root, generation = m_loadGeneration, cancel = m_cancelFlag,
                 cached = coverageSnapshot(m_rootKey), caps, descriptors = std::move(descriptors),
-                weak = WeakRef<SceneWallpaperNode>(this)]() mutable {
+                weak = paimon::SafeNodeHandle<SceneWallpaperNode>(this)]() mutable {
         geode::utils::thread::setName("SceneLoad");
         if (paimon::isRuntimeShuttingDown()) return;
         std::shared_ptr<SceneData const> data = std::move(descriptors);
@@ -1344,7 +1346,7 @@ void SceneWallpaperNode::startVideos() {
     for (size_t index : m_videos) {
         if (index >= m_drawables.size()) continue;
         auto const file = paimon::paths::toUtf8(m_drawables[index].videoFile);
-        WeakRef<SceneWallpaperNode> weak = this;
+        paimon::SafeNodeHandle<SceneWallpaperNode> weak(this);
         auto const generation = m_buildGeneration;
         paimon::ThreadTracker::get().spawn([weak, generation, index, file]() {
             geode::utils::thread::setName("SceneVideoOpen");

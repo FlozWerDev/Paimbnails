@@ -4,6 +4,7 @@
 #include "../NativeTriggerCatalog.hpp"
 
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../collab-editor/CollabManager.hpp"
 
 #include <Geode/binding/AdvancedFollowEditObject.hpp>
@@ -49,7 +50,7 @@ struct ParentChange {
 };
 
 struct LastEmission {
-    WeakRef<LevelEditorLayer> editor;
+    paimon::SafeNodeHandle<LevelEditorLayer> editor;
     std::vector<WeakRef<GameObject>> objects;
     // every captured object identifies the authored system. controlled keeps
     // only the objects that were dynamic in this particular compilation.
@@ -417,8 +418,8 @@ bool controlsCurrentSource(
 
 std::optional<std::size_t> latestEmissionIndex(LevelEditorLayer* editor) {
     for (std::size_t index = g_history.size(); index > 0; --index) {
-        auto current = g_history[index - 1].editor.lock();
-        if (current && current.data() == editor) return index - 1;
+        auto* current = g_history[index - 1].editor.get();
+        if (current && current == editor) return index - 1;
     }
     return std::nullopt;
 }
@@ -429,14 +430,14 @@ std::optional<std::size_t> matchingEmissionIndex(
 ) {
     // replace an older motion graph when its objects are reused, so two graphs cannot move the same object.
     for (std::size_t index = g_history.size(); index > 0; --index) {
-        auto current = g_history[index - 1].editor.lock();
-        if (current && current.data() == editor && sameSources(g_history[index - 1], bodies)) {
+        auto* current = g_history[index - 1].editor.get();
+        if (current && current == editor && sameSources(g_history[index - 1], bodies)) {
             return index - 1;
         }
     }
     for (std::size_t index = g_history.size(); index > 0; --index) {
-        auto current = g_history[index - 1].editor.lock();
-        if (current && current.data() == editor &&
+        auto* current = g_history[index - 1].editor.get();
+        if (current && current == editor &&
             controlsCurrentSource(g_history[index - 1], bodies)) {
             return index - 1;
         }
@@ -465,7 +466,7 @@ Result<EmitReport> emitToEditor(
 
     auto* editor = ui->m_editorLayer;
     std::erase_if(g_history, [](LastEmission const& emission) {
-        return !emission.editor.lock();
+        return !emission.editor.get();
     });
     std::vector<std::size_t> dynamicBodies;
     std::vector<std::size_t> bakedBodies;

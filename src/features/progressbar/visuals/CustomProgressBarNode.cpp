@@ -606,7 +606,7 @@ void CustomProgressBarNode::updateLabel(
 
     // Position relative to the bar node
     if (cfg.useCustomLabelPosition || cfg.labelPlacement == BarLabelPlacement::CustomFreePos) {
-        if (auto* parent = this->getParent()) {
+        if (this->getParent()) {
             CCPoint world = ccp(cfg.labelPosX, cfg.labelPosY);
             CCPoint local = this->convertToNodeSpace(world);
             m_label->setAnchorPoint({0.5f, 0.5f});

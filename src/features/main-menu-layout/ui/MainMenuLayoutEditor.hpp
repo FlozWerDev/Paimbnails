@@ -18,6 +18,7 @@ namespace paimon::menu_layout {
 class MainMenuLayoutEditor : public cocos2d::CCLayer {
 public:
     using cocos2d::CCLayer::init;
+    using cocos2d::CCNode::getRotation;
     static MainMenuLayoutEditor* create(cocos2d::CCNode* root);
     static MainMenuLayoutEditor* getActive();
     static bool isActive();
@@ -256,7 +257,6 @@ private:
     float m_interfaceElapsed = 0.f;
     float m_interfaceOpacity = 0.f;
     float m_closeOpacity = 1.f;
-    float m_hudGhostFactor = 1.f;
     std::vector<std::pair<geode::WeakRef<cocos2d::CCNodeRGBA>, uint8_t>> m_interfaceNodes;
 
     // Canvas draw nodes

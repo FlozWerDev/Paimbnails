@@ -95,6 +95,10 @@ class $modify(PaimonGameManager, GameManager) {
             notifyBlocked("paimon-dynamic-suspended");
             return;
         }
+        if (dsm->isHandingOff()) {
+            notifyBlocked("paimon-dynamic-handoff");
+            return;
+        }
         if (paimon::isProfileMusicInteropActive()) {
             auto& pmm = ProfileMusicManager::get();
             if (!pmm.isPlaying() && !pmm.isFadingOut() &&
@@ -154,10 +158,13 @@ class $modify(PaimonFMODAudioEngine, FMODAudioEngine) {
             return;
         }
 
+        if (paimon::isDynamicSongInteropActive() && !dsm->isActive()) {
+            paimon::setDynamicSongInteropActive(false);
+        }
         if (paimon::isDynamicSongInteropActive() && dsm->isInValidLayer()) {
             return;
         }
-        if (dsm->hasSuspendedPlayback() && isMenuTrack) {
+        if ((dsm->hasSuspendedPlayback() || dsm->isHandingOff()) && isMenuTrack) {
             return;
         }
         FMODAudioEngine::playMusic(path, shouldLoop, fadeInTime, channel);
@@ -413,7 +420,13 @@ class $modify(PaimonLevelSelectLayer, LevelSelectLayer) {
 
         auto& coordinator = AudioContextCoordinator::get();
         if (coordinator.isGameplayActive() || coordinator.isProfileOpen()) return;
-        if (!Mod::get()->getSettingValue<bool>("dynamic-song") || !paimon::dynsong::config().inLevelSelect) return;
+        if (!Mod::get()->getSettingValue<bool>("dynamic-song") || !paimon::dynsong::config().inLevelSelect) {
+            if (DynamicSongManager::get()->isActive() &&
+                coordinator.getDynamicContextLayer() == DynSongLayer::LevelSelect) {
+                DynamicSongManager::get()->stopSong();
+            }
+            return;
+        }
 
         auto* visible = this->visiblePageLevel();
         int const pageId = visible ? static_cast<int>(visible->m_levelID) : 0;
@@ -570,9 +583,11 @@ class $modify(PaimonLevelSelectLayer, LevelSelectLayer) {
             this->syncLevelSelectSong();
         }
 
-        if (!m_fields->m_bgSprite || !m_fields->m_cachedDynamicSong) return;
+        if (!m_fields->m_bgSprite) return;
         if (++m_fields->m_meteringFrameCounter < 3) return;
         m_fields->m_meteringFrameCounter = 0;
+        m_fields->m_cachedDynamicSong = Mod::get()->getSettingValue<bool>("dynamic-song");
+        if (!m_fields->m_cachedDynamicSong) return;
 
         auto engine = FMODAudioEngine::sharedEngine();
         if (!engine || !engine->m_system) return;
@@ -885,10 +900,12 @@ class $modify(PaimonLevelSelectLayer, LevelSelectLayer) {
         LevelSelectLayer::onBack(sender);
     }
 
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override
     void keyBackClicked() {
         cleanupDynamicSong();
         animateExit();
         LevelSelectLayer::keyBackClicked();
     }
+#endif
 };

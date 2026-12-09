@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AmbientRuntime.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <cstdint>
@@ -52,13 +53,13 @@ private:
     bool m_blocked = false;
     bool m_inPopup = false;
     cocos2d::CCScene const* m_ownerScene = nullptr;
-    geode::WeakRef<cocos2d::CCNode> m_ownerItem;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_ownerItem;
 
     // Suppressed art state for clean restoration.
     bool m_suppressed = false;
     bool m_suppressedBlend = false;
     cocos2d::ccBlendFunc m_savedBlend{};
-    geode::WeakRef<cocos2d::CCNode> m_suppressedBatch;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_suppressedBatch;
 
     float m_press = 0.f;
     float m_effectBlend = 1.f;

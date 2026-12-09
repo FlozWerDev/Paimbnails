@@ -130,6 +130,7 @@ class $modify(PaimonLevelLeaderboard, LevelLeaderboard) {
 
         auto stencil = paimon::SpriteHelper::createRoundedRectStencil(imgArea.width, imgArea.height, 8.f);
         auto clip = CCClippingNode::create();
+        if (!stencil || !clip) return;
         clip->setStencil(stencil);
         clip->setContentSize(imgArea);
         clip->setAnchorPoint({0.5f, 0.5f});

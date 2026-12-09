@@ -2540,7 +2540,7 @@ void MainMenuLayoutEditor::distributeSelection(bool horizontal) {
     auto elems = this->selectedElements();
     if (elems.size() < 3) return;
 
-    std::sort(elems.begin(), elems.end(), [this, horizontal](EditorElement* a, EditorElement* b) {
+    std::sort(elems.begin(), elems.end(), [horizontal](EditorElement* a, EditorElement* b) {
         auto wa = worldPos(a->target.node);
         auto wb = worldPos(b->target.node);
         return horizontal ? (wa.x < wb.x) : (wa.y < wb.y);

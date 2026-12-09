@@ -4,6 +4,7 @@
 #include "../../../utils/AtomicFileWrite.hpp"
 #include "../../../utils/ClipboardImage.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
@@ -52,9 +53,9 @@ std::string randomHexId() {
     return fmt::format("{:016x}{:08x}", dist(rng), static_cast<uint32_t>(dist(rng)));
 }
 
-std::unordered_map<std::string, WeakRef<GJGameLevel>>& identityOwners() {
-    // Heap-leaked so WeakRef<GJGameLevel> never runs in atexit after WeakRefPool teardown.
-    static auto* owners = new std::unordered_map<std::string, WeakRef<GJGameLevel>>();
+std::unordered_map<std::string, paimon::SafeNodeHandle<GJGameLevel>>& identityOwners() {
+    // Heap-leaked and backed by SafeNodeHandle so Geode's WeakRefPool never retains GJGameLevel.
+    static auto* owners = new std::unordered_map<std::string, paimon::SafeNodeHandle<GJGameLevel>>();
     return *owners;
 }
 
@@ -213,8 +214,8 @@ void restoreLevelIdentity(GJGameLevel* level, std::string const& identity) {
     std::string chosen = identity;
     auto& owners = identityOwners();
     auto existing = owners.find(chosen);
-    auto owner = existing != owners.end() ? existing->second.lock() : Ref<GJGameLevel>();
-    bool const duplicate = validIdentity(chosen) && owner && owner.data() != level;
+    auto* owner = existing != owners.end() ? existing->second.get() : nullptr;
+    bool const duplicate = validIdentity(chosen) && owner && owner != level;
     if (!validIdentity(chosen) || duplicate) {
         do { chosen = randomHexId(); } while (owners.contains(chosen));
     }

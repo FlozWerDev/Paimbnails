@@ -118,6 +118,7 @@ namespace {
         if (id.find("paimon-levelinfo-pixel-bg") != std::string::npos) return true;
         if (id.find("paimon-levelinfo-pixel-overlay") != std::string::npos) return true;
         if (id.find("paimon-levelinfo-extra-darkness") != std::string::npos) return true;
+        if (id.find("paimon-levelinfo-menu-scroller") != std::string::npos) return true;
         if (id == kShapeContainerID) return true;
         if (id == "main-menu-bg" || id == "background" || id == "bg") return true;
         return false;
@@ -464,6 +465,7 @@ namespace {
                                 std::unordered_set<std::string>& keys,
                                 std::unordered_map<std::string, MenuButtonLayout> const* custom) {
         if (!node) return;
+        if (node != root && shouldSkipDecorNode(node)) return;
 
         if (auto* menu = typeinfo_cast<CCMenu*>(node)) {
             if (auto* children = menu->getChildren()) {
@@ -478,8 +480,6 @@ namespace {
                 }
             }
         }
-
-        if (node != root && shouldSkipDecorNode(node)) return;
 
         if (node != root && !typeinfo_cast<CCMenuItem*>(node) && !hasMenuItemAncestor(node, root)) {
             auto id = std::string(node->getID());

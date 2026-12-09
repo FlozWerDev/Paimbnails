@@ -5,6 +5,7 @@
 
 #include "GradientTypes.hpp"
 #include "../../core/modules/ModuleRegistry.hpp"
+#include "../../framework/compat/ModCompat.hpp"
 
 namespace paimon::icon_gradients {
 
@@ -12,7 +13,8 @@ constexpr char const* kModuleId = "paimbnails.icongradients.global";
 
 // master module toggle; every hook entry point checks this first.
 inline bool moduleEnabled() {
-    return paimon::modules::isEnabled(kModuleId);
+    return paimon::modules::isEnabled(kModuleId) &&
+           !paimon::compat::ModCompat::isExternalIconGradientsLoaded();
 }
 
 constexpr char const* kSettingEnabled = "icon-gradients-enabled";

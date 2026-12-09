@@ -9,7 +9,6 @@
 using namespace geode::prelude;
 
 class PetTickerNode : public CCNode {
-    int m_frameCounter = 0;
     CCScene* m_lastScene = nullptr;
 
 public:
@@ -38,23 +37,21 @@ public:
             return;
         }
 
-        if (pet.isAttached()) {
-            pet.update(dt);
-        }
-
-        if (++m_frameCounter % 6 != 0) return;
-
         if (!pet.config().enabled) {
             if (pet.isAttached()) pet.detachFromScene();
             return;
         }
 
         auto scene = CCDirector::get()->getRunningScene();
-        if (!scene) return;
+        if (scene && !typeinfo_cast<CCTransitionScene*>(scene)) {
+            if (!pet.isAttached() || m_lastScene != scene) {
+                pet.attachToScene(scene);
+                m_lastScene = scene;
+            }
+        }
 
-        if (!pet.isAttached() || (pet.isAttached() && m_lastScene != scene)) {
-            pet.attachToScene(scene);
-            m_lastScene = scene;
+        if (pet.isAttached()) {
+            pet.update(dt);
         }
     }
 };

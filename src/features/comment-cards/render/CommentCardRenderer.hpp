@@ -37,6 +37,7 @@ public:
     void setImage(cocos2d::CCNode* image);
 
 protected:
+    using cocos2d::CCNode::init;
     bool init(CommentCardStyle const& style, cocos2d::CCSize size, float radius, bool motion);
 
 private:

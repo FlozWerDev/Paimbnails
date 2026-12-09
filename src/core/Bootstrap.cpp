@@ -35,6 +35,7 @@
 #include "../features/thumbnails/services/ThumbnailCache.hpp"
 #include "../features/beat-shaders/services/BeatShaderManager.hpp"
 #include "../features/rtx/services/RTXManager.hpp"
+#include "../features/snow/SnowManager.hpp"
 #include "../features/frame-interp/services/FrameInterpolator.hpp"
 #include "../utils/ThreadTracker.hpp"
 #include <thread>
@@ -88,6 +89,7 @@ void bootstrap() {
 
     paimon::beat_shaders::BeatShaderManager::get().init();
     paimon::rtx::RTXManager::get().init();
+    paimon::snow::SnowManager::get().init();
     paimon::frameinterp::FrameInterpolator::get().init();
 
     paimon::blur::BlurDiskCache::get().init();
@@ -166,6 +168,13 @@ void bootstrap() {
             });
         });
 #endif
+
+        paimon::platform::activeBackend().observeSetting("snow-enabled", +[](std::string_view) {
+            paimon::platform::activeBackend().queueInMainThread([]() {
+                if (paimon::isRuntimeShuttingDown()) return;
+                paimon::snow::SnowManager::get().syncFromModSetting();
+            });
+        });
 
         // settings panel bypasses setenabled: invalidate the settings cache.
         paimon::platform::activeBackend().observeAll(

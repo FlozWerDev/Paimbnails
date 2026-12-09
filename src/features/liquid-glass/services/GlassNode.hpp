@@ -2,11 +2,17 @@
 
 #include "GlassRuntime.hpp"
 #include "GlassStyle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <cstdint>
 #include <optional>
 #include <vector>
+
+namespace geode {
+class Button;
+class ButtonBackgroundSprite;
+}
 
 namespace paimon::glass {
 
@@ -15,6 +21,8 @@ namespace paimon::glass {
 // so labels, icons and children stay on top and everything comes back
 // untouched when the material is turned off. Hosts:
 // - NineSlice / CCScale9Sprite: the slice batch is hidden (panels, buttons, insets, inputs);
+// - geode::ButtonBackgroundSprite: attached to the outer sprite so its inner NineSlice
+//   AxisLayout stays untouched while getBG()->getBatchNode() is hidden;
 // - CCSprite: the sprite's own quad (round/composite/masked UI buttons, slider grooves);
 // - CCLayerColor: the layer's fill (GJListLayer / GJCommentListLayer frames);
 // - geode::ListBorders: nothing of its own, its borders are companion art.
@@ -62,7 +70,7 @@ private:
     // layers keep their visibility (their owner may toggle it) and draw
     // nothing through a no-op blend; batches are hidden.
     struct HiddenArt {
-        geode::WeakRef<cocos2d::CCNode> node; // empty for the host itself
+        paimon::SafeNodeHandle<cocos2d::CCNode> node; // empty for the host itself
         cocos2d::CCNode const* raw = nullptr; // identity only
         cocos2d::ccBlendFunc saved{};
         bool blend = false;
@@ -98,6 +106,7 @@ private:
     cocos2d::CCTexture2D const* m_lastSpriteTex = nullptr;
     cocos2d::CCRect m_lastSpriteRect{};
     bool m_lastFlipX = false;
+    cocos2d::CCNode const* m_lastButtonBg = nullptr;
     bool m_hostBound = false;
     // the plate's parent; compared with getParent() before every use.
     cocos2d::CCNode* m_host = nullptr;
@@ -113,13 +122,14 @@ private:
     bool m_anchorLatched = false;
     // where the current/last press began, in plate units.
     cocos2d::CCPoint m_pressAnchor{};
-    // the menu item that owns the host, found once per (re)entry; compared
-    // with the host's ancestor at m_itemDepth before every use.
+    // the menu item or geode::Button that owns the host, found once per (re)entry;
+    // compared with the host's ancestor at m_itemDepth before every use.
     cocos2d::CCMenuItem* m_item = nullptr;
+    geode::Button* m_geodeButton = nullptr;
     int m_itemDepth = -1;
     // the popup / dropdown / dialog this plate belongs to (identity only).
     void const* m_modal = nullptr;
-    std::vector<geode::WeakRef<cocos2d::CCNode>> m_companions;
+    std::vector<paimon::SafeNodeHandle<cocos2d::CCNode>> m_companions;
     std::vector<HiddenArt> m_hidden;
     std::vector<cocos2d::CCNode*> m_artScratch;
     void const* m_root = nullptr;

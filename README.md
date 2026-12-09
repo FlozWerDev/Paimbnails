@@ -30,7 +30,7 @@ bindings, layouts and standalone pilot, is maintained in the separate project
 
 Download from the [Geode mod index](https://geode-sdk.org) — search for **Paimbnails**.
 
-Requires [Geode 6.0.0 or newer](https://github.com/geode-sdk/geode/releases/tag/v6.0.0) (Geode CLI 4.0.1 or newer) and Geometry Dash 2.2091. Geode 6 mods cannot be loaded by a Geode 5.x loader.
+Requires [Geode 6.1.0 or newer](https://github.com/geode-sdk/geode/releases/tag/v6.1.0) (Geode CLI 4.0.1 or newer) and Geometry Dash 2.2091. Geode 6 mods cannot be loaded by a Geode 5.x loader.
 
 See [Geode 6 integration](docs/GEODE_6_0.md) for SDK requirements and the changes used by the mod.
 The previous [Geode 5.11 integration](docs/GEODE_5_11.md) is kept as a historical snapshot.

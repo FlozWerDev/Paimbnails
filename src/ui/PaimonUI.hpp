@@ -4,6 +4,7 @@
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCMenuItemToggler.hpp>
 #include <Geode/ui/BasedButtonSprite.hpp>
+#include <Geode/ui/ButtonBackgroundSprite.hpp>
 #include <Geode/ui/NineSlice.hpp>
 #include <functional>
 #include <string>
@@ -59,6 +60,25 @@ ButtonSprite* makeButtonSprite(char const* text, char const* texture,
 CCMenuItemSpriteExtra* makeButton(char const* text, std::function<void()> onPress,
     char const* texture, float width = 0.f, float scale = 0.7f,
     char const* font = "goldFont.fnt");
+// Geode 6.1 ButtonBackgroundSprite helpers (NineSlice + geode::Label + optional icon).
+geode::ButtonBackgroundSprite* makeModernButtonSprite(char const* text, Btn skin = Btn::Green,
+    float width = 0.f, float scale = 0.7f, char const* font = "goldFont.fnt");
+geode::ButtonBackgroundSprite* makeModernButtonSprite(char const* text, char const* texture,
+    float width = 0.f, float scale = 0.7f, char const* font = "goldFont.fnt");
+CCMenuItemSpriteExtra* makeModernButton(char const* text, std::function<void()> onPress,
+    Btn skin = Btn::Green, float width = 0.f, float scale = 0.7f,
+    char const* font = "goldFont.fnt");
+CCMenuItemSpriteExtra* makeModernButton(char const* text, std::function<void()> onPress,
+    char const* texture, float width = 0.f, float scale = 0.7f,
+    char const* font = "goldFont.fnt");
+geode::ButtonBackgroundSprite* makeIconLabelButtonSprite(cocos2d::CCNode* icon, char const* text,
+    Btn skin = Btn::Green,
+    geode::ButtonBackgroundSprite::NodeAlignment alignment = geode::ButtonBackgroundSprite::NodeAlignment::Left,
+    float width = 0.f, float scale = 0.7f, char const* font = "goldFont.fnt");
+CCMenuItemSpriteExtra* makeIconLabelButton(cocos2d::CCNode* icon, char const* text,
+    std::function<void()> onPress, Btn skin = Btn::Green,
+    geode::ButtonBackgroundSprite::NodeAlignment alignment = geode::ButtonBackgroundSprite::NodeAlignment::Left,
+    float width = 0.f, float scale = 0.7f, char const* font = "goldFont.fnt");
 void setButtonSkin(CCMenuItemSpriteExtra* button, Btn skin);
 // shrinks every label to the smallest one so a row/column of buttons reads evenly.
 void matchButtonLabels(std::vector<CCMenuItemSpriteExtra*> const& buttons);

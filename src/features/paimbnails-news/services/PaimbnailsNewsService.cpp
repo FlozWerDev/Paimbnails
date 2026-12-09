@@ -1,4 +1,5 @@
 #include "PaimbnailsNewsService.hpp"
+#include "NewsPrivacyHelpers.hpp"
 
 #include "../../../core/ModAuthFlow.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
@@ -228,6 +229,34 @@ bool isValidChannelId(std::string_view channelId) {
     });
 }
 
+NewsProvider parseSingleProvider(matjson::Value const& v, bool adminAudit) {
+    NewsProvider p;
+    auto cid = paimon::text::sanitizeDisplayText(jsonStr(v["channelId"]), 32);
+    if (!isValidChannelId(cid)) return p;
+    p.channelId = std::move(cid);
+    p.id = paimon::text::sanitizeDisplayText(jsonStr(v["id"]), 64);
+    if (p.id.empty()) p.id = p.channelId;
+    p.name = paimon::text::sanitizeDisplayText(jsonStr(v["name"]), kMaxNameBytes);
+    if (p.name.empty()) p.name = p.channelId;
+    p.channelName = paimon::text::sanitizeDisplayText(jsonStr(v["channelName"]), kMaxNameBytes);
+    p.guildName = paimon::text::sanitizeDisplayText(jsonStr(v["guildName"]), kMaxNameBytes);
+    p.guildId = paimon::text::sanitizeDisplayText(jsonStr(v["guildId"]), 32);
+    p.iconUrl = safeUrl(v["iconUrl"]);
+    p.visibility = paimon::text::sanitizeDisplayText(jsonStr(v["visibility"]), 16);
+    if (p.visibility != "private") p.visibility = "public";
+    bool const privFlag = v["isPrivate"].isBool() && v["isPrivate"].asBool().unwrapOr(false);
+    p.isPrivate = privFlag || p.visibility == "private" || adminAudit;
+    if (p.isPrivate) p.visibility = "private";
+    p.joined = v["joined"].isBool() && v["joined"].asBool().unwrapOr(false);
+    p.adminAudit = adminAudit;
+    p.favoritesCount = p.isPrivate ? 0 : static_cast<int>(std::max<int64_t>(0, jsonInt(v["favoritesCount"])));
+    p.rank = static_cast<int>(std::max<int64_t>(0, jsonInt(v["rank"])));
+    p.memberCount = static_cast<int>(std::max<int64_t>(0, jsonInt(v["memberCount"])));
+    p.favoritedByMe = !p.isPrivate && v["favoritedByMe"].isBool() && v["favoritedByMe"].asBool().unwrapOr(false);
+    p.isDefault = !p.isPrivate && v["default"].isBool() && v["default"].asBool().unwrapOr(false);
+    return p;
+}
+
 std::vector<NewsProvider> builtinProviders() {
     return {
         NewsProvider{
@@ -236,11 +265,17 @@ std::vector<NewsProvider> builtinProviders() {
             .name = "Paimbnails",
             .channelName = {},
             .guildName = "Paimbnails",
+            .guildId = {},
             .iconUrl = {},
+            .visibility = "public",
             .favoritesCount = 0,
             .rank = 1,
+            .memberCount = 0,
             .favoritedByMe = false,
             .isDefault = true,
+            .isPrivate = false,
+            .joined = false,
+            .adminAudit = false,
         },
     };
 }
@@ -250,38 +285,13 @@ std::string normalizeChannelKey(std::string_view channelId) {
     return std::string(channelId);
 }
 
-std::optional<std::vector<NewsProvider>> parseProvidersJson(std::string const& body) {
-    auto parsed = matjson::parse(body);
-    if (!parsed) return std::nullopt;
-    matjson::Value root = std::move(parsed).unwrap();
-    auto const& arr = root["providers"];
-    if (!arr.isArray()) return std::nullopt;
-
-    std::vector<NewsProvider> out;
-    for (auto const& v : arr) {
-        if (!v.isObject()) continue;
-        auto cid = paimon::text::sanitizeDisplayText(jsonStr(v["channelId"]), 32);
-        if (!isValidChannelId(cid)) continue;
-        NewsProvider p;
-        p.channelId = std::move(cid);
-        p.id = paimon::text::sanitizeDisplayText(jsonStr(v["id"]), 64);
-        if (p.id.empty()) p.id = p.channelId;
-        p.name = paimon::text::sanitizeDisplayText(jsonStr(v["name"]), kMaxNameBytes);
-        if (p.name.empty()) p.name = p.channelId;
-        p.channelName = paimon::text::sanitizeDisplayText(jsonStr(v["channelName"]), kMaxNameBytes);
-        p.guildName = paimon::text::sanitizeDisplayText(jsonStr(v["guildName"]), kMaxNameBytes);
-        p.iconUrl = safeUrl(v["iconUrl"]);
-        p.favoritesCount = static_cast<int>(std::max<int64_t>(0, jsonInt(v["favoritesCount"])));
-        p.rank = static_cast<int>(std::max<int64_t>(0, jsonInt(v["rank"])));
-        p.favoritedByMe = v["favoritedByMe"].isBool() && v["favoritedByMe"].asBool().unwrapOr(false);
-        p.isDefault = v["default"].isBool() && v["default"].asBool().unwrapOr(false);
-        out.push_back(std::move(p));
-    }
-    if (out.empty()) return std::nullopt;
-    return out;
-}
-
 std::vector<NewsProvider> sortAsTop(std::vector<NewsProvider> items) {
+    items.erase(
+        std::remove_if(items.begin(), items.end(), [](NewsProvider const& p) {
+            return p.isPrivate || p.adminAudit;
+        }),
+        items.end()
+    );
     std::stable_sort(items.begin(), items.end(), [](NewsProvider const& a, NewsProvider const& b) {
         if (a.favoritesCount != b.favoritesCount) return a.favoritesCount > b.favoritesCount;
         if (a.isDefault != b.isDefault) return a.isDefault;
@@ -304,7 +314,62 @@ std::vector<NewsProvider> mergeWithBuiltins(std::vector<NewsProvider> incoming) 
     return incoming;
 }
 
+std::optional<matjson::Value> parseJsonObjectFromResp(std::string const& resp) {
+    auto jsonStart = resp.find('{');
+    if (jsonStart == std::string::npos) return std::nullopt;
+    auto res = matjson::parse(resp.substr(jsonStart));
+    if (res.isOk() && res.unwrap().isObject()) return res.unwrap();
+    return std::nullopt;
+}
+
 } // namespace
+
+bool isValidDiscordChannelId(std::string_view channelId) {
+    return detail::isValidDiscordChannelId(channelId);
+}
+
+std::string normalizePrivateForumCode(std::string_view raw) {
+    return detail::normalizePrivateForumCode(raw);
+}
+
+std::optional<std::vector<NewsProvider>> parseProvidersPayload(std::string const& body, bool adminAudit) {
+    auto parsed = matjson::parse(body);
+    if (!parsed) return std::nullopt;
+    matjson::Value root = std::move(parsed).unwrap();
+    auto const& arr = root["providers"];
+    if (!arr.isArray()) return std::nullopt;
+
+    std::vector<NewsProvider> out;
+    for (auto const& v : arr) {
+        if (!v.isObject()) continue;
+        auto p = parseSingleProvider(v, adminAudit);
+        if (p.channelId.empty()) continue;
+        out.push_back(std::move(p));
+    }
+    if (!adminAudit && out.empty()) return std::nullopt;
+    return out;
+}
+
+std::string serializePublicProvidersCache(std::vector<NewsProvider> const& providers) {
+    matjson::Value arr = matjson::Value::array();
+    for (auto const& p : detail::filterPublicProvidersForDiskCache(providers)) {
+        matjson::Value obj = matjson::Value::object();
+        obj["id"] = p.id;
+        obj["channelId"] = p.channelId;
+        obj["name"] = p.name;
+        if (!p.channelName.empty()) obj["channelName"] = p.channelName;
+        if (!p.guildName.empty()) obj["guildName"] = p.guildName;
+        if (!p.iconUrl.empty()) obj["iconUrl"] = p.iconUrl;
+        obj["visibility"] = "public";
+        obj["favoritesCount"] = p.favoritesCount;
+        obj["favoritedByMe"] = p.favoritedByMe;
+        obj["default"] = p.isDefault;
+        arr.push(std::move(obj));
+    }
+    matjson::Value root = matjson::Value::object();
+    root["providers"] = std::move(arr);
+    return root.dump(matjson::NO_INDENTATION);
+}
 
 NewsService& NewsService::get() {
     static NewsService instance;
@@ -319,8 +384,16 @@ void NewsService::ensureStateLoaded() {
     if (auto* mod = Mod::get()) {
         auto const cachedProviders = mod->getSavedValue<std::string>(kSavedProvidersKey, "");
         if (!cachedProviders.empty()) {
-            if (auto parsed = parseProvidersJson(cachedProviders)) {
-                m_providers = mergeWithBuiltins(std::move(*parsed));
+            if (auto parsed = parseProvidersPayload(cachedProviders, false)) {
+                std::vector<NewsProvider> publicOnly;
+                for (auto& item : *parsed) {
+                    if (!item.isPrivate && !item.adminAudit) {
+                        publicOnly.push_back(std::move(item));
+                    }
+                }
+                if (!publicOnly.empty()) {
+                    m_providers = mergeWithBuiltins(std::move(publicOnly));
+                }
             }
         }
         m_topProviders = sortAsTop(m_providers);
@@ -353,6 +426,12 @@ void NewsService::saveEnabledSources() {
     if (!mod) return;
     matjson::Value arr = matjson::Value::array();
     for (auto const& id : m_enabledSources) {
+        bool const isAdminOnly = std::any_of(
+            m_adminHiddenProviders.begin(),
+            m_adminHiddenProviders.end(),
+            [&](NewsProvider const& p) { return p.channelId == id; }
+        ) && !findProvider(id).has_value();
+        if (isAdminOnly) continue;
         arr.push(id);
     }
     mod->setSavedValue<std::string>(kSavedSourcesKey, arr.dump(matjson::NO_INDENTATION));
@@ -361,23 +440,7 @@ void NewsService::saveEnabledSources() {
 void NewsService::saveProvidersCache() {
     auto* mod = Mod::get();
     if (!mod) return;
-    matjson::Value arr = matjson::Value::array();
-    for (auto const& p : m_providers) {
-        matjson::Value obj = matjson::Value::object();
-        obj["id"] = p.id;
-        obj["channelId"] = p.channelId;
-        obj["name"] = p.name;
-        if (!p.channelName.empty()) obj["channelName"] = p.channelName;
-        if (!p.guildName.empty()) obj["guildName"] = p.guildName;
-        if (!p.iconUrl.empty()) obj["iconUrl"] = p.iconUrl;
-        obj["favoritesCount"] = p.favoritesCount;
-        obj["favoritedByMe"] = p.favoritedByMe;
-        obj["default"] = p.isDefault;
-        arr.push(std::move(obj));
-    }
-    matjson::Value root = matjson::Value::object();
-    root["providers"] = std::move(arr);
-    mod->setSavedValue<std::string>(kSavedProvidersKey, root.dump(matjson::NO_INDENTATION));
+    mod->setSavedValue<std::string>(kSavedProvidersKey, serializePublicProvidersCache(m_providers));
 }
 
 std::vector<NewsProvider> const& NewsService::providers() {
@@ -461,6 +524,9 @@ void NewsService::fetch(std::string const& channelId, bool force, Callback callb
     req.timeout(asp::Duration::fromSecs(20));
     req.acceptEncoding("gzip, deflate");
     req.header("Accept", "application/json");
+    if (auto const token = HttpClient::get().getSessionToken(); !token.empty()) {
+        req.header("X-Session-Token", token);
+    }
     if (force) req.header("Cache-Control", "no-cache");
     req.followRedirects(false);
 
@@ -469,6 +535,11 @@ void NewsService::fetch(std::string const& channelId, bool force, Callback callb
         auto& self = NewsService::get();
         if (!res.ok()) {
             log::warn("[PaimbnailsNews] /api/news ({}) failed with HTTP {}", key, res.code());
+            if (res.code() == 401 || res.code() == 403 || res.code() == 404) {
+                auto& state = self.m_channels[key];
+                state.feed.reset();
+                state.fetchedAtMs = 0;
+            }
             self.finishChannel(key);
             return;
         }
@@ -536,7 +607,7 @@ void NewsService::fetchProviders(bool force, ProvidersCallback callback) {
             self.finishProviders(false);
             return;
         }
-        auto parsed = parseProvidersJson(res.string().unwrapOr(""));
+        auto parsed = parseProvidersPayload(res.string().unwrapOr(""), false);
         if (!parsed) {
             log::warn("[PaimbnailsNews] /api/news/providers returned an unexpected payload");
             self.finishProviders(false);
@@ -545,6 +616,29 @@ void NewsService::fetchProviders(bool force, ProvidersCallback callback) {
         self.m_providers = mergeWithBuiltins(std::move(*parsed));
         self.m_topProviders = sortAsTop(self.m_providers);
         self.m_providersFetchedAtMs = nowMs();
+
+        // Prune revoked private channels from enabled tabs when authoritative list updates.
+        bool prunedEnabled = false;
+        self.m_enabledSources.erase(
+            std::remove_if(self.m_enabledSources.begin(), self.m_enabledSources.end(), [&](std::string const& sid) {
+                if (sid == kVanillaSourceId || sid == kDefaultNewsChannelId) return false;
+                bool const keep = std::any_of(self.m_providers.begin(), self.m_providers.end(), [&](NewsProvider const& p) {
+                    return p.channelId == sid;
+                });
+                if (!keep) {
+                    prunedEnabled = true;
+                    self.m_channels.erase(sid);
+                }
+                return !keep;
+            }),
+            self.m_enabledSources.end()
+        );
+        if (self.m_enabledSources.empty()) {
+            self.m_enabledSources.push_back(std::string(kVanillaSourceId));
+            prunedEnabled = true;
+        }
+        if (prunedEnabled) self.saveEnabledSources();
+
         self.saveProvidersCache();
         self.finishProviders(true);
     });
@@ -600,7 +694,7 @@ void NewsService::fetchTopProviders(bool force, ProvidersCallback callback) {
             self.finishTopProviders(false);
             return;
         }
-        auto parsed = parseProvidersJson(res.string().unwrapOr(""));
+        auto parsed = parseProvidersPayload(res.string().unwrapOr(""), false);
         if (!parsed) {
             log::warn("[PaimbnailsNews] /api/news/top returned an unexpected payload");
             self.finishTopProviders(false);
@@ -609,7 +703,7 @@ void NewsService::fetchTopProviders(bool force, ProvidersCallback callback) {
         self.m_topProviders = sortAsTop(mergeWithBuiltins(std::move(*parsed)));
         for (auto const& topItem : self.m_topProviders) {
             for (auto& p : self.m_providers) {
-                if (p.channelId == topItem.channelId) {
+                if (p.channelId == topItem.channelId && !p.isPrivate) {
                     p.favoritesCount = topItem.favoritesCount;
                     p.favoritedByMe = topItem.favoritedByMe;
                 }
@@ -735,6 +829,317 @@ std::string NewsService::consumePendingOpenChannel() {
     auto out = std::move(m_pendingOpenChannel);
     m_pendingOpenChannel.clear();
     return out;
+}
+
+void NewsService::setPendingAdminAuditChannel(std::string channelId) {
+    m_pendingAdminAuditChannel = std::move(channelId);
+}
+
+std::string NewsService::consumePendingAdminAuditChannel() {
+    auto out = std::move(m_pendingAdminAuditChannel);
+    m_pendingAdminAuditChannel.clear();
+    return out;
+}
+
+std::vector<NewsProvider> const& NewsService::adminHiddenProviders() {
+    if (!paimon::modauth::isVerified(true)) {
+        clearAdminHiddenProviders();
+    }
+    return m_adminHiddenProviders;
+}
+
+std::optional<NewsProvider> NewsService::findAdminHiddenProvider(std::string const& channelId) {
+    if (!paimon::modauth::isVerified(true)) {
+        clearAdminHiddenProviders();
+        return std::nullopt;
+    }
+    for (auto const& p : m_adminHiddenProviders) {
+        if (p.channelId == channelId) return p;
+    }
+    return std::nullopt;
+}
+
+void NewsService::clearAdminHiddenProviders() {
+    m_adminHiddenProviders.clear();
+    m_adminHiddenFetchedAtMs = 0;
+    m_pendingAdminAuditChannel.clear();
+}
+
+void NewsService::fetchAdminHiddenProviders(bool force, ProvidersCallback callback) {
+    if (!paimon::modauth::isVerified(true)) {
+        clearAdminHiddenProviders();
+        if (callback) callback(false, {});
+        return;
+    }
+    if (!force && m_adminHiddenFetchedAtMs > 0 && nowMs() - m_adminHiddenFetchedAtMs < 15 * 1000) {
+        if (callback) callback(true, m_adminHiddenProviders);
+        return;
+    }
+    if (callback) m_adminHiddenWaiters.push_back(std::move(callback));
+    if (m_adminHiddenInFlight) return;
+
+    auto const base = HttpClient::get().getForumServerURL();
+    auto const token = HttpClient::get().getSessionToken();
+    if (base.empty() || token.empty()) {
+        clearAdminHiddenProviders();
+        geode::queueInMainThread([] { NewsService::get().finishAdminHidden(false); });
+        return;
+    }
+
+    m_adminHiddenInFlight = true;
+    auto const url = fmt::format("{}/api/news/admin/hidden", base);
+    web::WebRequest req;
+    req.timeout(asp::Duration::fromSecs(15));
+    req.acceptEncoding("gzip, deflate");
+    req.header("Accept", "application/json");
+    req.header("X-Session-Token", token);
+    req.header("Cache-Control", "no-cache");
+    req.followRedirects(false);
+
+    WebHelper::dispatch(std::move(req), "GET", url, [](web::WebResponse res) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        auto& self = NewsService::get();
+        if (!res.ok() || !paimon::modauth::isVerified(true)) {
+            log::warn("[PaimbnailsNews] /api/news/admin/hidden failed with HTTP {}", res.code());
+            if (res.code() == 401 || res.code() == 403 || !paimon::modauth::isVerified(true)) {
+                self.clearAdminHiddenProviders();
+            }
+            self.finishAdminHidden(false);
+            return;
+        }
+        auto parsed = parseProvidersPayload(res.string().unwrapOr(""), true);
+        if (!parsed) {
+            log::warn("[PaimbnailsNews] /api/news/admin/hidden returned an unexpected payload");
+            self.finishAdminHidden(false);
+            return;
+        }
+        self.m_adminHiddenProviders = std::move(*parsed);
+        self.m_adminHiddenFetchedAtMs = nowMs();
+        self.finishAdminHidden(true);
+    });
+}
+
+void NewsService::finishAdminHidden(bool ok) {
+    m_adminHiddenInFlight = false;
+    auto waiters = std::move(m_adminHiddenWaiters);
+    m_adminHiddenWaiters.clear();
+    for (auto& cb : waiters) {
+        if (cb) cb(ok, m_adminHiddenProviders);
+    }
+}
+
+void NewsService::joinPrivateForum(std::string const& code, JoinCallback callback) {
+    ensureStateLoaded();
+    auto const canonical = normalizePrivateForumCode(code);
+    if (canonical.empty()) {
+        if (callback) callback(false, std::nullopt, "Formato de código inválido (usa PAIM-XXXX-XXXX-XXXX).");
+        return;
+    }
+
+    auto const base = HttpClient::get().getForumServerURL();
+    if (base.empty()) {
+        if (callback) callback(false, std::nullopt, "Servidor no disponible.");
+        return;
+    }
+
+    auto const acc = AccountVerifier::get().verify();
+    if (!acc.loggedIn()) {
+        if (callback) callback(false, std::nullopt, "Inicia sesion en Geometry Dash para usar códigos.");
+        return;
+    }
+
+    std::string reason;
+    if (!paimon::modauth::hasVerifiedVoteEligibility(&reason)) {
+        auto const token = HttpClient::get().getSessionToken();
+        if (token.empty() || !paimon::auth::UnifiedAuthFlow::validSessionToken(token, acc.accountID)) {
+            if (callback) callback(false, std::nullopt, reason);
+            return;
+        }
+        paimon::modauth::refreshSession([this, canonical, callback = std::move(callback)](
+                paimon::modauth::SessionRoles const& roles) mutable {
+            if (!roles.authenticated || !paimon::modauth::isAuthenticated()) {
+                if (callback) {
+                    callback(false, std::nullopt, "Verifica tu cuenta en Paimbnails (Mi Cuenta) para usar códigos.");
+                }
+                return;
+            }
+            this->joinPrivateForum(canonical, std::move(callback));
+        });
+        return;
+    }
+
+    matjson::Value body = matjson::makeObject({
+        {"code", canonical},
+        {"accountID", acc.accountID},
+        {"username", acc.username},
+    });
+    auto const url = fmt::format("{}/api/news/private/join", base);
+    HttpClient::get().postWithAuth(url, body.dump(), [callback = std::move(callback)](
+            bool ok, std::string const& resp) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        geode::queueInMainThread([callback = std::move(callback), ok, resp]() {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto parsed = parseJsonObjectFromResp(resp);
+            if (!ok || !parsed || !(*parsed)["success"].asBool().unwrapOr(false)) {
+                std::string err = parsed ? jsonStr((*parsed)["error"]) : std::string();
+                if (err.empty()) err = "Código inválido o expirado.";
+                if (callback) callback(false, std::nullopt, err);
+                return;
+            }
+
+            auto const& pVal = (*parsed)["provider"];
+            if (!pVal.isObject()) {
+                if (callback) callback(false, std::nullopt, "Respuesta inválida del servidor.");
+                return;
+            }
+            auto provider = parseSingleProvider(pVal, false);
+            if (provider.channelId.empty()) {
+                if (callback) callback(false, std::nullopt, "No se pudo leer el canal del foro privado.");
+                return;
+            }
+            provider.isPrivate = true;
+            provider.visibility = "private";
+            provider.joined = true;
+
+            auto& self = NewsService::get();
+            bool replaced = false;
+            for (auto& existing : self.m_providers) {
+                if (existing.channelId == provider.channelId) {
+                    existing = provider;
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) self.m_providers.push_back(provider);
+            self.m_providersFetchedAtMs = nowMs();
+            self.setSourceEnabled(provider.channelId, true);
+            if (callback) callback(true, provider, {});
+        });
+    });
+}
+
+void NewsService::leavePrivateForum(std::string const& channelId, ActionCallback callback) {
+    ensureStateLoaded();
+    if (!isValidChannelId(channelId)) {
+        if (callback) callback(false, "Canal inválido.");
+        return;
+    }
+
+    auto const base = HttpClient::get().getForumServerURL();
+    if (base.empty()) {
+        if (callback) callback(false, "Servidor no disponible.");
+        return;
+    }
+
+    auto const acc = AccountVerifier::get().verify();
+    if (!acc.loggedIn() || !paimon::modauth::hasVerifiedVoteEligibility(nullptr)) {
+        if (callback) callback(false, "Verifica tu cuenta en Paimbnails primero.");
+        return;
+    }
+
+    matjson::Value body = matjson::makeObject({
+        {"channelId", channelId},
+        {"accountID", acc.accountID},
+        {"username", acc.username},
+    });
+    auto const url = fmt::format("{}/api/news/private/leave", base);
+    HttpClient::get().postWithAuth(url, body.dump(), [channelId, callback = std::move(callback)](
+            bool ok, std::string const& resp) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        geode::queueInMainThread([channelId, callback = std::move(callback), ok, resp]() {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto parsed = parseJsonObjectFromResp(resp);
+            if (!ok || !parsed || !(*parsed)["success"].asBool().unwrapOr(false)) {
+                std::string err = parsed ? jsonStr((*parsed)["error"]) : std::string();
+                if (err.empty()) err = "No se pudo salir del foro privado.";
+                if (callback) callback(false, err);
+                return;
+            }
+            auto& self = NewsService::get();
+            self.m_providers.erase(
+                std::remove_if(self.m_providers.begin(), self.m_providers.end(), [&](NewsProvider const& p) {
+                    return p.channelId == channelId && p.isPrivate;
+                }),
+                self.m_providers.end()
+            );
+            self.m_channels.erase(channelId);
+            self.setSourceEnabled(channelId, false);
+            if (callback) callback(true, "Has salido del foro privado.");
+        });
+    });
+}
+
+void NewsService::suggestForum(
+    std::string const& channelId,
+    std::string const& name,
+    std::string const& description,
+    bool isPrivate,
+    ActionCallback callback
+) {
+    if (!isValidDiscordChannelId(channelId)) {
+        if (callback) callback(false, "El ID del canal de Discord debe tener entre 17 y 22 dígitos.");
+        return;
+    }
+
+    auto const base = HttpClient::get().getForumServerURL();
+    if (base.empty()) {
+        if (callback) callback(false, "Servidor no disponible.");
+        return;
+    }
+
+    auto const acc = AccountVerifier::get().verify();
+    if (!acc.loggedIn()) {
+        if (callback) callback(false, "Inicia sesion en Geometry Dash para sugerir un foro.");
+        return;
+    }
+
+    std::string reason;
+    if (!paimon::modauth::hasVerifiedVoteEligibility(&reason)) {
+        auto const token = HttpClient::get().getSessionToken();
+        if (token.empty() || !paimon::auth::UnifiedAuthFlow::validSessionToken(token, acc.accountID)) {
+            if (callback) callback(false, reason);
+            return;
+        }
+        paimon::modauth::refreshSession([this, channelId, name, description, isPrivate, callback = std::move(callback)](
+                paimon::modauth::SessionRoles const& roles) mutable {
+            if (!roles.authenticated || !paimon::modauth::isAuthenticated()) {
+                if (callback) {
+                    callback(false, "Verifica tu cuenta en Paimbnails (Mi Cuenta) para sugerir un foro.");
+                }
+                return;
+            }
+            this->suggestForum(channelId, name, description, isPrivate, std::move(callback));
+        });
+        return;
+    }
+
+    matjson::Value body = matjson::makeObject({
+        {"channelId", channelId},
+        {"visibility", isPrivate ? "private" : "public"},
+        {"name", paimon::text::sanitizeDisplayText(name, 48)},
+        {"description", paimon::text::sanitizeDisplayText(description, 200)},
+        {"accountID", acc.accountID},
+        {"username", acc.username},
+    });
+    auto const url = fmt::format("{}/api/news/suggestions", base);
+    HttpClient::get().postWithAuth(url, body.dump(), [callback = std::move(callback)](
+            bool ok, std::string const& resp) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        geode::queueInMainThread([callback = std::move(callback), ok, resp]() {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto parsed = parseJsonObjectFromResp(resp);
+            if (!ok || !parsed || !(*parsed)["success"].asBool().unwrapOr(false)) {
+                std::string err = parsed ? jsonStr((*parsed)["error"]) : std::string();
+                if (err.empty()) err = "No se pudo enviar la sugerencia de foro.";
+                if (callback) callback(false, err);
+                return;
+            }
+            auto sid = jsonStr((*parsed)["suggestionId"]);
+            if (callback) {
+                callback(true, sid.empty() ? "Sugerencia enviada para revisión." : fmt::format("Solicitud {} enviada para revisión.", sid));
+            }
+        });
+    });
 }
 
 bool isAllowedImageUrl(std::string_view url) {

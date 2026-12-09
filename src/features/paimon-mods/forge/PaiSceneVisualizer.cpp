@@ -94,12 +94,12 @@ std::string nextKeyInPairArray(auto const& arr, std::string const& cur) {
 
 float parseFloatOr(std::string const& s, float fb) {
     if (s.empty()) return fb;
-    try { return std::stof(s); } catch (...) { return fb; }
+    return geode::utils::numFromString<float>(s).unwrapOr(fb);
 }
 
 int parseIntOr(std::string const& s, int fb) {
     if (s.empty()) return fb;
-    try { return std::stoi(s); } catch (...) { return fb; }
+    return geode::utils::numFromString<int>(s).unwrapOr(fb);
 }
 
 // Small modal popup to pick an existing real GD/Geode Node-ID from the live preview layer

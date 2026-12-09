@@ -265,6 +265,7 @@ class $modify(MyLevelSearchLayer, LevelSearchLayer) {
         LevelSearchLayer::enterPressed(node);
     }
 
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override
     void keyBackClicked() {
         destroyRealtimePreviewNow();
@@ -272,6 +273,7 @@ class $modify(MyLevelSearchLayer, LevelSearchLayer) {
         paimon::levelsearch::SearchRequestCoordinator::get().reset();
         LevelSearchLayer::keyBackClicked();
     }
+#endif
 
     $override
     void onBack(CCObject* sender) {

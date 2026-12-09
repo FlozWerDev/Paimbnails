@@ -69,28 +69,38 @@ float savedFloat(char const* key, float fallback, float minV, float maxV) {
 
 // live notices in display order. overlaymanager owns the pointers; cards release
 // their slot on destruction, and the list is filtered before teardown can race it.
-std::vector<CCNode*>& liveCards() {
-    static auto* cards = new std::vector<CCNode*>();
+struct LiveSlot {
+    CCNode* node = nullptr;
+    uint64_t seq = 0;
+};
+uint64_t g_nextSeq = 1;
+
+std::vector<LiveSlot>& liveCards() {
+    static auto* cards = new std::vector<LiveSlot>();
     return *cards;
 }
 
 void releaseSlot(CCNode* card) {
     auto& cards = liveCards();
     for (auto& entry : cards) {
-        if (entry == card) entry = nullptr;
+        if (entry.node == card) {
+            entry.node = nullptr;
+            entry.seq = 0;
+        }
     }
-    while (!cards.empty() && !cards.back()) cards.pop_back();
+    while (!cards.empty() && !cards.back().node) cards.pop_back();
 }
 
 int claimSlot(CCNode* card) {
     auto& cards = liveCards();
+    uint64_t const seq = g_nextSeq++;
     for (size_t index = 0; index < cards.size(); ++index) {
-        if (!cards[index]) {
-            cards[index] = card;
+        if (!cards[index].node) {
+            cards[index] = {card, seq};
             return static_cast<int>(index);
         }
     }
-    cards.push_back(card);
+    cards.push_back({card, seq});
     return static_cast<int>(cards.size() - 1);
 }
 
@@ -141,12 +151,16 @@ void presentCard(CCNodeRGBA* card, NotifyConfig config) {
 
     int alive = 0;
     CCNode* oldest = nullptr;
-    for (auto* entry : liveCards()) {
-        if (!entry) continue;
+    uint64_t oldestSeq = UINT64_MAX;
+    for (auto const& entry : liveCards()) {
+        if (!entry.node) continue;
         ++alive;
-        if (!oldest) oldest = entry;
+        if (entry.seq < oldestSeq) {
+            oldestSeq = entry.seq;
+            oldest = entry.node;
+        }
     }
-    // evict the oldest immediately when the stack is full.
+    // evict the oldest chronologically when the stack is full.
     if (alive >= kMaxLive && oldest) {
         releaseSlot(oldest);
         oldest->removeFromParent();
@@ -155,7 +169,8 @@ void presentCard(CCNodeRGBA* card, NotifyConfig config) {
     int const slot = claimSlot(card);
     auto const rest = notifyRestPoint(config, card->getContentSize(), slot);
 
-    card->setScale(std::clamp(config.scale, kNotifyMinScale, kNotifyMaxScale));
+    float const baseScale = std::clamp(config.scale, kNotifyMinScale, kNotifyMaxScale);
+    card->setScale(baseScale);
     card->setPosition(rest);
     overlay->addChild(card, 100);
 
@@ -164,12 +179,13 @@ void presentCard(CCNodeRGBA* card, NotifyConfig config) {
 
     float const hold = std::clamp(config.seconds, kNotifyMinSeconds, kNotifyMaxSeconds);
     Ref<CCNodeRGBA> ref = card;
-    paimon::scheduleMainThreadDelay(notifyEnterSeconds(config) + hold, [ref, config, rest] {
-        if (!ref || !ref->getParent()) return;
+    paimon::scheduleMainThreadDelay(notifyEnterSeconds(config) + hold, [ref, config, rest, baseScale] {
+        if (paimon::isRuntimeShuttingDown() || !ref || !ref->getParent()) return;
+        ref->setScale(baseScale);
         runNotifyExit(ref, config, rest, [ref] {
             // run outside the action callback so the active node is not removed mid-walk.
             Loader::get()->queueInMainThread([ref] {
-                if (!ref) return;
+                if (paimon::isRuntimeShuttingDown() || !ref) return;
                 releaseSlot(ref);
                 ref->removeFromParent();
             });
@@ -195,7 +211,11 @@ float animTime(float seconds) {
 
 std::string shorten(std::string text, size_t limit) {
     if (text.size() <= limit) return text;
-    paimon::utf8::clampToLimit(text, limit > 3 ? limit - 3 : limit);
+    if (limit <= 3) {
+        paimon::utf8::clampToLimit(text, limit);
+        return text;
+    }
+    paimon::utf8::clampToLimit(text, limit - 3);
     text += "...";
     return text;
 }
@@ -256,6 +276,10 @@ void loadNotifyConfig() {
 }
 
 void setNotifyConfig(NotifyConfig config) {
+    config.spot = static_cast<NotifySpot>(std::clamp(static_cast<int>(config.spot), 0, kNotifySpotCount - 1));
+    config.enter = static_cast<NotifyEnter>(std::clamp(static_cast<int>(config.enter), 0, kNotifyEnterCount - 1));
+    config.exit = static_cast<NotifyExit>(std::clamp(static_cast<int>(config.exit), 0, kNotifyExitCount - 1));
+    config.sound = static_cast<NotifySound>(std::clamp(static_cast<int>(config.sound), 0, kNotifySoundCount - 1));
     config.offsetX = std::clamp(config.offsetX, -kNotifyMaxOffsetX, kNotifyMaxOffsetX);
     config.offsetY = std::clamp(config.offsetY, -kNotifyMaxOffsetY, kNotifyMaxOffsetY);
     config.scale = std::clamp(config.scale, kNotifyMinScale, kNotifyMaxScale);
@@ -381,12 +405,11 @@ CCPoint notifyRestPoint(NotifyConfig const& config, CCSize card, int slot) {
         : row == 1 ? win.height / 2.f
         : kScreenMargin + halfH;
 
-    // fine positioning must keep the card on screen.
-    x = std::clamp(x + config.offsetX, halfW, std::max(halfW, win.width - halfW));
-    y = std::clamp(y + config.offsetY, halfH, std::max(halfH, win.height - halfH));
-
+    // fine positioning + stack offset must keep the card on screen.
     float const step = card.height * scale + kStackGap;
+    x = std::clamp(x + config.offsetX, halfW, std::max(halfW, win.width - halfW));
     y += row == 0 ? -step * static_cast<float>(slot) : step * static_cast<float>(slot);
+    y = std::clamp(y + config.offsetY, halfH, std::max(halfH, win.height - halfH));
     return {x, y};
 }
 

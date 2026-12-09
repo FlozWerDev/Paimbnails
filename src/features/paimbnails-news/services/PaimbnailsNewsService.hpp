@@ -19,11 +19,17 @@ struct NewsProvider {
     std::string name;
     std::string channelName;
     std::string guildName;
+    std::string guildId;
     std::string iconUrl;
+    std::string visibility = "public";
     int favoritesCount = 0;
     int rank = 0;
+    int memberCount = 0;
     bool favoritedByMe = false;
     bool isDefault = false;
+    bool isPrivate = false;
+    bool joined = false;
+    bool adminAudit = false;
 };
 
 // a piece of message text; `url` is set when the piece is a masked link.
@@ -82,6 +88,8 @@ public:
     using Callback = std::function<void(bool ok, NewsFeed const& feed)>;
     using ProvidersCallback = std::function<void(bool ok, std::vector<NewsProvider> const& providers)>;
     using FavoriteCallback = std::function<void(bool ok, int favoritesCount, bool favoritedByMe, std::string const& error)>;
+    using ActionCallback = std::function<void(bool ok, std::string const& message)>;
+    using JoinCallback = std::function<void(bool ok, std::optional<NewsProvider> const& provider, std::string const& error)>;
 
     static NewsService& get();
 
@@ -98,6 +106,21 @@ public:
     std::vector<NewsProvider> const& topProviders();
     void toggleFavoriteProvider(std::string const& channelId, std::optional<bool> desired, FavoriteCallback callback);
 
+    void joinPrivateForum(std::string const& code, JoinCallback callback);
+    void leavePrivateForum(std::string const& channelId, ActionCallback callback);
+    void suggestForum(
+        std::string const& channelId,
+        std::string const& name,
+        std::string const& description,
+        bool isPrivate,
+        ActionCallback callback
+    );
+
+    void fetchAdminHiddenProviders(bool force, ProvidersCallback callback);
+    std::vector<NewsProvider> const& adminHiddenProviders();
+    std::optional<NewsProvider> findAdminHiddenProvider(std::string const& channelId);
+    void clearAdminHiddenProviders();
+
     bool isSourceEnabled(std::string const& sourceId);
     bool setSourceEnabled(std::string const& sourceId, bool enabled);
     bool isVanillaEnabled();
@@ -105,6 +128,8 @@ public:
 
     void setPendingOpenChannel(std::string channelId);
     std::string consumePendingOpenChannel();
+    void setPendingAdminAuditChannel(std::string channelId);
+    std::string consumePendingAdminAuditChannel();
 
 private:
     struct ChannelFeedState {
@@ -122,20 +147,38 @@ private:
     void finishChannel(std::string const& channelKey);
     void finishProviders(bool ok);
     void finishTopProviders(bool ok);
+    void finishAdminHidden(bool ok);
 
     std::unordered_map<std::string, ChannelFeedState> m_channels;
     bool m_stateLoaded = false;
     std::vector<NewsProvider> m_providers;
     std::vector<NewsProvider> m_topProviders;
+    std::vector<NewsProvider> m_adminHiddenProviders;
     std::vector<std::string> m_enabledSources;
     std::string m_pendingOpenChannel;
+    std::string m_pendingAdminAuditChannel;
     int64_t m_providersFetchedAtMs = 0;
     int64_t m_topProvidersFetchedAtMs = 0;
+    int64_t m_adminHiddenFetchedAtMs = 0;
     bool m_providersInFlight = false;
     bool m_topProvidersInFlight = false;
+    bool m_adminHiddenInFlight = false;
     std::vector<ProvidersCallback> m_providerWaiters;
     std::vector<ProvidersCallback> m_topProviderWaiters;
+    std::vector<ProvidersCallback> m_adminHiddenWaiters;
 };
+
+// Discord channel snowflake validation (17-22 digits) for user-submitted forums.
+bool isValidDiscordChannelId(std::string_view channelId);
+
+// Normalizes user input into canonical `PAIM-XXXX-XXXX-XXXX` or returns empty on invalid input.
+std::string normalizePrivateForumCode(std::string_view raw);
+
+// Parses `/api/news/providers`, `/api/news/top`, or `/api/news/admin/hidden` JSON payloads.
+std::optional<std::vector<NewsProvider>> parseProvidersPayload(std::string const& body, bool adminAudit = false);
+
+// Serializes ONLY public non-audit providers for disk caching (private/hidden forums are never cached on disk).
+std::string serializePublicProvidersCache(std::vector<NewsProvider> const& providers);
 
 // image hosts the bot hands out (Discord CDN and media proxy), https only.
 bool isAllowedImageUrl(std::string_view url);

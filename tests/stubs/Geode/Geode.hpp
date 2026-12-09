@@ -82,6 +82,8 @@ public:
     float getScaleY() const { return m_scaleY; }
     void setScaleX(float scale) { m_scaleX = scale; }
     void setScaleY(float scale) { m_scaleY = scale; }
+    bool isVisible() const { return m_visible; }
+    void setVisible(bool visible) { m_visible = visible; }
     CCNode* getParent() const { return m_parent; }
     CCPoint convertToNodeSpace(CCPoint point) const { return point; }
     void setPosition(CCPoint position) { m_position = position; }
@@ -91,6 +93,7 @@ private:
     float m_scaleX = 1.f;
     float m_scaleY = 1.f;
     float m_rotation = 0.f;
+    bool m_visible = true;
     CCPoint m_position;
     CCNode* m_parent = nullptr;
     std::vector<CCNode*> m_children;

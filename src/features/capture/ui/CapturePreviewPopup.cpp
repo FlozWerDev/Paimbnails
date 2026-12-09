@@ -193,11 +193,13 @@ bool CapturePreviewPopup::init() {
 
 // use a geometric stencil to avoid conflicts with happytextures/textureldr.
     auto stencil = PaimonDrawNode::create();
+    if (!stencil) return false;
     CCPoint rect[4] = { ccp(0,0), ccp(maxWidth,0), ccp(maxWidth,maxHeight), ccp(0,maxHeight) };
     ccColor4F white = {1,1,1,1};
     stencil->drawPolygon(rect, 4, white, 0, white);
 
     m_clippingNode = CCClippingNode::create(stencil);
+    if (!m_clippingNode) return false;
     m_clippingNode->setContentSize({maxWidth, maxHeight});
     m_clippingNode->setAnchorPoint({0.5f, 0.5f});
     m_clippingNode->setPosition(ccp(content.width / 2, content.height / 2 + C::PREVIEW_OFFSET_Y));
@@ -290,7 +292,7 @@ bool CapturePreviewPopup::init() {
         int iconID = gm->m_playerFrame;
         IconType iconType = IconType::Cube;
 
-        if (auto* pl = PlayLayer::get()) {
+        if (auto* pl = paimon::getLivePlayLayer()) {
             auto* playerObj = isP2 ? pl->m_player2 : pl->m_player1;
             if (playerObj) {
                 if (playerObj->m_isShip) {
@@ -593,7 +595,7 @@ void CapturePreviewPopup::onTogglePlayer1Btn(CCObject* sender) {
     if (!sender) return;
     m_isPlayer1Hidden = !m_isPlayer1Hidden;
     updatePlayerBtnVisual(m_p1Btn, m_isPlayer1Hidden);
-    if (PlayLayer::get()) {
+    if (paimon::getLivePlayLayer()) {
         recapture();
     } else if (m_recaptureCallback) {
         m_recaptureCallback(m_isPlayer1Hidden, m_isPlayer2Hidden, this);
@@ -606,7 +608,7 @@ void CapturePreviewPopup::onTogglePlayer2Btn(CCObject* sender) {
     if (!sender) return;
     m_isPlayer2Hidden = !m_isPlayer2Hidden;
     updatePlayerBtnVisual(m_p2Btn, m_isPlayer2Hidden);
-    if (PlayLayer::get()) {
+    if (paimon::getLivePlayLayer()) {
         recapture();
     } else if (m_recaptureCallback) {
         m_recaptureCallback(m_isPlayer1Hidden, m_isPlayer2Hidden, this);
@@ -636,7 +638,7 @@ void CapturePreviewPopup::onToggleHDRBtn(CCObject* sender) {
     updateHDRBtnVisual(m_hdrBtn, m_hdrMode);
 
 
-    if (PlayLayer::get()) {
+    if (paimon::getLivePlayLayer()) {
         recapture();
     } else if (m_recaptureCallback) {
         m_recaptureCallback(m_isPlayer1Hidden, m_isPlayer2Hidden, this);
@@ -659,8 +661,8 @@ void CapturePreviewPopup::onClose(CCObject* sender) {
     CaptureAssetBrowserPopup::restoreAllAssets();
 
     // resume music only if keybind capture paused it.
-    auto musicPlay = m_musicPlayLayer.lock();
-    if (m_pausedMusic && musicPlay && musicPlay.data() == PlayLayer::get() && !musicPlay->m_isPaused) {
+    auto* musicPlay = m_musicPlayLayer.get();
+    if (m_pausedMusic && musicPlay && musicPlay == paimon::getLivePlayLayer() && !musicPlay->m_isPaused) {
         if (auto* engine = FMODAudioEngine::sharedEngine()) {
             if (engine->m_backgroundMusicChannel) {
                 engine->m_backgroundMusicChannel->setPaused(false);
@@ -680,7 +682,7 @@ void CapturePreviewPopup::onClose(CCObject* sender) {
 
 void CapturePreviewPopup::setPausedMusic(bool paused) {
     m_pausedMusic = paused;
-    m_musicPlayLayer = paused ? PlayLayer::get() : nullptr;
+    m_musicPlayLayer = paused ? paimon::getLivePlayLayer() : nullptr;
 }
 
 void CapturePreviewPopup::notifyCaptureCanceled() {
@@ -708,7 +710,7 @@ void CapturePreviewPopup::restoreRecapturePauseState() {
     if (!m_recaptureHidPause) return;
 
     if (auto* pause = m_recapturePauseLayer.data()) {
-        if (auto* play = PlayLayer::get(); play && play->m_isPaused && paimon::isPauseLayerOpen(pause)) {
+        if (auto* play = paimon::getLivePlayLayer(); play && play->m_isPaused && paimon::isPauseLayerOpen(pause)) {
             pause->setVisible(m_recapturePauseWasVisible);
             pause->setTouchEnabled(m_recapturePauseTouchEnabled);
         }
@@ -736,7 +738,7 @@ void CapturePreviewPopup::recapture() {
         return;
     }
 
-    auto* play = PlayLayer::get();
+    auto* play = paimon::getLivePlayLayer();
     if (!play || !play->m_level || play->m_level->m_levelID != m_levelID) return;
     m_recapturePlayLayer = play;
 
@@ -781,8 +783,8 @@ void CapturePreviewPopup::delayedRecapture(float) {
         );
     }
     if (!m_recapture.active()) return;
-    auto play = m_recapturePlayLayer.lock();
-    if (m_closed || !getParent() || !isRunning() || !play || play.data() != PlayLayer::get()) {
+    auto* play = m_recapturePlayLayer.get();
+    if (m_closed || !getParent() || !isRunning() || !play || play != paimon::getLivePlayLayer()) {
         cancelRecapture();
         return;
     }
@@ -808,9 +810,9 @@ void CapturePreviewPopup::delayedRecapture(float) {
                     CCTexture2D* texture = texRef.data();
                     safeRef->unschedule(schedule_selector(CapturePreviewPopup::onRecaptureTimeout));
                     safeRef->restoreRecapturePauseState();
-                    auto play = safeRef->m_recapturePlayLayer.lock();
+                    auto* play = safeRef->m_recapturePlayLayer.get();
                     if (safeRef->m_closed || !safeRef->getParent() || !safeRef->isRunning()
-                        || !play || play.data() != PlayLayer::get()) return;
+                        || !play || play != paimon::getLivePlayLayer()) return;
                     if (success && texture && rgbaData) {
                         safeRef->updateContent(texture, rgbaData, width, height);
                     } else {
@@ -836,7 +838,7 @@ void CapturePreviewPopup::onRecaptureTimeout(float) {
 }
 
 void CapturePreviewPopup::liveRecapture() {
-    auto* pl = PlayLayer::get();
+    auto* pl = paimon::getLivePlayLayer();
     if (pl) {
         recapture();
         return;
@@ -962,7 +964,7 @@ void CapturePreviewPopup::onCycleResolution(CCObject*) {
     PaimonNotify::show(msg.c_str(), NotificationIcon::Info);
 
 // same routing as player/hdr toggles: recapture in-level, owner re-renders outside, else local.
-    if (PlayLayer::get()) {
+    if (paimon::getLivePlayLayer()) {
         recapture();
     } else if (m_recaptureCallback) {
         m_recaptureCallback(m_isPlayer1Hidden, m_isPlayer2Hidden, this);

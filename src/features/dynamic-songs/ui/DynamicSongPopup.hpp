@@ -25,6 +25,8 @@ protected:
     // the sliders can be judged by ear instead of by number.
     void previewDive();
     void previewSurface(float dt);
+    void toggleHoldFilter(bool hold);
+    void syncRandomWindowControls();
 
     cocos2d::CCNode* makeStatusRow(float width);
     void refreshStatus();
@@ -39,10 +41,18 @@ private:
 
     cocos2d::CCLabelBMFont* m_statusMain = nullptr;
     cocos2d::CCLabelBMFont* m_statusSub = nullptr;
+    float m_statusSubWidth = 360.f;
+
+    Slider* m_randomMinSlider = nullptr;
+    cocos2d::CCLabelBMFont* m_randomMinLabel = nullptr;
+    Slider* m_randomMaxSlider = nullptr;
+    cocos2d::CCLabelBMFont* m_randomMaxLabel = nullptr;
+    CCMenuItemToggler* m_holdFilterToggle = nullptr;
 
     float m_uiClock = 0.f;
     float m_lastStatusRefresh = -1.f;
     bool m_previewing = false;
+    bool m_holdingFilter = false;
 };
 
 } // namespace paimon::dynsong

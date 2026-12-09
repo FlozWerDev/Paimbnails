@@ -2,6 +2,7 @@
 #include "PaimonPopup.hpp"
 #include "../utils/Localization.hpp"
 #include "../utils/FluidReveal.hpp"
+#include "../utils/UnicodeLabel.hpp"
 
 #include <Geode/binding/FLAlertLayer.hpp>
 #include <Geode/binding/SliderThumb.hpp>
@@ -26,12 +27,25 @@ int childTouchPrio() {
     return CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2;
 }
 
-CCLabelBMFont* makeTitleLabel(char const* text, float maxW, float scale = 0.38f) {
-    auto* l = CCLabelBMFont::create(text, "bigFont.fnt");
+CCNode* makeTitleLabel(char const* text, float maxW, float scale = 0.38f) {
+    if (auto* l = ui::createUnicodeLabel(text ? text : "", "bigFont.fnt")) {
+        l->setAnchorPoint({0.f, 1.f});
+        l->setColor(kTitleColor);
+        l->setLimitLabelWidth(maxW, scale, 0.1f);
+        return l;
+    }
+    auto* l = CCLabelBMFont::create(text ? text : "", "bigFont.fnt");
     l->setAnchorPoint({0.f, 1.f});
     l->setColor(kTitleColor);
     l->limitLabelWidth(maxW, scale, 0.1f);
     return l;
+}
+
+FLAlertLayer* findOwnerPopup(CCNode* node) {
+    for (CCNode* cur = node; cur; cur = cur->getParent()) {
+        if (auto* alert = typeinfo_cast<FLAlertLayer*>(cur)) return alert;
+    }
+    return nullptr;
 }
 
 CCLabelBMFont* makeDescLabel(char const* text, float wrapW) {
@@ -70,7 +84,7 @@ CCNode* makeRowNode(float width, float height) {
     return row;
 }
 
-void addRowText(CCNode* row, CCLabelBMFont* title, CCLabelBMFont* desc, float top) {
+void addRowText(CCNode* row, CCNode* title, CCLabelBMFont* desc, float top) {
     title->setPosition({10.f, top});
     row->addChild(title);
     if (desc) {
@@ -197,9 +211,24 @@ class OptionPickerPopup : public PaimonPopup {
     ScrollLayer* m_scroll = nullptr;
     TextInput* m_search = nullptr;
     int m_selected = 0;
+    float m_wheelTargetY = 0.f;
+    bool m_wheelTargetSet = false;
+
+    void update(float dt) override {
+        if (!hasPopupAbove(this)) {
+            stepWheelScroll(m_scroll, m_wheelTargetY, m_wheelTargetSet, dt);
+        }
+    }
+
+    bool scrollWheel(float x, float y) override {
+        if (hasPopupAbove(this)) return false;
+        if (queueWheelScroll(m_scroll, x, y, m_wheelTargetY, m_wheelTargetSet)) return true;
+        return PaimonPopup::scrollWheel(x, y);
+    }
 
     void rebuild(std::string query) {
         if (m_scroll) m_scroll->removeFromParent();
+        m_wheelTargetSet = false;
         query = geode::utils::string::toLower(query);
         std::vector<CCNode*> rows;
         for (size_t i = 0; i < m_options.size(); ++i) {
@@ -238,12 +267,13 @@ class OptionPickerPopup : public PaimonPopup {
         m_mainLayer->addChild(listBg);
 
         m_search = TextInput::create(320.f, es ? "Buscar..." : "Search...", "chatFont.fnt");
-        m_search->setCommonFilter(CommonFilter::Text);
+        ui::enableUnicodeTextInput(m_search, CommonFilter::Text);
         m_search->setMaxCharCount(64);
         m_search->setPosition({180.f, 214.f});
         m_search->setCallback([this](std::string const& query) { rebuild(query); });
         m_mainLayer->addChild(m_search);
         rebuild("");
+        scheduleUpdate();
         return true;
     }
 
@@ -312,9 +342,11 @@ CCNode* makeSelectRow(
         if (*cb) (*cb)(selected);
     };
     auto* menu = makeRowMenu(row);
-    auto* valueBtn = CCMenuItemExt::createSpriteExtra(face, [opts, state, select](CCMenuItemSpriteExtra*) {
+    auto* valueBtn = CCMenuItemExt::createSpriteExtra(face, [opts, state, select, rowRef](CCMenuItemSpriteExtra*) {
         if (opts->empty()) return;
-        if (auto* picker = OptionPickerPopup::create(*opts, *state, select)) picker->show();
+        if (auto* picker = OptionPickerPopup::create(*opts, *state, select)) {
+            showAbove(picker, findOwnerPopup(rowRef.lock()));
+        }
     });
     valueBtn->setPosition({faceX, cy});
     valueBtn->setEnabled(!opts->empty());
@@ -389,8 +421,9 @@ CCNode* makeColorRow(
 
     // the picker can outlive a rebuilt row.
     geode::Ref<CCSprite> swatchRef = swatch;
+    WeakRef<CCNode> rowRef = row;
     auto* btn = CCMenuItemExt::createSpriteExtra(
-        swatch, [cb = std::move(onChange), swatchRef](CCMenuItemSpriteExtra*) {
+        swatch, [cb = std::move(onChange), swatchRef, rowRef](CCMenuItemSpriteExtra*) {
             auto cur = swatchRef->getColor();
             auto* picker = geode::ColorPickPopup::create(ccc4(cur.r, cur.g, cur.b, 255));
             if (!picker) return;
@@ -399,7 +432,7 @@ CCNode* makeColorRow(
                 swatchRef->setColor(rgb);
                 if (cb) cb(rgb);
             });
-            picker->show();
+            showAbove(picker, findOwnerPopup(rowRef.lock()));
         });
     btn->setPosition({width - 12.f - kSwatch / 2.f, rowH / 2.f});
     menu->addChild(btn);
@@ -705,6 +738,19 @@ void showAbove(FLAlertLayer* alert, CCNode* owner) {
     alert->show();
     // some alert implementations ignore m_ZOrder during show().
     if (auto* parent = alert->getParent()) parent->reorderChild(alert, above);
+}
+
+bool hasPopupAbove(CCNode* owner) {
+    if (!owner) return false;
+    auto* parent = owner->getParent();
+    if (!parent) return false;
+    for (auto* child : CCArrayExt<CCNode*>(parent->getChildren())) {
+        if (child != owner && typeinfo_cast<FLAlertLayer*>(child)
+            && child->getZOrder() > owner->getZOrder()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }

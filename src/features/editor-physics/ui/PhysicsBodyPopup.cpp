@@ -1,9 +1,12 @@
 #include "PhysicsBodyPopup.hpp"
 
 #include "../../../ui/PaimonUI.hpp"
+#include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/GameObject.hpp>
+#include <Geode/ui/ListView.hpp>
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -15,10 +18,29 @@ namespace paimon::editorphysics {
 
 namespace {
 
-constexpr float kPopupWidth = 500.f;
-constexpr float kPopupHeight = 320.f;
-constexpr float kFirstRowY = 248.f;
-constexpr float kRowStep = 21.f;
+namespace ui = paimon::ui;
+
+constexpr float kPopupW   = 460.f;
+constexpr float kPopupH   = 300.f;
+constexpr float kListW    = 384.f;
+constexpr float kListH    = 141.f;
+constexpr float kListY    = 41.f;
+constexpr float kLeftX    = (kPopupW - kListW) * 0.5f; // 38.f
+constexpr float kSummaryH = 38.f;
+constexpr float kSummaryY = 223.f;
+constexpr float kToolbarY = 203.f;
+constexpr float kFooterY  = 22.f;
+
+constexpr float kPropRowH   = 28.f;
+constexpr float kNativeRowH = 28.2f; // 5 * 28.2 = 141.f
+
+constexpr ccColor4B kListColor{191, 114, 62, 255};
+constexpr ccColor4B kRowDark  {161, 88, 44, 255};
+constexpr ccColor4B kRowLight {194, 114, 62, 255};
+constexpr ccColor4B kRowLine  {0, 0, 0, 55};
+constexpr ccColor3B kCPColor  {95, 230, 255};
+constexpr ccColor3B kHostColor{255, 175, 75};
+constexpr ccColor3B kValColor {255, 225, 130};
 
 enum Field {
     FieldMotion = 0,
@@ -39,6 +61,76 @@ char const* const kFieldNames[FieldCount] = {
     "Velocidad X", "Velocidad Y", "Giro inicial",
     "Friccion del objeto", "Rebote del objeto",
 };
+
+class ViewportClippedMenu : public CCMenu {
+public:
+    static ViewportClippedMenu* create(CCNode* viewport) {
+        auto* ret = new ViewportClippedMenu();
+        if (ret && ret->init()) {
+            ret->m_viewport = viewport;
+            ret->setPosition({0.f, 0.f});
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        if (!touch) return false;
+        if (auto vp = m_viewport.lock()) {
+            for (CCNode* node = vp.data(); node != nullptr; node = node->getParent()) {
+                if (!node->isVisible()) return false;
+            }
+            auto const pt = touch->getLocation();
+            auto const sz = vp->getContentSize();
+            auto const bl = vp->convertToWorldSpace({0.f, 0.f});
+            auto const tr = vp->convertToWorldSpace({sz.width, sz.height});
+            float const minX = std::min(bl.x, tr.x);
+            float const maxX = std::max(bl.x, tr.x);
+            float const minY = std::min(bl.y, tr.y);
+            float const maxY = std::max(bl.y, tr.y);
+            if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) {
+                return false;
+            }
+        }
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+private:
+    WeakRef<CCNode> m_viewport;
+};
+
+void updateButtonInPlace(CCMenuItemSpriteExtra* item, char const* text, ui::Btn skin, bool enabled = true) {
+    if (!item) return;
+    float const baseScale = item->m_baseScale;
+    item->setEnabled(enabled);
+    if (auto* btn = typeinfo_cast<ButtonSprite*>(item->getNormalImage())) {
+        if (text) btn->setString(text);
+        ui::setButtonSkin(item, enabled ? skin : ui::Btn::Gray);
+        if (btn->m_label) {
+            float const inner = std::max(8.f, btn->getContentSize().width - 14.f);
+            btn->m_label->limitLabelWidth(inner, btn->m_scale, 0.1f);
+            btn->m_label->setColor(enabled ? ccColor3B{255, 255, 255} : ccColor3B{170, 170, 170});
+        }
+    }
+    item->updateSprite();
+    item->setScale(baseScale);
+    item->m_baseScale = baseScale;
+}
+
+CCNode* makeStripeRow(int index, float width, float height) {
+    auto* row = CCNode::create();
+    row->setContentSize({width, height});
+    auto* bg = CCLayerColor::create(index % 2 == 0 ? kRowDark : kRowLight, width, height);
+    bg->setPosition({0.f, 0.f});
+    row->addChild(bg, 0);
+
+    auto* line = CCLayerColor::create(kRowLine, width, 1.f);
+    line->setPosition({0.f, 0.f});
+    row->addChild(line, 1);
+    return row;
+}
 
 // below zero the value goes back to whatever the lab sliders say, which is the
 // state a body starts in.
@@ -77,177 +169,287 @@ PhysicsBodyPopup* PhysicsBodyPopup::create(
 }
 
 bool PhysicsBodyPopup::init() {
-    if (!PaimonPopup::init(kPopupWidth, kPopupHeight)) return false;
+    if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     auto& workspace = PhysicsWorkspace::get();
     if (!workspace.material(m_body)) return false;
 
+    paimon::markDynamicPopup(this);
     setID("physics-body-popup"_spr);
-    setTitle(fmt::format("Cuerpo {}", bodyName(m_body)));
+    setTitle(fmt::format("Cuerpo {}", bodyName(m_body)), "goldFont.fnt", 0.7f, 20.f);
     addInfoButton("Ajustes del cuerpo",
-        "A la izquierda estan las propiedades fisicas del cuerpo (masa, "
+        "En <cy>Propiedades</c> ajustas los parametros fisicos del cuerpo (masa, "
         "gravedad, friccion, rebote y velocidad inicial); un valor en <cy>lab</c> "
-        "usa lo que diga el simulador. A la derecha, la <cy>salida nativa GD</c>: "
-        "el compilador (triggers o keyframes), el preset de comportamiento, la "
-        "fuerza, el sensor y a que jugador afecta. <cr>Volver al lab</c> descarta "
-        "los cambios de este cuerpo.");
+        "usa lo que diga el simulador.\n\n"
+        "En <cy>Salida nativa GD</c> configuras el compilador (triggers o keyframes), "
+        "el preset, la fuerza, el sensor y a que jugador afecta.\n\n"
+        "<cr>Volver al lab</c> descarta los cambios locales de este cuerpo.");
 
     auto const& captured = workspace.bodies()[m_body];
-    std::string subtitle = fmt::format("{} objetos en el cuerpo", captured.objects.size());
-    if (m_object >= 0 && static_cast<std::size_t>(m_object) < captured.objects.size()) {
-        auto locked = captured.objects[static_cast<std::size_t>(m_object)].lock();
-        subtitle += fmt::format(
-            " | elegido el {}{}",
-            m_object + 1, locked ? fmt::format(" (ID {})", locked->m_objectID) : ""
-        );
-    } else {
-        subtitle += " | toca un objeto en la vista para afinarlo solo a el";
-    }
-    auto* subtitleLabel = CCLabelBMFont::create(subtitle.c_str(), "bigFont.fnt");
-    subtitleLabel->setScale(0.27f);
-    subtitleLabel->setColor({155, 170, 200});
-    subtitleLabel->setPosition({kPopupWidth * 0.5f, kFirstRowY + 20.f});
-    subtitleLabel->limitLabelWidth(kPopupWidth - 40.f, 0.27f, 0.16f);
-    m_mainLayer->addChild(subtitleLabel);
-
-    if (auto* leftInset = paimon::ui::makeInset({352.f, 232.f}, 70)) {
-        leftInset->setPosition({14.f, 40.f});
-        m_mainLayer->addChild(leftInset, -1);
-    }
-    if (auto* rightInset = paimon::ui::makeInset({130.f, 232.f}, 70)) {
-        rightInset->setPosition({372.f, 40.f});
-        m_mainLayer->addChild(rightInset, -1);
-    }
-    if (auto* heading = paimon::ui::makeTitle("Propiedades", 160.f, 0.42f)) {
-        heading->setPosition({120.f, 262.f});
-        m_mainLayer->addChild(heading);
-    }
-
-    auto* menu = CCMenu::create();
-    menu->setPosition({0.f, 0.f});
-    m_mainLayer->addChild(menu, 5);
     WeakRef<PhysicsBodyPopup> self = this;
 
-    for (int field = 0; field < FieldCount; ++field) {
-        float const y = kFirstRowY - field * kRowStep;
-        auto* name = CCLabelBMFont::create(kFieldNames[field], "bigFont.fnt");
-        name->setAnchorPoint({0.f, 0.5f});
-        name->setScale(0.3f);
-        name->setPosition({26.f, y});
-        m_mainLayer->addChild(name);
+    // Zone 1: Top Summary Inset (384 x 38 at {38, 223})
+    auto* summary = ui::makeInset({kListW, kSummaryH}, 80);
+    summary->setPosition({kLeftX, kSummaryY});
+    m_mainLayer->addChild(summary, 1);
 
-        auto* value = CCLabelBMFont::create("-", "bigFont.fnt");
-        value->setScale(0.29f);
-        value->setColor({255, 220, 110});
-        value->setPosition({243.f, y});
-        m_mainLayer->addChild(value);
-        m_valueLabels[static_cast<std::size_t>(field)] = value;
-
-        for (int direction : {-1, 1}) {
-            auto* sprite = ButtonSprite::create(
-                direction < 0 ? "-" : "+", "bigFont.fnt", "GJ_button_04.png", 0.4f
-            );
-            auto* button = CCMenuItemExt::createSpriteExtra(
-                sprite, [self, field, direction](CCMenuItemSpriteExtra*) {
-                    if (auto popup = self.lock()) popup->adjust(field, direction);
-                }
-            );
-            button->setPosition({direction < 0 ? 296.f : 348.f, y});
-            menu->addChild(button);
-        }
+    if (auto* icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_optionsBtn_001.png")) {
+        float const h = std::max(1.f, icon->getContentHeight());
+        icon->setScale(20.f / h);
+        icon->setPosition({20.f, kSummaryH * 0.5f});
+        summary->addChild(icon, 2);
     }
 
-    auto* nativeTitle = CCLabelBMFont::create("Salida nativa GD", "goldFont.fnt");
-    nativeTitle->setScale(0.42f);
-    nativeTitle->setPosition({435.f, 250.f});
-    m_mainLayer->addChild(nativeTitle);
+    m_summaryMotionLabel = CCLabelBMFont::create("DINAMICO", "bigFont.fnt");
+    m_summaryMotionLabel->setScale(0.38f);
+    m_summaryMotionLabel->setAnchorPoint({1.f, 0.5f});
+    m_summaryMotionLabel->setPosition({kListW - 10.f, 25.f});
+    summary->addChild(m_summaryMotionLabel, 2);
 
-    auto addNativeLabel = [&](char const* text, float y) {
-        auto* label = CCLabelBMFont::create(text, "bigFont.fnt");
-        label->setScale(0.27f);
-        label->setColor({155, 170, 200});
-        label->setPosition({435.f, y});
-        m_mainLayer->addChild(label);
-    };
-    addNativeLabel("Compilador", 229.f);
-    addNativeLabel("Preset", 190.f);
-    addNativeLabel("Fuerza", 151.f);
-    addNativeLabel("Sensor", 112.f);
-    addNativeLabel("Jugador", 73.f);
+    m_summaryBackendLabel = CCLabelBMFont::create("KEYFRAMES", "goldFont.fnt");
+    m_summaryBackendLabel->setScale(0.34f);
+    m_summaryBackendLabel->setAnchorPoint({1.f, 0.5f});
+    m_summaryBackendLabel->setPosition({kListW - 10.f, 11.f});
+    summary->addChild(m_summaryBackendLabel, 2);
 
-    m_backendSprite = ButtonSprite::create(
-        "triggers", 84, true, "bigFont.fnt", "GJ_button_01.png", 18.f, 0.45f
+    float const rightEdgeX = std::min(
+        m_summaryMotionLabel->getPositionX() - m_summaryMotionLabel->getScaledContentSize().width,
+        m_summaryBackendLabel->getPositionX() - m_summaryBackendLabel->getScaledContentSize().width
     );
-    auto* backendButton = CCMenuItemExt::createSpriteExtra(
-        m_backendSprite, [self](CCMenuItemSpriteExtra*) {
-            if (auto popup = self.lock()) popup->cycleBackend();
-        }
-    );
-    backendButton->setPosition({435.f, 211.f});
-    menu->addChild(backendButton);
+    float const leftTextX = 38.f;
+    float const leftMaxW = std::max(40.f, rightEdgeX - leftTextX - 10.f);
 
-    m_presetSprite = ButtonSprite::create(
-        "empujable", 84, true, "bigFont.fnt", "GJ_button_04.png", 18.f, 0.45f
-    );
-    auto* presetButton = CCMenuItemExt::createSpriteExtra(
-        m_presetSprite, [self](CCMenuItemSpriteExtra*) {
-            if (auto popup = self.lock()) popup->cycleNativePreset(1);
-        }
-    );
-    presetButton->setPosition({435.f, 172.f});
-    menu->addChild(presetButton);
+    std::string countTitle = captured.objects.size() == 1
+        ? "1 objeto en el cuerpo"
+        : fmt::format("{} objetos en el cuerpo", captured.objects.size());
+    auto* countLbl = CCLabelBMFont::create(countTitle.c_str(), "bigFont.fnt");
+    countLbl->setScale(0.44f);
+    countLbl->setAnchorPoint({0.f, 0.5f});
+    countLbl->setPosition({leftTextX, 25.f});
+    ui::shrinkLabelToFit(countLbl, leftMaxW);
+    summary->addChild(countLbl, 2);
 
-    auto addNativeStepper = [&](int field, float y, CCLabelBMFont*& value) {
-        value = CCLabelBMFont::create("-", "bigFont.fnt");
-        value->setScale(0.29f);
-        value->setColor({255, 220, 110});
-        value->setPosition({435.f, y});
-        m_mainLayer->addChild(value);
-        for (int direction : {-1, 1}) {
-            auto* sprite = ButtonSprite::create(
-                direction < 0 ? "-" : "+", "bigFont.fnt", "GJ_button_04.png", 0.4f
-            );
-            auto* button = CCMenuItemExt::createSpriteExtra(
-                sprite, [self, field, direction](CCMenuItemSpriteExtra*) {
-                    if (auto popup = self.lock()) popup->adjustNative(field, direction);
-                }
-            );
-            button->setPosition({direction < 0 ? 390.f : 480.f, y});
-            menu->addChild(button);
-        }
-    };
-    addNativeStepper(0, 133.f, m_strengthLabel);
-    addNativeStepper(1, 94.f, m_sensorLabel);
+    std::string subText;
+    if (m_object >= 0 && static_cast<std::size_t>(m_object) < captured.objects.size()) {
+        auto locked = captured.objects[static_cast<std::size_t>(m_object)].lock();
+        subText = fmt::format("Objeto #{}{}", m_object + 1, locked ? fmt::format(" (ID {})", locked->m_objectID) : "");
+    } else {
+        subText = "Toca un objeto en la vista para afinarlo";
+    }
+    auto* subLbl = CCLabelBMFont::create(subText.c_str(), "goldFont.fnt");
+    subLbl->setScale(0.36f);
+    subLbl->setAnchorPoint({0.f, 0.5f});
+    subLbl->setPosition({leftTextX, 11.f});
+    ui::shrinkLabelToFit(subLbl, leftMaxW);
+    summary->addChild(subLbl, 2);
 
-    auto addPlayerButton = [&](int player, float x, ButtonSprite*& target) {
-        target = ButtonSprite::create(
-            player == 1 ? "P1" : "P2", 62, true, "bigFont.fnt",
-            "GJ_button_04.png", 18.f, 0.45f
-        );
-        auto* button = CCMenuItemExt::createSpriteExtra(
-            target, [self, player](CCMenuItemSpriteExtra*) {
-                if (auto popup = self.lock()) popup->toggleNativePlayer(player);
+    // Zone 2: Flush Tab Toolbar (y = 203, exact [38, 422] = 384pt)
+    auto* chromeMenu = CCMenu::create();
+    chromeMenu->setPosition({0.f, 0.f});
+    m_mainLayer->addChild(chromeMenu, 6);
+
+    constexpr float kTabW = 189.f;
+    m_tabPropsBtn = ui::makeButton(
+        "Propiedades", [self] { if (auto p = self.lock()) p->selectTab(0); },
+        ui::Btn::Cyan, kTabW, 0.66f, "goldFont.fnt"
+    );
+    m_tabPropsBtn->setPosition({kLeftX + kTabW * 0.5f, kToolbarY});
+    chromeMenu->addChild(m_tabPropsBtn);
+
+    m_tabNativeBtn = ui::makeButton(
+        "Salida nativa GD", [self] { if (auto p = self.lock()) p->selectTab(1); },
+        ui::Btn::Gray, kTabW, 0.66f, "goldFont.fnt"
+    );
+    m_tabNativeBtn->setPosition({kLeftX + kTabW + 6.f + kTabW * 0.5f, kToolbarY});
+    chromeMenu->addChild(m_tabNativeBtn);
+
+    // Zone 3: Main Content Well ({38, 41}, 384 x 141)
+    auto* wellBg = CCLayerColor::create(kListColor, kListW, kListH);
+    wellBg->setPosition({kLeftX, kListY});
+    m_mainLayer->addChild(wellBg, 2);
+
+    if (auto* borders = geode::ListBorders::create()) {
+        borders->setContentSize({kListW, kListH});
+        borders->setPosition({kLeftX + kListW * 0.5f, kListY + kListH * 0.5f});
+        m_mainLayer->addChild(borders, 5);
+    }
+
+    // Tab 0: Scrollable Properties List (10 rows x 28pt = 280pt)
+    m_propsScroll = geode::ScrollLayer::create({kListW, kListH});
+    m_propsScroll->setPosition({kLeftX, kListY});
+    m_mainLayer->addChild(m_propsScroll, 3);
+
+    float const propsTotalH = std::max(kListH, static_cast<float>(FieldCount) * kPropRowH);
+    m_propsScroll->m_contentLayer->setContentSize({kListW, propsTotalH});
+
+    bool const hasObject = m_object >= 0 && static_cast<std::size_t>(m_object) < captured.objects.size();
+    for (int field = 0; field < FieldCount; ++field) {
+        float const rowY = propsTotalH - (field + 1) * kPropRowH;
+        auto* row = makeStripeRow(field, kListW, kPropRowH);
+        row->setPosition({0.f, rowY});
+        m_propsScroll->m_contentLayer->addChild(row, 2);
+
+        bool const isObjField = (field == FieldObjectFriction || field == FieldObjectBounce);
+        bool const fieldEnabled = !isObjField || hasObject;
+
+        auto* nameLbl = CCLabelBMFont::create(kFieldNames[field], "bigFont.fnt");
+        nameLbl->setAnchorPoint({0.f, 0.5f});
+        nameLbl->setScale(0.35f);
+        nameLbl->setColor(fieldEnabled ? ccColor3B{255, 255, 255} : ccColor3B{200, 185, 175});
+        if (!fieldEnabled) nameLbl->setOpacity(150);
+        ui::shrinkLabelToFit(nameLbl, 172.f);
+        nameLbl->setPosition({12.f, kPropRowH * 0.5f});
+        row->addChild(nameLbl, 2);
+
+        auto* valLbl = CCLabelBMFont::create("-", "bigFont.fnt");
+        valLbl->setScale(0.34f);
+        valLbl->setColor(fieldEnabled ? kValColor : ccColor3B{190, 175, 165});
+        valLbl->setPosition({246.f, kPropRowH * 0.5f});
+        row->addChild(valLbl, 2);
+        m_valueLabels[static_cast<std::size_t>(field)] = valLbl;
+
+        if (auto* rowMenu = ViewportClippedMenu::create(m_propsScroll)) {
+            row->addChild(rowMenu, 4);
+            for (int direction : {-1, 1}) {
+                auto* btn = ui::makeButton(
+                    direction < 0 ? "-" : "+",
+                    [self, field, direction] {
+                        if (auto p = self.lock()) p->adjust(field, direction);
+                    },
+                    fieldEnabled ? ui::Btn::Gray : ui::Btn::Gray,
+                    24.f, 0.54f, "bigFont.fnt"
+                );
+                btn->setPosition({direction < 0 ? 328.f : 360.f, kPropRowH * 0.5f});
+                updateButtonInPlace(btn, nullptr, ui::Btn::Gray, fieldEnabled);
+                rowMenu->addChild(btn);
             }
-        );
-        button->setPosition({x, 54.f});
-        menu->addChild(button);
-    };
-    addPlayerButton(1, 400.f, m_player1Sprite);
-    addPlayerButton(2, 464.f, m_player2Sprite);
-
-    auto* resetSprite = ButtonSprite::create(
-        "Volver al lab", 104, true, "bigFont.fnt", "GJ_button_06.png", 18.f, 0.40f
-    );
-    auto* resetButton = CCMenuItemExt::createSpriteExtra(
-        resetSprite, [self](CCMenuItemSpriteExtra*) {
-            if (auto popup = self.lock()) popup->resetOverrides();
         }
-    );
-    resetButton->setPosition({190.f, 22.f});
-    menu->addChild(resetButton);
+    }
+    m_propsScroll->moveToTop();
 
+    m_propsScrollbar = geode::Scrollbar::create(m_propsScroll);
+    if (m_propsScrollbar) {
+        m_propsScrollbar->setPosition({kLeftX + kListW + 12.f, kListY + kListH * 0.5f});
+        m_mainLayer->addChild(m_propsScrollbar, 6);
+    }
+
+    // Tab 1: Native GD Output Panel (5 rows x 28.2pt = 141pt, fits without scroll)
+    m_nativePanel = CCNode::create();
+    m_nativePanel->setContentSize({kListW, kListH});
+    m_nativePanel->setAnchorPoint({0.f, 0.f});
+    m_nativePanel->setPosition({kLeftX, kListY});
+    m_nativePanel->setVisible(false);
+    m_mainLayer->addChild(m_nativePanel, 3);
+
+    auto* nativeMenu = ViewportClippedMenu::create(m_nativePanel);
+    m_nativePanel->addChild(nativeMenu, 4);
+
+    char const* const kNativeNames[5] = {
+        "Compilador", "Preset", "Fuerza", "Sensor", "Jugador"
+    };
+    std::array<CCNode*, 5> nativeRows{};
+    for (int r = 0; r < 5; ++r) {
+        float const rowY = kListH - (r + 1) * kNativeRowH;
+        auto* row = makeStripeRow(r, kListW, kNativeRowH);
+        row->setPosition({0.f, rowY});
+        m_nativePanel->addChild(row, 2);
+        nativeRows[static_cast<std::size_t>(r)] = row;
+
+        auto* lbl = CCLabelBMFont::create(kNativeNames[r], "bigFont.fnt");
+        lbl->setAnchorPoint({0.f, 0.5f});
+        lbl->setScale(0.35f);
+        lbl->setColor({255, 255, 255});
+        ui::shrinkLabelToFit(lbl, 168.f);
+        lbl->setPosition({12.f, kNativeRowH * 0.5f});
+        row->addChild(lbl, 2);
+    }
+
+    auto rowMidY = [&](int r) {
+        return kListH - (r + 0.5f) * kNativeRowH;
+    };
+
+    m_backendBtn = ui::makeButton(
+        "triggers", [self] { if (auto p = self.lock()) p->cycleBackend(); },
+        ui::Btn::Green, 128.f, 0.56f, "goldFont.fnt"
+    );
+    m_backendBtn->setPosition({310.f, rowMidY(0)});
+    nativeMenu->addChild(m_backendBtn);
+
+    m_presetBtn = ui::makeButton(
+        "empujable", [self] { if (auto p = self.lock()) p->cycleNativePreset(1); },
+        ui::Btn::Cyan, 128.f, 0.56f, "goldFont.fnt"
+    );
+    m_presetBtn->setPosition({310.f, rowMidY(1)});
+    nativeMenu->addChild(m_presetBtn);
+
+    auto addNativeStepper = [&](int rowIdx, int field, CCLabelBMFont*& outVal) {
+        outVal = CCLabelBMFont::create("-", "bigFont.fnt");
+        outVal->setScale(0.34f);
+        outVal->setColor(kValColor);
+        outVal->setPosition({246.f, kNativeRowH * 0.5f});
+        nativeRows[static_cast<std::size_t>(rowIdx)]->addChild(outVal, 2);
+
+        for (int direction : {-1, 1}) {
+            auto* btn = ui::makeButton(
+                direction < 0 ? "-" : "+",
+                [self, field, direction] {
+                    if (auto p = self.lock()) p->adjustNative(field, direction);
+                },
+                ui::Btn::Gray, 24.f, 0.54f, "bigFont.fnt"
+            );
+            btn->setPosition({direction < 0 ? 328.f : 360.f, rowMidY(rowIdx)});
+            nativeMenu->addChild(btn);
+        }
+    };
+    addNativeStepper(2, 0, m_strengthLabel);
+    addNativeStepper(3, 1, m_sensorLabel);
+
+    m_player1Btn = ui::makeButton(
+        "P1 on", [self] { if (auto p = self.lock()) p->toggleNativePlayer(1); },
+        ui::Btn::Green, 60.f, 0.54f, "goldFont.fnt"
+    );
+    m_player1Btn->setPosition({279.f, rowMidY(4)});
+    nativeMenu->addChild(m_player1Btn);
+
+    m_player2Btn = ui::makeButton(
+        "P2 on", [self] { if (auto p = self.lock()) p->toggleNativePlayer(2); },
+        ui::Btn::Green, 60.f, 0.54f, "goldFont.fnt"
+    );
+    m_player2Btn->setPosition({343.f, rowMidY(4)});
+    nativeMenu->addChild(m_player2Btn);
+
+    // Zone 4: Footer (y = 22.f)
+    constexpr float kResetW = 112.f;
+    auto* resetBtn = ui::makeButton(
+        "Volver al lab",
+        [self] { if (auto p = self.lock()) p->resetOverrides(); },
+        ui::Btn::Red, kResetW, 0.62f, "goldFont.fnt"
+    );
+    float const resetX = kLeftX + kListW - kResetW * 0.5f;
+    resetBtn->setPosition({resetX, kFooterY});
+    chromeMenu->addChild(resetBtn);
+
+    auto* footerHint = CCLabelBMFont::create("Valores 'lab' siguen al simulador", "goldFont.fnt");
+    footerHint->setScale(0.40f);
+    footerHint->setAnchorPoint({0.f, 0.5f});
+    footerHint->setPosition({kLeftX + 4.f, kFooterY});
+    ui::shrinkLabelToFit(footerHint, std::max(40.f, resetX - kResetW * 0.5f - (kLeftX + 4.f) - 10.f));
+    m_mainLayer->addChild(footerHint, 4);
+
+    selectTab(0);
     refreshValues();
     refreshNativeValues();
     return true;
+}
+
+void PhysicsBodyPopup::selectTab(int tab) {
+    m_activeTab = (tab == 1) ? 1 : 0;
+    bool const showProps = (m_activeTab == 0);
+    if (m_propsScroll) m_propsScroll->setVisible(showProps);
+    if (m_propsScrollbar) m_propsScrollbar->setVisible(showProps);
+    if (m_nativePanel) m_nativePanel->setVisible(!showProps);
+
+    updateButtonInPlace(m_tabPropsBtn, "Propiedades", showProps ? ui::Btn::Cyan : ui::Btn::Gray);
+    updateButtonInPlace(m_tabNativeBtn, "Salida nativa GD", !showProps ? ui::Btn::Cyan : ui::Btn::Gray);
 }
 
 void PhysicsBodyPopup::adjust(int field, int direction) {
@@ -379,8 +581,14 @@ void PhysicsBodyPopup::refreshValues() {
         ? workspace.objectMaterial(m_body, static_cast<std::size_t>(m_object))
         : nullptr;
 
+    bool const isDynamic = workspace.bodies()[m_body].motion == Motion::Dynamic;
+    if (m_summaryMotionLabel) {
+        m_summaryMotionLabel->setString(isDynamic ? "DINAMICO" : "FIJO");
+        m_summaryMotionLabel->setColor(isDynamic ? kCPColor : kHostColor);
+    }
+
     std::array<std::string, FieldCount> const values{
-        workspace.bodies()[m_body].motion == Motion::Dynamic ? "dinamico" : "fijo",
+        isDynamic ? "dinamico" : "fijo",
         material->mass > 0.f ? fmt::format("{:.1f}", material->mass) : "auto",
         fmt::format("x{:.1f}", material->gravityScale),
         materialText(material->friction),
@@ -392,27 +600,43 @@ void PhysicsBodyPopup::refreshValues() {
         objectMaterial ? materialText(objectMaterial->restitution) : "-",
     };
     for (std::size_t i = 0; i < values.size(); ++i) {
-        if (m_valueLabels[i]) m_valueLabels[i]->setString(values[i].c_str());
+        if (m_valueLabels[i]) {
+            m_valueLabels[i]->setScale(0.34f);
+            m_valueLabels[i]->setString(values[i].c_str());
+            ui::shrinkLabelToFit(m_valueLabels[i], 96.f);
+        }
     }
 }
 
 void PhysicsBodyPopup::refreshNativeValues() {
     auto* settings = PhysicsWorkspace::get().nativeSettings(m_body);
     if (!settings) return;
-    if (m_backendSprite) m_backendSprite->setString(backendName(settings->backend));
-    if (m_presetSprite) m_presetSprite->setString(presetName(settings->preset));
+    bool const isReactive = settings->backend == PhysicsBackend::Reactive;
+    if (m_summaryBackendLabel) {
+        m_summaryBackendLabel->setString(isReactive ? "TRIGGERS" : "KEYFRAMES");
+    }
+    updateButtonInPlace(m_backendBtn, backendName(settings->backend), isReactive ? ui::Btn::Cyan : ui::Btn::Green);
+    updateButtonInPlace(m_presetBtn, presetName(settings->preset), ui::Btn::Cyan);
     if (m_strengthLabel) {
+        m_strengthLabel->setScale(0.34f);
         m_strengthLabel->setString(fmt::format("x{:.2f}", settings->strength).c_str());
+        ui::shrinkLabelToFit(m_strengthLabel, 96.f);
     }
     if (m_sensorLabel) {
+        m_sensorLabel->setScale(0.34f);
         m_sensorLabel->setString(fmt::format("{:.0f} u", settings->sensorPadding).c_str());
+        ui::shrinkLabelToFit(m_sensorLabel, 96.f);
     }
-    if (m_player1Sprite) {
-        m_player1Sprite->setString(settings->targetPlayer1 ? "P1 on" : "P1 off");
-    }
-    if (m_player2Sprite) {
-        m_player2Sprite->setString(settings->targetPlayer2 ? "P2 on" : "P2 off");
-    }
+    updateButtonInPlace(
+        m_player1Btn,
+        settings->targetPlayer1 ? "P1 on" : "P1 off",
+        settings->targetPlayer1 ? ui::Btn::Green : ui::Btn::Gray
+    );
+    updateButtonInPlace(
+        m_player2Btn,
+        settings->targetPlayer2 ? "P2 on" : "P2 off",
+        settings->targetPlayer2 ? ui::Btn::Green : ui::Btn::Gray
+    );
 }
 
 } // namespace paimon::editorphysics

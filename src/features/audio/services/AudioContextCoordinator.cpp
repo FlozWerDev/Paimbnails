@@ -8,6 +8,7 @@
 #include "../../../framework/ModEvents.hpp"
 #include "../../backgrounds/services/LayerBackgroundManager.hpp"
 #include "../../menu-music/services/MenuMusicEffects.hpp"
+#include "../../menu-music/services/MenuMusicPlayer.hpp"
 
 using namespace geode::prelude;
 
@@ -54,6 +55,19 @@ void AudioContextCoordinator::clearDynamicAudio() {
         m_mainAudioOwnerToken = 0;
         publishOwnerChange(MainAudioOwner::Dynamic, MainAudioOwner::None, 0);
     }
+}
+
+void AudioContextCoordinator::markMenuAudioOwner() {
+    auto prev = m_mainAudioOwner;
+    m_mainAudioOwner = MainAudioOwner::Menu;
+    m_mainAudioOwnerToken = 0;
+    if (prev != MainAudioOwner::Menu) {
+        publishOwnerChange(prev, MainAudioOwner::Menu, 0);
+    }
+}
+
+bool AudioContextCoordinator::retryPlayDynamicForCurrentContext() {
+    return playDynamicForCurrentContext(false);
 }
 
 void AudioContextCoordinator::claimProfileAudio(uint32_t sessionToken) {
@@ -168,6 +182,7 @@ void AudioContextCoordinator::deactivateLevelInfo(bool) {
     if (m_dynamicContextLayer == DynSongLayer::LevelInfo) {
         m_dynamicContextLayer = DynSongLayer::None;
     }
+    m_levelInfoLevel = nullptr;
 
     if (m_profileOpen) return;
 
@@ -213,7 +228,7 @@ void AudioContextCoordinator::notifyGameplayStarted(GJGameLevel* level) {
     m_preGameplayLayer = DynSongLayer::None;
     m_levelInfoLevel = nullptr;
     m_levelSelectLevel = nullptr;
-    DynamicSongManager::get()->finishGameplayHandoff(level ? level->m_levelID.value() : 0);
+    DynamicSongManager::get()->finishGameplayHandoff(level);
 }
 
 void AudioContextCoordinator::activateProfile(int accountID) {
@@ -363,6 +378,12 @@ void AudioContextCoordinator::restoreMenuMusic() {
     if (engine->m_musicVolume <= 0.0f) return;
     if (paimon::isVideoAudioInteropActive()) return;
 
+    auto const& menuPlayer = paimon::menumusic::MenuMusicPlayer::get();
+    if (menuPlayer.isManagingPlayback() &&
+        (menuPlayer.isPaused() || menuPlayer.state().currentTrackId.rfind("spotify_", 0) == 0)) {
+        return;
+    }
+
     std::string menuTrack = gm->getMenuMusicFile();
     paimon::audio::clearMusicGroupPause();
 
@@ -375,8 +396,7 @@ void AudioContextCoordinator::restoreMenuMusic() {
                 if (engine->m_backgroundMusicChannel) {
                     engine->m_backgroundMusicChannel->setVolume(engine->m_musicVolume);
                 }
-                m_mainAudioOwner = MainAudioOwner::Menu;
-                m_mainAudioOwnerToken = 0;
+                markMenuAudioOwner();
                 m_savedMenuMusicPosMs = 0;
                 m_savedMenuMusicTrack.clear();
                 return;
@@ -384,19 +404,25 @@ void AudioContextCoordinator::restoreMenuMusic() {
         }
     }
 
-    DynamicSongManager::s_selfPlayMusic = true;
-    engine->playMusic(menuTrack, true, 0.0f, 0);
-    DynamicSongManager::s_selfPlayMusic = false;
-    m_mainAudioOwner = MainAudioOwner::Menu;
-    m_mainAudioOwnerToken = 0;
+    {
+        DynamicSongManager::SelfPlayMusicScope scope;
+        engine->playMusic(menuTrack, true, 0.0f, 0);
+    }
+    markMenuAudioOwner();
 
     if (engine->m_backgroundMusicChannel) {
         engine->m_backgroundMusicChannel->setVolume(engine->m_musicVolume);
 
         if (m_savedMenuMusicPosMs > 0 && menuTrack == m_savedMenuMusicTrack) {
-            FMOD::Channel* ch = nullptr;
-            if (engine->m_backgroundMusicChannel->getChannel(0, &ch) == FMOD_OK && ch) {
-                ch->setPosition(m_savedMenuMusicPosMs, FMOD_TIMEUNIT_MS);
+            if (auto* ch = paimon::audio::mainMusicChannel(engine)) {
+                FMOD::Sound* sound = nullptr;
+                unsigned int lengthMs = 0;
+                if (ch->getCurrentSound(&sound) == FMOD_OK && sound) {
+                    sound->getLength(&lengthMs, FMOD_TIMEUNIT_MS);
+                }
+                if (lengthMs == 0 || m_savedMenuMusicPosMs < lengthMs) {
+                    ch->setPosition(m_savedMenuMusicPosMs, FMOD_TIMEUNIT_MS);
+                }
             }
         }
     }

@@ -1887,7 +1887,7 @@ matjson::Value toolSetEditorCameraAndOptions(matjson::Value const& args) {
     if (!lel) return errorResult("No active LevelEditorLayer.");
     auto* ui = lel->m_editorUI;
 
-    if (args.contains("zoom") && ui) {
+    if (args.contains("zoom") && ui && lel->m_objectLayer && lel->getParent()) {
         float const z = std::clamp(paimon::json::floatOr(args["zoom"], 1.f), 0.1f, 4.0f);
         ui->updateZoom(z);
     }

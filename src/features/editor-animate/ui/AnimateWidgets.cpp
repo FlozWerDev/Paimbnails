@@ -37,6 +37,7 @@ ccColor3B scaled(ccColor3B color, float factor) {
 CCSprite* icon(char const* paim, std::initializer_list<char const*> fallbacks) {
     if (paim && *paim) {
         auto const expanded = Mod::get()->expandSpriteName(paim);
+        if (auto* sprite = SpriteHelper::safeCreate(expanded.c_str())) return sprite;
         if (auto* sprite = SpriteHelper::safeCreateWithFrameName(expanded.c_str())) return sprite;
     }
     for (auto const* frame : fallbacks) {

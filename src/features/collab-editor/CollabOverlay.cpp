@@ -64,8 +64,6 @@ ccColor4F drawColor(ccColor3B c, float alpha) {
     return {c.r / 255.f * a, c.g / 255.f * a, c.b / 255.f * a, a};
 }
 
-constexpr ccColor4F kNoFill{0.f, 0.f, 0.f, 0.f};
-
 float outlineWidth(float zoom, float px) {
     return std::clamp(px / (zoom > 0.f ? zoom : 1.f), 0.3f, 14.f);
 }

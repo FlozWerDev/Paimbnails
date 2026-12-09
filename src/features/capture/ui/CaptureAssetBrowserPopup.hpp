@@ -7,6 +7,7 @@
 #include <vector>
 #include <string>
 #include "CapturePreviewPopup.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 class GameObject;
 
@@ -51,7 +52,7 @@ private:
     enum class TriState { Hidden, Partial, Visible };
 
     geode::WeakRef<CapturePreviewPopup> m_previewPopup = nullptr;
-    geode::WeakRef<cocos2d::CCNode> m_scannedPlayLayer = nullptr;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_scannedPlayLayer;
 
     paimon::capture::MiniPreview* m_miniPreview = nullptr;
     geode::ScrollLayer* m_scrollView = nullptr;

@@ -1,11 +1,15 @@
 #include "RecommendationEngine.hpp"
 
+#include "ForYouMath.hpp"
 #include "LevelTagsClient.hpp"
 #include "TasteProfile.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../framework/compat/NativeUI.hpp"
 
 #include <Geode/binding/GJGameLevel.hpp>
 #include <Geode/binding/GJSearchObject.hpp>
+#include <Geode/binding/GameLevelManager.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -13,31 +17,33 @@
 #include <limits>
 #include <memory>
 #include <random>
+#include <unordered_map>
 #include <unordered_set>
 
 using namespace geode::prelude;
 
 namespace {
 
-// tag affinity is dominant; the remaining signals refine the feed.
-constexpr float kWeightTag        = 5.0f;
-constexpr float kWeightDifficulty = 1.8f;
-constexpr float kWeightLength     = 0.9f;
-constexpr float kWeightCreator    = 2.2f;
+// tag affinity is dominant once tag history exists; other signals refine the feed.
+constexpr float kWeightTag        = 5.2f;
+constexpr float kWeightDifficulty = 2.1f;
+constexpr float kWeightLength     = 1.0f;
+constexpr float kWeightCreator    = 2.3f;
 constexpr float kWeightSong       = 1.1f;
-constexpr float kWeightQuality    = 1.2f;
-constexpr float kWeightPopularity = 0.8f;
+constexpr float kWeightQuality    = 1.4f;
+constexpr float kWeightPopularity = 1.0f;
 
-// untagged levels can surface, but tagged matches rank higher.
-constexpr float kUntaggedPenalty = 0.6f;
+// untagged levels can surface, but tagged matches rank higher when tag signal exists.
+constexpr float kUntaggedPenalty = 0.55f;
 // avoidance outweighs a single positive signal.
-constexpr float kAvoidMultiplier = 1.6f;
+constexpr float kAvoidMultiplier = 1.7f;
 // diversity penalty for candidates resembling existing picks.
-constexpr float kDiversityLambda = 1.2f;
+constexpr float kDiversityLambda = 1.35f;
 
 // type19 lookups need ten-id pages.
 constexpr size_t kIDsPerQuery = 10;
 constexpr int kMaxTagQueries = 4;
+constexpr size_t kMaxRecentHistory = 60;
 
 int defaultFeedSize() {
     return static_cast<int>(std::clamp<int64_t>(
@@ -75,28 +81,44 @@ float categoryWeight(paimon::foryou::TagCategory category) {
     }
 }
 
-// map gd difficulty (10..60) to the search filter's 1..6.
-std::string difficultyFilter(int preferredDifficulty) {
-    int bucket = preferredDifficulty / 10;
-    if (bucket < 1 || bucket > 6) return "-1";
-    return std::to_string(bucket);
-}
-
-std::string lengthFilter(int preferredLength, bool platformerOnly) {
-    if (preferredLength < 0 || preferredLength > 4) return "-1";
-    return std::to_string(GJGameLevel::getLengthKey(preferredLength, platformerOnly));
-}
-
-int demonFilter(int preferredDifficulty, int preferredDemonDifficulty) {
-    if (preferredDifficulty != 60) return 0;
-    switch (preferredDemonDifficulty) {
-        case 1: return static_cast<int>(GJDifficulty::DemonEasy);
-        case 2: return static_cast<int>(GJDifficulty::DemonMedium);
-        case 3: return static_cast<int>(GJDifficulty::Demon);
-        case 4: return static_cast<int>(GJDifficulty::DemonInsane);
-        case 5: return static_cast<int>(GJDifficulty::DemonExtreme);
-        default: return 0;
+int resolveUserIDForCreator(int accountID, paimon::foryou::TasteSnapshot const& taste) {
+    if (accountID <= 0) return 0;
+    auto it = taste.creatorAccountToUserID.find(accountID);
+    if (it != taste.creatorAccountToUserID.end() && it->second > 0) {
+        return it->second;
     }
+    if (paimon::isRuntimeShuttingDown()) return 0;
+    if (auto* glm = GameLevelManager::get(); glm && glm->m_accountIDtoUserIDDict) {
+        if (auto* obj = glm->m_accountIDtoUserIDDict->objectForKey(std::to_string(accountID))) {
+            if (auto* str = typeinfo_cast<CCString*>(obj)) {
+                auto parsed = geode::utils::numFromString<int>(str->getCString());
+                if (parsed.isOk() && parsed.unwrap() > 0) return parsed.unwrap();
+            }
+        }
+    }
+    return 0;
+}
+
+int effectiveMinTier(paimon::foryou::TasteSnapshot const& taste, bool relaxTier) {
+    int tier = -1;
+    if (taste.explicitMinRatingTier >= 0) {
+        tier = taste.explicitMinRatingTier;
+    } else if (taste.mythicRatio >= 0.45f) {
+        tier = 4;
+    } else if (taste.legendaryRatio >= 0.40f) {
+        tier = 3;
+    } else if (taste.epicRatio >= 0.40f) {
+        tier = 2;
+    } else if (taste.featuredRatio >= 0.60f) {
+        tier = 1;
+    } else if (taste.starRatedRatio >= 0.70f) {
+        tier = 0;
+    }
+
+    if (relaxTier && tier >= 2) {
+        tier = std::max(1, tier - 1);
+    }
+    return tier;
 }
 
 // avoid the 22-argument create overload; its binding can corrupt std::string fields.
@@ -109,6 +131,8 @@ GJSearchObject* makeSearchObject(
     bool starOnly,
     bool featuredOnly,
     bool epicOnly,
+    bool legendaryOnly,
+    bool mythicOnly,
     int songID,
     bool songFilter,
     int demon
@@ -129,8 +153,8 @@ GJSearchObject* makeSearchObject(
     obj->m_noStarFilter = false;
     obj->m_coinsFilter = false;
     obj->m_epicFilter = epicOnly;
-    obj->m_legendaryFilter = false;
-    obj->m_mythicFilter = false;
+    obj->m_legendaryFilter = legendaryOnly;
+    obj->m_mythicFilter = mythicOnly;
     obj->m_completedFilter = false;
     obj->m_demonFilter = static_cast<GJDifficulty>(demon);
     obj->m_folder = 0;
@@ -149,7 +173,7 @@ float jaccard(std::vector<std::string> const& a, std::vector<std::string> const&
     return total > 0 ? static_cast<float>(shared) / static_cast<float>(total) : 0.f;
 }
 
-}
+} // namespace
 
 namespace paimon::foryou {
 
@@ -159,9 +183,8 @@ RecommendationEngine& RecommendationEngine::get() {
     return *instance;
 }
 
-
 std::vector<FeedQuery> RecommendationEngine::buildTagQueries(
-    std::vector<int> const& pool, FeedSource 
+    std::vector<int> const& pool, FeedSource
 ) {
     std::vector<FeedQuery> queries;
     if (pool.empty()) return queries;
@@ -173,72 +196,120 @@ std::vector<FeedQuery> RecommendationEngine::buildTagQueries(
     }
 
     // type19 ignores filters; request every supplied id for scoring.
-    auto obj = makeSearchObject(SearchType::Type19, ids, "-1", "-1", 0,
-                                false, false, false, 0, false, 0);
+    auto obj = makeSearchObject(SearchType::Type19, ids, "-", "-", 0,
+                                false, false, false, false, false, 0, false, 0);
     if (obj) queries.push_back({obj});
     return queries;
 }
 
-FeedQuery RecommendationEngine::buildFiltered(SearchType type, TasteSnapshot const& taste,
-                                              int pageMax, bool featuredFlag, bool epicFlag) {
-    std::uniform_int_distribution<int> pageDist(0, pageMax);
+FeedQuery RecommendationEngine::buildFiltered(
+    SearchType type,
+    TasteSnapshot const& taste,
+    int pageMax,
+    bool featuredFlag,
+    bool epicFlag,
+    bool relaxTier
+) {
+    int const mod = std::max(1, pageMax + 1);
+    std::uniform_int_distribution<int> pageDist(0, std::max(0, pageMax));
+    int page = (m_pageCursor + pageDist(rng())) % mod;
+    m_pageCursor = (m_pageCursor + 1) % 64;
+
+    int const tier = effectiveMinTier(taste, relaxTier);
+    bool const starOnly = tier >= 0;
+    bool const featuredOnly = featuredFlag && (tier >= 1);
+    bool const epicOnly = epicFlag && (tier == 2);
+    bool const legendaryOnly = epicFlag && (tier == 3);
+    bool const mythicOnly = epicFlag && (tier >= 4);
+
     auto obj = makeSearchObject(
         type, "",
-        difficultyFilter(taste.preferredDifficulty),
-        lengthFilter(taste.preferredLength, taste.platformerRatio >= 0.99f),
-        pageDist(rng()),
-        taste.starRatedRatio >= 0.99f,
-        featuredFlag && taste.featuredRatio >= 0.7f,
-        epicFlag && taste.epicRatio >= 0.4f,
+        formatDifficultyFilter(taste.preferredDifficulty, taste.secondaryDifficulty),
+        formatLengthFilter(taste.preferredLength, taste.platformerRatio, taste.lengthHistogram),
+        page,
+        starOnly,
+        featuredOnly,
+        epicOnly,
+        legendaryOnly,
+        mythicOnly,
         0, false,
-        demonFilter(taste.preferredDifficulty, taste.preferredDemonDifficulty));
+        formatDemonFilter(taste.preferredDifficulty, taste.preferredDemonDifficulty));
     return {obj};
 }
 
 FeedQuery RecommendationEngine::buildDifficultyMatch(TasteSnapshot const& taste) {
-    return buildFiltered(SearchType::Awarded, taste, 4, true, true);
+    return buildFiltered(SearchType::Awarded, taste, 5, true, true, false);
+}
+
+FeedQuery RecommendationEngine::buildMostLiked(TasteSnapshot const& taste) {
+    return buildFiltered(SearchType::MostLiked, taste, 8, true, true, true);
 }
 
 FeedQuery RecommendationEngine::buildFeatured(TasteSnapshot const& taste) {
-    return buildFiltered(SearchType::Featured, taste, 4, false, true);
+    return buildFiltered(SearchType::Featured, taste, 5, false, true, true);
 }
 
 FeedQuery RecommendationEngine::buildTrending(TasteSnapshot const& taste) {
-    return buildFiltered(SearchType::Trending, taste, 2, true, false);
+    return buildFiltered(SearchType::Trending, taste, 3, true, false, true);
 }
 
-FeedQuery RecommendationEngine::buildSimilar(TasteSnapshot const&) {
-    int seedLevel = TasteProfile::get().favouriteLevelIDForSimilarity();
+FeedQuery RecommendationEngine::buildSimilar(TasteSnapshot const& taste) {
+    int seedLevel = 0;
+    if (!taste.topPositiveLevels.empty()) {
+        seedLevel = taste.topPositiveLevels[m_similarCursor % taste.topPositiveLevels.size()];
+        m_similarCursor++;
+    } else {
+        seedLevel = TasteProfile::get().favouriteLevelIDForSimilarity();
+    }
     if (seedLevel <= 0) return {};
 
     auto obj = makeSearchObject(SearchType::Similar, std::to_string(seedLevel),
-                                "-1", "-1", 0, false, false, false, 0, false, 0);
+                                "-", "-", 0, false, false, false, false, false, 0, false, 0);
     return {obj};
 }
 
-FeedQuery RecommendationEngine::buildUserLevels(geode::CopyableFunction<int()> pickCreator) {
-    int creatorID = pickCreator();
-    if (creatorID < 0) return {};
+FeedQuery RecommendationEngine::buildUserLevels(
+    geode::CopyableFunction<int()> pickCreator, TasteSnapshot const& taste
+) {
+    int accountID = pickCreator();
+    if (accountID <= 0) return {};
+    int userID = resolveUserIDForCreator(accountID, taste);
+    if (userID <= 0) return {};
 
-    auto obj = makeSearchObject(SearchType::UsersLevels, std::to_string(creatorID),
-                                "-1", "-1", 0, false, false, false, 0, false, 0);
+    auto obj = makeSearchObject(SearchType::UsersLevels, std::to_string(userID),
+                                "-", "-", 0, false, false, false, false, false, 0, false, 0);
     return {obj};
 }
 
 FeedQuery RecommendationEngine::buildFavoriteCreator(TasteSnapshot const& taste) {
-    return buildUserLevels([&taste]() -> int {
-        if (taste.favoriteCreators.empty()) return -1;
-        std::uniform_int_distribution<size_t> dist(0, taste.favoriteCreators.size() - 1);
-        return *std::next(taste.favoriteCreators.begin(), dist(rng()));
-    });
+    std::vector<int> eligible;
+    eligible.reserve(taste.favoriteCreators.size() + taste.followedCreators.size());
+    for (int id : taste.favoriteCreators) {
+        if (resolveUserIDForCreator(id, taste) > 0) eligible.push_back(id);
+    }
+    for (int id : taste.followedCreators) {
+        if (!taste.favoriteCreators.count(id) && resolveUserIDForCreator(id, taste) > 0) {
+            eligible.push_back(id);
+        }
+    }
+    return buildUserLevels([eligible = std::move(eligible)]() -> int {
+        if (eligible.empty()) return -1;
+        std::uniform_int_distribution<size_t> dist(0, eligible.size() - 1);
+        return eligible[dist(rng())];
+    }, taste);
 }
 
 FeedQuery RecommendationEngine::buildTopCreator(TasteSnapshot const& taste) {
-    return buildUserLevels([&taste]() -> int {
-        if (taste.topCreators.empty()) return -1;
-        std::uniform_int_distribution<size_t> dist(0, taste.topCreators.size() - 1);
-        return taste.topCreators[dist(rng())];
-    });
+    std::vector<int> eligible;
+    eligible.reserve(taste.topCreators.size());
+    for (int id : taste.topCreators) {
+        if (resolveUserIDForCreator(id, taste) > 0) eligible.push_back(id);
+    }
+    return buildUserLevels([eligible = std::move(eligible)]() -> int {
+        if (eligible.empty()) return -1;
+        std::uniform_int_distribution<size_t> dist(0, eligible.size() - 1);
+        return eligible[dist(rng())];
+    }, taste);
 }
 
 FeedQuery RecommendationEngine::buildSongMatch(TasteSnapshot const& taste) {
@@ -248,23 +319,41 @@ FeedQuery RecommendationEngine::buildSongMatch(TasteSnapshot const& taste) {
     int songID = taste.topSongs[dist(rng())];
     if (songID <= 0) return {};
 
+    bool const starOnly = taste.starRatedRatio >= 0.70f || taste.explicitMinRatingTier >= 0;
     auto obj = makeSearchObject(
         SearchType::Search, "",
-        difficultyFilter(taste.preferredDifficulty), "-1", 0,
-        false, false, false, songID, true, 0);
+        formatDifficultyFilter(taste.preferredDifficulty, 0), "-", 0,
+        starOnly, false, false, false, false, songID, true,
+        formatDemonFilter(taste.preferredDifficulty, taste.preferredDemonDifficulty));
     return {obj};
 }
 
 FeedQuery RecommendationEngine::buildExplore(TasteSnapshot const& taste) {
-    // add an off-profile difficulty band for exploration.
     int bucket = std::clamp(taste.preferredDifficulty / 10, 1, 6);
-    std::uniform_int_distribution<int> shiftDist(0, 1);
-    int shifted = shiftDist(rng()) ? std::min(6, bucket + 2) : std::max(1, bucket - 2);
+    int shifted = bucket;
+    int demonFilter = 0;
+
+    if (bucket == 6 && taste.preferredDemonDifficulty >= 1 && taste.preferredDemonDifficulty <= 5) {
+        std::uniform_int_distribution<int> dirDist(0, 1);
+        int delta = dirDist(rng()) ? 1 : -1;
+        demonFilter = std::clamp(taste.preferredDemonDifficulty + delta, 1, 5);
+        if (demonFilter == taste.preferredDemonDifficulty) {
+            demonFilter = (taste.preferredDemonDifficulty > 1) ? taste.preferredDemonDifficulty - 1 : 2;
+        }
+    } else {
+        std::uniform_int_distribution<int> shiftDist(0, 1);
+        shifted = shiftDist(rng()) ? std::min(6, bucket + 1) : std::max(1, bucket - 1);
+        if (shifted == bucket) shifted = (bucket > 1) ? bucket - 1 : 2;
+    }
+
+    std::string diffStr = (shifted == 6) ? "-2" : std::to_string(shifted);
+    std::string lenStr = (taste.platformerRatio >= 0.70f) ? "5" : "-";
+    bool const starOnly = taste.starRatedRatio >= 0.70f || taste.explicitMinRatingTier >= 0;
 
     std::uniform_int_distribution<int> pageDist(0, 8);
     auto obj = makeSearchObject(SearchType::Awarded, "",
-                                std::to_string(shifted), "-1",
-                                pageDist(rng()), false, false, false, 0, false, 0);
+                                diffStr, lenStr,
+                                pageDist(rng()), starOnly, false, false, false, false, 0, false, demonFilter);
     return {obj};
 }
 
@@ -277,6 +366,7 @@ std::vector<FeedQuery> RecommendationEngine::buildNativeQueries(
     using Builder = FeedQuery (RecommendationEngine::*)(TasteSnapshot const&);
     std::vector<Builder> builders = {
         &RecommendationEngine::buildDifficultyMatch,
+        &RecommendationEngine::buildMostLiked,
         &RecommendationEngine::buildFeatured,
         &RecommendationEngine::buildTrending,
         &RecommendationEngine::buildSimilar,
@@ -295,7 +385,7 @@ std::vector<FeedQuery> RecommendationEngine::buildNativeQueries(
     }
     m_strategyCursor = start + 1;
 
-    // reserve the last slot for exploration.
+    // reserve a slot for gentle adjacent exploration when budget permits.
     if (static_cast<int>(queries.size()) < budget && explorationRate() > 0.f) {
         auto explore = buildExplore(taste);
         if (explore.searchObj) queries.push_back(std::move(explore));
@@ -310,7 +400,55 @@ void RecommendationEngine::planQueries(std::function<void(std::vector<FeedQuery>
         return;
     }
 
-    auto taste = std::make_shared<TasteSnapshot>(TasteProfile::get().snapshot());
+    auto shared = std::make_shared<std::function<void(std::vector<FeedQuery>)>>(std::move(callback));
+
+    if (!tagsEnabled()) {
+        planWithTaste(TasteProfile::get().snapshot(), std::move(*shared));
+        return;
+    }
+
+    // Async tag backfill for the player's strongest untagged levels so tag affinity is grounded.
+    auto& client = LevelTagsClient::get();
+    auto topIDs = TasteProfile::get().untaggedTopLevelIDs(50);
+    std::vector<int> missing;
+    missing.reserve(topIDs.size());
+
+    for (int id : topIDs) {
+        if (auto cached = client.cachedTagsFor(id)) {
+            if (!cached->empty()) {
+                TasteProfile::get().onTagsResolved(id, *cached);
+            }
+        } else if (!client.hasCachedTags(id)) {
+            missing.push_back(id);
+        }
+    }
+
+    if (missing.empty()) {
+        planWithTaste(TasteProfile::get().snapshot(), std::move(*shared));
+        return;
+    }
+
+    client.fetchTags(missing, [this, shared](LevelTagMap tagMap) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        bool resolvedAny = false;
+        for (auto const& [id, tags] : tagMap) {
+            if (!tags.empty()) {
+                TasteProfile::get().onTagsResolved(id, tags);
+                resolvedAny = true;
+            }
+        }
+        if (resolvedAny) {
+            TasteProfile::get().save();
+        }
+        planWithTaste(TasteProfile::get().snapshot(), *shared);
+    });
+}
+
+void RecommendationEngine::planWithTaste(
+    TasteSnapshot const& tasteSnapshot,
+    std::function<void(std::vector<FeedQuery>)> callback
+) {
+    auto taste = std::make_shared<TasteSnapshot>(tasteSnapshot);
     auto shared = std::make_shared<std::function<void(std::vector<FeedQuery>)>>(std::move(callback));
     int budget = queryBudget();
 
@@ -330,14 +468,15 @@ void RecommendationEngine::planQueries(std::function<void(std::vector<FeedQuery>
         includeSets.push_back({top[0], top[1]});
         sources.push_back(FeedSource::TagPair);
     }
+    if (top.size() >= 3) {
+        includeSets.push_back({top[0], top[2]});
+        sources.push_back(FeedSource::TagPair);
+    }
     includeSets.push_back({top[0]});
     sources.push_back(FeedSource::TagMatch);
-    if (top.size() >= 2) {
-        includeSets.push_back({top[1]});
-        sources.push_back(FeedSource::TagMatch);
-    }
 
-    // explore an adjacent tag without history to avoid a filter bubble.
+    // explore an adjacent tag without history to avoid a filter bubble, or use top[1].
+    bool addedExplore = false;
     if (explorationRate() > 0.f) {
         auto category = LevelTagsClient::get().categoryOf(top[0]);
         auto neighbours = LevelTagsClient::get().catalogFor(category);
@@ -349,7 +488,12 @@ void RecommendationEngine::planQueries(std::function<void(std::vector<FeedQuery>
             std::uniform_int_distribution<size_t> dist(0, unknown.size() - 1);
             includeSets.push_back({unknown[dist(rng())]});
             sources.push_back(FeedSource::TagExplore);
+            addedExplore = true;
         }
+    }
+    if (!addedExplore && top.size() >= 2) {
+        includeSets.push_back({top[1]});
+        sources.push_back(FeedSource::TagMatch);
     }
 
     if (static_cast<int>(includeSets.size()) > kMaxTagQueries) {
@@ -374,43 +518,106 @@ void RecommendationEngine::planQueries(std::function<void(std::vector<FeedQuery>
     auto known = std::make_shared<std::unordered_set<int>>(TasteProfile::get().knownLevelIDs());
     auto sourceList = std::make_shared<std::vector<FeedSource>>(std::move(sources));
 
+    std::unordered_set<int> recentCopy;
+    {
+        std::lock_guard lock(m_stateMutex);
+        recentCopy = m_recentlyShownSet;
+    }
+    auto recent = std::make_shared<std::unordered_set<int>>(std::move(recentCopy));
+
     for (size_t i = 0; i < includeSets.size(); i++) {
         LevelTagsClient::get().searchByTags(includeSets[i], exclude,
-            [this, i, pools, pending, known, sourceList, taste, shared, budget](std::vector<int> ids) {
-                // exclude seen levels and shuffle the remaining tag pool.
+            [this, i, pools, pending, known, recent, sourceList, taste, shared, budget](std::vector<int> ids) {
                 std::erase_if(ids, [&known](int id) { return known->count(id) > 0; });
-                std::shuffle(ids.begin(), ids.end(), rng());
-                if (ids.size() > kIDsPerQuery) ids.resize(kIDsPerQuery);
                 (*pools)[i] = std::move(ids);
 
                 if (pending->fetch_sub(1) != 1) return;
 
+                auto& client = LevelTagsClient::get();
+                std::unordered_set<int> usedAcrossPools;
                 std::vector<FeedQuery> queries;
                 int tagMatched = 0;
+
                 for (size_t p = 0; p < pools->size(); p++) {
-                    for (auto& query : buildTagQueries((*pools)[p], (*sourceList)[p])) {
-                        tagMatched += static_cast<int>((*pools)[p].size());
+                    auto rawPool = std::move((*pools)[p]);
+                    std::erase_if(rawPool, [&usedAcrossPools](int id) {
+                        return usedAcrossPools.count(id) > 0;
+                    });
+
+                    // Prefer hiding recently shown IDs unless doing so would starve the pool.
+                    std::vector<int> freshPool;
+                    freshPool.reserve(rawPool.size());
+                    for (int id : rawPool) {
+                        if (!recent->count(id)) freshPool.push_back(id);
+                    }
+                    auto& working = (freshPool.size() >= kIDsPerQuery) ? freshPool : rawPool;
+
+                    if (working.size() > kIDsPerQuery) {
+                        std::vector<std::pair<int, float>> cachedBest;
+                        std::vector<int> uncachedOrRest;
+                        for (int id : working) {
+                            if (auto cached = client.cachedTagsFor(id); cached && !cached->empty()) {
+                                float sum = 0.f;
+                                for (auto const& t : *cached) {
+                                    auto it = taste->tagAffinity.find(t);
+                                    if (it != taste->tagAffinity.end()) sum += it->second;
+                                }
+                                cachedBest.emplace_back(id, sum);
+                            } else {
+                                uncachedOrRest.push_back(id);
+                            }
+                        }
+
+                        std::sort(cachedBest.begin(), cachedBest.end(), [](auto const& a, auto const& b) {
+                            return a.second > b.second;
+                        });
+                        std::shuffle(uncachedOrRest.begin(), uncachedOrRest.end(), rng());
+
+                        std::vector<int> chosen;
+                        chosen.reserve(kIDsPerQuery);
+                        size_t const cachedTake = std::min<size_t>(6, cachedBest.size());
+                        for (size_t k = 0; k < cachedTake && chosen.size() < kIDsPerQuery; k++) {
+                            chosen.push_back(cachedBest[k].first);
+                        }
+                        for (int id : uncachedOrRest) {
+                            if (chosen.size() >= kIDsPerQuery) break;
+                            chosen.push_back(id);
+                        }
+                        for (size_t k = cachedTake; k < cachedBest.size() && chosen.size() < kIDsPerQuery; k++) {
+                            chosen.push_back(cachedBest[k].first);
+                        }
+                        working = std::move(chosen);
+                    } else {
+                        std::shuffle(working.begin(), working.end(), rng());
+                    }
+
+                    for (int id : working) usedAcrossPools.insert(id);
+                    for (auto& query : buildTagQueries(working, (*sourceList)[p])) {
+                        tagMatched += static_cast<int>(working.size());
                         queries.push_back(std::move(query));
                     }
                 }
 
                 // give unused budget to gd search for levels outside the tag database.
                 int remaining = std::max(2, budget - static_cast<int>(queries.size()));
+                int nativeAdded = 0;
                 for (auto& query : buildNativeQueries(*taste, remaining)) {
                     queries.push_back(std::move(query));
+                    nativeAdded++;
                 }
 
-                m_lastPlanSummary = fmt::format("{} tag queries ({} levels) + {} native",
-                                                pools->size(), tagMatched,
-                                                queries.size() - pools->size());
+                m_lastPlanSummary = fmt::format("{} tag pools ({} levels) + {} native",
+                                                pools->size(), tagMatched, nativeAdded);
                 if (*shared) (*shared)(std::move(queries));
             });
     }
 }
 
-
 RecommendationEngine::Scored RecommendationEngine::scoreLevel(
-    GJGameLevel* level, std::vector<std::string> tags, TasteSnapshot const& taste
+    GJGameLevel* level,
+    std::vector<std::string> tags,
+    TasteSnapshot const& taste,
+    std::unordered_set<int> const& recentlyShown
 ) const {
     Scored out;
     out.level = level;
@@ -422,7 +629,9 @@ RecommendationEngine::Scored RecommendationEngine::scoreLevel(
     }
 
     int levelID = level->m_levelID;
-    if (levelID <= 0 || TasteProfile::get().isKnownLevel(levelID)) {
+    if (levelID <= 0 ||
+        TasteProfile::get().isKnownLevel(levelID) ||
+        TasteProfile::get().isAlreadyPlayedInGD(levelID)) {
         out.rejected = true;
         return out;
     }
@@ -436,12 +645,38 @@ RecommendationEngine::Scored RecommendationEngine::scoreLevel(
         }
     }
 
-    if (taste.starRatedRatio >= 0.99f && level->m_stars <= 0) {
+    int const stars = level->m_stars.value();
+    if ((taste.starRatedRatio >= 0.85f || taste.explicitMinRatingTier >= 0) && stars <= 0) {
+        out.rejected = true;
+        return out;
+    }
+
+    bool const platformer = level->isPlatformer() || level->m_levelLength == 5;
+    if ((taste.platformerRatio >= 0.90f && !platformer) ||
+        (taste.platformerRatio <= 0.05f && platformer)) {
+        out.rejected = true;
+        return out;
+    }
+
+    int const likes = level->m_likes;
+    if (likes < -10 || (stars <= 0 && likes < 5)) {
         out.rejected = true;
         return out;
     }
 
     auto& tagsClient = LevelTagsClient::get();
+    float const tagConfidence = computeTagConfidence(taste.taggedSignalCount, taste.pinnedTags.size());
+
+    // Sort tags so the user's loved/matched tags appear first in the UI strip.
+    if (out.tags.size() > 1 && !taste.tagAffinity.empty()) {
+        std::stable_sort(out.tags.begin(), out.tags.end(), [&taste](std::string const& a, std::string const& b) {
+            auto itA = taste.tagAffinity.find(a);
+            auto itB = taste.tagAffinity.find(b);
+            float scoreA = (itA != taste.tagAffinity.end()) ? itA->second : 0.f;
+            float scoreB = (itB != taste.tagAffinity.end()) ? itB->second : 0.f;
+            return scoreA > scoreB;
+        });
+    }
 
     float rawTag = 0.f;
     int matched = 0;
@@ -464,34 +699,47 @@ RecommendationEngine::Scored RecommendationEngine::scoreLevel(
         }
     }
 
+    float const tagScale = 0.35f + 0.65f * tagConfidence;
     if (out.tags.empty()) {
-        // untagged levels remain playable but cannot beat a tag match.
-        out.tagScore = -kUntaggedPenalty;
+        if (!taste.tagAffinity.empty() && tagConfidence > 0.f) {
+            out.tagScore = -kUntaggedPenalty * tagConfidence;
+        }
     } else if (matched > 0) {
-        // normalize by tag count and scale by recognized-tag coverage.
+        // normalize by tag count and scale by recognized-tag coverage and profile tag confidence.
         float coverage = static_cast<float>(matched) / static_cast<float>(out.tags.size());
-        out.tagScore = rawTag / std::sqrt(static_cast<float>(out.tags.size()))
-                     * (0.55f + 0.45f * coverage);
+        out.tagScore = (rawTag / std::sqrt(static_cast<float>(out.tags.size())))
+                     * (0.55f + 0.45f * coverage) * tagScale;
     }
 
-    int diffBucket = std::clamp(static_cast<int>(level->m_difficulty) / 10, 0,
-                                static_cast<int>(kDifficultyBuckets) - 1);
-    float difficultyFit = taste.difficultyHistogram[diffBucket];
-    // neighboring difficulties still contribute to the score.
-    if (diffBucket > 0) difficultyFit += 0.35f * taste.difficultyHistogram[diffBucket - 1];
-    if (diffBucket + 1 < static_cast<int>(kDifficultyBuckets)) {
-        difficultyFit += 0.35f * taste.difficultyHistogram[diffBucket + 1];
-    }
-    if (diffBucket == 6 && taste.preferredDemonDifficulty > 0) {
-        difficultyFit *= (level->m_demonDifficulty == taste.preferredDemonDifficulty) ? 1.5f : 0.6f;
-    }
+    auto const resolved = resolveDifficultyFromRaw(
+        level->m_autoLevel,
+        level->m_demon.value() > 0,
+        level->m_demonDifficulty,
+        level->m_levelType == GJLevelType::Main,
+        static_cast<int>(level->m_difficulty),
+        paimon::compat::averageDifficulty(level),
+        stars,
+        level->m_starsRequested
+    );
+    out.diffBucket = resolved.bucket;
+    out.demonTier = resolved.demonTier;
 
-    bool platformer = level->isPlatformer();
-    int lengthBucket = platformer ? 5 : std::clamp(level->m_levelLength, 0, 4);
-    float lengthFit = taste.lengthHistogram[lengthBucket];
+    float const difficultyFit = computeDifficultyFit(
+        resolved.bucket,
+        resolved.demonTier,
+        taste.difficultyHistogram,
+        taste.demonHistogram,
+        taste.preferredDifficulty,
+        taste.preferredDemonDifficulty
+    );
 
-    int creatorID = level->m_accountID;
-    int songID = level->m_songID;
+    int const lengthBucket = platformer ? 5 : std::clamp<int>(level->m_levelLength, 0, 4);
+    float const lengthFit = computeLengthFit(
+        lengthBucket, platformer, taste.lengthHistogram, taste.platformerRatio
+    );
+
+    int const creatorID = level->m_accountID;
+    int const songID = level->m_songID;
 
     float creatorFit = 0.f;
     auto creatorIt = taste.creatorAffinity.find(creatorID);
@@ -505,19 +753,30 @@ RecommendationEngine::Scored RecommendationEngine::scoreLevel(
         songFit = std::clamp(songIt->second / 4.f, -1.f, 1.f);
     }
 
+    int const epicTier = std::clamp(static_cast<int>(level->m_isEpic), 0, 3);
+    bool const featured = level->m_featured > 0;
+    int const levelTier = ratingTierOf(stars, featured, epicTier);
+
     float qualityFit = 0.f;
-    if (level->m_stars > 0) qualityFit += 0.35f + 0.35f * taste.starRatedRatio;
-    else                    qualityFit -= 0.5f * taste.starRatedRatio;
-    if (level->m_featured > 0) qualityFit += 0.3f + 0.3f * taste.featuredRatio;
-    else                       qualityFit -= 0.25f * taste.featuredRatio;
-    if (level->m_isEpic > 0) qualityFit += 0.25f + 0.35f * taste.epicRatio;
-    else                     qualityFit -= 0.2f * taste.epicRatio;
+    if (stars > 0)        qualityFit += 0.30f + 0.30f * taste.starRatedRatio;
+    else                  qualityFit -= 0.50f * taste.starRatedRatio;
+    if (featured)         qualityFit += 0.25f + 0.25f * taste.featuredRatio;
+    else                  qualityFit -= 0.20f * taste.featuredRatio;
+    if (epicTier >= 1)    qualityFit += 0.20f + 0.30f * taste.epicRatio;
+    else                  qualityFit -= 0.15f * taste.epicRatio;
+    if (epicTier >= 2)    qualityFit += 0.20f + 0.25f * taste.legendaryRatio;
+    if (epicTier >= 3)    qualityFit += 0.20f + 0.25f * taste.mythicRatio;
 
-    if (platformer) qualityFit += (taste.platformerRatio - 0.5f) * 0.6f;
-    else            qualityFit += (0.5f - taste.platformerRatio) * 0.6f;
+    if (taste.explicitMinRatingTier >= 0) {
+        int const minLevelTier = taste.explicitMinRatingTier + 1;
+        if (levelTier >= minLevelTier) {
+            qualityFit += 0.40f + 0.15f * static_cast<float>(std::min(2, levelTier - minLevelTier));
+        } else {
+            qualityFit -= 0.75f * static_cast<float>(minLevelTier - levelTier);
+        }
+    }
 
-    // community likes provide a mild quality prior.
-    float popularity = std::min(1.f, std::log10(1.f + static_cast<float>(level->m_likes)) / 5.f);
+    float const enjoyment = computeEnjoymentPrior(likes, level->m_downloads);
 
     out.base = kWeightTag * out.tagScore
              + kWeightDifficulty * difficultyFit
@@ -525,31 +784,33 @@ RecommendationEngine::Scored RecommendationEngine::scoreLevel(
              + kWeightCreator * creatorFit
              + kWeightSong * songFit
              + kWeightQuality * qualityFit
-             + kWeightPopularity * popularity;
+             + kWeightPopularity * enjoyment;
+
+    if (recentlyShown.count(levelID) > 0) {
+        out.base -= 3.0f;
+    }
 
     // small noise prevents identical tie ordering across refreshes.
     float jitter = explorationRate();
     if (jitter > 0.f) {
-        std::uniform_real_distribution<float> dist(0.f, jitter * 2.f);
+        std::uniform_real_distribution<float> dist(0.f, jitter * 1.25f);
         out.base += dist(rng());
     }
 
-    if (bestTagContribution > 0.25f && !bestTag.empty()) {
-        out.reasonKey = "foryou.reason_tag";
-        out.reasonArg = bestTag;
-    } else if (taste.favoriteCreators.count(creatorID)) {
-        out.reasonKey = "foryou.reason_fav_creator";
-        out.reasonArg = std::string(level->m_creatorName);
-    } else if (creatorFit > 0.3f) {
-        out.reasonKey = "foryou.reason_creator";
-        out.reasonArg = std::string(level->m_creatorName);
-    } else if (songFit > 0.3f) {
-        out.reasonKey = "foryou.reason_song";
-    } else if (difficultyFit > 0.25f) {
-        out.reasonKey = "foryou.reason_difficulty";
-    } else {
-        out.reasonKey = "foryou.reason_discover";
-    }
+    bool const isFavOrFollowed =
+        (creatorID > 0 && (taste.favoriteCreators.count(creatorID) > 0 ||
+                           taste.followedCreators.count(creatorID) > 0));
+    auto const reason = pickDominantReason(
+        kWeightTag * bestTagContribution * tagScale,
+        bestTag,
+        kWeightCreator * creatorFit,
+        isFavOrFollowed,
+        std::string(level->m_creatorName),
+        kWeightSong * songFit,
+        kWeightDifficulty * difficultyFit
+    );
+    out.reasonKey = reason.key;
+    out.reasonArg = reason.arg;
 
     return out;
 }
@@ -566,6 +827,7 @@ std::vector<Recommendation> RecommendationEngine::diversify(
 
     std::vector<bool> taken(scored.size(), false);
     std::vector<size_t> chosen;
+    std::unordered_map<int, int> creatorCounts;
 
     // penalize similarity to already selected levels for feed diversity.
     while (static_cast<int>(chosen.size()) < limit) {
@@ -576,15 +838,32 @@ std::vector<Recommendation> RecommendationEngine::diversify(
             if (taken[i]) continue;
 
             float similarity = 0.f;
+            auto* a = scored[i].level.data();
+            int const aCreator = a ? static_cast<int>(a->m_accountID) : 0;
+
             for (size_t picked : chosen) {
-                float sim = 0.5f * jaccard(scored[i].tags, scored[picked].tags);
-                auto* a = scored[i].level.data();
+                float sim = 0.55f * jaccard(scored[i].tags, scored[picked].tags);
                 auto* b = scored[picked].level.data();
                 if (a && b) {
-                    if (static_cast<int>(a->m_accountID) == static_cast<int>(b->m_accountID)) sim += 0.3f;
-                    if (static_cast<int>(a->m_difficulty) == static_cast<int>(b->m_difficulty)) sim += 0.2f;
+                    if (aCreator > 0 && aCreator == static_cast<int>(b->m_accountID)) {
+                        sim += 0.45f;
+                    }
+                    if (a->m_songID > 0 && a->m_songID == b->m_songID) {
+                        sim += 0.25f;
+                    }
+                    if (scored[i].diffBucket == scored[picked].diffBucket &&
+                        scored[i].demonTier == scored[picked].demonTier) {
+                        sim += 0.08f;
+                    }
                 }
                 similarity = std::max(similarity, sim);
+            }
+
+            if (aCreator > 0) {
+                auto cIt = creatorCounts.find(aCreator);
+                if (cIt != creatorCounts.end() && cIt->second >= 2) {
+                    similarity += 0.75f;
+                }
             }
 
             float value = scored[i].base - kDiversityLambda * similarity;
@@ -598,6 +877,10 @@ std::vector<Recommendation> RecommendationEngine::diversify(
         taken[bestIndex] = true;
         chosen.push_back(bestIndex);
 
+        if (auto* lvl = scored[bestIndex].level.data(); lvl && lvl->m_accountID > 0) {
+            creatorCounts[static_cast<int>(lvl->m_accountID)]++;
+        }
+
         Recommendation pick;
         pick.level = scored[bestIndex].level;
         pick.score = bestValue;
@@ -609,6 +892,21 @@ std::vector<Recommendation> RecommendationEngine::diversify(
     }
 
     return feed;
+}
+
+void RecommendationEngine::recordShownLevels(std::vector<Recommendation> const& feed) {
+    std::lock_guard lock(m_stateMutex);
+    for (auto const& pick : feed) {
+        if (!pick.level || pick.level->m_levelID <= 0) continue;
+        int id = pick.level->m_levelID;
+        if (m_recentlyShownSet.insert(id).second) {
+            m_recentlyShownOrder.push_back(id);
+        }
+    }
+    while (m_recentlyShownOrder.size() > kMaxRecentHistory) {
+        m_recentlyShownSet.erase(m_recentlyShownOrder.front());
+        m_recentlyShownOrder.erase(m_recentlyShownOrder.begin());
+    }
 }
 
 void RecommendationEngine::rank(
@@ -639,6 +937,11 @@ void RecommendationEngine::rank(
 
     auto finish = [this, pool, limit, shared](LevelTagMap const& tagMap) {
         auto taste = TasteProfile::get().snapshot();
+        std::unordered_set<int> recentCopy;
+        {
+            std::lock_guard lock(m_stateMutex);
+            recentCopy = m_recentlyShownSet;
+        }
 
         std::vector<Scored> scored;
         scored.reserve(pool->size());
@@ -648,11 +951,12 @@ void RecommendationEngine::rank(
             auto it = tagMap.find(id);
             if (it != tagMap.end()) tags = it->second;
 
-            auto entry = scoreLevel(level, std::move(tags), taste);
+            auto entry = scoreLevel(level, std::move(tags), taste, recentCopy);
             if (!entry.rejected) scored.push_back(std::move(entry));
         }
 
         auto feed = diversify(scored, limit);
+        recordShownLevels(feed);
         log::info("[ForYou] Ranked {} of {} candidates ({})",
                   feed.size(), pool->size(), m_lastPlanSummary);
         if (*shared) (*shared)(std::move(feed));
@@ -673,4 +977,4 @@ void RecommendationEngine::rank(
     });
 }
 
-}
+} // namespace paimon::foryou

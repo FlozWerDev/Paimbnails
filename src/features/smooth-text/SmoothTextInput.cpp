@@ -90,7 +90,8 @@ class $modify(SmoothTextInput, CCTextInputNode) {
     struct Fields {
         std::vector<uint32_t> lastCodepoints;
         std::vector<GlyphShot> lastShots;
-        bool                  programmatic = false;
+        int setStringDepth = 0;
+        std::string activeSetString;
     };
 
     CCNode* animLabel() {
@@ -266,13 +267,29 @@ class $modify(SmoothTextInput, CCTextInputNode) {
     }
 
     void setString(std::string text) {
-        m_fields->programmatic = true;
+        auto* fields = m_fields.self();
+        if (fields->setStringDepth >= 4 ||
+            (fields->setStringDepth > 0 && text == fields->activeSetString)) {
+            return;
+        }
+        struct ScopedSetStringGuard {
+            Fields* f;
+            std::string prev;
+            ScopedSetStringGuard(Fields* f_, std::string const& next)
+                : f(f_), prev(std::move(f_->activeSetString)) {
+                f->activeSetString = next;
+                ++f->setStringDepth;
+            }
+            ~ScopedSetStringGuard() {
+                --f->setStringDepth;
+                f->activeSetString = std::move(prev);
+            }
+        } guard(fields, text);
         CCTextInputNode::setString(text);
-        m_fields->programmatic = false;
     }
 
     void refreshLabel() {
-        if (m_fields->programmatic || !m_selected || getParentByType<SettingNodeV3>(0)) {
+        if (m_fields->setStringDepth > 0 || !m_selected || getParentByType<SettingNodeV3>(0)) {
             plainRefresh();
             return;
         }

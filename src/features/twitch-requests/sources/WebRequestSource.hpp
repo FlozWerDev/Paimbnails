@@ -24,7 +24,7 @@ struct WebRequestCallbacks {
     std::function<void(std::string)> onStatus;
     std::function<void(std::string)> onReady;   // usuario con el que quedo la url
     std::function<std::string(WebRequest)> onRequest;
-    std::function<void(std::string)> onError;
+    std::function<void(std::string, bool permanent)> onError;
 };
 
 class WebRequestSource final {
@@ -47,7 +47,7 @@ private:
     void handleRegisterError(int status, std::string code);
     void connectSocket(std::string token);
     void handleMessage(std::string message);
-    void fail(std::string error);
+    void fail(std::string error, bool permanent = false);
     void onMain(std::function<void()> work);
 
     WebRequestCallbacks m_callbacks;

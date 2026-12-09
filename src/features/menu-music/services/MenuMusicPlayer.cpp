@@ -4,8 +4,11 @@
 #include "MenuMusicLibrary.hpp"
 #include "SpotifyService.hpp"
 
+#include "../../backgrounds/services/LayerBackgroundManager.hpp"
 #include "../../menu-loop/services/MenuLoopManager.hpp"
+#include "../../../utils/AudioInterop.hpp"
 #include "../../../utils/MusicChannel.hpp"
+#include "../../../utils/PaimonNotification.hpp"
 
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GameManager.hpp>
@@ -171,10 +174,14 @@ bool MenuMusicPlayer::playPrevious() {
     return applyOverrideAndPlay(track->id, track->audioPath);
 }
 
-bool MenuMusicPlayer::playSpecific(const std::string& trackId) {
+bool MenuMusicPlayer::playSpecific(const std::string& trackId, bool userInitiated) {
     auto& lib = MenuMusicLibrary::get();
     auto* track = lib.findTrack(trackId);
     if (!track || track->blacklisted) return false;
+
+    if (userInitiated) {
+        ensureAudible(true);
+    }
 
     // queue mode so the next tick does not overwrite.
     if (lib.mode() == PlaybackMode::Disabled) {
@@ -205,6 +212,62 @@ bool MenuMusicPlayer::swapHeldTrack() {
 
 bool MenuMusicPlayer::isManagingPlayback() const {
     return MenuMusicLibrary::get().mode() != PlaybackMode::Disabled && currentTrack();
+}
+
+bool MenuMusicPlayer::ensureAudible(bool userInitiated) {
+    paimon::audio::clearMusicGroupPause();
+    bool unblocked = false;
+
+    if (paimon::isVideoAudioInteropActive()) {
+        if (LayerBackgroundManager::get().muteActiveVideoAudio()) {
+            unblocked = true;
+            if (userInitiated) {
+                PaimonNotify::show("Audio de fondo silenciado para Menu Music", NotificationIcon::Info);
+            }
+        }
+    }
+
+    if (userInitiated) {
+        if (auto* gm = GameManager::sharedState(); gm && gm->getGameVariable("0122")) {
+            gm->setGameVariable("0122", false);
+            unblocked = true;
+            PaimonNotify::show("Menu Music activado en ajustes de GD", NotificationIcon::Info);
+        }
+        if (auto* fmod = FMODAudioEngine::sharedEngine(); fmod && fmod->m_musicVolume <= 0.001f) {
+            PaimonNotify::show("El volumen de musica en GD esta en 0%", NotificationIcon::Warning);
+        }
+    }
+    return unblocked;
+}
+
+bool MenuMusicPlayer::isActuallyPlaying() const {
+    auto* fmod = FMODAudioEngine::sharedEngine();
+    if (!fmod || !fmod->m_backgroundMusicChannel) return false;
+
+    if (auto* ch = paimon::audio::activeMusicChannel(fmod, 0)) {
+        bool playing = false;
+        bool paused = false;
+        if (ch->isPlaying(&playing) == FMOD_OK && playing &&
+            (ch->getPaused(&paused) != FMOD_OK || !paused)) {
+            return true;
+        }
+    }
+
+    int numCh = 0;
+    if (fmod->m_backgroundMusicChannel->getNumChannels(&numCh) != FMOD_OK || numCh <= 0) {
+        return false;
+    }
+    for (int i = 0; i < numCh; ++i) {
+        FMOD::Channel* ch = nullptr;
+        bool playing = false;
+        bool paused = false;
+        if (fmod->m_backgroundMusicChannel->getChannel(i, &ch) == FMOD_OK && ch &&
+            ch->isPlaying(&playing) == FMOD_OK && playing &&
+            (ch->getPaused(&paused) != FMOD_OK || !paused)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void MenuMusicPlayer::pause() {
@@ -259,6 +322,7 @@ void MenuMusicPlayer::setMode(PlaybackMode mode, bool playNow) {
         return;
     }
     if (playNow) {
+        ensureAudible(true);
         playNext();
     }
 }

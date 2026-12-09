@@ -1,28 +1,110 @@
 #include "TwitchMessagePopup.hpp"
 
+#include "../TwitchRequestFilters.hpp"
 #include "../TwitchRequestManager.hpp"
 #include "../TwitchRequestNotify.hpp"
+#include "../services/TwitchLevelBriefCache.hpp"
+#include "../services/TwitchLevelOpen.hpp"
+#include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/UnicodeLabel.hpp"
 
+#include <Geode/binding/GJDifficultySprite.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/TextArea.hpp>
 
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <chrono>
+#include <vector>
 
 using namespace geode::prelude;
+namespace kit = paimon::configkit;
+namespace ui = paimon::ui;
 
 namespace paimon::twitch {
 
 namespace {
 
-constexpr float kWidth = 380.f;
-constexpr float kHeight = 230.f;
-constexpr float kPad = 18.f;
+constexpr float kWidth = 420.f;
+constexpr float kHeight = 290.f;
+constexpr float kPad = 16.f;
 
-constexpr ccColor3B kDesc = {171, 197, 232};
+std::string ageText(int64_t timestamp) {
+    if (timestamp <= 0) return {};
+    auto const now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    auto const diff = std::max<int64_t>(0, now - timestamp);
+    if (diff < 60) return "ahora";
+    if (diff < 3600) return fmt::format("hace {}m", diff / 60);
+    if (diff < 86400) return fmt::format("hace {}h", diff / 3600);
+    return fmt::format("hace {}d", diff / 86400);
+}
+
+class MoveQueuePopup final : public PaimonPopup {
+public:
+    static MoveQueuePopup* create(std::string currentQueue, std::function<void(std::string)> onPick) {
+        auto* ret = new MoveQueuePopup();
+        if (ret->init(std::move(currentQueue), std::move(onPick))) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+
+private:
+    bool init(std::string currentQueue, std::function<void(std::string)> onPick) {
+        if (!PaimonPopup::init(310.f, 230.f)) return false;
+        setTitle("Mover a otra cola");
+        addCorners();
+        paimon::markDynamicPopup(this);
+
+        auto names = TwitchRequestManager::get().queueNames();
+        std::vector<CCNode*> rows;
+        for (auto const& name : names) {
+            bool const isCurrent = (name == currentQueue);
+            rows.push_back(kit::makeButtonRow(
+                286.f,
+                name.c_str(),
+                isCurrent ? "Cola actual" : "Mover este pedido aqui",
+                isCurrent ? "Actual" : "Mover",
+                [this, name, onPick, isCurrent] {
+                    if (isCurrent) return;
+                    Ref<MoveQueuePopup> self = this;
+                    if (onPick) onPick(name);
+                    this->onClose(nullptr);
+                },
+                isCurrent ? ui::Btn::Gray : ui::Btn::Green));
+        }
+        m_scroll = kit::makeScrollStack({286.f, 174.f}, rows, 6.f);
+        if (m_scroll) {
+            m_scroll->setPosition({12.f, 12.f});
+            m_mainLayer->addChild(m_scroll);
+        }
+        scheduleUpdate();
+        return true;
+    }
+
+    void update(float dt) override {
+        if (!kit::hasPopupAbove(this)) {
+            kit::stepWheelScroll(m_scroll, m_wheelTargetY, m_wheelTargetSet, dt);
+        }
+    }
+
+    bool scrollWheel(float x, float y) override {
+        if (kit::hasPopupAbove(this)) return false;
+        if (kit::queueWheelScroll(m_scroll, x, y, m_wheelTargetY, m_wheelTargetSet)) return true;
+        return PaimonPopup::scrollWheel(x, y);
+    }
+
+    geode::ScrollLayer* m_scroll = nullptr;
+    float m_wheelTargetY = 0.f;
+    bool m_wheelTargetSet = false;
+};
 
 } // namespace
 
@@ -46,89 +128,330 @@ bool TwitchMessagePopup::init(
     std::string author
 ) {
     if (!PaimonPopup::init(kWidth, kHeight)) return false;
-    setTitle("Mensaje del request");
+    setTitle("Detalles del pedido");
     addCorners();
     paimon::markDynamicPopup(this);
+
+    m_entryID = request.entryID;
+    m_levelID = request.levelID;
+    m_platform = request.platform;
+    m_requester = request.requester;
+    m_userID = request.userID;
+    m_videoUrl = request.videoUrl;
+    m_queue = request.queue;
+    m_pinned = request.pinned;
+    m_played = request.played;
 
     auto const content = m_mainLayer->getContentSize();
     float const inner = content.width - kPad * 2.f;
     auto const accent = platformAccent(request.platform);
 
-    // the sender owns the card: the note is theirs, not the level's.
-    auto requester = "@" + request.requester;
+    // Header card with difficulty badge, level title, author & requester metadata.
+    constexpr float kHeaderH = 68.f;
+    float const headerBottom = content.height - 38.f - kHeaderH;
+    if (auto* card = ui::makeInset({inner, kHeaderH}, 115)) {
+        card->setPosition({kPad, headerBottom});
+        m_mainLayer->addChild(card);
+    }
+
+    auto const* brief = TwitchLevelBriefCache::get().peek(request.levelID);
+    int const diffSpriteId = (brief && brief->found) ? brief->difficulty : 0;
+    float textLeft = kPad + 10.f;
+    if (auto* face = GJDifficultySprite::create(diffSpriteId, GJDifficultyName::Short)) {
+        face->setScale(0.75f);
+        face->setPosition({kPad + 24.f, headerBottom + kHeaderH / 2.f + 3.f});
+        m_mainLayer->addChild(face, 2);
+        textLeft = kPad + 48.f;
+    }
+
+    float const textRight = content.width - kPad - 10.f;
+    float const textMaxW = std::max(80.f, textRight - textLeft);
+
+    std::string titleStr = levelName.empty() ? fmt::format("Nivel #{}", request.levelID) : levelName;
+    if (auto* nameLbl = ui::createUnicodeLabel(titleStr, "bigFont.fnt")) {
+        nameLbl->setAnchorPoint({0.f, 0.5f});
+        nameLbl->setLimitLabelWidth(textMaxW - 76.f, 0.44f, 0.22f);
+        nameLbl->setPosition({textLeft, headerBottom + kHeaderH - 15.f});
+        m_mainLayer->addChild(nameLbl, 2);
+    }
+
+    auto* idLbl = CCLabelBMFont::create(fmt::format("ID {}", request.levelID).c_str(), "bigFont.fnt");
+    idLbl->setAnchorPoint({1.f, 0.5f});
+    idLbl->setColor(ui::palette::gold);
+    idLbl->limitLabelWidth(72.f, 0.34f, 0.18f);
+    idLbl->setPosition({textRight, headerBottom + kHeaderH - 15.f});
+    m_mainLayer->addChild(idLbl, 2);
+
+    std::string subStr;
+    if (!author.empty()) subStr = "por " + author;
+    if (brief && brief->found) {
+        if (!subStr.empty()) subStr += "  |  ";
+        if (brief->stars > 0) subStr += fmt::format("{}*", brief->stars);
+        else subStr += "Sin rate";
+        if (brief->platformer) subStr += "  |  Plataformas";
+        else subStr += fmt::format("  |  {}", lengthSlotName(brief->length));
+    }
+    if (subStr.empty()) subStr = "Cargando datos del nivel...";
+    if (auto* subLbl = ui::createUnicodeLabel(subStr, "goldFont.fnt")) {
+        subLbl->setAnchorPoint({0.f, 0.5f});
+        subLbl->setLimitLabelWidth(textMaxW, 0.38f, 0.2f);
+        subLbl->setPosition({textLeft, headerBottom + kHeaderH - 33.f});
+        m_mainLayer->addChild(subLbl, 2);
+    }
+
+    std::vector<std::string> metaParts;
+    std::string who = "@" + request.requester;
     if (request.platform == Platform::Web) {
-        requester += request.requesterVerified ? " - verificado" : " - sin verificar";
+        who += request.requesterVerified ? " (Verif.)" : " (Sin verif.)";
     }
-    auto* who = CCLabelBMFont::create(requester.c_str(), "bigFont.fnt");
-    who->setAnchorPoint({0.f, 0.5f});
-    who->setColor(accent);
-    who->limitLabelWidth(inner * 0.62f, 0.6f, 0.28f);
-    who->setPosition({kPad, content.height - 46.f});
-    m_mainLayer->addChild(who);
+    metaParts.push_back(std::move(who));
+    metaParts.push_back(platformName(request.platform));
+    std::string const src = request.sourceName.empty() ? request.command : request.sourceName;
+    if (!src.empty()) metaParts.push_back(src);
+    metaParts.push_back("Cola: " + request.queue);
+    if (auto age = ageText(request.receivedAt); !age.empty()) metaParts.push_back(std::move(age));
+    if (request.percent > 0) metaParts.push_back(fmt::format("{}%", request.percent));
 
-    auto* id = CCLabelBMFont::create(
-        fmt::format("ID {}", request.levelID).c_str(), "bigFont.fnt");
-    id->setAnchorPoint({1.f, 0.5f});
-    id->setColor(kDesc);
-    id->setScale(0.34f);
-    id->setPosition({content.width - kPad, content.height - 46.f});
-    m_mainLayer->addChild(id);
-
-    float const levelY = content.height - 68.f;
-    auto* name = CCLabelBMFont::create(
-        levelName.empty() ? "Nivel sin cargar" : levelName.c_str(), "bigFont.fnt");
-    name->setAnchorPoint({0.f, 0.5f});
-    name->limitLabelWidth(inner * 0.6f, 0.4f, 0.22f);
-    name->setPosition({kPad, levelY});
-    m_mainLayer->addChild(name);
-
-    // the creator reads in game gold, like any level cell.
-    if (!author.empty()) {
-        float const authorX = kPad + name->getScaledContentSize().width + 7.f;
-        auto* by = CCLabelBMFont::create(author.c_str(), "goldFont.fnt");
-        by->setAnchorPoint({0.f, 0.5f});
-        by->limitLabelWidth(std::max(20.f, content.width - kPad - authorX), 0.34f, 0.2f);
-        by->setPosition({authorX, levelY});
-        m_mainLayer->addChild(by);
+    std::string metaJoined;
+    for (size_t i = 0; i < metaParts.size(); ++i) {
+        if (i > 0) metaJoined += "  /  ";
+        metaJoined += metaParts[i];
     }
+    m_metaLabel = CCLabelBMFont::create(metaJoined.c_str(), "chatFont.fnt");
+    m_metaLabel->setAnchorPoint({0.f, 0.5f});
+    m_metaLabel->setColor(accent);
+    m_metaLabel->limitLabelWidth(textMaxW, 0.44f, 0.22f);
+    m_metaLabel->setPosition({textLeft, headerBottom + 12.f});
+    m_mainLayer->addChild(m_metaLabel, 2);
 
-    auto source = fmt::format("{} / {} / Cola: {}", platformName(request.platform),
-        request.sourceName.empty() ? request.command : request.sourceName, request.queue);
-    auto* sourceLabel = CCLabelBMFont::create(source.c_str(), "chatFont.fnt");
-    sourceLabel->setAnchorPoint({0.f, .5f});
-    sourceLabel->setColor(kDesc);
-    sourceLabel->limitLabelWidth(inner, .4f, .25f);
-    sourceLabel->setPosition({kPad, levelY - 20.f});
-    m_mainLayer->addChild(sourceLabel);
+    // Scrollable note & full chat message box.
+    constexpr float kActionsBottom = 14.f;
+    constexpr float kActionsHeight = 56.f;
+    float const panelBottom = kActionsBottom + kActionsHeight + 8.f;
+    float const panelTop = headerBottom - 8.f;
+    float const panelHeight = std::max(60.f, panelTop - panelBottom);
 
-    float const panelTop = levelY - 36.f;
-    float const panelHeight = panelTop - 14.f;
-    if (auto* panel = paimon::ui::makeInset({inner, panelHeight}, 150)) {
-        panel->setPosition({kPad, 14.f});
+    if (auto* panel = ui::makeInset({inner, panelHeight}, 140)) {
+        panel->setPosition({kPad, panelBottom});
         m_mainLayer->addChild(panel);
     }
 
-    // notes may carry newlines, so they scroll instead of overflowing.
-    auto const note = requestNote(request);
-    auto* text = SimpleTextArea::create(note, "chatFont.fnt", 0.55f, inner - 24.f);
+    std::string bodyText = requestNote(request);
+    if (bodyText.empty() && !request.message.empty()) {
+        bodyText = request.message;
+    }
+    if (bodyText.empty()) {
+        bodyText = "El espectador no incluyo texto adicional.";
+    }
+    if (!m_videoUrl.empty()) {
+        bodyText += "\n\nVideo: " + m_videoUrl;
+    }
+
+    auto* text = SimpleTextArea::create(bodyText, "chatFont.fnt", 0.54f, inner - 24.f);
     text->setAnchorPoint({0.f, 1.f});
     text->setColor({255, 255, 255, 235});
 
     CCSize const viewSize = {inner - 12.f, panelHeight - 10.f};
-    auto* scroll = ScrollLayer::create(viewSize);
-    if (scroll) scroll->setAnchorPoint({0.f, 0.f});
-    scroll->setPosition({kPad + 6.f, 19.f});
-    m_mainLayer->addChild(scroll);
+    m_scroll = ScrollLayer::create(viewSize);
+    if (m_scroll) {
+        m_scroll->setAnchorPoint({0.f, 0.f});
+        m_scroll->setPosition({kPad + 6.f, panelBottom + 5.f});
+        m_mainLayer->addChild(m_scroll, 2);
 
-    float const textHeight = std::max(
-        viewSize.height, text->getContentSize().height + 8.f);
-    scroll->m_contentLayer->setContentSize({viewSize.width, textHeight});
-    text->setPosition({6.f, textHeight - 4.f});
-    scroll->m_contentLayer->addChild(text);
-    scroll->moveToTop();
-    scroll->enableScrollWheel();
+        float const textHeight = std::max(viewSize.height, text->getContentSize().height + 10.f);
+        m_scroll->m_contentLayer->setContentSize({viewSize.width, textHeight});
+        text->setPosition({6.f, textHeight - 5.f});
+        m_scroll->m_contentLayer->addChild(text);
+        m_scroll->moveToTop();
+    }
 
+    // Two clean action rows with exact hitboxes.
+    auto* menu = ui::makeZeroMenu("message-actions-menu");
+    menu->setTouchPriority(CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2);
+    m_mainLayer->addChild(menu, 5);
+
+    std::vector<CCMenuItem*> row1;
+    auto* playBtn = ui::makeButton("Jugar", [this] { onPlay(); }, ui::Btn::Green, 0.f, 0.54f);
+    if (playBtn) { menu->addChild(playBtn); row1.push_back(playBtn); }
+
+    auto* copyBtn = ui::makeButton("Copiar ID", [this] { onCopyID(); }, ui::Btn::Cyan, 0.f, 0.54f);
+    if (copyBtn) { menu->addChild(copyBtn); row1.push_back(copyBtn); }
+
+    if (!m_videoUrl.empty()) {
+        auto* vidBtn = ui::makeButton("Video", [this] { onOpenVideo(); }, ui::Btn::Blue, 0.f, 0.54f);
+        if (vidBtn) { menu->addChild(vidBtn); row1.push_back(vidBtn); }
+    }
+
+    m_pinBtn = ui::makeButton(m_pinned ? "Desfijar" : "Fijar", [this] { onTogglePin(); },
+        m_pinned ? ui::Btn::Cyan : ui::Btn::Gray, 0.f, 0.54f);
+    if (m_pinBtn) { menu->addChild(m_pinBtn); row1.push_back(m_pinBtn); }
+
+    auto* moveBtn = ui::makeButton("Mover cola", [this] { onMoveQueue(); }, ui::Btn::Gray, 0.f, 0.54f);
+    if (moveBtn) { menu->addChild(moveBtn); row1.push_back(moveBtn); }
+
+    std::vector<CCMenuItem*> row2;
+    m_reviewedBtn = ui::makeButton(m_played ? "Marcar pendiente" : "Marcar revisado",
+        [this] { onToggleReviewed(); }, m_played ? ui::Btn::Gray : ui::Btn::Green, 0.f, 0.50f);
+    if (m_reviewedBtn) { menu->addChild(m_reviewedBtn); row2.push_back(m_reviewedBtn); }
+
+    auto* banUserBtn = ui::makeButton("Bloquear usuario", [this] { onBlockUser(); }, ui::Btn::Red, 0.f, 0.50f);
+    if (banUserBtn) { menu->addChild(banUserBtn); row2.push_back(banUserBtn); }
+
+    auto* banLvlBtn = ui::makeButton("Bloquear ID", [this] { onBlockLevel(); }, ui::Btn::Red, 0.f, 0.50f);
+    if (banLvlBtn) { menu->addChild(banLvlBtn); row2.push_back(banLvlBtn); }
+
+    auto* delBtn = ui::makeButton("Eliminar", [this] { onDelete(); }, ui::Btn::Red, 0.f, 0.50f);
+    if (delBtn) { menu->addChild(delBtn); row2.push_back(delBtn); }
+
+    ui::layoutButtonRow(row1, kPad, content.width - kPad, kActionsBottom + 42.f, 6.f, ui::RowAlign::Center);
+    ui::layoutButtonRow(row2, kPad, content.width - kPad, kActionsBottom + 14.f, 6.f, ui::RowAlign::Center);
+
+    scheduleUpdate();
     return true;
+}
+
+void TwitchMessagePopup::update(float dt) {
+    if (!kit::hasPopupAbove(this)) {
+        kit::stepWheelScroll(m_scroll, m_wheelTargetY, m_wheelTargetSet, dt);
+    }
+}
+
+bool TwitchMessagePopup::scrollWheel(float x, float y) {
+    if (kit::hasPopupAbove(this)) return false;
+    if (kit::queueWheelScroll(m_scroll, x, y, m_wheelTargetY, m_wheelTargetSet)) return true;
+    return PaimonPopup::scrollWheel(x, y);
+}
+
+void TwitchMessagePopup::onPlay() {
+    auto& mgr = TwitchRequestManager::get();
+    if (auto idx = mgr.indexForEntry(m_entryID)) {
+        onClose(nullptr);
+        playRequestAt(*idx, false);
+    } else {
+        PaimonNotify::show("Este pedido ya no esta en la cola", NotificationIcon::Warning);
+    }
+}
+
+void TwitchMessagePopup::onCopyID() {
+    if (geode::utils::clipboard::write(std::to_string(m_levelID))) {
+        PaimonNotify::show(fmt::format("ID {} copiada", m_levelID), NotificationIcon::Success);
+    }
+}
+
+void TwitchMessagePopup::onOpenVideo() {
+    if (!m_videoUrl.empty()) {
+        geode::utils::web::openLinkInBrowser(m_videoUrl);
+    }
+}
+
+void TwitchMessagePopup::refreshPinButton() {
+    if (!m_pinBtn) return;
+    if (auto* sprite = typeinfo_cast<ButtonSprite*>(m_pinBtn->getNormalImage())) {
+        sprite->setString(m_pinned ? "Desfijar" : "Fijar");
+        ui::setButtonSkin(m_pinBtn, m_pinned ? ui::Btn::Cyan : ui::Btn::Gray);
+    }
+}
+
+void TwitchMessagePopup::refreshReviewedButton() {
+    if (!m_reviewedBtn) return;
+    if (auto* sprite = typeinfo_cast<ButtonSprite*>(m_reviewedBtn->getNormalImage())) {
+        sprite->setString(m_played ? "Marcar pendiente" : "Marcar revisado");
+        ui::setButtonSkin(m_reviewedBtn, m_played ? ui::Btn::Gray : ui::Btn::Green);
+    }
+}
+
+void TwitchMessagePopup::onTogglePin() {
+    auto& mgr = TwitchRequestManager::get();
+    auto idx = mgr.indexForEntry(m_entryID);
+    if (!idx) {
+        PaimonNotify::show("Este pedido ya no esta en la cola", NotificationIcon::Warning);
+        return;
+    }
+    mgr.togglePinned(*idx);
+    m_pinned = !m_pinned;
+    refreshPinButton();
+    PaimonNotify::show(m_pinned ? "Pedido fijado arriba" : "Pedido desfijado", NotificationIcon::Success);
+}
+
+void TwitchMessagePopup::onMoveQueue() {
+    Ref<TwitchMessagePopup> self = this;
+    auto* popup = MoveQueuePopup::create(m_queue, [self](std::string target) {
+        if (!self || !self->getParent()) return;
+        auto& mgr = TwitchRequestManager::get();
+        auto idx = mgr.indexForEntry(self->m_entryID);
+        if (!idx) return;
+        auto err = mgr.moveToQueue(*idx, target);
+        if (err == "duplicate") {
+            PaimonNotify::show("Ese nivel ya esta en " + target, NotificationIcon::Warning);
+            return;
+        }
+        self->m_queue = target;
+        PaimonNotify::show("Movido a " + target, NotificationIcon::Success);
+    });
+    kit::showAbove(popup, this);
+}
+
+void TwitchMessagePopup::onToggleReviewed() {
+    auto& mgr = TwitchRequestManager::get();
+    auto idx = mgr.indexForEntry(m_entryID);
+    if (!idx) {
+        PaimonNotify::show("Este pedido ya no esta en la cola", NotificationIcon::Warning);
+        return;
+    }
+    m_played = !m_played;
+    mgr.setReviewed(*idx, m_played);
+    refreshReviewedButton();
+    PaimonNotify::show(m_played ? "Marcado como revisado" : "Marcado como pendiente",
+        NotificationIcon::Success);
+}
+
+void TwitchMessagePopup::onBlockUser() {
+    Ref<TwitchMessagePopup> self = this;
+    auto* confirm = geode::createQuickPopup(
+        "Bloquear usuario",
+        fmt::format("Bloquear a <cr>@{}</c> en {} y quitar este pedido?",
+            m_requester, platformName(m_platform)),
+        "Cancelar", "Bloquear",
+        [self](auto*, bool confirmed) {
+            if (!confirmed || !self || !self->getParent()) return;
+            auto& mgr = TwitchRequestManager::get();
+            mgr.blockUser(self->m_platform, self->m_requester, self->m_userID);
+            if (auto idx = mgr.indexForEntry(self->m_entryID)) mgr.remove(*idx);
+            PaimonNotify::show("Usuario bloqueado", NotificationIcon::Success);
+            self->onClose(nullptr);
+        },
+        false
+    );
+    kit::showAbove(confirm, this);
+}
+
+void TwitchMessagePopup::onBlockLevel() {
+    Ref<TwitchMessagePopup> self = this;
+    auto* confirm = geode::createQuickPopup(
+        "Bloquear nivel",
+        fmt::format("Bloquear el nivel <cr>ID {}</c> para que no vuelva a entrar y quitarlo?",
+            m_levelID),
+        "Cancelar", "Bloquear",
+        [self](auto*, bool confirmed) {
+            if (!confirmed || !self || !self->getParent()) return;
+            auto& mgr = TwitchRequestManager::get();
+            mgr.blockLevel(self->m_levelID);
+            if (auto idx = mgr.indexForEntry(self->m_entryID)) mgr.remove(*idx);
+            PaimonNotify::show("Nivel bloqueado", NotificationIcon::Success);
+            self->onClose(nullptr);
+        },
+        false
+    );
+    kit::showAbove(confirm, this);
+}
+
+void TwitchMessagePopup::onDelete() {
+    auto& mgr = TwitchRequestManager::get();
+    if (auto idx = mgr.indexForEntry(m_entryID)) {
+        mgr.remove(*idx);
+        PaimonNotify::show("Pedido eliminado", NotificationIcon::Info);
+    }
+    onClose(nullptr);
 }
 
 } // namespace paimon::twitch

@@ -808,6 +808,7 @@ void ProfileThumbs::processBinaryQueue() {
 
                             auto finalize = [this, accountID, decodeOk, texRef]
                                 (bool configSuccess, ProfileConfig const& finalConfig) {
+                                if (profileThumbsShouldAbort()) return;
                                 if (decodeOk && texRef) {
                                     this->cacheProfile(accountID, texRef, finalConfig.colorA,
                                         finalConfig.colorB, finalConfig.widthFactor);
@@ -897,6 +898,10 @@ void ProfileThumbs::processBinaryQueueIndividual() {
                 Ref<CCTexture2D> texRef = texture;
 
                 auto finalize = [this, accountID, success, texRef](bool configSuccess, ProfileConfig const& finalConfig) {
+                    if (profileThumbsShouldAbort()) {
+                        m_activeDownloads = std::max(0, m_activeDownloads - 1);
+                        return;
+                    }
                     if (success && texRef) {
                         this->cacheProfile(accountID, texRef, finalConfig.colorA, finalConfig.colorB, finalConfig.widthFactor);
                     }

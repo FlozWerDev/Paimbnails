@@ -3,13 +3,14 @@
 #include "../PhysicsConfig.hpp"
 #include "../PhysicsNative.hpp"
 #include "PhysicsObjectShapes.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/binding/EditorUI.hpp>
 
 #include <optional>
 #include <vector>
 
-class EditorUI;
 class GameObject;
 
 namespace paimon::editorphysics {
@@ -112,7 +113,7 @@ public:
     std::vector<CapturedBody> const& bodies() const;
 
 private:
-    geode::WeakRef<EditorUI> m_ui;
+    paimon::SafeNodeHandle<EditorUI> m_ui;
     std::vector<CapturedBody> m_bodies;
     std::optional<CaptureRole> m_pending;
 };

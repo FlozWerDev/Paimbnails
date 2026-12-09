@@ -10,6 +10,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace paimon::crash {
+bool isBetaBuild() { return false; }
+} // namespace paimon::crash
+
 namespace paimon::modules {
 
 char const* localizedName(Module const& mod) { return mod.name; }

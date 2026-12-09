@@ -187,5 +187,61 @@ int main() {
         assert(h.completes == 1 && h.stored == 0 && h.flow->stage() == LoginStage::Waiting);
     }
 
+    // 10. Manual mode preserves challengeToken and Waiting stage on transient retryable failure
+    {
+        Harness h;
+        h.delayedComplete = true;
+        h.flow->start(LoginMode::Manual);
+        assert(h.flow->stage() == LoginStage::Waiting);
+        h.flow->confirm();
+        h.completeCb({false, false, {}, {}, 0, {}, "Servidores de GD ocupados. Reintenta en unos segundos.", true});
+        assert(h.flow->stage() == LoginStage::Waiting);
+        assert(h.flow->challengeToken() == "signed.challenge.token");
+        assert(!h.flow->loggedIn() && h.deleted.empty());
+
+        h.delayedComplete = false;
+        h.flow->confirm();
+        assert(h.flow->loggedIn() && h.stored == 1);
+    }
+
+    // 11. Automatic mode retries transient retryable failure without deleting the comment early
+    {
+        Harness h;
+        h.delayedComplete = true;
+        h.flow->start(LoginMode::Automatic);
+        h.completeCb({false, false, {}, {}, 0, {}, "Servidores de GD ocupados. Reintenta en unos segundos.", true});
+        assert(h.flow->stage() == LoginStage::Waiting);
+        assert(h.flow->challengeToken() == "signed.challenge.token");
+        assert(h.deleted.empty());
+        assert(h.scheduled.size() == 1);
+
+        h.delayedComplete = false;
+        auto retry = std::move(h.scheduled.front());
+        h.scheduled.pop_front();
+        retry();
+        assert(h.flow->loggedIn() && h.stored == 1);
+        assert(h.deleted == std::vector<int>{901});
+    }
+
+    // 12. Automatic mode caps retryable non-pending failures at 3 attempts and cleans up comment
+    {
+        Harness h;
+        h.delayedComplete = true;
+        h.flow->start(LoginMode::Automatic);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            h.completeCb({false, false, {}, {}, 0, {}, "Servidores de GD ocupados. Reintenta en unos segundos.", true});
+            assert(h.flow->stage() == LoginStage::Waiting);
+            assert(h.scheduled.size() == 1);
+            auto retry = std::move(h.scheduled.front());
+            h.scheduled.pop_front();
+            retry();
+        }
+        h.completeCb({false, false, {}, {}, 0, {}, "Servidores de GD ocupados. Reintenta en unos segundos.", true});
+        assert(h.completes == 3);
+        assert(!h.flow->loggedIn() && h.flow->stage() == LoginStage::Finished);
+        assert(h.scheduled.empty());
+        assert(h.deleted == std::vector<int>{901});
+    }
+
     return 0;
 }

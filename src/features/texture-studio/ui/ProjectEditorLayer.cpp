@@ -20,6 +20,7 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/GLSLLoader.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "ParamSliderRow.hpp"
 
@@ -1353,7 +1354,7 @@ void ProjectEditorLayer::onPickImage() {
         Notification::create("Select a sprite first.", NotificationIcon::Info, 1.5f)->show();
         return;
     }
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
     std::string frameName = m_selected.frameName;
     pt::pickImage([weakSelf, frameName](
             geode::Result<std::optional<std::filesystem::path>> result) {
@@ -1453,7 +1454,7 @@ void ProjectEditorLayer::loadFusionForSelection() {
 
     std::string frameName = m_selected.frameName;
     std::string slotId = m_slotId;
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
     auto closed = m_closed;
 
     paimon::ThreadTracker::get().spawn([weakSelf, closed, slotId, frameName]() {
@@ -1718,7 +1719,7 @@ void ProjectEditorLayer::rebuildGrid() {
 void ProjectEditorLayer::requestThumbnails(std::vector<Entry> entries, int generation) {
     if (entries.empty()) return;
 
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
     auto thumbGeneration = m_thumbGeneration;
     auto closed = m_closed;
     auto project = m_project;
@@ -1959,7 +1960,7 @@ void ProjectEditorLayer::startSelectionPixelLoad() {
     auto customImagePath = SlotPaths::spriteImageFile(m_slotId, target.frameName);
     std::string frameName = target.frameName;
 
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
     paimon::ThreadTracker::get().spawn(
         [weakSelf, previewGeneration, closed, generation, sheet, frameName,
          wantCustomImage, customImagePath]() {
@@ -2104,7 +2105,7 @@ void ProjectEditorLayer::renderPreviewAfterDelay(float) {
     bool wantGpu = gpuPreviewWanted(setting, globalWouldTint);
     std::uint64_t maskFp = maskFingerprint(opts);
 
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
     paimon::ThreadTracker::get().spawn(
         [weakSelf, renderGeneration, closed, generation, pixels, customImg,
          frameInfo, opts, setting, hasSelection, globalWouldTint,
@@ -2287,7 +2288,7 @@ void ProjectEditorLayer::onAutoTune(CCObject*) {
     SpritePreviewOptions base = makePreviewOptions();
     auto pixels = m_previewPixels;
     auto closed = m_closed;
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
 
     paimon::ThreadTracker::get().spawn([weakSelf, closed, pixels, base]() {
         if (paimon::isRuntimeShuttingDown() || closed->load(std::memory_order_acquire)) return;
@@ -2331,7 +2332,7 @@ void ProjectEditorLayer::onExportJson(CCObject*) {
         m_project.name.empty() ? "pack" : m_project.name);
     defaultName += ".json";
 
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
     pt::saveJson(defaultName, [weakSelf](
             geode::Result<std::optional<std::filesystem::path>> result) {
         auto self = weakSelf.lock();
@@ -2394,7 +2395,7 @@ void ProjectEditorLayer::onGenerate(CCObject*) {
     setBusy(true);
 
     // capture by value, layer may be gone when export finishes.
-    WeakRef<ProjectEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<ProjectEditorLayer> weakSelf(this);
     auto generating = m_generating;
     std::string projectId = m_project.id;
     PackExportConfig cfgCopy = cfg;

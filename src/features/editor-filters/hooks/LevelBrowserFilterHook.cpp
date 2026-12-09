@@ -11,6 +11,8 @@
 #include "../ui/MyLevelFilterPopup.hpp"
 #include "../../editor-suite/EditorModule.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../ui/PaimonUI.hpp"
+#include "../../../utils/Localization.hpp"
 
 using namespace geode::prelude;
 
@@ -54,30 +56,65 @@ class $modify(PaimonMyLevelsFilterBrowser, LevelBrowserLayer) {
         }
         if (!show) return;
 
-        auto size = this->getContentSize();
-        auto panel = CCScale9Sprite::create("square02b_001.png");
-        panel->setID("paim-mylevels-filter-empty"_spr);
-        panel->setContentSize({360.f, 72.f});
-        panel->setColor({0, 0, 0});
-        panel->setOpacity(255);
-        panel->setPosition({size.width / 2.f, size.height / 2.f});
+        bool const es = Localization::get().getLanguage() == Localization::Language::SPANISH;
+        auto const size = this->getContentSize();
+        constexpr float kPanelW = 360.f;
+        constexpr float kPanelH = 76.f;
 
-        auto title = CCLabelBMFont::create("NO LEVELS MATCH", "bigFont.fnt");
-        title->setScale(0.52f);
-        title->setPosition({180.f, 54.f});
+        auto* panel = CCNode::create();
+        panel->setID("paim-mylevels-filter-empty"_spr);
+        panel->setContentSize({kPanelW, kPanelH});
+        panel->setAnchorPoint({0.5f, 0.5f});
+        panel->ignoreAnchorPointForPosition(false);
+        panel->setPosition({size.width / 2.f, size.height / 2.f});
+        panel->addChild(paimon::ui::makeInset({kPanelW, kPanelH}, 175), -1);
+
+        auto* title = CCLabelBMFont::create(
+            es ? "SIN NIVELES COINCIDENTES" : "NO LEVELS MATCH",
+            "bigFont.fnt"
+        );
+        title->setScale(0.50f);
+        title->setPosition({kPanelW * 0.5f, 57.f});
+        paimon::ui::shrinkLabelToFit(title, kPanelW - 24.f);
         panel->addChild(title);
 
-        auto hint = CCLabelBMFont::create("Adjust or clear the active filters", "chatFont.fnt");
-        hint->setScale(0.6f);
-        hint->setPosition({180.f, 36.f});
+        auto* hint = CCLabelBMFont::create(
+            es ? "Ajusta o limpia los filtros activos" : "Adjust or clear the active filters",
+            "chatFont.fnt"
+        );
+        hint->setScale(0.58f);
+        hint->setColor(paimon::ui::palette::muted);
+        hint->setPosition({kPanelW * 0.5f, 40.f});
+        paimon::ui::shrinkLabelToFit(hint, kPanelW - 24.f);
         panel->addChild(hint);
 
-        auto button = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("CHANGE FILTERS", "goldFont.fnt", "GJ_button_01.png", 0.55f),
-            this, menu_selector(PaimonMyLevelsFilterBrowser::onFilter));
-        auto menu = CCMenu::create();
-        menu->setPosition({180.f, 15.f});
-        menu->addChild(button);
+        auto* menu = paimon::ui::makeZeroMenu();
+        menu->setContentSize({kPanelW, kPanelH});
+
+        auto* clearBtn = paimon::ui::makeButton(
+            es ? "Limpiar" : "Clear",
+            [this] {
+                paimon::editorfilters::reset();
+                paimon::editorfilters::save();
+                if (this->m_searchObject) {
+                    this->m_searchObject->m_page = 0;
+                    this->loadPage(this->m_searchObject);
+                }
+            },
+            paimon::ui::Btn::Red, 0.f, 0.55f, "goldFont.fnt"
+        );
+        auto* filtersBtn = paimon::ui::makeButton(
+            es ? "Filtros" : "Filters",
+            [this] { this->onFilter(nullptr); },
+            paimon::ui::Btn::Green, 0.f, 0.55f, "goldFont.fnt"
+        );
+        menu->addChild(clearBtn);
+        menu->addChild(filtersBtn);
+        paimon::ui::layoutButtonRow(
+            {clearBtn, filtersBtn},
+            0.f, kPanelW, 18.f, 8.f,
+            paimon::ui::RowAlign::Center
+        );
         panel->addChild(menu);
 
         this->addChild(panel, 100);

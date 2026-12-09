@@ -516,12 +516,14 @@ class $modify(PaimonInfoLayer, InfoLayer) {
         ++m_fields->m_bgRequestToken;
     }
 
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override
     void keyBackClicked() {
         restoreMusicEffect();
         stopBackgroundUpdates();
         InfoLayer::keyBackClicked();
     }
+#endif
 
     void onClose(CCObject* sender) {
         restoreMusicEffect();

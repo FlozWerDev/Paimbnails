@@ -143,7 +143,7 @@ CaptureAssetBrowserPopup::~CaptureAssetBrowserPopup() {
 }
 
 void CaptureAssetBrowserPopup::restoreAllAssets() {
-    if (PlayLayer::get() && !s_originalAssetVisibilities.empty()) {
+    if (paimon::getLivePlayLayer() && !s_originalAssetVisibilities.empty()) {
         paimon::capture::restoreVisibility(s_originalAssetVisibilities);
     }
     s_originalAssetVisibilities.clear();
@@ -173,7 +173,7 @@ bool CaptureAssetBrowserPopup::init() {
 
     if (m_groups.empty()) {
         auto noLabel = CCLabelBMFont::create(
-            loc(PlayLayer::get() ? "assets.no_objects" : "assets.no_playlayer").c_str(),
+            loc(paimon::getLivePlayLayer() ? "assets.no_objects" : "assets.no_playlayer").c_str(),
             "bigFont.fnt");
         noLabel->setScale(0.4f);
         noLabel->setPosition({content.width * 0.5f, content.height * 0.5f});
@@ -305,14 +305,14 @@ void CaptureAssetBrowserPopup::onExit() {
 }
 
 bool CaptureAssetBrowserPopup::playLayerStillValid() const {
-    auto* pl = PlayLayer::get();
+    auto* pl = paimon::getLivePlayLayer();
     if (!pl) return false;
-    auto scanned = m_scannedPlayLayer.lock();
-    return scanned && scanned.data() == static_cast<CCNode*>(pl);
+    auto* scanned = m_scannedPlayLayer.get();
+    return scanned && scanned == static_cast<CCNode*>(pl);
 }
 
 void CaptureAssetBrowserPopup::scanObjects() {
-    auto* pl = PlayLayer::get();
+    auto* pl = paimon::getLivePlayLayer();
     if (!pl || !pl->m_objects) return;
 
     m_scannedPlayLayer = pl;
@@ -703,7 +703,11 @@ void CaptureAssetBrowserPopup::snapshotGroup(int groupIdx) {
     s_originalAssetVisibilities.reserve(
         s_originalAssetVisibilities.size() + group.objects.size());
     for (auto const& weak : group.objects) {
-        if (auto obj = weak.lock()) s_originalAssetVisibilities.push_back({obj.data(), obj->isVisible()});
+        if (auto obj = weak.lock()) {
+            s_originalAssetVisibilities.push_back({
+                paimon::SafeNodeHandle<cocos2d::CCNode>(obj.data()), obj->isVisible()
+            });
+        }
     }
 }
 

@@ -301,7 +301,6 @@ void ProgressBarConfigPopup::update(float dt) {
 void ProgressBarConfigPopup::createTabButtons() {
     auto content = m_mainLayer->getContentSize();
     float const topY = content.height - 104.f;
-    float const cx = content.width * 0.5f;
 
     auto* menu = CCMenu::create();
     menu->setPosition({0, 0});

@@ -11,6 +11,7 @@
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/CCMenuItemToggler.hpp>
 #include <Geode/cocos/sprite_nodes/CCSprite.h>
+#include <Geode/ui/ButtonBackgroundSprite.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <cmath>
@@ -25,8 +26,11 @@ constexpr float kHeight = 300.f;
 
 void setBtnLabel(CCMenuItemSpriteExtra* btn, char const* text) {
     if (!btn) return;
-    if (auto* bs = typeinfo_cast<ButtonSprite*>(btn->getNormalImage())) {
+    auto* normal = btn->getNormalImage();
+    if (auto* bs = typeinfo_cast<ButtonSprite*>(normal)) {
         bs->setString(text);
+    } else if (auto* bbs = typeinfo_cast<ButtonBackgroundSprite*>(normal)) {
+        bbs->setString(text ? text : "");
     }
 }
 
@@ -86,7 +90,7 @@ bool GlassConfigPopup::init() {
     m_mainLayer->addChild(tierLabel);
 
     m_tierButton = CCMenuItemSpriteExtra::create(
-        ButtonSprite::create(glassTierName(m_work.tier), "bigFont.fnt", "GJ_button_04.png", 0.7f),
+        paimon::ui::makeModernButtonSprite(glassTierName(m_work.tier), paimon::ui::Btn::Gray, 100.f, 0.7f, "bigFont.fnt"),
         this, menu_selector(GlassConfigPopup::onCycleTier));
     m_tierButton->setPosition({kWidth - 92.f, 222.f});
     menu->addChild(m_tierButton);
@@ -118,7 +122,7 @@ bool GlassConfigPopup::init() {
     m_mainLayer->addChild(tintLabel);
 
     m_tintButton = CCMenuItemSpriteExtra::create(
-        ButtonSprite::create("Pick", "bigFont.fnt", "GJ_button_01.png", 0.7f),
+        paimon::ui::makeModernButtonSprite("Pick", paimon::ui::Btn::Green, 0.f, 0.7f, "bigFont.fnt"),
         this, menu_selector(GlassConfigPopup::onPickTint));
     m_tintButton->setPosition({kWidth - 92.f, 158.f});
     menu->addChild(m_tintButton);
@@ -173,7 +177,7 @@ bool GlassConfigPopup::init() {
     m_mainLayer->addChild(previewLabel, 4);
 
     auto resetBtn = CCMenuItemSpriteExtra::create(
-        ButtonSprite::create("Reset", "bigFont.fnt", "GJ_button_06.png", 0.7f),
+        paimon::ui::makeModernButtonSprite("Reset", paimon::ui::Btn::Red, 0.f, 0.7f, "bigFont.fnt"),
         this, menu_selector(GlassConfigPopup::onReset));
     resetBtn->setPosition({78.f, 22.f});
     menu->addChild(resetBtn);

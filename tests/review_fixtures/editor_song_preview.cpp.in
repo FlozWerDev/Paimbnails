@@ -11,6 +11,7 @@ bool profileActive = false;
 bool videoActive = false;
 bool isEditorScene() { return editorScene; }
 bool isDynamicSongInteropActive() { return dynamicActive; }
+void setDynamicSongInteropActive(bool active) { dynamicActive = active; }
 bool isProfileMusicInteropActive() { return profileActive; }
 bool isVideoAudioInteropActive() { return videoActive; }
 }
@@ -26,10 +27,12 @@ struct GameManager {
 };
 struct DynamicSongManager {
     static inline bool s_selfPlayMusic = false;
-    bool validLayer = false, suspended = false;
+    bool validLayer = false, suspended = false, active = true, handingOff = false;
     static DynamicSongManager* get() { static DynamicSongManager manager; return &manager; }
     bool isInValidLayer() { return validLayer; }
     bool hasSuspendedPlayback() { return suspended; }
+    bool isActive() const { return active; }
+    bool isHandingOff() const { return handingOff; }
 };
 struct ProfileMusicManager {
     int stops = 0;
@@ -125,5 +128,16 @@ int main() {
     PreviewEngine self;
     self.playMusic("807662.mp3", true, 0.f, 0);
     assert(self.calls == 1);
+
+    // During gameplay handoff, menu music is blocked while the level song passes.
+    reset();
+    DynamicSongManager::get()->handingOff = true;
+    PreviewEngine handoffMenu;
+    handoffMenu.playMusic("menuLoop.mp3", true, 0.f, 0);
+    assert(handoffMenu.calls == 0);
+    PreviewEngine handoffLevel;
+    handoffLevel.playMusic("807662.mp3", true, 0.f, 0);
+    assert(handoffLevel.calls == 1);
+
     std::cout << "Editor song previews and menu audio ownership passed\n";
 }

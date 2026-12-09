@@ -14,13 +14,13 @@ class WebFeedbackPopup final : public PaimonPopup {
 public:
     static WebFeedbackPopup* create(LevelRequest request, cocos2d::CCTexture2D* texture,
         std::shared_ptr<uint8_t> rgba, int width, int height);
+    ~WebFeedbackPopup() override;
 
 protected:
     bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
     void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
     void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
     void ccTouchCancelled(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
-    void registerWithTouchDispatcher() override;
 
 private:
     enum class Tool { Pen, Circle };
@@ -33,8 +33,10 @@ private:
     bool init(LevelRequest request, cocos2d::CCTexture2D* texture,
         std::shared_ptr<uint8_t> rgba, int width, int height);
     void redraw();
+    void refreshToolUI();
+    void setSending(bool sending);
     void send(std::string decision);
-    void appendEmote(char const* emote);
+    void appendChip(char const* text);
     bool pointOnImage(cocos2d::CCPoint world, cocos2d::CCPoint& normalized) const;
 
     LevelRequest m_request;
@@ -43,6 +45,10 @@ private:
     int m_height = 0;
     cocos2d::CCNode* m_image = nullptr;
     cocos2d::CCDrawNode* m_marksNode = nullptr;
+    cocos2d::CCMenu* m_menu = nullptr;
+    CCMenuItemSpriteExtra* m_penBtn = nullptr;
+    CCMenuItemSpriteExtra* m_circleBtn = nullptr;
+    CCMenuItemSpriteExtra* m_colorBtn = nullptr;
     geode::TextInput* m_note = nullptr;
     geode::TextInput* m_reason = nullptr;
     geode::TextInput* m_percent = nullptr;

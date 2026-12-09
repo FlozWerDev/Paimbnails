@@ -424,7 +424,7 @@ CCNode* LevelHistoryPopup::makeStateBlock(float width) {
             {textX, kStateH - 34.f}, {0.f, 0.5f}, textW * 0.44f);
 
     if (!history.song.empty()) {
-        auto* chip = makeChip({"GJ_sMusicIcon_001.png", "GJ_musicOnBtn_001.png"},
+        auto* chip = makeChip({"GJ_musicOnBtn_001.png"},
                               history.song, kDim, 0.5f, 0.34f, textW * 0.46f);
         chip->setAnchorPoint({1.f, 0.5f});
         chip->setPosition({rightX, kStateH - 34.f});

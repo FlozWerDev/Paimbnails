@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include "../../../utils/SafeNodeHandle.hpp"
 
 namespace paimon::transitions::dynamic {
 
@@ -13,7 +14,7 @@ public:
     PanelOpenScope& operator=(PanelOpenScope const&) = delete;
     bool active() const { return m_active; }
 private:
-    cocos2d::CCNode* m_panel;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_panel;
     bool m_active;
 };
 
@@ -24,7 +25,7 @@ public:
     PanelShowGuard(PanelShowGuard const&) = delete;
     PanelShowGuard& operator=(PanelShowGuard const&) = delete;
 private:
-    FLAlertLayer* m_panel;
+    paimon::SafeNodeHandle<FLAlertLayer> m_panel;
     bool m_elasticity, m_action;
     PanelOpenScope m_scope;
 };
@@ -38,6 +39,8 @@ public:
 };
 
 bool isInFastBypass();
+bool isCapturingOffscreen();
+bool defersOpenToShowLayer(cocos2d::CCNode* panel);
 bool isPanelTransitionsEnabled();
 bool panelWillChange(cocos2d::CCNode* panel, cocos2d::CCNode* parent, bool opening);
 void panelDidOpen(cocos2d::CCNode* panel);

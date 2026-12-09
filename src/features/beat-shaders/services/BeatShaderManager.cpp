@@ -4,6 +4,7 @@
 
 #include "../../audio/services/PaimonAudio.hpp"
 #include "../../backgrounds/services/LayerBackgroundManager.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/Shaders.hpp"
 
 #include <Geode/Geode.hpp>
@@ -45,7 +46,7 @@ public:
         Ref<Shaders::ShaderBgSprite>     replacement;
         // weak on purpose: the swap node is a child of the same layer, so a
         // strong ref here would form a cycle and leak the layer.
-        WeakRef<cocos2d::CCNode>         parent;
+        paimon::SafeNodeHandle<cocos2d::CCNode> parent;
         int                              originalZOrder = 0;
     };
 

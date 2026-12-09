@@ -13,6 +13,10 @@ class CCLayer;
 class CCScene;
 }
 
+namespace geode {
+class ButtonBackgroundSprite;
+}
+
 namespace paimon::glass {
 
 class GlassNode;
@@ -43,6 +47,7 @@ void decorateRunningScene();
 // re-evaluates a sprite button's glyph/shape/skin tint when its display frame
 // changes dynamically (e.g. play <-> stop song toggle).
 void refreshSpritePlate(GlassNode* plate, cocos2d::CCSprite* sprite);
+void refreshButtonBgPlate(GlassNode* plate, geode::ButtonBackgroundSprite* button);
 
 // once per frame, before the scene draws: UI layers, popups, dropdowns,
 // dialogs and overlay notifications get their glass plates (strictly skipping

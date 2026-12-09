@@ -219,6 +219,12 @@ namespace {
         }
     };
 
+    bool canSafelyUpdateEditorZoom(EditorUI* ui) {
+        return ui && ui->m_editorLayer && ui->m_editorLayer->m_objectLayer
+            && ui->m_editorLayer->m_objectLayer->getParent() != nullptr
+            && ui->m_editorLayer->getParent() != nullptr;
+    }
+
     bool computeFilteredEditorZoom(EditorUI* ui, float& outZoom) {
         auto& ctrl = paimon::smoothscroll::SmoothScrollController::get();
         if (!ctrl.isEditorZoomReplay() || s_applyingFilteredEditorZoom) {
@@ -257,6 +263,7 @@ class $modify(PaimonFilteredEditorZoom, EditorUI) {
     }
 
     void updateZoom(float zoom) {
+        if (!std::isfinite(zoom) || !canSafelyUpdateEditorZoom(this)) return;
         float filtered = 0.f;
         if (!computeFilteredEditorZoom(this, filtered)) {
             EditorUI::updateZoom(zoom);
@@ -277,6 +284,10 @@ class $modify(PaimonFilteredEditorZoomPoint, EditorUI) {
     }
 
     void updateZoom(float zoom, cocos2d::CCPoint point) {
+        if (!std::isfinite(zoom) || !std::isfinite(point.x) || !std::isfinite(point.y)
+            || !canSafelyUpdateEditorZoom(this)) {
+            return;
+        }
         float filtered = 0.f;
         if (!computeFilteredEditorZoom(this, filtered)) {
             EditorUI::updateZoom(zoom, point);

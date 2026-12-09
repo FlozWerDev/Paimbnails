@@ -18,6 +18,7 @@
 #include "../layers/PaiConfigLayer.hpp"
 #include "../layers/PaimonHubLayer.hpp"
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../features/backgrounds/services/BackgroundConfigChanged.hpp"
 #include "../features/dynamic-ambient/services/AmbientAnalyzer.hpp"
 #include "../features/dynamic-ambient/services/AmbientRuntime.hpp"
@@ -35,6 +36,7 @@
 #include "../features/profiles/services/ProfileNameDecorator.hpp"
 #include "../features/updates/services/UpdateChecker.hpp"
 #include "../utils/AudioInterop.hpp"
+#include "../features/dynamic-songs/services/DynamicSongManager.hpp"
 #include "../utils/SpriteHelper.hpp"
 #include "../utils/Shaders.hpp"
 #include "../utils/PaimonNotification.hpp"
@@ -180,6 +182,16 @@ class $modify(PaimonMenuLayer, MenuLayer) {
                 setDynamicSongInteropActive(false);
                 setVideoAudioInteropActive(false);
             }
+            auto* dsm = DynamicSongManager::get();
+            if (dsm->isActive() && dsm->getState() != DynState::FadingOut) {
+                log::warn("[InteropWatchdog] DynamicSongManager stuck in state {} on MenuLayer entry - recovering",
+                          static_cast<int>(dsm->getState()));
+                if (dsm->isHandingOff()) {
+                    dsm->forceKill();
+                } else {
+                    dsm->stopSong();
+                }
+            }
         }
 
         if (!s_menuServicesInitialized && !s_menuServicesScheduled) {
@@ -235,7 +247,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         }
 
         this->updateBackground();
-        WeakRef<MenuLayer> weakMenu = this;
+        paimon::SafeNodeHandle<MenuLayer> weakMenu(this);
         m_fields->m_bgConfigSubscription = paimon::EventBus::get().subscribe<paimon::wallpaper::BackgroundConfigChanged>(
             [weakMenu](paimon::wallpaper::BackgroundConfigChanged const& ev) {
                 if (ev.layerKey != "menu") return;
@@ -250,7 +262,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         return true;
     }
 
-    void tickMenu(float dt) {
+    void tickMenu(float) {
         if (m_fields->m_adaptiveColors && m_fields->m_bgSprite &&
             ++m_fields->m_adaptiveFrameCounter >= 4) {
             m_fields->m_adaptiveFrameCounter = 0;
@@ -783,8 +795,8 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         bool adaptive = Mod::get()->getSavedValue<bool>("bg-adaptive-colors", false);
         m_fields->m_adaptiveColors = adaptive;
         if (adaptive && resolvedType == "custom" && !resolvedPath.empty()) {
-            // weakref across threads; lock only on the main thread
-            WeakRef<MenuLayer> safeThis = this;
+            // safe node handle across threads; lock only on the main thread
+            paimon::SafeNodeHandle<MenuLayer> safeThis(this);
             std::string pathCopy = resolvedPath;
             paimon::ThreadTracker::get().spawn([safeThis, pathCopy]() {
                 geode::utils::thread::setName("PaimonThumbDecode");

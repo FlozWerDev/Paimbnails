@@ -25,6 +25,7 @@ private:
     bool init(LevelEditorLayer* editor);
     ~TimelinePanel() override;
 
+    void cleanup() override;
     void onExit() override;
     void registerWithTouchDispatcher() override;
     bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;

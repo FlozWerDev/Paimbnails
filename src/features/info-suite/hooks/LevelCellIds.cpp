@@ -14,6 +14,8 @@
 #include <Geode/modify/MapPackCell.hpp>
 
 #include <string>
+#include <string_view>
+#include <typeinfo>
 
 using namespace geode::prelude;
 
@@ -48,11 +50,28 @@ CCLabelBMFont* findTitleLabel(CCNode* cell, std::string const& title) {
     return nullptr;
 }
 
+bool isDailyCellContext(CCNode* cell, GJGameLevel* level) {
+    if (level && (level->m_dailyID.value() > 0 || level->m_recallDailyID > 0)) {
+        return true;
+    }
+    CCNode* parent = cell ? cell->getParent() : nullptr;
+    for (int depth = 0; parent && depth < 10; ++depth, parent = parent->getParent()) {
+        std::string_view className(typeid(*parent).name());
+        if (className.find("DailyLevelNode") != std::string_view::npos ||
+            className.find("DailyLevelPage") != std::string_view::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // keep the badge under the cell so recycling removes it with the other content.
 void attachBadge(CCNode* cell, std::string const& title, int id) {
     if (!cell || id <= 0) return;
 
-    auto* titleLabel = inlinePlacement() ? findTitleLabel(cell, title) : nullptr;
+    float const cellHeight = cell->getContentSize().height;
+    bool const isCompactHeight = cellHeight > 0.f && cellHeight < 65.f;
+    auto* titleLabel = (!isCompactHeight && inlinePlacement()) ? findTitleLabel(cell, title) : nullptr;
     CCPoint anchor(1.f, 0.f);
     CCPoint position(cell->getContentSize().width - 6.f, 4.f);
     if (titleLabel) {
@@ -74,7 +93,7 @@ class $modify(PaimonInfoSuiteLevelCell, LevelCell) {
 
     void loadFromLevel(GJGameLevel* level) {
         LevelCell::loadFromLevel(level);
-        if (!levelIdsEnabled() || !level) return;
+        if (!levelIdsEnabled() || !level || isDailyCellContext(this, level)) return;
         attachBadge(this, std::string(level->m_levelName), level->m_levelID.value());
     }
 };

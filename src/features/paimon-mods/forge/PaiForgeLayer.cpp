@@ -45,15 +45,6 @@ float headerOf(GNode const& n) {
     return n.role == NodeRole::Hat ? Layout::kHatHeader : Layout::kHeader;
 }
 
-Slot slotOf(int type) {
-    switch (type) {
-        case 2: return Slot::Next;
-        case 3: return Slot::Body;
-        case 4: return Slot::Else;
-        default: return Slot::None;
-    }
-}
-
 } // namespace
 
 // ─────────────────────────────── lifecycle ───────────────────────────────

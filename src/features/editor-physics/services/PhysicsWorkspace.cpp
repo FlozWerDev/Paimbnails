@@ -98,15 +98,14 @@ Motion motionFor(CaptureRole role) {
 } // namespace
 
 PhysicsWorkspace& PhysicsWorkspace::get() {
-    // Heap-leaked so WeakRef<EditorUI> never runs in atexit after GD/WeakRefPool teardown.
+    // Heap-leaked so singleton state never runs in atexit after teardown.
     static auto* workspace = new PhysicsWorkspace();
     return *workspace;
 }
 
 void PhysicsWorkspace::bind(EditorUI* ui) {
-    auto current = m_ui.lock();
-    if (current && current.data() == ui) return;
-    m_ui = ui ? WeakRef<EditorUI>(ui) : WeakRef<EditorUI>();
+    if (m_ui.get() == ui) return;
+    m_ui = ui;
     m_bodies.clear();
     m_pending.reset();
 }
@@ -170,8 +169,7 @@ Result<std::vector<ResolvedBody>> PhysicsWorkspace::resolve(
         return Err("El Simulador de Fisicas esta desactivado.");
     }
     if (!ui || !ui->m_editorLayer) return Err("El editor ya no esta disponible.");
-    auto current = m_ui.lock();
-    if (!current || current.data() != ui) return Err("La seleccion pertenece a otro editor.");
+    if (m_ui.get() != ui) return Err("La seleccion pertenece a otro editor.");
     if (m_bodies.empty()) return Err("Primero captura el cuerpo A.");
 
     std::vector<ResolvedBody> resolved;

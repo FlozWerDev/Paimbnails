@@ -626,6 +626,7 @@ void buildPet(CCNode* c, float w) {
 }
 
 
+#if defined(GEODE_IS_DESKTOP)
 void buildCursor(CCNode* c, float w) {
     auto& cfg = CursorManager::get().config();
     auto save = [](){ CursorManager::get().saveConfig(); CursorManager::get().applyConfigLive(); };
@@ -664,6 +665,7 @@ void buildCursor(CCNode* c, float w) {
         },
         w));
 }
+#endif
 
 
 void buildScoreCells(CCNode* c, float w) {

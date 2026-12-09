@@ -349,7 +349,8 @@ void CaptureOverlay::playFlyToBottomRightAnimation() {
             clipW, clipH, kCornerR
         );
 
-        m_flyClipNode = CCClippingNode::create(stencil);
+        m_flyClipNode = stencil ? CCClippingNode::create(stencil) : nullptr;
+        if (!m_flyClipNode) return;
         m_flyClipNode->setAlphaThreshold(0.05f);
         m_flyClipNode->setContentSize({clipW, clipH});
         m_flyClipNode->setAnchorPoint({0.5f, 0.5f});

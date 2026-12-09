@@ -12,14 +12,14 @@ endif()
 
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Paimbnails VERSION 1.3.0)
+project(Paimbnails VERSION 1.3.1)
 
 # Allow Clang on Windows runners where MSVC STL is newer than the installed LLVM Clang.
 if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_definitions(_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
 endif()
 
-# Geometry Dash 2.2091 is supported by Geode SDK v6.0.0 or newer.
+# Geometry Dash 2.2091 is supported by Geode SDK v6.1.0 or newer.
 
 # cpm
 set(CPM_DOWNLOAD_VERSION 0.40.2)
@@ -162,7 +162,11 @@ if (PAIMBNAILS_EXTRA_WARNINGS)
     if (MSVC)
         target_compile_options(${PROJECT_NAME} PRIVATE /W4)
     else()
-        target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(${PROJECT_NAME} PRIVATE
+            -Wall -Wextra -Wpedantic
+            -Wno-dollar-in-identifier-extension
+            $<$<CXX_COMPILER_ID:Clang>:-Wno-gnu-statement-expression-from-macro-expansion>
+        )
     endif()
 endif()
 
@@ -319,13 +323,13 @@ if (NOT EXISTS "$ENV{GEODE_SDK}/VERSION")
 endif()
 file(READ "$ENV{GEODE_SDK}/VERSION" PAIMBNAILS_GEODE_SDK_VERSION)
 string(STRIP "${PAIMBNAILS_GEODE_SDK_VERSION}" PAIMBNAILS_GEODE_SDK_VERSION)
-if (PAIMBNAILS_GEODE_SDK_VERSION VERSION_LESS "6.0.0")
-    message(FATAL_ERROR "Paimbnails requires Geode SDK 6.0.0 or newer. Run: geode sdk update v6.0.0 && geode sdk install-binaries")
+if (PAIMBNAILS_GEODE_SDK_VERSION VERSION_LESS "6.1.0")
+    message(FATAL_ERROR "Paimbnails requires Geode SDK 6.1.0 or newer. Run: geode sdk update v6.1.0 && geode sdk install-binaries")
 endif()
 
 # Keep clean builds on the same reviewed .bro files; explicit local overrides
 # remain available for bindings development.
-set(PAIMBNAILS_BINDINGS_REVISION "ab98d45ccb3cab07162a7e2746ea61e423632ff9")
+set(PAIMBNAILS_BINDINGS_REVISION "cdedf9215596d7eca97503dabc52676135c6e791")
 if (NOT GEODE_BINDINGS_REPO_PATH AND NOT DEFINED ENV{GEODE_BINDINGS_REPO_PATH})
     CPMAddPackage(
         NAME bindings

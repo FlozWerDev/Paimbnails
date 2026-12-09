@@ -11,6 +11,7 @@
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/stb_image.h"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../services/GifArtVectorizer.hpp"
 #include "../services/GifImportHistory.hpp"
@@ -875,7 +876,7 @@ void GifImportPopup::recordActiveHistory(
     req.frameCount = std::max(1, static_cast<int>(source->frames.size()));
     req.options = m_options;
 
-    WeakRef<GifImportPopup> self = this;
+    paimon::SafeNodeHandle<GifImportPopup> self(this);
     auto sourcePtr = source;
     auto bytesPtr = sourceBytes;
     auto recordState = m_historyRecordState;

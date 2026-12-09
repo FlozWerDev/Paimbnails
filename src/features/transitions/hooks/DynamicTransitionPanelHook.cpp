@@ -1,6 +1,8 @@
 #include "../services/DynamicPanelTransitions.hpp"
 #include <Geode/modify/CCNode.hpp>
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
 #include <Geode/modify/CCBlockLayer.hpp>
+#endif
 #include <Geode/modify/GJDropDownLayer.hpp>
 #include <Geode/modify/EndLevelLayer.hpp>
 #include <Geode/modify/RetryLevelLayer.hpp>
@@ -15,8 +17,10 @@
 #include <Geode/modify/DialogLayer.hpp>
 #include <Geode/modify/ColorSelectLiveOverlay.hpp>
 #include <Geode/modify/PagedListPopup.hpp>
+#ifdef GEODE_IS_WINDOWS
 #include <Geode/modify/EditorWindowPopup.hpp>
 #include <Geode/modify/EmotePickerPopup.hpp>
+#endif
 #include <Geode/modify/IDNameBrowserPopup.hpp>
 #include <Geode/modify/LevelBadgePopup.hpp>
 #include <Geode/modify/MessageThreadsPage.hpp>
@@ -32,6 +36,7 @@ class $modify(PaimonDynamicPanelNodes, CCNode) {
     void addChild(CCNode* child, int z, int tag) {
         bool const animated = dynamic::isPanelTransitionsEnabled()
             && !dynamic::isInFastBypass()
+            && !dynamic::defersOpenToShowLayer(child)
             && dynamic::panelWillChange(child, this, true);
         CCNode::addChild(child, z, tag);
         if (animated) dynamic::panelDidOpen(child);
@@ -120,6 +125,11 @@ class $modify(PaimonDynamicPagedList, PagedListPopup) {
     void show() { dynamic::PanelShowGuard guard(this); PagedListPopup::show(); }
 };
 
+#ifdef GEODE_IS_WINDOWS
+// On ARM64, EditorWindowPopup::show (12B) and EmotePickerPopup::show (8B) are tail-call
+// stubs whose 16-byte TulipHook trampolines overwrite EditorWindowPopup::onExit and
+// EmotePickerPopup::onClose, causing SIGILL. FLAlertLayer::show and PaimonDynamicPanelNodes::addChild
+// already handle their open animations on non-Windows platforms.
 class $modify(PaimonDynamicEditorWindow, EditorWindowPopup) {
     void show() { dynamic::PanelShowGuard guard(this); EditorWindowPopup::show(); }
 };
@@ -127,6 +137,7 @@ class $modify(PaimonDynamicEditorWindow, EditorWindowPopup) {
 class $modify(PaimonDynamicEmotePicker, EmotePickerPopup) {
     void show() { dynamic::PanelShowGuard guard(this); EmotePickerPopup::show(); }
 };
+#endif
 
 class $modify(PaimonDynamicIDBrowser, IDNameBrowserPopup) {
     void show() { dynamic::PanelShowGuard guard(this); IDNameBrowserPopup::show(); }
@@ -171,6 +182,10 @@ class $modify(PaimonDynamicDropdown, GJDropDownLayer) {
     void showLayer(bool instant) {
         dynamic::PanelOpenScope scope(this, getParent());
         GJDropDownLayer::showLayer(scope.active() || instant);
+        if (scope.active() && m_mainLayer) {
+            m_mainLayer->stopAllActions();
+            m_mainLayer->setPosition(m_endPosition);
+        }
     }
 
     void hideLayer(bool instant) {
@@ -179,6 +194,7 @@ class $modify(PaimonDynamicDropdown, GJDropDownLayer) {
     }
 };
 
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
 class $modify(PaimonDynamicBlockingLayer, CCBlockLayer) {
     void showLayer(bool instant) {
         dynamic::PanelOpenScope scope(this, getParent());
@@ -190,3 +206,4 @@ class $modify(PaimonDynamicBlockingLayer, CCBlockLayer) {
         CCBlockLayer::hideLayer(animated || instant);
     }
 };
+#endif

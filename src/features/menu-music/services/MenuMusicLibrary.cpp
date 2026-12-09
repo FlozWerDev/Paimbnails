@@ -152,9 +152,13 @@ void MenuMusicLibrary::rebuildTrackIndex() {
 }
 
 void MenuMusicLibrary::markDirty() {
-    if (m_savePending) return;
+    if (m_savePending || paimon::isRuntimeShuttingDown()) return;
     m_savePending = true;
     Loader::get()->queueInMainThread([this] {
+        if (paimon::isRuntimeShuttingDown()) {
+            m_savePending = false;
+            return;
+        }
         if (m_savePending) {
             m_savePending = false;
             save();

@@ -25,6 +25,9 @@ $on_mod(Loaded) {
     listenForSettingChanges<std::string>("twitch-requests-tiktok-channel", +[](std::string) {
         TwitchRequestManager::get().restart(Platform::TikTok);
     });
+    listenForSettingChanges<std::string>("twitch-requests-tiktok-relay", +[](std::string) {
+        TwitchRequestManager::get().restart(Platform::TikTok);
+    });
     listenForSettingChanges<bool>("twitch-requests-web-enabled", +[](bool) {
         TwitchRequestManager::get().restartWebRequests();
     });
@@ -41,6 +44,8 @@ $on_game(Loaded) {
 }
 
 $on_game(Exiting) {
-    paimon::twitch::StreamOverlayServer::get().shutdown();
+    if (paimon::twitch::StreamOverlayServer::isInitialized()) {
+        paimon::twitch::StreamOverlayServer::get().shutdown();
+    }
     TwitchRequestManager::get().shutdown();
 }

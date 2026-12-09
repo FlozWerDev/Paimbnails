@@ -1,6 +1,7 @@
 #include "DynamicSongSubmerge.hpp"
 
 #include "DynamicSongConfig.hpp"
+#include "DynamicSongCore.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 
 #include <Geode/Geode.hpp>
@@ -15,22 +16,6 @@ namespace paimon::dynsong {
 
 namespace {
 
-constexpr float kDryCutoffHz = 22000.f;
-
-// sfxreverb takes its wet level in db; -80 is silence.
-float wetLevelDb(float percent) {
-    if (percent <= 0.01f) return -80.f;
-    return std::clamp(20.f * std::log10(percent / 100.f), -80.f, 0.f);
-}
-
-// frequency reads logarithmically, so a linear slide from 22 khz to 500 hz
-// spends almost the whole ramp in a range nobody can hear moving.
-float glideHz(float dry, float wetHz, float t) {
-    if (t <= 0.f) return dry;
-    if (t >= 1.f) return wetHz;
-    return dry * std::pow(wetHz / dry, t);
-}
-
 // ticker for the wetness ramp. registered straight with the scheduler because
 // the node never joins the scene tree (same trick the fade node uses).
 class SubmergeTickerNode : public cocos2d::CCNode {
@@ -43,7 +28,10 @@ public:
     }
 
     void start() {
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
+        auto* director = cocos2d::CCDirector::get();
+        if (!director) return;
+        auto* scheduler = director->getScheduler();
+        if (!scheduler) return;
         scheduler->unscheduleSelector(schedule_selector(SubmergeTickerNode::onTick), this);
         scheduler->scheduleSelector(
             schedule_selector(SubmergeTickerNode::onTick),
@@ -52,7 +40,10 @@ public:
     }
 
     void stop() {
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
+        auto* director = cocos2d::CCDirector::get();
+        if (!director) return;
+        auto* scheduler = director->getScheduler();
+        if (!scheduler) return;
         scheduler->unscheduleSelector(schedule_selector(SubmergeTickerNode::onTick), this);
     }
 
@@ -85,6 +76,17 @@ void SubmergeEffect::rampTo(float wet, float seconds) {
     if (m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
 
     wet = std::clamp(wet, 0.f, 1.f);
+    if (std::abs(wet - m_wet) <= 0.0001f) {
+        m_ramping = false;
+        m_wet = wet;
+        if (m_wet <= 0.0001f) {
+            stopTicker();
+            detachDsps();
+        } else if (ensureDsps()) {
+            applyWetness(m_wet);
+        }
+        return;
+    }
     if (seconds <= 0.016f) {
         snapTo(wet);
         return;
@@ -138,6 +140,12 @@ void SubmergeEffect::shutdown() {
     m_target = nullptr;
 }
 
+void SubmergeEffect::refreshParameters() {
+    if (m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
+    if (!m_attached || !isEngaged()) return;
+    applyWetness(m_wet);
+}
+
 void SubmergeEffect::tick(float dt) {
     if (!m_ramping) {
         if (m_wet <= 0.0001f) stopTicker();
@@ -148,11 +156,12 @@ void SubmergeEffect::tick(float dt) {
         return;
     }
 
-    m_elapsed += dt;
+    float const clampedDt = std::clamp(dt, 0.f, 0.05f);
+    m_elapsed += clampedDt;
     float const t = std::clamp(m_elapsed / std::max(m_duration, 0.016f), 0.f, 1.f);
     // quadratic ease-in-out, same shape as the volume fade so a dive that runs
     // alongside one moves with it.
-    float const eased = (t < 0.5f) ? (2.f * t * t) : (1.f - std::pow(-2.f * t + 2.f, 2.f) / 2.f);
+    float const eased = core::easeInOutQuad(t);
 
     m_wet = std::clamp(m_from + (m_to - m_from) * eased, 0.f, 1.f);
     applyWetness(m_wet);
@@ -181,7 +190,16 @@ bool SubmergeEffect::ensureDsps() {
 
     if (m_attached && m_attached != target) detachDsps();
     if (m_attached == target && m_lowpassDsp && m_highpassDsp && m_reverbDsp && m_gainDsp) {
-        return true;
+        float probe = 1.f;
+        if (m_attached->getPitch(&probe) == FMOD_OK) {
+            return true;
+        }
+        detachDsps();
+    }
+
+    float basePitch = 1.f;
+    if (target->getPitch(&basePitch) != FMOD_OK) {
+        return false;
     }
 
     auto create = [&](FMOD_DSP_TYPE type, FMOD::DSP*& out) {
@@ -196,9 +214,14 @@ bool SubmergeEffect::ensureDsps() {
         return false;
     }
 
+    // Initialize DSP parameters and bypass state BEFORE attaching so FMOD's
+    // default filter cutoffs never produce a 1-frame bandpass glitch on attach.
+    applyDspParameters(m_wet);
+
     // added head-first, so the last one in (gain) is applied last.
     // record m_attached before attaching so detachDsps() removes any partially
     // attached DSPs before releasing them if a subsequent addDSP() fails.
+    m_basePitch = std::clamp(basePitch, 0.25f, 4.f);
     m_attached = target;
     FMOD::DSP* chain[] = {m_lowpassDsp, m_highpassDsp, m_reverbDsp, m_gainDsp};
     for (auto* dsp : chain) {
@@ -210,18 +233,23 @@ bool SubmergeEffect::ensureDsps() {
         dsp->setActive(true);
     }
 
+    applyWetness(m_wet);
     return true;
 }
 
 void SubmergeEffect::detachDsps() {
     if (m_attached) {
-        m_attached->setPitch(1.f);
-        if (m_lowpassDsp)  m_attached->removeDSP(m_lowpassDsp);
-        if (m_highpassDsp) m_attached->removeDSP(m_highpassDsp);
-        if (m_reverbDsp)   m_attached->removeDSP(m_reverbDsp);
-        if (m_gainDsp)     m_attached->removeDSP(m_gainDsp);
+        float probe = 1.f;
+        if (m_attached->getPitch(&probe) == FMOD_OK) {
+            m_attached->setPitch(m_basePitch);
+            if (m_lowpassDsp)  m_attached->removeDSP(m_lowpassDsp);
+            if (m_highpassDsp) m_attached->removeDSP(m_highpassDsp);
+            if (m_reverbDsp)   m_attached->removeDSP(m_reverbDsp);
+            if (m_gainDsp)     m_attached->removeDSP(m_gainDsp);
+        }
         m_attached = nullptr;
     }
+    m_basePitch = 1.f;
 
     auto release = [](FMOD::DSP*& dsp) {
         if (!dsp) return;
@@ -234,35 +262,56 @@ void SubmergeEffect::detachDsps() {
     release(m_gainDsp);
 }
 
+void SubmergeEffect::applyDspParameters(float wet) {
+    auto const& sub = config().submerge;
+
+    if (m_lowpassDsp) {
+        float const cutoff = core::glideHz(core::kDryCutoffHz, sub.cutoffHz, wet);
+        m_lowpassDsp->setParameterFloat(FMOD_DSP_LOWPASS_CUTOFF, cutoff);
+        m_lowpassDsp->setParameterFloat(FMOD_DSP_LOWPASS_RESONANCE, 1.f);
+        m_lowpassDsp->setBypass(cutoff >= core::kDryCutoffHz - 10.f);
+    }
+
+    if (m_highpassDsp) {
+        float const highpass = core::glideHz(20.f, std::max(sub.highpassHz, 20.f), wet);
+        m_highpassDsp->setParameterFloat(FMOD_DSP_HIGHPASS_CUTOFF, highpass);
+        m_highpassDsp->setParameterFloat(FMOD_DSP_HIGHPASS_RESONANCE, 1.f);
+        m_highpassDsp->setBypass(highpass <= 20.5f);
+    }
+
+    if (m_reverbDsp) {
+        float const reverbMix = sub.reverbMix * wet;
+        m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DECAYTIME, 2200.f);
+        m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DIFFUSION, 80.f);
+        m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DENSITY, 80.f);
+        m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_HIGHCUT, 4000.f);
+        m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DRYLEVEL, 0.f);
+        m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_WETLEVEL, core::wetLevelDb(reverbMix));
+        m_reverbDsp->setBypass(reverbMix <= 0.5f);
+    }
+
+    if (m_gainDsp) {
+        float const gainDb = sub.duckDb * wet;
+        m_gainDsp->setParameterFloat(FMOD_DSP_FADER_GAIN, gainDb);
+        m_gainDsp->setBypass(std::abs(gainDb) < 0.05f);
+    }
+}
+
 void SubmergeEffect::applyWetness(float wet) {
     if (!m_attached) return;
 
+    float probe = 1.f;
+    if (m_attached->getPitch(&probe) != FMOD_OK) {
+        m_ramping = false;
+        m_wet = 0.f;
+        stopTicker();
+        detachDsps();
+        return;
+    }
+
     auto const& sub = config().submerge;
-
-    float const cutoff = glideHz(kDryCutoffHz, sub.cutoffHz, wet);
-    m_lowpassDsp->setParameterFloat(FMOD_DSP_LOWPASS_CUTOFF, cutoff);
-    m_lowpassDsp->setParameterFloat(FMOD_DSP_LOWPASS_RESONANCE, 1.f);
-    m_lowpassDsp->setBypass(cutoff >= kDryCutoffHz - 10.f);
-
-    float const highpass = glideHz(20.f, std::max(sub.highpassHz, 20.f), wet);
-    m_highpassDsp->setParameterFloat(FMOD_DSP_HIGHPASS_CUTOFF, highpass);
-    m_highpassDsp->setParameterFloat(FMOD_DSP_HIGHPASS_RESONANCE, 1.f);
-    m_highpassDsp->setBypass(highpass <= 20.5f);
-
-    float const reverbMix = sub.reverbMix * wet;
-    m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DECAYTIME, 2200.f);
-    m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DIFFUSION, 80.f);
-    m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DENSITY, 80.f);
-    m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_HIGHCUT, 4000.f);
-    m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_DRYLEVEL, 0.f);
-    m_reverbDsp->setParameterFloat(FMOD_DSP_SFXREVERB_WETLEVEL, wetLevelDb(reverbMix));
-    m_reverbDsp->setBypass(reverbMix <= 0.5f);
-
-    float const gainDb = sub.duckDb * wet;
-    m_gainDsp->setParameterFloat(FMOD_DSP_FADER_GAIN, gainDb);
-    m_gainDsp->setBypass(std::abs(gainDb) < 0.05f);
-
-    m_attached->setPitch(1.f + (sub.pitch - 1.f) * wet);
+    applyDspParameters(wet);
+    m_attached->setPitch(m_basePitch * (1.f + (sub.pitch - 1.f) * wet));
 }
 
 void SubmergeEffect::startTicker() {

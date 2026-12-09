@@ -88,6 +88,7 @@ void WebRequestSource::start() {
         return;
     }
     m_serverBase = HttpClient::get().getServerURL();
+    while (!m_serverBase.empty() && m_serverBase.back() == '/') m_serverBase.pop_back();
     if (m_callbacks.onStatus) m_callbacks.onStatus("Registrando tu pagina de requests...");
     registerHost();
 }
@@ -126,9 +127,13 @@ bool WebRequestSource::sendFeedback(std::string const& requestID, int levelID,
         .bodyString(body.dump(matjson::NO_INDENTATION));
     WebHelper::dispatch(std::move(request), "POST", m_serverBase + "/api/request-host/feedback",
         [callback = std::move(callback)](web::WebResponse response) mutable {
+            if (paimon::isRuntimeShuttingDown()) return;
             auto parsed = matjson::parse(response.string().unwrapOr(""));
             std::string error = parsed ? parsed.unwrap()["error"].asString().unwrapOr("") : "";
-            if (callback) callback(response.ok(), error.empty() ? "No se pudo enviar el feedback" : error);
+            if (callback) {
+                callback(response.ok(),
+                    response.ok() ? std::string{} : (error.empty() ? "No se pudo enviar el feedback" : error));
+            }
         });
     return true;
 }
@@ -187,6 +192,7 @@ void WebRequestSource::registerHost() {
             auto slug = parsed.unwrap()["slug"].asString().unwrapOr("");
             if (!slug.empty()) m_slug = std::move(slug);
             Mod::get()->setSavedValue<std::string>(tokenKey(m_accountID), newToken);
+            Mod::get()->setSavedValue<std::string>(kLegacyTokenKey, std::string{});
             paimon::requestDeferredModSave();
             if (parsed.unwrap()["rotated"].asBool().unwrapOr(false)) {
                 log::info("[WebRequests] el servidor creo un acceso nuevo para la pagina");
@@ -210,23 +216,33 @@ void WebRequestSource::handleRegisterError(int status, std::string code) {
     }
 
     std::string error = "No pudimos registrar tu pagina de requests";
+    bool permanent = false;
     if (code == "TOKEN_REQUIRED") {
         error = "Pulsa Verificar cuenta para recuperar el acceso a tu pagina";
+        permanent = true;
     } else if (code == "USERNAME_TAKEN") {
         error = "Otra cuenta de GD ya registro esa direccion";
+        Mod::get()->setSavedValue<std::string>(kLegacyTokenKey, std::string{});
+        paimon::requestDeferredModSave();
+        permanent = true;
     } else if (code == "ACCOUNT_MISMATCH" || code == "USERNAME_MISMATCH"
         || code == "ACCOUNT_NOT_FOUND") {
         error = "El servidor no pudo verificar tu cuenta de Geometry Dash";
+        Mod::get()->setSavedValue<std::string>(kLegacyTokenKey, std::string{});
+        paimon::requestDeferredModSave();
+        permanent = true;
     } else if (code == "VERIFY_FAILED") {
         error = "No se pudo comprobar tu cuenta; reintentando...";
     } else if (code == "RATE_LIMITED") {
         error = "Demasiados intentos seguidos; espera un momento";
     } else if (code == "AUTH_FAILED" || status == 401) {
         error = "El servidor rechazo la clave del mod";
+        permanent = true;
     } else if (status == 404) {
         error = "El servidor todavia no tiene la pagina de requests";
+        permanent = true;
     }
-    fail(std::move(error));
+    fail(std::move(error), permanent);
 }
 
 void WebRequestSource::connectSocket(std::string token) {
@@ -253,6 +269,7 @@ void WebRequestSource::connectSocket(std::string token) {
             if (life.expired()) return;
             m_open = true;
             onMain([this] {
+                if (m_stopped || !m_open) return;
                 if (m_callbacks.onReady) m_callbacks.onReady(m_slug);
             });
         },
@@ -270,7 +287,13 @@ void WebRequestSource::connectSocket(std::string token) {
             });
         }
     );
-    if (!started) fail("Web requests no esta disponible en esta plataforma");
+    if (!started) {
+#ifdef GEODE_IS_WINDOWS
+        fail("No se pudo conectar a tu pagina de requests");
+#else
+        fail("Web requests no esta disponible en esta plataforma");
+#endif
+    }
 }
 
 void WebRequestSource::handleMessage(std::string message) {
@@ -292,9 +315,11 @@ void WebRequestSource::handleMessage(std::string message) {
     incoming.message = body["message"].asString().unwrapOr("");
     incoming.video = body["video"].asString().unwrapOr("");
 
+    std::weak_ptr<uint8_t> life = m_life;
     std::string reason = m_callbacks.onRequest
         ? m_callbacks.onRequest(std::move(incoming))
         : "disabled";
+    if (life.expired() || m_stopped || !m_socket) return;
     auto reply = matjson::makeObject({
         {"type", "request-result"},
         {"requestId", requestID},
@@ -304,10 +329,11 @@ void WebRequestSource::handleMessage(std::string message) {
     m_socket->send(reply.dump(matjson::NO_INDENTATION));
 }
 
-void WebRequestSource::fail(std::string error) {
+void WebRequestSource::fail(std::string error, bool permanent) {
     if (m_stopped) return;
-    m_open = false;
-    if (m_callbacks.onError) m_callbacks.onError(std::move(error));
+    auto onError = std::move(m_callbacks.onError);
+    stop();
+    if (!paimon::isRuntimeShuttingDown() && onError) onError(std::move(error), permanent);
 }
 
 void WebRequestSource::onMain(std::function<void()> work) {

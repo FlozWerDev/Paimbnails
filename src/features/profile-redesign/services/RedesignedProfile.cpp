@@ -36,6 +36,7 @@
 #include "../../emotes/services/EmoteService.hpp"
 #include "../../profiles/services/OwnProfileStats.hpp"
 #include "../../collab-credits/ui/ProfileCollabStat.hpp"
+#include "../../achievements/ui/ProfileAchievementStat.hpp"
 #include "../../profiles/services/VanillaProfileLayout.hpp"
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/binding/CCScrollLayerExt.hpp>
@@ -1379,7 +1380,14 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
         addStat(diamonds, "GJ_diamondsIcon_001.png", {90, 245, 255}, "diamonds");
         addStat(userCoins, "GJ_coinsIcon2_001.png", {255, 255, 255}, "user-coins");
         addStat(secretCoins, "GJ_coinsIcon_001.png", {248, 138, 0}, "coins");
-        addStat(score->m_followers, "GJ_followIcon_001.png", {153, 226, 170}, "followers");
+        addStat(score->m_followerCount, "GJ_followIcon_001.png", {153, 226, 170}, "followers");
+        if (score->m_accountID > 0) {
+            auto const achChipID = fmt::format("{}rd-generated-stat-{}", ""_spr, statIndex++);
+            if (auto* achBtn = paimon::achievements::createRedesignedAchievementStatButton(
+                    score->m_accountID, std::string(score->m_userName), ownProfile, achChipID)) {
+                destination->addChild(achBtn);
+            }
+        }
         menu->updateLayout();
         secondary->updateLayout();
     }

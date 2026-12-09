@@ -3,9 +3,11 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/Base64.hpp"
+#include "../../../utils/GeodeTextInputSafe.hpp"
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/ThreadTracker.hpp"
+#include "../../../utils/UnicodeLabel.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 
@@ -15,6 +17,7 @@
 #include <functional>
 
 using namespace geode::prelude;
+namespace ui = paimon::ui;
 
 namespace paimon::twitch {
 
@@ -23,23 +26,13 @@ namespace {
 constexpr ccColor4F kInk[] = {
     {1.f, .16f, .16f, 1.f}, {1.f, .86f, .15f, 1.f}, {.12f, .92f, 1.f, 1.f}
 };
+constexpr char const* kColorNames[] = {"Color: Rojo", "Color: Amarillo", "Color: Cian"};
 constexpr uint8_t kRgb[][3] = {
     {255, 41, 41}, {255, 219, 38}, {31, 235, 255}
 };
 
 int childTouchPrio() {
     return CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2;
-}
-
-void addButton(CCMenu* menu, char const* label, CCPoint position,
-    std::function<void()> action, float scale = .62f,
-    paimon::ui::Btn skin = paimon::ui::Btn::Cyan) {
-    auto* sprite = paimon::ui::makeButtonSprite(label, skin, 0.f, scale, "bigFont.fnt");
-    if (!sprite) return;
-    auto* item = CCMenuItemExt::createSpriteExtra(sprite,
-        [action = std::move(action)](CCMenuItemSpriteExtra*) { action(); });
-    item->setPosition(position);
-    menu->addChild(item);
 }
 
 void writeDisk(std::vector<uint8_t>& rgba, int w, int h, int x, int y,
@@ -86,9 +79,15 @@ WebFeedbackPopup* WebFeedbackPopup::create(LevelRequest request,
     return nullptr;
 }
 
+WebFeedbackPopup::~WebFeedbackPopup() {
+    ui::detachGeodeTextInputsRecursive(this);
+}
+
 bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
     std::shared_ptr<uint8_t> rgba, int width, int height) {
-    if (!texture || !rgba || width <= 0 || height <= 0 || !PaimonPopup::init(510.f, 310.f)) return false;
+    if (!texture || !rgba || width <= 0 || height <= 0 || !PaimonPopup::init(510.f, 315.f)) {
+        return false;
+    }
     m_request = std::move(request);
     m_rgba = std::move(rgba);
     m_width = width;
@@ -98,87 +97,147 @@ bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
     addInfoButton("Feedback del nivel",
         "Marca la captura y manda tu veredicto a quien lo pidio desde la web.\n\n"
         "<cy>Pluma</c> y <cj>Circulo</c> dibujan sobre la imagen; <co>Color</c> cambia de "
-        "tinta y <cy>Deshacer</c> quita la ultima marca. Los emotes se añaden al comentario.\n\n"
+        "tinta y <cy>Deshacer</c> quita la ultima marca.\n\n"
         "<cj>Feedback</c> solo guarda nota y porcentaje; <cg>Aceptar</c> y <cr>Rechazar</c> "
         "cierran el pedido. El rechazo necesita un motivo.");
 
-    namespace ui = paimon::ui;
-
-    if (auto* frame = ui::makeInset({308.f, 177.f}, 120)) {
-        frame->setPosition({10.f, 88.f});
+    if (auto* frame = ui::makeInset({302.f, 174.f}, 125)) {
+        frame->setPosition({12.f, 92.f});
         m_mainLayer->addChild(frame, 1);
     }
 
-    float drawW = std::min(300.f, 169.f * width / height);
-    float drawH = drawW * height / width;
+    float const drawW = std::min(294.f, 166.f * width / height);
+    float const drawH = drawW * height / width;
     m_image = CCNode::create();
     m_image->setContentSize({drawW, drawH});
-    m_image->setPosition({14.f + (300.f - drawW) / 2.f, 92.f + (169.f - drawH) / 2.f});
+    m_image->setPosition({16.f + (294.f - drawW) / 2.f, 96.f + (166.f - drawH) / 2.f});
     m_mainLayer->addChild(m_image, 2);
+
     auto* preview = CCSprite::createWithTexture(texture);
     if (!preview) return false;
     preview->setAnchorPoint({0.f, 0.f});
-    preview->setScaleX(drawW / preview->getContentSize().width);
-    preview->setScaleY(drawH / preview->getContentSize().height);
+    preview->setScaleX(drawW / std::max(preview->getContentSize().width, 1.f));
+    preview->setScaleY(drawH / std::max(preview->getContentSize().height, 1.f));
     m_image->addChild(preview);
+
     m_marksNode = CCDrawNode::create();
     m_image->addChild(m_marksNode, 2);
 
-    if (auto* fields = ui::makeInset({182.f, 177.f}, 120)) {
-        fields->setPosition({320.f, 88.f});
+    if (auto* fields = ui::makeInset({182.f, 174.f}, 125)) {
+        fields->setPosition({320.f, 92.f});
         m_mainLayer->addChild(fields, 1);
     }
 
-    auto* menu = CCMenu::create();
-    menu->setPosition({0.f, 0.f});
-    menu->setTouchPriority(childTouchPrio());
-    m_mainLayer->addChild(menu, 5);
-    addButton(menu, "Pluma", {51.f, 73.f}, [this] { m_tool = Tool::Pen; });
-    addButton(menu, "Circulo", {132.f, 73.f}, [this] { m_tool = Tool::Circle; });
-    addButton(menu, "Color", {217.f, 73.f}, [this] { m_color = (m_color + 1) % 3; });
-    addButton(menu, "Deshacer", {300.f, 73.f}, [this] {
+    m_menu = ui::makeZeroMenu("web-feedback-menu");
+    m_menu->setTouchPriority(childTouchPrio());
+    m_mainLayer->addChild(m_menu, 5);
+
+    std::vector<CCMenuItem*> drawTools;
+    m_penBtn = ui::makeButton("Pluma", [this] { m_tool = Tool::Pen; refreshToolUI(); },
+        ui::Btn::Green, 62.f, 0.52f);
+    m_circleBtn = ui::makeButton("Circulo", [this] { m_tool = Tool::Circle; refreshToolUI(); },
+        ui::Btn::Gray, 64.f, 0.52f);
+    m_colorBtn = ui::makeButton(kColorNames[m_color], [this] {
+        m_color = (m_color + 1) % 3;
+        refreshToolUI();
+    }, ui::Btn::Cyan, 92.f, 0.48f);
+    auto* undoBtn = ui::makeButton("Deshacer", [this] {
         if (!m_marks.empty()) m_marks.pop_back();
         redraw();
-    });
-    addButton(menu, ":)", {343.f, 91.f}, [this] { appendEmote(" 🙂"); }, .48f, ui::Btn::Pink);
-    addButton(menu, "<3", {402.f, 91.f}, [this] { appendEmote(" ❤️"); }, .48f, ui::Btn::Pink);
-    addButton(menu, "!", {461.f, 91.f}, [this] { appendEmote(" 🔥"); }, .48f, ui::Btn::Pink);
+    }, ui::Btn::Gray, 70.f, 0.48f);
+
+    for (auto* b : {m_penBtn, m_circleBtn, m_colorBtn, undoBtn}) {
+        if (b) {
+            m_menu->addChild(b);
+            drawTools.push_back(b);
+        }
+    }
+    ui::layoutButtonRow(drawTools, 12.f, 314.f, 70.f, 4.f, ui::RowAlign::Center);
+
+    std::vector<CCMenuItem*> quickChips;
+    for (char const* chip : {"GG", "Buen deco", "Divertido"}) {
+        if (auto* b = ui::makeButton(chip, [this, chip] { appendChip(chip); },
+                ui::Btn::Pink, 0.f, 0.46f)) {
+            m_menu->addChild(b);
+            quickChips.push_back(b);
+        }
+    }
+    ui::layoutButtonRow(quickChips, 320.f, 502.f, 70.f, 4.f, ui::RowAlign::Center);
 
     auto addLabel = [this](char const* text, float y) {
-        auto* label = paimon::ui::makeLabel(text, 180.f, .35f);
-        label->setAnchorPoint({0.f, .5f});
-        label->setPosition({335.f, y});
+        auto* label = ui::makeLabel(text, 166.f, 0.34f);
+        label->setAnchorPoint({0.f, 0.5f});
+        label->setPosition({328.f, y});
         m_mainLayer->addChild(label, 3);
     };
-    addLabel("Feedback", 252.f);
-    m_note = TextInput::create(170.f, "Comentario...", "chatFont.fnt");
+
+    addLabel("Feedback", 254.f);
+    m_note = TextInput::create(166.f, "Comentario...", "chatFont.fnt");
+    if (!m_note) return false;
+    ui::enableUnicodeTextInput(m_note, CommonFilter::Text);
     m_note->setMaxCharCount(255);
-    m_note->setPosition({412.f, 226.f});
+    m_note->setPosition({411.f, 232.f});
     m_mainLayer->addChild(m_note, 3);
-    addLabel("Motivo", 201.f);
-    m_reason = TextInput::create(170.f, "Opcional", "chatFont.fnt");
+
+    addLabel("Motivo (para rechazar)", 204.f);
+    m_reason = TextInput::create(166.f, "Opcional", "chatFont.fnt");
+    if (!m_reason) return false;
+    ui::enableUnicodeTextInput(m_reason, CommonFilter::Text);
     m_reason->setMaxCharCount(120);
-    m_reason->setPosition({412.f, 175.f});
+    m_reason->setPosition({411.f, 182.f});
     m_mainLayer->addChild(m_reason, 3);
-    addLabel("Porcentaje", 151.f);
-    m_percent = TextInput::create(170.f, "0-100", "chatFont.fnt");
+
+    addLabel("Porcentaje", 154.f);
+    m_percent = TextInput::create(166.f, "0-100", "chatFont.fnt");
+    if (!m_percent) return false;
     m_percent->setFilter("0123456789");
     m_percent->setMaxCharCount(3);
     m_percent->setString(std::to_string(m_request.percent));
-    m_percent->setPosition({412.f, 126.f});
+    m_percent->setPosition({411.f, 132.f});
     m_mainLayer->addChild(m_percent, 3);
 
-    addButton(menu, "Feedback", {80.f, 30.f}, [this] { send("feedback"); }, .72f, ui::Btn::Cyan);
-    addButton(menu, "Aceptar", {250.f, 30.f}, [this] { send("accepted"); }, .72f, ui::Btn::Green);
-    addButton(menu, "Rechazar", {425.f, 30.f}, [this] { send("rejected"); }, .72f, ui::Btn::Red);
+    std::vector<CCMenuItem*> verdicts;
+    auto* fbBtn = ui::makeButton("Feedback", [this] { send("feedback"); }, ui::Btn::Cyan, 140.f, 0.68f);
+    auto* accBtn = ui::makeButton("Aceptar", [this] { send("accepted"); }, ui::Btn::Green, 140.f, 0.68f);
+    auto* rejBtn = ui::makeButton("Rechazar", [this] { send("rejected"); }, ui::Btn::Red, 140.f, 0.68f);
+    for (auto* b : {fbBtn, accBtn, rejBtn}) {
+        if (b) {
+            m_menu->addChild(b);
+            verdicts.push_back(b);
+        }
+    }
+    ui::layoutButtonRow(verdicts, 16.f, 494.f, 30.f, 12.f, ui::RowAlign::Center);
+
+    refreshToolUI();
     return true;
 }
 
-void WebFeedbackPopup::appendEmote(char const* emote) {
-    if (!m_note) return;
-    std::string text(m_note->getString());
-    text += emote;
-    m_note->setString(text);
+void WebFeedbackPopup::refreshToolUI() {
+    ui::setButtonSkin(m_penBtn, m_tool == Tool::Pen ? ui::Btn::Green : ui::Btn::Gray);
+    ui::setButtonSkin(m_circleBtn, m_tool == Tool::Circle ? ui::Btn::Green : ui::Btn::Gray);
+    if (m_colorBtn) {
+        if (auto* sprite = typeinfo_cast<ButtonSprite*>(m_colorBtn->getNormalImage())) {
+            sprite->setString(kColorNames[m_color]);
+        }
+        constexpr ui::Btn colorSkins[] = {ui::Btn::Red, ui::Btn::Cyan, ui::Btn::Blue};
+        ui::setButtonSkin(m_colorBtn, colorSkins[m_color]);
+    }
+}
+
+void WebFeedbackPopup::setSending(bool sending) {
+    m_sending = sending;
+    if (m_menu) m_menu->setEnabled(!sending);
+    if (m_note) m_note->setEnabled(!sending);
+    if (m_reason) m_reason->setEnabled(!sending);
+    if (m_percent) m_percent->setEnabled(!sending);
+}
+
+void WebFeedbackPopup::appendChip(char const* text) {
+    if (!m_note || !text) return;
+    std::string current(m_note->getString());
+    if (!current.empty() && current.back() != ' ') current += ' ';
+    current += text;
+    m_note->setString(current);
 }
 
 bool WebFeedbackPopup::pointOnImage(CCPoint world, CCPoint& normalized) const {
@@ -190,22 +249,22 @@ bool WebFeedbackPopup::pointOnImage(CCPoint world, CCPoint& normalized) const {
     return true;
 }
 
-void WebFeedbackPopup::registerWithTouchDispatcher() {
-    auto* dispatcher = CCDirector::get()->getTouchDispatcher();
-    dispatcher->addTargetedDelegate(this, dispatcher->getTargetPrio() - 1, true);
-}
-
-bool WebFeedbackPopup::ccTouchBegan(CCTouch* touch, CCEvent*) {
+bool WebFeedbackPopup::ccTouchBegan(CCTouch* touch, CCEvent* event) {
+    if (!PaimonPopup::ccTouchBegan(touch, event)) return false;
     CCPoint point;
-    if (!isVisible() || m_sending || !pointOnImage(touch->getLocation(), point)) return false;
-    m_marks.push_back({m_tool, m_color, {point, point}});
-    m_drawing = true;
-    redraw();
+    if (!m_sending && pointOnImage(touch->getLocation(), point)) {
+        m_marks.push_back({m_tool, m_color, {point, point}});
+        m_drawing = true;
+        redraw();
+    }
     return true;
 }
 
-void WebFeedbackPopup::ccTouchMoved(CCTouch* touch, CCEvent*) {
-    if (!m_drawing || m_marks.empty()) return;
+void WebFeedbackPopup::ccTouchMoved(CCTouch* touch, CCEvent* event) {
+    if (!m_drawing || m_marks.empty()) {
+        PaimonPopup::ccTouchMoved(touch, event);
+        return;
+    }
     auto local = m_image->convertToNodeSpace(touch->getLocation());
     auto size = m_image->getContentSize();
     CCPoint point{std::clamp(local.x / size.width, 0.f, 1.f),
@@ -216,8 +275,15 @@ void WebFeedbackPopup::ccTouchMoved(CCTouch* touch, CCEvent*) {
     redraw();
 }
 
-void WebFeedbackPopup::ccTouchEnded(CCTouch*, CCEvent*) { m_drawing = false; }
-void WebFeedbackPopup::ccTouchCancelled(CCTouch*, CCEvent*) { m_drawing = false; }
+void WebFeedbackPopup::ccTouchEnded(CCTouch* touch, CCEvent* event) {
+    m_drawing = false;
+    PaimonPopup::ccTouchEnded(touch, event);
+}
+
+void WebFeedbackPopup::ccTouchCancelled(CCTouch* touch, CCEvent* event) {
+    m_drawing = false;
+    PaimonPopup::ccTouchCancelled(touch, event);
+}
 
 void WebFeedbackPopup::redraw() {
     if (!m_marksNode || !m_image) return;
@@ -259,7 +325,7 @@ void WebFeedbackPopup::send(std::string decision) {
             return;
         }
     }
-    m_sending = true;
+    setSending(true);
     PaimonNotify::show("Preparando feedback...", NotificationIcon::Info);
     auto marks = m_marks;
     auto rgba = m_rgba;
@@ -311,7 +377,7 @@ void WebFeedbackPopup::send(std::string decision) {
             auto popup = weak.lock();
             if (!popup) return;
             if (!encoded) {
-                popup->m_sending = false;
+                popup->setSending(false);
                 PaimonNotify::show("No se pudo preparar la captura", NotificationIcon::Error);
                 return;
             }
@@ -320,23 +386,20 @@ void WebFeedbackPopup::send(std::string decision) {
                 [weak, request, decision, percent](bool success, std::string error) {
                     auto popup = weak.lock();
                     if (!success) {
-                        if (popup) popup->m_sending = false;
+                        if (popup) popup->setSending(false);
                         PaimonNotify::show(error.c_str(), NotificationIcon::Error);
                         return;
                     }
                     auto& manager = TwitchRequestManager::get();
-                    auto requests = manager.requests();
-                    for (size_t i = 0; i < requests.size(); ++i) {
-                        if (requests[i].webRequestID != request.webRequestID) continue;
-                        if (decision == "feedback") manager.setPercent(i, percent);
-                        else manager.markPlayed(i, percent);
-                        break;
+                    if (auto idx = manager.indexForEntry(request.entryID)) {
+                        if (decision == "feedback") manager.setPercent(*idx, percent);
+                        else manager.markPlayed(*idx, percent);
                     }
                     PaimonNotify::show("Feedback enviado", NotificationIcon::Success);
                     if (popup) popup->onClose(nullptr);
                 });
             if (!started) {
-                popup->m_sending = false;
+                popup->setSending(false);
                 PaimonNotify::show("Conecta tu pagina de requests", NotificationIcon::Error);
             }
         });

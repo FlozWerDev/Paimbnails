@@ -28,7 +28,10 @@
 #include <Geode/binding/UILayer.hpp>
 #include <Geode/cocos/extensions/GUI/CCControlExtension/CCScale9Sprite.h>
 #include <Geode/ui/BasedButtonSprite.hpp>
+#include <Geode/ui/Button.hpp>
+#include <Geode/ui/ButtonBackgroundSprite.hpp>
 #include <Geode/ui/General.hpp>
+#include <Geode/ui/Label.hpp>
 #include <Geode/ui/NineSlice.hpp>
 #include <Geode/ui/Notification.hpp>
 #include <Geode/ui/OverlayManager.hpp>
@@ -98,6 +101,8 @@ enum NodeTrait : std::uint32_t {
     kTraitSprite = 1u << 15,
     kTraitScroll = 1u << 16,
     kTraitTableCell = 1u << 17,   // list rows (LevelCell, CommentCell, score cells...)
+    kTraitButtonBgSprite = 1u << 18,
+    kTraitGeodeButton = 1u << 19,
 };
 
 std::uint32_t computeTraits(CCNode* node) {
@@ -111,10 +116,12 @@ std::uint32_t computeTraits(CCNode* node) {
         typeinfo_cast<GJDifficultySprite*>(node), kTraitGameplay);
     set(typeinfo_cast<FLAlertLayer*>(node) || typeinfo_cast<GJDropDownLayer*>(node) ||
         typeinfo_cast<DialogLayer*>(node), kTraitOverlay);
-    set(typeinfo_cast<CCLabelBMFont*>(node), kTraitLabel);
+    set(typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<geode::Label*>(node), kTraitLabel);
     set(typeinfo_cast<CCSpriteBatchNode*>(node), kTraitBatch);
     set(typeinfo_cast<GlassNode*>(node), kTraitGlass);
     set(typeinfo_cast<ButtonSprite*>(node), kTraitButtonSprite);
+    set(typeinfo_cast<ButtonBackgroundSprite*>(node), kTraitButtonBgSprite);
+    set(typeinfo_cast<geode::Button*>(node), kTraitGeodeButton);
     set(typeinfo_cast<CCMenuItemSprite*>(node), kTraitMenuItemSprite);
     set(typeinfo_cast<Slider*>(node), kTraitSlider);
     set(typeinfo_cast<Scrollbar*>(node), kTraitScrollbar);
@@ -521,6 +528,21 @@ bool decorateButtonLeaf(CCNode* node) {
         if (!buttonSpriteDecorated(bs)) decorateButtonSprite(bs);
         return true;
     }
+    if (traits & kTraitButtonBgSprite) {
+        if (!hasGlassPlate(node)) {
+            auto* bbs = typeinfo_cast<ButtonBackgroundSprite*>(node);
+            if (!bbs || (!bbs->getParent() && (LevelEditorLayer::get() != nullptr || PlayLayer::get() != nullptr))) {
+                return true;
+            }
+            if (auto* bg = bbs->getBG()) {
+                if (auto* plate = attachGlass(bbs, GlassKind::Button, GlassScope::Buttons)) {
+                    plate->setShape(GlassShape::Auto);
+                    plate->setSkinColor(skinColorOf(bg));
+                }
+            }
+        }
+        return true;
+    }
     // a plate re-classifies its sprite itself when the frame changes, so a
     // rescan skips the string matching. Only contour glass chosen for lack
     // of an overlay child is looked at again, in case the child arrived.
@@ -750,9 +772,10 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
             continue;
         }
         // a plain node (CCMenu, CCNode, CCLayer...) only leads to its children.
-        constexpr std::uint32_t kInteresting = kTraitButtonSprite | kTraitMenuItemSprite |
-            kTraitSlider | kTraitScrollbar | kTraitTextInput | kTraitListBorders | kTraitSongWidget |
-            kTraitCommentList | kTraitListLayer | kTraitSlice | kTraitSprite | kTraitTableCell;
+        constexpr std::uint32_t kInteresting = kTraitButtonSprite | kTraitButtonBgSprite |
+            kTraitGeodeButton | kTraitMenuItemSprite | kTraitSlider | kTraitScrollbar |
+            kTraitTextInput | kTraitListBorders | kTraitSongWidget | kTraitCommentList |
+            kTraitListLayer | kTraitSlice | kTraitSprite | kTraitTableCell;
         if (!(traits & kInteresting)) {
             pushChildren(node, depth + 1, item.inScroll || (traits & kTraitScroll) != 0);
             continue;
@@ -762,6 +785,19 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
             auto* bs = typeinfo_cast<ButtonSprite*>(node);
             // decorated buttons keep their plate; skin swaps go through updateBGImage.
             if (allowButtons && !buttonSpriteDecorated(bs)) decorateButtonSprite(bs);
+            continue;
+        }
+        if (traits & kTraitButtonBgSprite) {
+            if (allowButtons && !hasGlassPlate(node)) decorateButtonLeaf(node);
+            continue;
+        }
+        if (traits & kTraitGeodeButton) {
+            auto* btn = typeinfo_cast<geode::Button*>(node);
+            if (auto* display = btn ? btn->getDisplayNode() : nullptr) {
+                if (allowButtons) decorateSpriteButtonImage(display);
+                continue;
+            }
+            pushChildren(node, depth + 1, item.inScroll);
             continue;
         }
         if (traits & kTraitMenuItemSprite) {
@@ -1071,6 +1107,11 @@ void refreshSpritePlate(GlassNode* plate, CCSprite* sprite) {
     if (!plate || !sprite) return;
     auto const spec = classifyButtonSpriteImage(sprite);
     if (spec.match) applySpriteSpec(plate, sprite, spec);
+}
+
+void refreshButtonBgPlate(GlassNode* plate, ButtonBackgroundSprite* button) {
+    if (!plate || !button) return;
+    plate->setSkinColor(button->getBG() ? skinColorOf(button->getBG()) : std::nullopt);
 }
 
 CCNode* decoratePopup(FLAlertLayer* popup) {

@@ -1,10 +1,10 @@
 {
-  "geode": "6.0.0",
+  "geode": "6.1.0",
   "gd": {
     "win": "2.2091",
     "android": "2.2091"
   },
-  "version": "v1.3.0",
+  "version": "v1.3.1",
   "id": "flozwer.paimbnails2",
   "name": "Paimbnails",
   "developer": "FlozWer",
@@ -384,6 +384,12 @@
       "type": "bool",
       "name": "Smooth UI",
       "description": "Enables the Smooth UI control center in Paimon Hub > Extras: softer popups, button motion, smooth scroll, blur fades, and transition tuning.",
+      "default": true
+    },
+    "snow-enabled": {
+      "type": "bool",
+      "name": "Interactive Snow",
+      "description": "Soft falling snow that gently accumulates on menu buttons and can be brushed away with your mouse or finger.",
       "default": true
     },
     "colorful-icons-enabled": {

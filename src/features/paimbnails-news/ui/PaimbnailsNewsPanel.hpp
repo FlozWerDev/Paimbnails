@@ -22,6 +22,7 @@ public:
     std::string const& channelId() const { return m_channelId; }
 
 protected:
+    using cocos2d::CCNode::init;
     bool init(cocos2d::CCSize const& size, std::string channelId);
 
     void requestFeed(bool force);

@@ -919,7 +919,7 @@ void NowPlayingToast::buildText(NowPlayingToastContent const& content) {
         float iconOffset = 0.f;
         if (spec.hasPrefixIcon) {
             m_prefixIcon = paimon::SpriteHelper::createWithFallback(
-                "GJ_sMusicIcon_001.png", "GJ_musicIcon_001.png");
+                "GJ_musicIcon_001.png", "GJ_musicOnBtn_001.png");
             if (m_prefixIcon) {
                 CCSize const sz = m_prefixIcon->getContentSize();
                 float const s = 9.5f / std::max({sz.width, sz.height, 1.f});
@@ -1030,7 +1030,7 @@ void NowPlayingToast::buildArtwork() {
 
 void NowPlayingToast::buildSparkles() {
     for (auto& star : m_sparkles) {
-        star = paimon::SpriteHelper::createWithFallback("GJ_sStar_001.png", "particle_01_001.png");
+        star = paimon::SpriteHelper::safeCreateWithFrameName("particle_01_001.png");
         if (star) {
             star->setColor({255, 232, 115});
             star->setBlendFunc({GL_SRC_ALPHA, GL_ONE});

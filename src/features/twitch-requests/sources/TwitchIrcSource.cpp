@@ -79,20 +79,29 @@ void TwitchIrcSource::start() {
 
     bool const started = m_socket->connect(
         std::move(options),
-        [this] { onMain([this] { handleOpen(); }); },
-        [this](std::string message) {
+        [this, life = lifeToken()] {
+            if (life.expired()) return;
+            onMain([this] { handleOpen(); });
+        },
+        [this, life = lifeToken()](std::string message) {
+            if (life.expired()) return;
             onMain([this, message = std::move(message)]() mutable {
                 handleMessage(std::move(message));
             });
         },
-        [this](std::string error) {
+        [this, life = lifeToken()](std::string error) {
+            if (life.expired()) return;
             onMain([this, error = std::move(error)]() mutable {
                 fail(error.empty() ? "Chat desconectado" : std::move(error));
             });
         }
     );
     if (!started) {
+#ifdef GEODE_IS_WINDOWS
+        fail("No se pudo iniciar la conexion al chat de Twitch");
+#else
         fail("El chat de Twitch solo funciona en Windows");
+#endif
         return;
     }
 
@@ -118,12 +127,21 @@ void TwitchIrcSource::handleOpen() {
     m_socket->send("NICK " + m_nick + "\r\n");
     m_socket->send("JOIN #" + m_channel + "\r\n");
     status("Entrando al chat de #" + m_channel + "...");
+    schedulePing();
+}
+
+void TwitchIrcSource::schedulePing() {
+    later(120.f, [this] {
+        if (stopped() || !m_socket || !m_socket->isOpen()) return;
+        m_socket->send("PING :paimon\r\n");
+        schedulePing();
+    });
 }
 
 void TwitchIrcSource::handleMessage(std::string message) {
     if (stopped()) return;
     m_buffer += message;
-    if (m_buffer.size() > 64 * 1024) {
+    if (m_buffer.size() > 512 * 1024) {
         m_buffer.clear();
         return;
     }
@@ -139,76 +157,97 @@ void TwitchIrcSource::handleMessage(std::string message) {
 }
 
 void TwitchIrcSource::handleLine(std::string_view line) {
+    if (line.empty()) return;
     if (line.starts_with("PING")) {
         if (m_socket) m_socket->send("PONG" + std::string(line.substr(4)) + "\r\n");
         return;
     }
 
-    // chat first: otherwise a viewer typing reconnect or roomstate in the chat
-    // would look like a server command and drop the connection.
-    size_t commandPos = line.find(" PRIVMSG #");
-    if (commandPos != std::string_view::npos) {
-        size_t messagePos = line.find(" :", commandPos);
-        if (messagePos == std::string_view::npos) return;
-        if (line.substr(commandPos + 10, messagePos - commandPos - 10) != m_channel) return;
+    // Parse IRC structural parts (@tags :prefix COMMAND params... :trailing)
+    // so arbitrary chat/USERNOTICE payloads cannot match server commands by substring.
+    std::string_view tags;
+    std::string_view rest = line;
+    if (rest.front() == '@') {
+        size_t sp = rest.find(' ');
+        if (sp == std::string_view::npos) return;
+        tags = rest.substr(1, sp - 1);
+        rest.remove_prefix(sp + 1);
+    }
+    while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
+
+    std::string_view prefix;
+    if (!rest.empty() && rest.front() == ':') {
+        size_t sp = rest.find(' ');
+        if (sp == std::string_view::npos) return;
+        prefix = rest.substr(1, sp - 1);
+        rest.remove_prefix(sp + 1);
+    }
+    while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
+
+    size_t cmdEnd = rest.find(' ');
+    std::string_view command = cmdEnd == std::string_view::npos ? rest : rest.substr(0, cmdEnd);
+    std::string_view params = cmdEnd == std::string_view::npos ? std::string_view{} : rest.substr(cmdEnd + 1);
+    while (!params.empty() && params.front() == ' ') params.remove_prefix(1);
+
+    if (command == "PRIVMSG") {
+        size_t msgSep = params.find(" :");
+        if (msgSep == std::string_view::npos) return;
+        std::string_view target = params.substr(0, msgSep);
+        if (target.empty() || target.front() != '#' || target.substr(1) != m_channel) return;
 
         std::string requester;
         ChatMessage message;
-        if (!line.empty() && line.front() == '@') {
-            size_t tagsEnd = line.find(' ');
-            if (tagsEnd != std::string_view::npos) {
-                auto tags = line.substr(1, tagsEnd - 1);
-                requester = tagValue(tags, "display-name");
-                message.messageID = tagValue(tags, "id");
-                message.userID = tagValue(tags, "user-id");
-                message.rewardID = tagValue(tags, "custom-reward-id");
-                auto sourceRoom = tagValue(tags, "source-room-id");
-                if (!sourceRoom.empty() && sourceRoom != tagValue(tags, "room-id")) return;
-            }
+        if (!tags.empty()) {
+            requester = tagValue(tags, "display-name");
+            message.messageID = tagValue(tags, "id");
+            message.userID = tagValue(tags, "user-id");
+            message.rewardID = tagValue(tags, "custom-reward-id");
+            auto sourceRoom = tagValue(tags, "source-room-id");
+            if (!sourceRoom.empty() && sourceRoom != tagValue(tags, "room-id")) return;
         }
-        if (requester.empty()) {
-            // :nick!user@host privmsg ... , with the tags block skipped if present.
-            size_t prefix = 0;
-            if (line.front() == '@') {
-                auto tagged = line.find(" :");
-                prefix = tagged == std::string_view::npos ? 0 : tagged + 2;
-            } else if (line.front() == ':') {
-                prefix = 1;
-            }
-            size_t bang = line.find('!', prefix);
-            if (bang != std::string_view::npos && bang < commandPos) {
-                requester = std::string(line.substr(prefix, bang - prefix));
-            }
+        if (requester.empty() && !prefix.empty()) {
+            size_t bang = prefix.find('!');
+            if (bang != std::string_view::npos) requester = std::string(prefix.substr(0, bang));
         }
         if (requester.empty()) requester = "Twitch";
 
+        std::string_view text = params.substr(msgSep + 2);
+        // Unwrap CTCP /me ACTION messages so "!req ..." works with /me too.
+        if (text.starts_with("\x01" "ACTION ") && text.size() >= 9 && text.back() == '\x01') {
+            text = text.substr(8, text.size() - 9);
+        }
+
         message.requester = std::move(requester);
-        message.text = std::string(line.substr(messagePos + 2));
+        message.text = std::string(text);
         deliver(std::move(message));
         return;
     }
 
-    if (line.find(" RECONNECT") != std::string_view::npos) {
+    if (command == "RECONNECT") {
         fail("Twitch pidio reconectar");
         return;
     }
 
-    if (line.find(" NOTICE ") != std::string_view::npos) {
-        if (line.find("authentication failed") != std::string_view::npos) {
-            fail("Twitch rechazo la conexion anonima");
-            return;
-        }
-        if (line.find("msg_channel_suspended") != std::string_view::npos) {
+    if (command == "NOTICE") {
+        auto msgId = tagValue(tags, "msg-id");
+        if (msgId == "msg_channel_suspended" || params.find("msg_channel_suspended") != std::string_view::npos) {
             fail("El canal #" + m_channel + " esta suspendido");
             return;
         }
+        if (params.find("authentication failed") != std::string_view::npos) {
+            fail("Twitch rechazo la conexion anonima");
+            return;
+        }
+        return;
     }
 
     // roomstate only arrives for channels that really exist, so it is what
     // confirms the username. the join echo comes back even for a bad name.
-    if (line.find(" ROOMSTATE #" + m_channel) != std::string_view::npos) {
-        m_joined = true;
-        ready("Escuchando el chat de #" + m_channel);
+    if (command == "ROOMSTATE") {
+        if (params.starts_with('#') && params.substr(1) == m_channel) {
+            m_joined = true;
+            ready("Escuchando el chat de #" + m_channel);
+        }
     }
 }
 

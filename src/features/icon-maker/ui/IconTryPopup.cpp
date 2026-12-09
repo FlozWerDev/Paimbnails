@@ -10,6 +10,7 @@
 #include "../../texture-studio/engine/SpritePreviewRenderer.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 
@@ -169,9 +170,9 @@ void IconTryPopup::kickRender() {
         }
     }
 
-    Ref<IconTryPopup> self = this;
+    paimon::SafeNodeHandle<IconTryPopup> selfHandle(this);
     paimon::ThreadTracker::get().spawn(
-        [self, snapshot, keys, canvasSize, imagesDir]() {
+        [selfHandle, snapshot, keys, canvasSize, imagesDir]() {
             geode::utils::thread::setName("icon-maker-try");
 
             std::vector<std::pair<std::string, ts::ImageBuffer>> composites;
@@ -185,8 +186,10 @@ void IconTryPopup::kickRender() {
             }
 
             Loader::get()->queueInMainThread(
-                [self, keys, composites = std::move(composites)]() mutable {
-                    if (paimon::isRuntimeShuttingDown() || !self) return;
+                [selfHandle, keys, composites = std::move(composites)]() mutable {
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    auto self = selfHandle.lock();
+                    if (!self) return;
 
                     self->m_zones.clear();
                     for (auto& [key, image] : composites) {

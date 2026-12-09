@@ -74,7 +74,7 @@ class $modify(PaimonSeparateDualBase, GJBaseGameLayer) {
         DualKitVault::get()->resetRunState();
         DualKitVault::get()->ensureBurstArt(
             DualKitVault::get()->slotIcon(IconSlot::Death, Side::Secondary));
-        this->addOnExitCallback([this] {
+        this->addOnExitCallback([] {
             if (auto* vault = DualKitVault::get()) {
                 vault->resetRunState();
                 vault->releaseBurstArt(

@@ -5,6 +5,7 @@
 #include "../AnimateText.hpp"
 #include "../services/AnimateSession.hpp"
 #include "../../editor-suite/EditorHelpers.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/ScissorClipNode.hpp"
 
@@ -118,7 +119,19 @@ bool TimelinePanel::init(LevelEditorLayer* editor) {
 
 TimelinePanel::~TimelinePanel() {
     if (s_instance == this) s_instance = nullptr;
+    if (!paimon::isRuntimeShuttingDown()) {
+        if (auto* dir = CCDirector::get()) {
+            if (auto* td = dir->getTouchDispatcher()) {
+                td->removeDelegate(this);
+            }
+        }
+    }
     session().detach(m_editor);
+}
+
+void TimelinePanel::cleanup() {
+    if (this->isRunning()) this->onExit();
+    CCLayer::cleanup();
 }
 
 void TimelinePanel::onExit() {

@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "../utils/FileDialog.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../managers/ThumbnailAPI.hpp"
 #include "../features/capture/ui/CapturePreviewPopup.hpp"
 #include "../features/moderation/ui/VerificationCenterLayer.hpp"
@@ -94,6 +95,8 @@
 #include "../features/icon-copy/ui/IconSetPreview.hpp"
 #include "../features/info-suite/InfoModule.hpp"
 #include "../features/info-suite/ui/ProfileInfoPopup.hpp"
+#include "../features/achievements/services/AchievementService.hpp"
+#include "../features/achievements/ui/ProfileAchievementStat.hpp"
 #include <Geode/ui/BasedButtonSprite.hpp>
 #include "../core/modules/ModuleRegistry.hpp"
 
@@ -936,7 +939,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
             std::lock_guard lock(s_profileImgBytesMutex);
             if (!s_profileImgBytesPending.insert(accountID).second) return true;
         }
-        WeakRef<PaimonProfilePage> weakSelf = this;
+        paimon::SafeNodeHandle<PaimonProfilePage> weakSelf(this);
         paimon::ThreadTracker::get().spawn([weakSelf, accountID] {
             geode::utils::thread::setName("PaimonProfileImgCacheRead");
             auto bytes = ImageLoadHelper::readBinaryFile(getProfileImgCachePath(accountID), 64);
@@ -1961,6 +1964,9 @@ class $modify(PaimonProfilePage, ProfilePage) {
             if (score && this->m_accountID > 0) {
                 paimon::collabs::attachVanillaProfileCollabStat(
                     this->m_mainLayer, this->m_accountID, std::string(score->m_userName), popSize);
+                paimon::achievements::attachVanillaProfileAchievementStat(
+                    this->m_mainLayer, this->m_accountID, std::string(score->m_userName),
+                    this->m_ownProfile, popSize);
             } else {
                 paimon::profiles::normalizeVanillaStatsMenu(this->m_mainLayer, popSize);
             }
@@ -1969,6 +1975,8 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
         if (score && this->m_accountID > 0) {
             int collabAccID = this->m_accountID;
+            std::string const achUser = std::string(score->m_userName);
+            bool const achOwn = this->m_ownProfile;
             Ref<PaimonProfilePage> collabSelf = this;
             paimon::collabs::CollabCreditsService::get().fetchUserSummary(
                 collabAccID,
@@ -1977,6 +1985,34 @@ class $modify(PaimonProfilePage, ProfilePage) {
                     if (!collabSelf || !collabSelf->getParent() || !collabSelf->m_mainLayer) return;
                     if (collabSelf->m_accountID != collabAccID) return;
                     paimon::collabs::updateProfileCollabPointsStat(collabSelf->m_mainLayer, summary.collabPoints);
+                },
+                false
+            );
+
+            int initUnlocked = 0;
+            int initTotal = 0;
+            if (auto cachedAch = paimon::achievements::AchievementService::get().peekUserSummary(collabAccID)) {
+                initUnlocked = cachedAch->unlockedCount;
+                initTotal = cachedAch->totalCount;
+            }
+            paimon::achievements::registerAchievementsInIdentity(
+                this->m_mainLayer, collabAccID, achUser, achOwn, initUnlocked, initTotal);
+
+            paimon::achievements::AchievementService::get().fetchUserSummary(
+                collabAccID,
+                [collabSelf, collabAccID, achUser, achOwn](
+                    bool ok,
+                    paimon::achievements::UserAchievementsSummary const& summary,
+                    std::string const&
+                ) {
+                    if (!ok || paimon::isRuntimeShuttingDown()) return;
+                    if (!collabSelf || !collabSelf->getParent() || !collabSelf->m_mainLayer) return;
+                    if (collabSelf->m_accountID != collabAccID) return;
+                    paimon::achievements::updateProfileAchievementStat(
+                        collabSelf->m_mainLayer, summary.unlockedCount, summary.totalCount);
+                    paimon::achievements::registerAchievementsInIdentity(
+                        collabSelf->m_mainLayer, collabAccID, achUser, achOwn,
+                        summary.unlockedCount, summary.totalCount);
                 },
                 false
             );
@@ -2712,7 +2748,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
         if (isVideo) {
             // up to 50MB: read off the main thread, then finishProfileImgVideo.
-            WeakRef<PaimonProfilePage> weakSelf = this;
+            paimon::SafeNodeHandle<PaimonProfilePage> weakSelf(this);
             paimon::ThreadTracker::get().spawn([weakSelf, path] {
                 geode::utils::thread::setName("PaimonProfileImgRead");
                 auto videoData = ImageLoadHelper::readBinaryFile(path, 50);
@@ -2730,7 +2766,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
         if (ImageLoadHelper::isGIF(path)) {
             // up to 25MB: read off the main thread, then finishProfileImgGif.
-            WeakRef<PaimonProfilePage> weakSelf = this;
+            paimon::SafeNodeHandle<PaimonProfilePage> weakSelf(this);
             paimon::ThreadTracker::get().spawn([weakSelf, path] {
                 geode::utils::thread::setName("PaimonProfileImgRead");
                 auto imgData = ImageLoadHelper::readBinaryFile(path, 25);
@@ -3106,6 +3142,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
         this->unschedule(schedule_selector(PaimonProfilePage::fadeStepTick));
     }
 
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override
     void keyBackClicked() {
         m_fields->m_leaveForClose = true;
@@ -3113,6 +3150,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
         unscheduleProfileTimers();
         ProfilePage::keyBackClicked();
     }
+#endif
 
     $override
     void onClose(CCObject* sender) {

@@ -4,6 +4,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../services/LayerBackgroundManager.hpp"
@@ -401,7 +402,7 @@ void WallpaperPickerPopup::startScan(bool bypassCache) {
     m_scanning = true;
     updateStatusLabel();
 
-    WeakRef<WallpaperPickerPopup> weakSelf = this;
+    paimon::SafeNodeHandle<WallpaperPickerPopup> weakSelf(this);
     bool const spawned = paimon::ThreadTracker::get().spawn([weakSelf, request, generation]() {
         geode::utils::thread::setName("PaimonWallpaperScan");
         if (paimon::isRuntimeShuttingDown()) return;
@@ -760,7 +761,7 @@ void WallpaperPickerPopup::onOpenWorkshop() {
 }
 
 void WallpaperPickerPopup::onImportFolder() {
-    WeakRef<WallpaperPickerPopup> weakSelf = this;
+    paimon::SafeNodeHandle<WallpaperPickerPopup> weakSelf(this);
     pt::pickFolder([weakSelf](Result<std::optional<std::filesystem::path>> res) {
         auto self = weakSelf.lock();
         if (!self) return;

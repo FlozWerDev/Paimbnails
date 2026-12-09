@@ -34,6 +34,7 @@
 #ifdef GEODE_IS_MACOS
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -48,9 +49,11 @@ constexpr char const* kModuleID = "paimbnails.streamoverlay.menu";
 constexpr char const* kConfigKey = "twitch-requests-obs-config";
 constexpr uint16_t kPort = 21680;
 constexpr float kRefreshSeconds = .25f;
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
 constexpr float kRestartRetrySeconds = 2.f;
 // gallery opens one preview per style at once.
 constexpr int kListenBacklog = 32;
+#endif
 constexpr int kMaxNextCount = 8;
 
 std::string urlFor(char const* path) {
@@ -119,6 +122,7 @@ constexpr OptionInfo kAnimations[] = {
 };
 static_assert(std::size(kAnimations) == kStreamOverlayAnimationCount);
 
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
 // overlay files ship in resources/; the installed .geode flattens them.
 struct OverlayRoute {
     char const* path;
@@ -131,6 +135,7 @@ constexpr OverlayRoute kOverlayRoutes[] = {
     {"/gallery", "stream-overlay-gallery.html"},
 };
 constexpr char const* kOverlayIndex = "stream-overlay.html";
+#endif
 
 StreamOverlayConfig g_config;
 
@@ -296,6 +301,7 @@ int64_t unixNow() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
 std::string readFileRaw(std::filesystem::path const& path) {
     std::error_code ec;
     if (path.empty() || !std::filesystem::is_regular_file(path, ec) || ec) return {};
@@ -370,8 +376,6 @@ constexpr char const* kMissingFilesHtml = R"HTML(<!doctype html>
 <p>No se encontro stream-overlay.html en los recursos del mod. Reinstala Paimbnails.</p>
 </body></html>)HTML";
 
-#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
-
 #ifdef GEODE_IS_WINDOWS
 using SocketHandle = SOCKET;
 constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
@@ -391,13 +395,13 @@ void closeSocket(SocketHandle socket) {
 
 void setClientTimeouts(SocketHandle socket) {
 #ifdef GEODE_IS_WINDOWS
-    DWORD timeout = 2000;
+    DWORD timeout = 500;
     setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO,
         reinterpret_cast<char const*>(&timeout), sizeof(timeout));
     setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO,
         reinterpret_cast<char const*>(&timeout), sizeof(timeout));
 #else
-    timeval timeout{2, 0};
+    timeval timeout{0, 500000};
     setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 #ifdef SO_NOSIGPIPE
@@ -550,13 +554,14 @@ struct StreamOverlayServer::Impl {
         request.reserve(2048);
         char buffer[2048];
         auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (request.size() < 16 * 1024) {
+        while (!stopping && request.size() < 16 * 1024) {
             if (std::chrono::steady_clock::now() > deadline) break;
             int count = recv(client, buffer, sizeof(buffer), 0);
             if (count <= 0) break;
             request.append(buffer, static_cast<size_t>(count));
             if (request.find("\r\n\r\n") != std::string::npos) break;
         }
+        if (stopping) return;
 
         auto lineEnd = request.find("\r\n");
         auto firstLine = request.substr(0, lineEnd);
@@ -570,19 +575,22 @@ struct StreamOverlayServer::Impl {
             return;
         }
 
+        // Parse Host case-insensitively inside the HTTP header block only.
         std::string host;
-        auto hostPos = request.find("\r\nHost:");
-        if (hostPos == std::string::npos) hostPos = request.find("\r\nhost:");
-        if (hostPos != std::string::npos) {
+        auto headerEnd = request.find("\r\n\r\n");
+        std::string_view headers = headerEnd == std::string::npos
+            ? std::string_view(request) : std::string_view(request).substr(0, headerEnd);
+        std::string lowerHeaders(headers);
+        std::transform(lowerHeaders.begin(), lowerHeaders.end(), lowerHeaders.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (auto hostPos = lowerHeaders.find("\r\nhost:"); hostPos != std::string::npos) {
             auto valueStart = hostPos + 7;
-            auto valueEnd = request.find("\r\n", valueStart);
-            host = request.substr(valueStart, valueEnd - valueStart);
+            auto valueEnd = lowerHeaders.find("\r\n", valueStart);
+            host = lowerHeaders.substr(valueStart, valueEnd - valueStart);
             auto first = host.find_first_not_of(" \t");
             auto last = host.find_last_not_of(" \t");
             host = first == std::string::npos ? std::string{} : host.substr(first, last - first + 1);
         }
-        std::transform(host.begin(), host.end(), host.begin(),
-            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (host != "localhost:21680" && host != "127.0.0.1:21680"
             && host != "[::1]:21680" && host != "localhost"
             && host != "127.0.0.1" && host != "[::1]") {
@@ -634,9 +642,11 @@ struct StreamOverlayServer::Impl {
         listener = socket;
 
 #ifdef GEODE_IS_WINDOWS
-        int reuse = 1;
-        setsockopt(socket, SOL_SOCKET, SO_REUSEADDR,
-            reinterpret_cast<char const*>(&reuse), sizeof(reuse));
+#ifdef SO_EXCLUSIVEADDRUSE
+        int exclusive = 1;
+        setsockopt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+            reinterpret_cast<char const*>(&exclusive), sizeof(exclusive));
+#endif
 #else
         int reuse = 1;
         setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
@@ -659,14 +669,15 @@ struct StreamOverlayServer::Impl {
         running = true;
         setStatus("Activo en localhost:21680");
         while (!stopping) {
+#ifdef GEODE_IS_WINDOWS
             fd_set readSet;
             FD_ZERO(&readSet);
             FD_SET(socket, &readSet);
             timeval timeout{0, 250000};
-#ifdef GEODE_IS_WINDOWS
             int ready = select(0, &readSet, nullptr, nullptr, &timeout);
 #else
-            int ready = select(socket + 1, &readSet, nullptr, nullptr, &timeout);
+            pollfd pfd{socket, POLLIN, 0};
+            int ready = poll(&pfd, 1, 250);
 #endif
             if (ready <= 0 || stopping) continue;
 
@@ -838,12 +849,34 @@ void StreamOverlayServer::start() {
 #endif
 }
 
+void StreamOverlayServer::stopServer() {
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
+    m_impl->stopping = true;
+    m_impl->closeListener();
+    if (m_impl->worker.joinable()) {
+        auto impl = m_impl;
+        bool const joined = paimon::joinOrDetachWithWarning(
+            m_impl->worker, std::chrono::milliseconds(1500), "StreamOverlayServer",
+            [impl] { return impl->finished.load(std::memory_order_acquire); }
+        );
+        if (joined) {
+            m_impl->finished = true;
+        }
+    } else {
+        m_impl->finished = true;
+    }
+    m_impl->running = false;
+    m_restartClock = 0.f;
+    m_impl->setStatus("Apagado");
+#endif
+}
+
 void StreamOverlayServer::stop() {
     waitShutdown(std::chrono::steady_clock::now() + std::chrono::milliseconds(1500));
 }
 
 void StreamOverlayServer::restart() {
-    stop();
+    stopServer();
     if (!m_initialized || !paimon::modules::isEnabled(kModuleID)) return;
     start();
 }
@@ -851,7 +884,7 @@ void StreamOverlayServer::restart() {
 void StreamOverlayServer::tick(float dt) {
     if (!m_initialized) return;
     if (!paimon::modules::isEnabled(kModuleID)) {
-        if (m_impl->worker.joinable()) stop();
+        if (m_impl->worker.joinable() || m_impl->running) stopServer();
         return;
     }
 
@@ -905,14 +938,34 @@ void StreamOverlayServer::refreshSnapshot() {
             if (!brief) cache.request(currentID);
         }
         playing = briefJson(brief);
+        if (!brief || !brief->found) {
+            int diff = 0;
+            if (level->m_autoLevel) diff = -1;
+            else if (level->m_demon) {
+                switch (static_cast<int>(level->m_demonDifficulty)) {
+                    case 3: diff = 7; break;
+                    case 4: diff = 8; break;
+                    case 5: diff = 9; break;
+                    case 6: diff = 10; break;
+                    default: diff = 6; break;
+                }
+            } else {
+                diff = static_cast<int>(level->m_difficulty);
+            }
+            playing["difficulty"] = diff;
+            playing["stars"] = level->m_stars.value();
+            playing["length"] = std::clamp(static_cast<int>(level->m_levelLength), 0, 4);
+            playing["known"] = true;
+        }
         playing["active"] = true;
         playing["id"] = currentID;
         playing["name"] = std::string(level->m_levelName);
         playing["author"] = std::string(level->m_creatorName);
         playing["requester"] = requester;
         playing["platform"] = platform;
-        playing["percent"] = play->m_hasCompletedLevel ? 100 : std::clamp(
-            static_cast<int>(std::floor(play->getCurrentPercent())), 0, 99);
+        float const rawPct = play->getCurrentPercent();
+        int const safePct = std::isfinite(rawPct) ? static_cast<int>(std::floor(rawPct)) : 0;
+        playing["percent"] = play->m_hasCompletedLevel ? 100 : std::clamp(safePct, 0, 99);
         playing["best"] = std::clamp(level->m_normalPercent.value(), 0, 100);
         playing["attempts"] = play->m_attempts;
         playing["practice"] = play->m_isPracticeMode;

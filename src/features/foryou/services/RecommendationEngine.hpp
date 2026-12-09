@@ -3,7 +3,9 @@
 #include <Geode/Geode.hpp>
 
 #include <functional>
+#include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace paimon::foryou {
@@ -15,6 +17,7 @@ enum class FeedSource {
     TagPair,
     TagExplore,
     DifficultyMatch,
+    MostLiked,
     Featured,
     Trending,
     Similar,
@@ -53,18 +56,22 @@ public:
 private:
     RecommendationEngine() = default;
 
+    void planWithTaste(TasteSnapshot const& taste,
+                       std::function<void(std::vector<FeedQuery>)> callback);
+
     // type19 searches are paged in groups of ten ids.
     std::vector<FeedQuery> buildTagQueries(std::vector<int> const& pool, FeedSource source);
     std::vector<FeedQuery> buildNativeQueries(TasteSnapshot const& taste, int budget);
 
     FeedQuery buildDifficultyMatch(TasteSnapshot const& taste);
+    FeedQuery buildMostLiked(TasteSnapshot const& taste);
     FeedQuery buildFeatured(TasteSnapshot const& taste);
     FeedQuery buildTrending(TasteSnapshot const& taste);
-    // shared flavour-filtered search; the two flags gate the taste thresholds.
+    // shared flavour-filtered search; relaxTier broadens Legendary/Mythic to avoid starvation.
     FeedQuery buildFiltered(SearchType type, TasteSnapshot const& taste, int pageMax,
-                            bool featuredFlag, bool epicFlag);
+                            bool featuredFlag, bool epicFlag, bool relaxTier = false);
     // users-levels search for the creator `pickCreator` chooses (-1 = none).
-    FeedQuery buildUserLevels(geode::CopyableFunction<int()> pickCreator);
+    FeedQuery buildUserLevels(geode::CopyableFunction<int()> pickCreator, TasteSnapshot const& taste);
     FeedQuery buildSimilar(TasteSnapshot const& taste);
     FeedQuery buildFavoriteCreator(TasteSnapshot const& taste);
     FeedQuery buildTopCreator(TasteSnapshot const& taste);
@@ -76,17 +83,27 @@ private:
         std::vector<std::string> tags;
         float base = 0.f;
         float tagScore = 0.f;
+        int diffBucket = 0;
+        int demonTier = 0;
         std::string reasonKey;
         std::string reasonArg;
         bool rejected = false;
     };
 
     Scored scoreLevel(GJGameLevel* level, std::vector<std::string> tags,
-                      TasteSnapshot const& taste) const;
+                      TasteSnapshot const& taste,
+                      std::unordered_set<int> const& recentlyShown) const;
     std::vector<Recommendation> diversify(std::vector<Scored>& scored, int limit) const;
+    void recordShownLevels(std::vector<Recommendation> const& feed);
 
     int m_strategyCursor = 0;
+    int m_similarCursor = 0;
+    int m_pageCursor = 0;
     std::string m_lastPlanSummary;
+
+    mutable std::mutex m_stateMutex;
+    std::vector<int> m_recentlyShownOrder;
+    std::unordered_set<int> m_recentlyShownSet;
 };
 
-}
+} // namespace paimon::foryou

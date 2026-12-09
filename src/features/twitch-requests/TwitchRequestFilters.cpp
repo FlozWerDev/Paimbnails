@@ -79,20 +79,31 @@ std::string videoRuleSummary(VideoRequirementRule const& rule) {
     } else if (std::popcount(mask) == 1) {
         text += difficultySlotName(onlySlot(mask));
     } else {
+        // Range formatting only makes sense for the contiguous standard ladder (slots 1..5: Easy..Insane).
         int first = -1;
         int last = -1;
-        bool isContiguous = true;
-        for (int i = 0; i < kDifficultySlotCount; ++i) {
-            if (mask & (1u << i)) {
-                if (first == -1) first = i;
-                else if (last != i - 1) isContiguous = false;
-                last = i;
+        bool isStandardRange = (mask & ~0x3Eu) == 0;
+        if (isStandardRange) {
+            for (int i = 1; i <= 5; ++i) {
+                if (mask & (1u << i)) {
+                    if (first == -1) first = i;
+                    else if (last != i - 1) isStandardRange = false;
+                    last = i;
+                }
             }
         }
-        if (isContiguous && first != -1 && last > first) {
+        if (isStandardRange && first != -1 && last > first) {
             text += difficultySlotName(first);
             text += " - ";
             text += difficultySlotName(last);
+        } else if (std::popcount(mask) <= 3) {
+            bool firstItem = true;
+            for (int i = 0; i < kDifficultySlotCount; ++i) {
+                if (!(mask & (1u << i))) continue;
+                if (!firstItem) text += ", ";
+                firstItem = false;
+                text += difficultySlotName(i);
+            }
         } else {
             text += countLabel(mask, " dif");
         }
@@ -164,7 +175,7 @@ bool matchesFilters(
         for (auto const& rule : filters.videoRules) {
             if (rule.mode == ModeFilter::Classic && platformer) continue;
             if (rule.mode == ModeFilter::Platformer && !platformer) continue;
-            // empty mask matches all, so old rules require nothing.
+            // Empty mask means all difficulties require video.
             uint32_t const mask = rule.difficulties & kAllDifficulties;
             if (mask == 0 || (mask & bit)) return false;
         }
@@ -176,6 +187,14 @@ bool matchesFilters(
 std::optional<bool> requestPasses(int levelID, bool hasVideo) {
     auto const& filters = TwitchRequestManager::get().filters();
     if (!filters.hasLevelFilters()) return true;
+
+    if (!hasVideo && !filters.videoRules.empty()) {
+        for (auto const& rule : filters.videoRules) {
+            if (rule.mode != ModeFilter::All) continue;
+            uint32_t const mask = rule.difficulties & kAllDifficulties;
+            if (mask == 0 || mask == kAllDifficulties) return false;
+        }
+    }
 
     auto& cache = TwitchLevelBriefCache::get();
     auto const* brief = cache.peek(levelID);

@@ -1,7 +1,8 @@
-﻿#pragma once
+#pragma once
 
 #include <Geode/Geode.hpp>
 #include <Geode/cocos/misc_nodes/CCMotionStreak.h>
+#include "SafeNodeHandle.hpp"
 #include <vector>
 #include <utility>
 #include <set>
@@ -40,8 +41,8 @@ struct PlayerVisState {
     bool swingFireTop = true;
     bool dashSpritesContainer = true;
 
-    // weakref: state outlives frames; mod-added descendants may die meanwhile.
-    std::vector<std::pair<geode::WeakRef<CCNode>, bool>> otherParticles;
+    // SafeNodeHandle: state outlives frames; mod-added descendants may die meanwhile.
+    std::vector<std::pair<paimon::SafeNodeHandle<CCNode>, bool>> otherParticles;
 };
 
 inline void paimTogglePlayer(PlayerObject* p, PlayerVisState& state, bool hide) {
@@ -155,7 +156,7 @@ inline void paimTogglePlayer(PlayerObject* p, PlayerVisState& state, bool hide) 
             }
 
             if (!isKnownPlayerNode(node) && node != p) {
-                state.otherParticles.push_back({node, node->isVisible()});
+                state.otherParticles.emplace_back(paimon::SafeNodeHandle<CCNode>(node), node->isVisible());
                 node->setVisible(false);
             }
 

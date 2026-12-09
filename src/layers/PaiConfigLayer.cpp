@@ -17,6 +17,7 @@
 #include "../features/profiles/services/ProfileThumbs.hpp"
 #include "../features/profiles/ui/ProfilePicEditorPopup.hpp"
 #include "../features/rtx/ui/RTXConfigLayer.hpp"
+#include "../features/snow/ui/SnowConfigPopup.hpp"
 #include "../features/thumbnails/services/ThumbnailLoader.hpp"
 #include "../features/transitions/services/TransitionManager.hpp"
 #include "../features/transitions/ui/TransitionConfigPopup.hpp"
@@ -1628,6 +1629,11 @@ void PaiConfigLayer::buildExtrasTab() {
          "pai.config.extras.rtx_info.body",
          "Traced lighting, occlusion, reflections and color grading over the whole game.",
          [] { if (auto* p = paimon::rtx::RTXConfigLayer::create()) p->show(); }},
+        {"pai.config.extras.snow", "Interactive Snow", "GJ_button_02.png",
+         "pai.config.extras.snow_info.title", "Interactive Snow",
+         "pai.config.extras.snow_info.body",
+         "Soft snow that settles on menu buttons and can be brushed away with mouse or touch.",
+         [] { if (auto* p = paimon::snow::SnowConfigPopup::create()) p->show(); }},
         {"pai.config.extras.frame_interp", "Interpolation", "GJ_button_05.png",
          "pai.config.extras.frame_interp_info.title", "Frame Interpolation",
          "pai.config.extras.frame_interp_info.body",

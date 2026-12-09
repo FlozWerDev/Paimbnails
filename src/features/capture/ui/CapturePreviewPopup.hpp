@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "../../../ui/PaimonPopup.hpp"
 #include <Geode/DefaultInclude.hpp>
 #include <Geode/utils/function.hpp>
@@ -6,6 +6,7 @@
 #include <memory>
 #include <unordered_set>
 #include "../services/CaptureOperationState.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 class PauseLayer;
 class PlayLayer;
@@ -71,7 +72,7 @@ private:
     bool m_isPlayer2Hidden = false;
     bool m_isModerator = false;
     bool m_pausedMusic = false;
-    geode::WeakRef<PlayLayer> m_musicPlayLayer;
+    paimon::SafeNodeHandle<PlayLayer> m_musicPlayLayer;
     bool m_closed = false;
 
     cocos2d::CCSprite* m_previewSprite = nullptr;
@@ -88,7 +89,7 @@ private:
     bool m_hdrMode = false;
     bool m_callbackExecuted = false;
     paimon::capture::CaptureOperationState m_recapture;
-    geode::WeakRef<PlayLayer> m_recapturePlayLayer;
+    paimon::SafeNodeHandle<PlayLayer> m_recapturePlayLayer;
     geode::Ref<PauseLayer> m_recapturePauseLayer;
     bool m_recapturePauseWasVisible = false;
     bool m_recapturePauseTouchEnabled = false;

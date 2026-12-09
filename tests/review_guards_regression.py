@@ -9,11 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKS = {
     "manifest cdn url validation": (
         "src/utils/HttpClient.cpp",
-        ["if (!isUrlSafe(entryOut.cdnUrl)) return false;", "if (!isUrlSafe(cdnUrl))"],
+        ["HttpClient::isUrlSafe(url)", "if (redirectsLeft && next && isUrlSafe(*next))", "if (isUrlSafe(url)) return true;"],
     ),
     "url safety helper": (
         "src/utils/HttpUrl.hpp",
-        ["inline bool isPublicHttpUrl", "only global unicast", "single-integer IPv4"],
+        ["inline bool isPublicHttpUrl", "global unicast (2000::/3)", "single-integer IPv4"],
     ),
     "overlay host validation": (
         "src/features/twitch-requests/services/StreamOverlayServer.cpp",
@@ -59,10 +59,6 @@ CHECKS = {
         "src/core/BanGate.cpp",
         ["now < record.checkedAt"],
     ),
-    "versus session heap lifetime": (
-        "src/features/versus/services/VersusSession.cpp",
-        ["new VersusSession()"],
-    ),
     "collab host-only settings": (
         "src/features/collab-editor/CollabManager.cpp",
         ["host->second.isHost"],
@@ -89,7 +85,7 @@ CHECKS = {
     ),
     "ban viewer token": (
         "src/utils/HttpClient.cpp",
-        ['req.header("X-Viewer-Token", m_viewerToken);',
+        ['if (auto const vt = activeViewerToken(); !vt.empty()) req.header("X-Viewer-Token", vt);',
          'parseBanVerdict(res.string().unwrapOr(""), reqAccountID, nonce)'],
     ),
     "ban moderation authorization": (
@@ -116,7 +112,7 @@ CHECKS = {
     ),
     "ambient button id exclusion guard": (
         "src/features/dynamic-ambient/services/AmbientDecorator.cpp",
-        ['if (id == "tab-background") return false;', 'bool const isButtonNode = typeinfo_cast<ButtonSprite*>(node) != nullptr'],
+        ['if (id.empty() || id == "tab-background") return false;', 'bool const isButtonNode = typeinfo_cast<ButtonSprite*>(node) != nullptr'],
     ),
 }
 

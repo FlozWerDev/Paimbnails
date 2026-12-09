@@ -122,6 +122,33 @@ static ButtonSprite* buildButtonArt(char const* text, char const* texture, float
     return sprite;
 }
 
+static ButtonBackgroundSprite* buildModernButtonArt(
+    CCNode* icon, char const* text, char const* texture,
+    ButtonBackgroundSprite::NodeAlignment alignment,
+    float width, float scale, char const* font
+) {
+    scale = std::max(0.1f, scale);
+    if (!texture || texture[0] == '\0') texture = "GJ_button_01.png";
+    if (!font || font[0] == '\0') font = "goldFont.fnt";
+    char const* caption = text ? text : "";
+    float const labelScale = buttonLabelScale(font);
+    ButtonBackgroundSprite* sprite = icon
+        ? ButtonBackgroundSprite::createWithNodeLabel(icon, caption, font, texture)
+        : ButtonBackgroundSprite::create(caption, font, texture);
+    if (!sprite) return nullptr;
+    sprite->setLabelScale(labelScale);
+    sprite->setHeight(30.f);
+    sprite->setPadding(geode::Padding{10.f, 6.f, 10.f, 6.f});
+    if (icon) {
+        sprite->setNodeAlignment(alignment);
+        sprite->setGap(5.f);
+    }
+    if (width > 0.f) {
+        sprite->setWidth(std::max(20.f, width / scale));
+    }
+    return sprite;
+}
+
 ButtonSprite* makeButtonSprite(char const* text, char const* texture, float width, float scale, char const* font) {
     scale = std::max(0.1f, scale);
     auto* sprite = buildButtonArt(text, texture, width, scale, font);
@@ -151,26 +178,95 @@ CCMenuItemSpriteExtra* makeButton(char const* text, std::function<void()> onPres
     return makeButton(text, std::move(onPress), buttonTexture(skin), width, scale, font);
 }
 
+ButtonBackgroundSprite* makeModernButtonSprite(char const* text, char const* texture,
+    float width, float scale, char const* font) {
+    scale = std::max(0.1f, scale);
+    auto* sprite = buildModernButtonArt(nullptr, text, texture,
+        ButtonBackgroundSprite::NodeAlignment::Left, width, scale, font);
+    if (sprite) sprite->setScale(scale);
+    return sprite;
+}
+
+ButtonBackgroundSprite* makeModernButtonSprite(char const* text, Btn skin,
+    float width, float scale, char const* font) {
+    return makeModernButtonSprite(text, buttonTexture(skin), width, scale, font);
+}
+
+CCMenuItemSpriteExtra* makeModernButton(char const* text, std::function<void()> onPress,
+    char const* texture, float width, float scale, char const* font) {
+    scale = std::max(0.1f, scale);
+    auto* item = CCMenuItemExt::createSpriteExtra(
+        buildModernButtonArt(nullptr, text, texture,
+            ButtonBackgroundSprite::NodeAlignment::Left, width, scale, font),
+        [callback = std::move(onPress)](CCMenuItemSpriteExtra*) {
+            if (callback) callback();
+        });
+    setItemScale(item, scale);
+    return item;
+}
+
+CCMenuItemSpriteExtra* makeModernButton(char const* text, std::function<void()> onPress,
+    Btn skin, float width, float scale, char const* font) {
+    return makeModernButton(text, std::move(onPress), buttonTexture(skin), width, scale, font);
+}
+
+ButtonBackgroundSprite* makeIconLabelButtonSprite(CCNode* icon, char const* text, Btn skin,
+    ButtonBackgroundSprite::NodeAlignment alignment, float width, float scale, char const* font) {
+    scale = std::max(0.1f, scale);
+    auto* sprite = buildModernButtonArt(icon, text, buttonTexture(skin), alignment, width, scale, font);
+    if (sprite) sprite->setScale(scale);
+    return sprite;
+}
+
+CCMenuItemSpriteExtra* makeIconLabelButton(CCNode* icon, char const* text,
+    std::function<void()> onPress, Btn skin,
+    ButtonBackgroundSprite::NodeAlignment alignment, float width, float scale, char const* font) {
+    scale = std::max(0.1f, scale);
+    auto* item = CCMenuItemExt::createSpriteExtra(
+        buildModernButtonArt(icon, text, buttonTexture(skin), alignment, width, scale, font),
+        [callback = std::move(onPress)](CCMenuItemSpriteExtra*) {
+            if (callback) callback();
+        });
+    setItemScale(item, scale);
+    return item;
+}
+
 void setButtonSkin(CCMenuItemSpriteExtra* button, Btn skin) {
     if (!button) return;
-    if (auto* sprite = typeinfo_cast<ButtonSprite*>(button->getNormalImage())) {
+    auto* normal = button->getNormalImage();
+    if (auto* sprite = typeinfo_cast<ButtonSprite*>(normal)) {
         sprite->updateBGImage(buttonTexture(skin));
         // updateBGImage relayouts the label, which can undo the fit from makeButtonSprite
         if (sprite->m_absolute) fitButtonLabel(sprite);
+    } else if (auto* modern = typeinfo_cast<ButtonBackgroundSprite*>(normal)) {
+        modern->setBG(buttonTexture(skin), false);
     }
 }
 
 void matchButtonLabels(std::vector<CCMenuItemSpriteExtra*> const& buttons) {
-    std::vector<CCLabelBMFont*> labels;
+    std::vector<CCLabelBMFont*> legacyLabels;
+    std::vector<ButtonBackgroundSprite*> modernButtons;
     float smallest = 0.f;
+    bool hasSmallest = false;
+    auto record = [&](float scale) {
+        smallest = hasSmallest ? std::min(smallest, scale) : scale;
+        hasSmallest = true;
+    };
     for (auto* button : buttons) {
-        auto* sprite = button ? typeinfo_cast<ButtonSprite*>(button->getNormalImage()) : nullptr;
-        if (!sprite || !sprite->m_label) continue;
-        float const scale = sprite->m_label->getScale();
-        smallest = labels.empty() ? scale : std::min(smallest, scale);
-        labels.push_back(sprite->m_label);
+        auto* normal = button ? button->getNormalImage() : nullptr;
+        if (auto* sprite = typeinfo_cast<ButtonSprite*>(normal)) {
+            if (!sprite->m_label) continue;
+            record(sprite->m_label->getScale());
+            legacyLabels.push_back(sprite->m_label);
+        } else if (auto* modern = typeinfo_cast<ButtonBackgroundSprite*>(normal)) {
+            if (!modern->getLabel()) continue;
+            record(modern->getLabelScale());
+            modernButtons.push_back(modern);
+        }
     }
-    for (auto* label : labels) label->setScale(smallest);
+    if (!hasSmallest) return;
+    for (auto* label : legacyLabels) label->setScale(smallest);
+    for (auto* modern : modernButtons) modern->setLabelScale(smallest);
 }
 
 void layoutButtonRow(

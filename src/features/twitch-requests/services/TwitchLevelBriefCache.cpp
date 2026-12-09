@@ -18,7 +18,7 @@ namespace {
 
 constexpr int64_t kLookupTimeout = 12;
 constexpr int64_t kMissTTL = 30;
-constexpr size_t kMaxCachedLevels = 256;
+constexpr size_t kMaxCachedLevels = 600;
 
 int64_t nowSeconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(
@@ -47,13 +47,25 @@ int requestedDifficulty(GJGameLevel* level) {
     if (level->m_autoLevel) return -1;
 
     int const stars = level->m_starsRequested;
-    if (stars <= 0) return 0;
-    if (stars <= 2) return 1;
-    if (stars == 3) return 2;
-    if (stars <= 5) return 3;
-    if (stars <= 7) return 4;
-    if (stars <= 9) return 5;
-    return 6;
+    if (stars <= 0) {
+        if (level->m_demon) {
+            switch (static_cast<int>(level->m_demonDifficulty)) {
+                case 3: return 7;
+                case 4: return 8;
+                case 5: return 9;
+                case 6: return 10;
+                default: return 6;
+            }
+        }
+        return paimon::compat::averageDifficulty(level);
+    }
+    if (stars == 1) return -1; // Auto
+    if (stars == 2) return 1;  // Easy
+    if (stars == 3) return 2;  // Normal
+    if (stars <= 5) return 3;  // Hard
+    if (stars <= 7) return 4;  // Harder
+    if (stars <= 9) return 5;  // Insane
+    return 6;                  // Demon
 }
 
 } // namespace
@@ -143,7 +155,7 @@ void TwitchLevelBriefCache::tick() {
         it = m_misses.erase(it);
         ++m_revision;
     }
-    if (m_inFlight != 0 && now - m_inFlightSince > kLookupTimeout) {
+    if (m_inFlight != 0 && now - m_inFlightSince >= kLookupTimeout) {
         finish(false);
         return;
     }

@@ -4,13 +4,15 @@
 
 #include <Geode/Geode.hpp>
 #include "../../core/modules/ModuleRegistry.hpp"
+#include "../../framework/compat/ModCompat.hpp"
 
 namespace paimon::separate_dual {
 
 constexpr char const* kModuleId = "paimbnails.separatedual.global";
 
 inline bool moduleEnabled() {
-    return modules::isEnabled(kModuleId);
+    return modules::isEnabled(kModuleId) &&
+           !paimon::compat::ModCompat::isExternalSeparateDualLoaded();
 }
 
 // which side of the dual pair a value belongs to.

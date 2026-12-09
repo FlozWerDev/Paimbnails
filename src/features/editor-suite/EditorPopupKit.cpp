@@ -18,8 +18,8 @@ constexpr float kWrapFloor = 0.14f;
 CCSprite* loadSprite(char const* paim, char const* fallback) {
     if (paim && *paim) {
         auto const expanded = Mod::get()->expandSpriteName(paim);
-        if (auto* sprite = SpriteHelper::safeCreateWithFrameName(expanded.c_str())) return sprite;
         if (auto* sprite = SpriteHelper::safeCreate(expanded.c_str())) return sprite;
+        if (auto* sprite = SpriteHelper::safeCreateWithFrameName(expanded.c_str())) return sprite;
     }
     if (fallback && *fallback) {
         if (auto* sprite = SpriteHelper::safeCreateWithFrameName(fallback)) return sprite;

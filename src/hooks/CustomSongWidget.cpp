@@ -143,8 +143,8 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
     CCClippingNode* buildClipper(CCSize const& sz) {
         auto stencil = paimon::SpriteHelper::createRoundedRectStencil(
             sz.width, sz.height, kPlateInnerRadius);
-
         auto clip = CCClippingNode::create();
+        if (!stencil || !clip) return nullptr;
         clip->setStencil(stencil);
         clip->setContentSize(sz);
         clip->setID("paimon-song-clip"_spr);
@@ -194,6 +194,7 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
         );
 
         auto clip = buildClipper(m_fields->m_clipSize);
+        if (!clip) return false;
         clip->setAnchorPoint({0.f, 0.f});
         clip->setPosition(m_fields->m_clipPos);
 

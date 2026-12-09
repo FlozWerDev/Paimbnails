@@ -78,9 +78,9 @@ struct AssetSpawnParams {
 
 struct KernelEventPayload {
     uint64_t eventBit = EVT_NONE;
-    std::string textParam;   // used for hat filters (button id, key, signal, mode, screen...)
+    std::string textParam = {};   // used for hat filters (button id, key, signal, mode, screen...)
     double numParam = 0.0;
-    std::string valueText;   // optional extra data readable with "event data (text)"
+    std::string valueText = {};   // optional extra data readable with "event data (text)"
 };
 
 class IKernelHost {

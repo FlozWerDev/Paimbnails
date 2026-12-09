@@ -16,10 +16,8 @@ namespace {
 
 CCMenuItemSpriteExtra* addButton(CCMenu* menu, char const* title, CCPoint position,
     std::function<void()> action, paimon::ui::Btn skin = paimon::ui::Btn::Cyan, float scale = .48f) {
-    auto* sprite = paimon::ui::makeButtonSprite(title, skin, 0.f, scale, "bigFont.fnt");
-    if (!sprite) return nullptr;
-    auto* button = CCMenuItemExt::createSpriteExtra(sprite,
-        [action = std::move(action)](CCMenuItemSpriteExtra*) { action(); });
+    auto* button = paimon::ui::makeButton(title, std::move(action), skin, 0.f, scale, "bigFont.fnt");
+    if (!button) return nullptr;
     button->setPosition(position);
     menu->addChild(button);
     return button;

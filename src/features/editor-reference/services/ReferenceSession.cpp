@@ -212,8 +212,8 @@ bool ReferenceSession::isLockedAnchor(LevelEditorLayer* editor, GameObject* obje
 Result<int> ReferenceSession::addImported(
     std::string const& assetFile,
     std::string const& name,
-    int texW,
-    int texH
+    int,
+    int
 ) {
     auto* ed = editor();
     if (!ed || !ed->m_objectLayer) return Err("No active editor");
@@ -576,7 +576,7 @@ GameObject* ReferenceSession::pickUnlockedAnchorAtScreenPos(
     return nullptr;
 }
 
-void ReferenceSession::syncItem(LevelEditorLayer* editor, RuntimeItem& item, bool playtesting) {
+void ReferenceSession::syncItem(LevelEditorLayer*, RuntimeItem& item, bool playtesting) {
     auto sprite = item.sprite.lock();
     if (!sprite) return;
 

@@ -37,14 +37,15 @@ class $modify(PaimonCustomListView, CustomListView) {
                                    float height, float width, int page, BoomListType type,
                                    float y) {
         bool forceCompact = paimon::hooks::g_forceCompactLevelCells;
+        bool contextSuppressCompact = paimon::hooks::g_suppressCompactLevelCellsInContext && !forceCompact;
 
         // compactlists already swaps; avoid applying it twice
         if (paimon::compat::ModCompat::isCompactListsLoaded()) {
             return CustomListView::create(entries, delegate, height, width, page, type, y);
         }
 
-        // the suppress flag only skips levelcell enhancements, not this swap
-        bool compactEnabled = isLevelListType(type) && (getCachedCompactMode() || forceCompact);
+        bool compactEnabled = !contextSuppressCompact && isLevelListType(type) &&
+                              (getCachedCompactMode() || forceCompact);
 
         if (compactEnabled && type == BoomListType::Level) {
             type = BoomListType::Level4;

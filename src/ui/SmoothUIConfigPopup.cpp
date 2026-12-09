@@ -1,5 +1,6 @@
 #include "SmoothUIConfigPopup.hpp"
 #include "PaiConfigKit.hpp"
+#include "../core/RuntimeLifecycle.hpp"
 #include "PaimonUI.hpp"
 #include "../features/transitions/services/TransitionManager.hpp"
 #include "../features/transitions/ui/TransitionConfigPopup.hpp"
@@ -167,11 +168,12 @@ bool SmoothUIConfigPopup::init() {
 }
 
 void SmoothUIConfigPopup::scheduleRebuild() {
+    if (paimon::isRuntimeShuttingDown()) return;
 // the triggering control still lives in the current scroll, so rebuild next frame.
-    this->retain();
-    Loader::get()->queueInMainThread([this] {
-        if (this->getParent()) this->rebuild();
-        this->release();
+    geode::Ref<SmoothUIConfigPopup> self = this;
+    Loader::get()->queueInMainThread([self] {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (self->getParent()) self->rebuild();
     });
 }
 

@@ -188,6 +188,7 @@ class $modify(PaimonCollabLevelEditorLayer, LevelEditorLayer) {
 
 // color popups may skip levelsettingsupdated; push full metadata on close.
 class $modify(PaimonCollabColorSelectPopup, ColorSelectPopup) {
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override
     void keyBackClicked() {
         ColorSelectPopup::keyBackClicked();
@@ -196,6 +197,7 @@ class $modify(PaimonCollabColorSelectPopup, ColorSelectPopup) {
             mgr.sendLevelSettings(false);
         }
     }
+#endif
 
     $override
     void closeColorSelect(CCObject* sender) {

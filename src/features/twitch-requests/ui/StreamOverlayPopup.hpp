@@ -22,6 +22,8 @@ protected:
     bool scrollWheel(float x, float y) override;
 
 private:
+    void rebuild();
+    void scheduleRebuild();
     void apply(std::function<void(StreamOverlayConfig&)> const& change);
     void setEnabled(bool enabled);
     void copyOverlayUrl();
@@ -30,6 +32,7 @@ private:
     void openGallery();
     void refreshStatus();
 
+    int m_tab = 0; // 0: General, 1: Estilo, 2: Colores, 3: Contenido
     StreamOverlayConfig m_config;
     cocos2d::CCLabelBMFont* m_statusLabel = nullptr;
     geode::ScrollLayer* m_scroll = nullptr;

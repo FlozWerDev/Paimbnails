@@ -27,16 +27,28 @@ class DynSongFadeNode;
 
 class DynamicSongManager {
 public:
+    struct SelfPlayMusicScope {
+        bool prev = false;
+        SelfPlayMusicScope();
+        ~SelfPlayMusicScope();
+        SelfPlayMusicScope(SelfPlayMusicScope const&) = delete;
+        SelfPlayMusicScope& operator=(SelfPlayMusicScope const&) = delete;
+    };
+
     ~DynamicSongManager();
     static DynamicSongManager* get();
 
     bool isStreamingPreviewPending() const { return m_streamingPreviewPending || m_previewAwaitingSongInfo; }
+    bool isAwaitingDownloadOnly() const { return m_awaitingDownloadOnly; }
     bool isActive() const { return m_state != DynState::Idle || isStreamingPreviewPending() || m_awaitingDownloadOnly; }
     bool isInValidLayer() const { return m_currentLayer != DynSongLayer::None; }
     DynState getState() const { return m_state; }
     int getCurrentPlayingLevelID() const { return m_currentPlayingLevelID; }
+    std::string const& currentLevelName() const { return m_currentLevelName; }
+    std::string const& currentSongDisplayName() const { return m_currentSongDisplayName; }
     bool hasSuspendedPlayback() const { return m_state == DynState::Suspended; }
     bool isHandingOff() const { return m_state == DynState::Handoff; }
+    FMOD::ChannelControl* activeChannelControl() const { return currentChannelControl(); }
 
     void enterLayer(DynSongLayer layer);
     void exitLayer(DynSongLayer layer);
@@ -50,11 +62,17 @@ public:
     void submergeForLevelStart();
     // return the channel to gameplay; levelid enables resurfacing on revisit.
     void finishGameplayHandoff(int levelID = 0);
+    void finishGameplayHandoff(GJGameLevel* level);
     // restore the song when the level never started.
     void cancelGameplayHandoff();
 
     void suspendPlaybackForExternalAudio();
     void resumeSuspendedPlayback();
+
+    void onConfigChanged();
+    void onSettingChanged(bool enabled);
+    void onSongDeleted(int songID);
+    void refreshLiveVolume();
 
     bool isStreamingPreview() const { return m_streamingPreview; }
     void stopStreamingPreview();
@@ -80,16 +98,23 @@ private:
 
     std::string m_activeSongPath;
     int m_currentPlayingLevelID = 0;
+    std::string m_currentLevelName;
+    std::string m_currentSongDisplayName;
     unsigned int m_savedMenuPos = 0;
+    std::string m_savedMenuTrack;
     unsigned int m_savedDynamicPosMs = 0;
 
     DynSongFadeNode* m_fadeNode = nullptr;
     enum class PostFadeAction { None, PlayPending, RestoreMenu, Cleanup };
     PostFadeAction m_postFadeAction = PostFadeAction::None;
     std::string m_pendingSongPath;
+    int m_pendingLevelID = 0;
+    std::string m_pendingLevelName;
+    std::string m_pendingSongDisplay;
 
     std::chrono::steady_clock::time_point m_lastFadeCompleteTime{};
     std::chrono::steady_clock::time_point m_lastPlaySongTime{};
+    int m_lastPlaySongLevelKey = 0;
 
     std::unordered_map<int, std::vector<std::string>> m_songRotationCache;
     static constexpr size_t MAX_ROTATION_CACHE_LEVELS = 256;
@@ -105,11 +130,15 @@ private:
     int m_surfaceLevelID = 0;
     std::chrono::steady_clock::time_point m_surfaceRequestTime{};
 
+    static int resolveLevelKey(GJGameLevel* level);
+    static std::string resolveSongDisplayName(GJGameLevel* level, std::string const& songPath);
+
     float getFadeDurationSec() const;
     float dynamicTargetVolume() const;
     FMOD::ChannelControl* currentChannelControl() const;
+    void captureMenuPositionIfNeeded(FMODAudioEngine* engine);
     void playOnMainChannel(const std::string& songPath, float startVolume);
-    void loadMenuTrack(float startVolume);
+    bool loadMenuTrack(float startVolume);
     void applyStartPosition(int levelID, FMOD::Channel* existingCh = nullptr);
     void applyRandomSeek(FMOD::Channel* existingCh = nullptr);
     void rememberPosition();

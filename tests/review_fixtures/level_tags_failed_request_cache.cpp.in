@@ -31,6 +31,9 @@ namespace matjson {
  struct Parsed {bool valid=false;Json json;bool isOk()const{return valid;}Json unwrap()const{return json;}};
  Parsed parse(std::string const& text){return {text=="{}" || text=="[]",{text!="[]"}};}
 }
+namespace asp {
+ struct Duration { static Duration fromSecs(int) { return {}; } };
+}
 namespace web {
  struct WebResponse {
   bool success=false;std::string body;

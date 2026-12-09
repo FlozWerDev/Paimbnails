@@ -11,6 +11,7 @@
 #include <Geode/ui/BasedButtonSprite.hpp>
 #include <Geode/ui/LoadingSpinner.hpp>
 #include "../utils/PaimonNotification.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/SpriteHelper.hpp"
 #include "../utils/ThreadTracker.hpp"
 #include "../features/transitions/services/TransitionManager.hpp"
@@ -48,6 +49,7 @@
 #include "../utils/HttpClient.hpp"
 #include "../utils/BetaUploadWarning.hpp"
 #include "../features/foryou/services/TasteProfile.hpp"
+#include "../features/foryou/services/LevelTagsClient.hpp"
 #include "../features/gif-import/services/ImageWatermark.hpp"
 
 #include "../features/main-menu-layout/ui/MainMenuLayoutEditor.hpp"
@@ -66,6 +68,7 @@
 #include "../framework/EventBus.hpp"
 #include "../framework/ModEvents.hpp"
 #include "LevelInfoOverlayPause.hpp"
+#include "LevelInfoSideMenuScroller.hpp"
 
 using namespace geode::prelude;
 
@@ -241,6 +244,19 @@ class $modify(PaimonLevelInfoLayer, LevelInfoLayer) {
         paimon::menu_layout::MainMenuLayoutManager::get().captureDefaultsAndApply(this);
     }
 
+    void installOrRefreshSideMenuScrollers() {
+        if (auto* leftMenu = findLeftSideMenu()) {
+            if (auto* scroller = paimon::levelinfo_scroll::LevelInfoSideMenuScroller::attach(this, leftMenu, true)) {
+                scroller->refreshNow();
+            }
+        }
+        if (auto* rightMenu = typeinfo_cast<CCMenu*>(this->getChildByID("right-side-menu"))) {
+            if (auto* scroller = paimon::levelinfo_scroll::LevelInfoSideMenuScroller::attach(this, rightMenu, false)) {
+                scroller->refreshNow();
+            }
+        }
+    }
+
     void showImageWarningIfNeeded(GJGameLevel* level) {
         if (!paimon::modules::isEnabled(paimon::gifimport::kImageWarningModule) ||
             m_fields->m_imageWarningQueued || !level || level->m_levelString.empty()) {
@@ -248,7 +264,7 @@ class $modify(PaimonLevelInfoLayer, LevelInfoLayer) {
         }
 
         m_fields->m_imageWarningQueued = true;
-        WeakRef<PaimonLevelInfoLayer> safeRef = this;
+        paimon::SafeNodeHandle<PaimonLevelInfoLayer> safeRef(this);
         std::string compressed(level->m_levelString.c_str(), level->m_levelString.size());
         paimon::ThreadTracker::get().spawn([safeRef, compressed = std::move(compressed)]() mutable {
             if (paimon::isRuntimeShuttingDown()) return;
@@ -1315,6 +1331,7 @@ int m_fallbackOrigin = -1;
     $override
     void onEnterTransitionDidFinish() {
         LevelInfoLayer::onEnterTransitionDidFinish();
+        installOrRefreshSideMenuScrollers();
 
         m_fields->m_audioDeactivated = false;
 
@@ -1761,7 +1778,16 @@ int m_fallbackOrigin = -1;
         if (m_fields->m_forcedDailyID > 0 && m_level && m_level->m_dailyID.value() <= 0) {
             m_level->m_dailyID = m_fields->m_forcedDailyID;
         }
-        showImageWarningIfNeeded(m_level ? m_level : level);
+        auto* activeLevel = m_level ? m_level : level;
+        showImageWarningIfNeeded(activeLevel);
+        installOrRefreshSideMenuScrollers();
+
+        if (!m_fields->m_audioDeactivated && activeLevel && this->getParent()) {
+            auto* dsm = DynamicSongManager::get();
+            if (!dsm->isActive() || !dsm->verifyPlayback()) {
+                AudioContextCoordinator::get().activateLevelInfo(activeLevel, true);
+            }
+        }
     }
 
     bool init(GJGameLevel* level, bool challenge) {
@@ -1823,6 +1849,7 @@ int m_fallbackOrigin = -1;
         }
 
         if (!level || level->m_levelID <= 0) {
+                installOrRefreshSideMenuScrollers();
                 return true;
             }
 
@@ -2003,6 +2030,7 @@ int m_fallbackOrigin = -1;
             }
 
             applyLayoutsToEditableMenus();
+            installOrRefreshSideMenuScrollers();
 
         return true;
     }
@@ -2422,7 +2450,7 @@ int m_fallbackOrigin = -1;
                 NotificationIcon::Info
             );
         } else {
-            tracker.onFavoriteCreator(creatorID);
+            tracker.onFavoriteCreator(creatorID, m_level->m_userID.value());
             PaimonNotify::show(
                 Localization::get().getString("foryou.fav_creator_added").c_str(),
                 NotificationIcon::Success
@@ -2444,7 +2472,20 @@ int m_fallbackOrigin = -1;
                 NotificationIcon::Info
             );
         } else {
-            tracker.onFavoriteLevel(levelID);
+            tracker.onFavoriteLevel(m_level);
+            if (paimon::foryou::LevelTagsClient::isAvailable()) {
+                auto& tagsClient = paimon::foryou::LevelTagsClient::get();
+                if (auto cached = tagsClient.cachedTagsFor(levelID)) {
+                    if (!cached->empty()) tracker.onTagsResolved(levelID, *cached);
+                } else {
+                    tagsClient.fetchTags({levelID}, [levelID](paimon::foryou::LevelTagMap tags) {
+                        auto it = tags.find(levelID);
+                        if (it == tags.end() || it->second.empty()) return;
+                        paimon::foryou::TasteProfile::get().onTagsResolved(levelID, it->second);
+                        paimon::foryou::TasteProfile::get().save();
+                    });
+                }
+            }
             PaimonNotify::show(
                 Localization::get().getString("foryou.fav_level_added").c_str(),
                 NotificationIcon::Success

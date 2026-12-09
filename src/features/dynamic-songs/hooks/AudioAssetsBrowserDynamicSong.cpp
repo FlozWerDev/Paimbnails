@@ -1,4 +1,5 @@
 #include <Geode/modify/AudioAssetsBrowser.hpp>
+#include <Geode/ui/NodeEvent.hpp>
 
 #include "../services/DynamicSongManager.hpp"
 
@@ -19,6 +20,7 @@ class $modify(PaimonAudioAssetsBrowser, AudioAssetsBrowser) {
         if (resume) DynamicSongManager::get()->resumeSuspendedPlayback();
     }
 
+    $override
     bool init(std::vector<int>& songIds, std::vector<int>& sfxIds) {
         if (!AudioAssetsBrowser::init(songIds, sfxIds)) return false;
 
@@ -27,9 +29,13 @@ class $modify(PaimonAudioAssetsBrowser, AudioAssetsBrowser) {
             dynamic->suspendPlaybackForExternalAudio();
             m_fields->m_resumeDynamicSong = dynamic->hasSuspendedPlayback();
         }
+        this->addOnExitCallback([this] {
+            resumeIfNeeded(takeResumeFlag());
+        });
         return true;
     }
 
+    $override
     void onClose(CCObject* sender) {
         bool const resume = takeResumeFlag();
         AudioAssetsBrowser::onClose(sender);

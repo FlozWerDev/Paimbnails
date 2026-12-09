@@ -84,12 +84,13 @@ private:
     ~StreamOverlayServer();
 
     void start();
+    void stopServer();
     void stop();
 
     struct Impl;
     std::shared_ptr<Impl> m_impl;
     float m_refreshClock = 0.f;
-    float m_restartClock = 0.f;
+    [[maybe_unused]] float m_restartClock = 0.f;
     uint64_t m_revision = 0;
     bool m_initialized = false;
 };

@@ -31,6 +31,7 @@
 #include <unordered_set>
 
 #include "../../../utils/ThreadTracker.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/Shaders.hpp"
 #include "../../../utils/GLSLLoader.hpp"
 
@@ -1377,7 +1378,7 @@ void LayerBackgroundManager::applyGifBg(CCLayer* layer, std::string const& path,
     layer->addChild(container);
 
     CCNode* rawContainer = container;
-    WeakRef<CCNode> weakContainer(container);
+    paimon::SafeNodeHandle<CCNode> weakContainer(container);
     auto containerAlive = std::make_shared<std::atomic<bool>>(true);
     {
         std::lock_guard lk(g_containerAliveMutex);
@@ -2203,20 +2204,21 @@ void LayerBackgroundManager::applyVideoBg(CCLayer* layer, std::string const& pat
     finishSharedSetup(container, LayerBackgroundManager::get().acquireSharedVideo(path, videoAudio));
 #else
     // keep cocos2d retain/release on the main thread.
-    Ref<CCNode> containerRef = container;
+    paimon::SafeNodeHandle<CCNode> containerHandle(container);
     CCNode* containerRaw = container;
     auto containerAlive = registerContainerAliveFlag(container);
 
-    paimon::ThreadTracker::get().spawn([containerRef, containerRaw, containerAlive, path, videoAudio, finishSharedSetup]() mutable {
+    paimon::ThreadTracker::get().spawn([containerHandle, containerRaw, containerAlive, path, videoAudio, finishSharedSetup]() mutable {
         geode::utils::thread::setName("VideoBg Normalizer");
 
         auto shared = LayerBackgroundManager::get().acquireSharedVideo(path, videoAudio);
 
-        Loader::get()->queueInMainThread([containerRef = std::move(containerRef), containerRaw, containerAlive, shared, path, finishSharedSetup]() {
+        Loader::get()->queueInMainThread([containerHandle, containerRaw, containerAlive, shared, path, finishSharedSetup]() {
             if (g_layerBgShutdown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                 unregisterContainerAliveFlag(containerRaw, containerAlive);
                 return;
             }
+            auto containerRef = containerHandle.lock();
             if (!containerAlive->load(std::memory_order_acquire) || !containerRef || !containerRef->getParent()) {
                 if (shared) {
                     LayerBackgroundManager::get().releaseSharedVideo(path);
@@ -2413,13 +2415,18 @@ bool LayerBackgroundManager::applyBackground(CCLayer* layer, std::string const& 
 
     // fetch id textures without blocking layer entry.
     if (resolvedCfg.type == "id" && resolvedCfg.levelId > 0) {
-        Ref<CCLayer> layerRef = layer;
+        paimon::SafeNodeHandle<CCLayer> layerHandle(layer);
         CCLayer* layerRaw = layer;
         auto layerAlive = registerContainerAliveFlag(layer);
         LayerBgConfig capturedCfg = cfg;
-        ThumbnailAPI::get().getThumbnail(resolvedCfg.levelId, [this, layerRef, layerRaw, layerAlive, capturedCfg](bool success, CCTexture2D* dlTex) {
+        ThumbnailAPI::get().getThumbnail(resolvedCfg.levelId, [this, layerHandle, layerRaw, layerAlive, capturedCfg](bool success, CCTexture2D* dlTex) {
             geode::Ref<CCTexture2D> textureRef = success && dlTex ? geode::Ref<CCTexture2D>(dlTex) : nullptr;
-            Loader::get()->queueInMainThread([this, layerRef, layerRaw, layerAlive, capturedCfg, success, textureRef]() {
+            Loader::get()->queueInMainThread([this, layerHandle, layerRaw, layerAlive, capturedCfg, success, textureRef]() {
+                if (g_layerBgShutdown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
+                    unregisterContainerAliveFlag(layerRaw, layerAlive);
+                    return;
+                }
+                auto layerRef = layerHandle.lock();
                 auto* liveLayer = layerRef.data();
                 if (!liveLayer) {
                     unregisterContainerAliveFlag(layerRaw, layerAlive);
@@ -2895,6 +2902,51 @@ void LayerBackgroundManager::releaseAllVideoAudio() {
     if (DynamicSongManager::get()->hasSuspendedPlayback()) {
         DynamicSongManager::get()->resumeSuspendedPlayback();
     }
+}
+
+bool LayerBackgroundManager::muteActiveVideoAudio() {
+    bool muted = paimon::isVideoAudioInteropActive();
+    std::vector<std::shared_ptr<paimon::video::VideoPlayer>> players;
+    {
+        std::lock_guard lk(m_sharedVideosMutex);
+        players.reserve(m_sharedVideos.size());
+        for (auto& [path, entry] : m_sharedVideos) {
+            if (entry.player) {
+                players.push_back(entry.player);
+            }
+        }
+    }
+    for (auto& p : players) {
+        if (!p) continue;
+        if (p->hasAudio() && p->isAudioPlaying()) {
+            muted = true;
+            p->setVolume(0.0f);
+            p->fadeAudioOut(0.0f);
+        }
+    }
+    if (auto* scene = CCDirector::get()->getRunningScene()) {
+        for (auto* sceneChild : CCArrayExt<CCNode*>(scene->getChildren())) {
+            auto* container = sceneChild->getChildByID("paimon-layerbg-container"_spr);
+            if (!container) {
+                for (auto* layerChild : CCArrayExt<CCNode*>(sceneChild->getChildren())) {
+                    container = layerChild->getChildByID("paimon-layerbg-container"_spr);
+                    if (container) break;
+                }
+            }
+            if (!container) continue;
+            if (auto* updateNode = container->getChildByID("paimon-video-update"_spr)) {
+                auto* vbn = static_cast<VideoBackgroundUpdateNode*>(updateNode);
+                vbn->m_ownsVideoAudioFlag = false;
+                if (auto* p = vbn->getPlayer(); p && p->hasAudio() && p->isAudioPlaying()) {
+                    muted = true;
+                    p->setVolume(0.0f);
+                    p->fadeAudioOut(0.0f);
+                }
+            }
+        }
+    }
+    paimon::setVideoAudioInteropActive(false);
+    return muted;
 }
 
 bool LayerBackgroundManager::hasSharedVideo(std::string const& path) const {

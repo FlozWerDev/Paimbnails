@@ -7,6 +7,7 @@
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../ui/PaimonUI.hpp"
 
@@ -190,7 +191,7 @@ void GifToSheetPopup::loadGif(std::filesystem::path const& path) {
     }
 
     showBusy("Decodificando GIF");
-    WeakRef<GifToSheetPopup> self = this;
+    paimon::SafeNodeHandle<GifToSheetPopup> self(this);
     bool const started = paimon::ThreadTracker::get().spawn([self, bytes, path] {
         geode::utils::thread::setName("Paimon GIF Sheet Decode");
         std::shared_ptr<GIFDecoder::GIFData> gif;
@@ -328,7 +329,7 @@ void GifToSheetPopup::exportTo(std::filesystem::path pngPath) {
     auto gif = m_gif;
     int cols = currentCols();
 
-    WeakRef<GifToSheetPopup> self = this;
+    paimon::SafeNodeHandle<GifToSheetPopup> self(this);
     bool const started = paimon::ThreadTracker::get().spawn([self, gif, cols, pngPath, jsonPath] {
         geode::utils::thread::setName("Paimon GIF Sheet Export");
         int count = static_cast<int>(gif->frames.size());

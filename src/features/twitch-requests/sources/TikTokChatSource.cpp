@@ -1,5 +1,7 @@
 #include "TikTokChatSource.hpp"
 
+#include "../../../utils/HttpClient.hpp"
+
 #include <Geode/Geode.hpp>
 
 #include <algorithm>
@@ -28,7 +30,7 @@ public:
         if (!varint(key)) return false;
         field = static_cast<uint32_t>(key >> 3);
         type = static_cast<uint32_t>(key & 7);
-        return true;
+        return field != 0;
     }
 
     bool varint(uint64_t& out) {
@@ -113,7 +115,16 @@ std::string relayUrl() {
     auto configured = Mod::get()->hasSetting("twitch-requests-tiktok-relay")
         ? Mod::get()->getSettingValue<std::string>("twitch-requests-tiktok-relay")
         : std::string{};
-    if (configured.empty()) return kRelayFallback;
+    while (!configured.empty() && std::isspace(static_cast<unsigned char>(configured.front()))) {
+        configured.erase(configured.begin());
+    }
+    while (!configured.empty() && std::isspace(static_cast<unsigned char>(configured.back()))) {
+        configured.pop_back();
+    }
+    if (configured.empty()
+        || (!configured.starts_with("https://") && !configured.starts_with("http://"))) {
+        return kRelayFallback;
+    }
     return configured;
 }
 
@@ -123,16 +134,18 @@ TikTokChatSource::TikTokChatSource(std::string channel, ChatCallbacks callbacks)
     : ChatSourceBase(std::move(callbacks)), m_channel(std::move(channel)) {}
 
 bool TikTokChatSource::isOpen() const {
-    return m_primed && !m_room.empty();
+    return !stopped() && m_primed && !m_room.empty();
 }
 
 void TikTokChatSource::start() {
     m_primed = false;
     m_failures = 0;
     m_cursor.clear();
+    m_room.clear();
 
     if (looksLikeRoomId(m_channel)) {
         m_room = m_channel;
+        status("Conectando a la sala de TikTok...");
         poll();
         return;
     }
@@ -142,7 +155,8 @@ void TikTokChatSource::start() {
 void TikTokChatSource::resolveRoom() {
     status("Buscando el directo de @" + m_channel + "...");
     httpGet(
-        "https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId=" + m_channel,
+        "https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId="
+            + HttpClient::encodeQueryParam(m_channel),
         [this](bool ok, std::string body) {
             if (stopped()) return;
             if (!ok || body.empty()) {
@@ -157,7 +171,14 @@ void TikTokChatSource::resolveRoom() {
             }
             auto user = parsed.unwrap()["data"]["user"];
             m_room = user["roomId"].asString().unwrapOr("");
-            if (m_room.empty() || m_room == "0") {
+            if (m_room.empty()) {
+                if (auto numId = user["roomId"].asInt(); numId && numId.unwrap() > 0) {
+                    m_room = std::to_string(numId.unwrap());
+                }
+            }
+            if (m_room.empty() || m_room == "0"
+                || !std::ranges::all_of(m_room, [](unsigned char ch) { return std::isdigit(ch); })) {
+                m_room.clear();
                 fail("No encontramos a @" + m_channel + " en TikTok");
                 return;
             }
@@ -172,8 +193,10 @@ void TikTokChatSource::resolveRoom() {
 void TikTokChatSource::poll() {
     if (stopped() || m_room.empty()) return;
 
-    auto url = relayUrl() + "?room_id=" + m_room + "&client=ttlive-node&uuc=1";
-    if (!m_cursor.empty()) url += "&cursor=" + m_cursor;
+    auto base = relayUrl();
+    char const sep = base.find('?') == std::string::npos ? '?' : '&';
+    auto url = base + sep + "room_id=" + HttpClient::encodeQueryParam(m_room) + "&client=ttlive-node&uuc=1";
+    if (!m_cursor.empty()) url += "&cursor=" + HttpClient::encodeQueryParam(m_cursor);
 
     httpGetBinary(url, [this](bool ok, std::vector<uint8_t> body) {
         if (stopped()) return;
@@ -182,7 +205,6 @@ void TikTokChatSource::poll() {
                             [this] { poll(); });
             return;
         }
-        m_failures = 0;
         handleResponse(body);
     });
 }
@@ -240,6 +262,7 @@ void TikTokChatSource::handleResponse(std::vector<uint8_t> const& body) {
                         [this] { poll(); });
         return;
     }
+    m_failures = 0;
     m_cursor = std::move(cursor);
 
     if (m_primed) {
@@ -251,6 +274,7 @@ void TikTokChatSource::handleResponse(std::vector<uint8_t> const& body) {
         // the relay replays what happened before we joined; skip that batch.
         m_primed = true;
         ready("Escuchando el chat de TikTok");
+        if (stopped()) return;
     }
 
     later(wait, [this] { poll(); });

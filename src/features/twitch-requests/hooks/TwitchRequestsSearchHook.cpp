@@ -16,6 +16,7 @@ class $modify(PaimonTwitchRequestsSearchLayer, LevelSearchLayer) {
 
     struct Fields {
         Ref<CCLabelBMFont> m_countLabel;
+        size_t m_lastCount = static_cast<size_t>(-1);
     };
 
     $override
@@ -67,7 +68,9 @@ class $modify(PaimonTwitchRequestsSearchLayer, LevelSearchLayer) {
 
     void updateRequestCount(float) {
         if (!m_fields->m_countLabel) return;
-        size_t count = paimon::twitch::TwitchRequestManager::get().requestCount();
+        size_t const count = paimon::twitch::TwitchRequestManager::get().pendingCount();
+        if (count == m_fields->m_lastCount) return;
+        m_fields->m_lastCount = count;
         m_fields->m_countLabel->setString(count == 0 ? "" : fmt::format("{}", count).c_str());
     }
 };

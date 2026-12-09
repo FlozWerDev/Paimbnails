@@ -4,6 +4,7 @@
 #include "PaiCompiler.hpp"
 #include "PaiVM.hpp"
 #include "StateDiffStack.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <atomic>
@@ -202,7 +203,7 @@ private:
         std::string anchor;
         cocos2d::ccColor3B color{255, 255, 255};
         float scale = 0.45f;
-        geode::WeakRef<cocos2d::CCLabelBMFont> node;
+        paimon::SafeNodeHandle<cocos2d::CCLabelBMFont> node;
     };
 
     struct HudBarSpec {
@@ -213,9 +214,9 @@ private:
         float maxVal = 100.f;
         std::string anchor;
         cocos2d::ccColor3B color{85, 242, 255};
-        geode::WeakRef<cocos2d::CCNode> rootNode;
-        geode::WeakRef<cocos2d::CCLayerColor> fillNode;
-        geode::WeakRef<cocos2d::CCLabelBMFont> labelNode;
+        paimon::SafeNodeHandle<cocos2d::CCNode> rootNode;
+        paimon::SafeNodeHandle<cocos2d::CCLayerColor> fillNode;
+        paimon::SafeNodeHandle<cocos2d::CCLabelBMFont> labelNode;
     };
 
     struct MenuButtonSpec {
@@ -223,7 +224,7 @@ private:
         std::string buttonId;
         std::string label;
         std::string layer;
-        geode::WeakRef<CCMenuItemSpriteExtra> node;
+        paimon::SafeNodeHandle<CCMenuItemSpriteExtra> node;
     };
 
     struct SpawnedAssetEntry {
@@ -254,8 +255,8 @@ private:
         float thumbBlur = 0.f;
         uint32_t thumbToken = 0;
         bool thumbScaled = false;
-        geode::WeakRef<cocos2d::CCNode> hostNode;
-        geode::WeakRef<cocos2d::CCSprite> visualSprite;
+        paimon::SafeNodeHandle<cocos2d::CCNode> hostNode;
+        paimon::SafeNodeHandle<cocos2d::CCSprite> visualSprite;
     };
 
     struct SceneLabelEntry {
@@ -268,7 +269,7 @@ private:
         float scale = 0.55f;
         cocos2d::ccColor3B color{255, 216, 77};
         std::string font = "goldFont.fnt";
-        geode::WeakRef<cocos2d::CCLabelBMFont> node;
+        paimon::SafeNodeHandle<cocos2d::CCLabelBMFont> node;
     };
 
     struct ModifiedNodeBackup {
@@ -289,7 +290,7 @@ private:
         bool origHasRgba = false;
         GLubyte origOpacity = 255;
         cocos2d::ccColor3B origColor{255, 255, 255};
-        geode::WeakRef<cocos2d::CCNode> node;
+        paimon::SafeNodeHandle<cocos2d::CCNode> node;
     };
 
     struct CountdownSpec {
@@ -299,7 +300,7 @@ private:
         std::string anchor;
         cocos2d::ccColor3B color{255, 216, 77};
         std::string signal;
-        geode::WeakRef<cocos2d::CCLabelBMFont> node;
+        paimon::SafeNodeHandle<cocos2d::CCLabelBMFont> node;
     };
 
     struct TypewriterSpec {
@@ -309,14 +310,14 @@ private:
         float progress = 0.f;
         float speed = 30.f;
         size_t shown = 0;
-        geode::WeakRef<cocos2d::CCLabelBMFont> node;
+        paimon::SafeNodeHandle<cocos2d::CCLabelBMFont> node;
     };
 
     struct BlurSpec {
         std::string modId;
         float intensity = 4.f;
         float darkness = 0.25f;
-        geode::WeakRef<cocos2d::CCNode> node;
+        paimon::SafeNodeHandle<cocos2d::CCNode> node;
     };
 
     struct MouseTrailSpec {
@@ -375,8 +376,6 @@ private:
     std::string m_infoLevelAuthor;
     int m_infoLevelLikes = 0;
     int m_infoLevelDownloads = 0;
-    int m_liveParticles = 0;
-    int m_liveFloatingTexts = 0;
     uint32_t m_thumbTokenSeq = 0;
     uint64_t m_frameCounter = 0;
     mutable uint64_t m_sensorFrame = ~0ull;
@@ -404,7 +403,7 @@ private:
     std::vector<BlurSpec> m_blurs;
     std::vector<MouseTrailSpec> m_mouseTrails;
     std::vector<MusicFadeSpec> m_musicFades;
-    geode::WeakRef<cocos2d::CCNode> m_letterbox;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_letterbox;
     std::string m_letterboxOwner;
 
     std::vector<std::unique_ptr<InstalledModEntry>> m_mods;
@@ -416,10 +415,10 @@ private:
     std::vector<SceneLabelEntry> m_sceneLabels;
     std::vector<ModifiedNodeBackup> m_modifiedNodes;
 
-    geode::WeakRef<cocos2d::CCLayerColor> m_fxOverlay;
-    geode::WeakRef<cocos2d::CCNode> m_tryBanner;
-    geode::WeakRef<PlayLayer> m_activePlayLayer;
-    geode::WeakRef<cocos2d::CCNode> m_activeLayerNode;
+    paimon::SafeNodeHandle<cocos2d::CCLayerColor> m_fxOverlay;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_tryBanner;
+    paimon::SafeNodeHandle<PlayLayer> m_activePlayLayer;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_activeLayerNode;
 
     InstalledModEntry* findModMut(std::string const& modId);
     void safeDispatch(InstalledModEntry& m, KernelEventPayload const& evt);

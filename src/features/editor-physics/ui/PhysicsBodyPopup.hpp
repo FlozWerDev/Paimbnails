@@ -4,12 +4,11 @@
 #include "../services/PhysicsWorkspace.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/ui/ScrollLayer.hpp>
 
 #include <array>
 #include <functional>
 #include <string>
-
-class ButtonSprite;
 
 namespace paimon::editorphysics {
 
@@ -27,6 +26,7 @@ public:
 
 private:
     bool init() override;
+    void selectTab(int tab);
     void adjust(int field, int direction);
     void cycleBackend();
     void cycleNativePreset(int direction);
@@ -39,11 +39,22 @@ private:
     std::size_t m_body = 0;
     int m_object = -1;
     std::function<void()> m_onChange;
+    int m_activeTab = 0;
+
+    CCMenuItemSpriteExtra* m_tabPropsBtn = nullptr;
+    CCMenuItemSpriteExtra* m_tabNativeBtn = nullptr;
+    geode::ScrollLayer* m_propsScroll = nullptr;
+    geode::Scrollbar* m_propsScrollbar = nullptr;
+    cocos2d::CCNode* m_nativePanel = nullptr;
+
+    cocos2d::CCLabelBMFont* m_summaryMotionLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_summaryBackendLabel = nullptr;
+
     std::array<cocos2d::CCLabelBMFont*, 10> m_valueLabels{};
-    ButtonSprite* m_backendSprite = nullptr;
-    ButtonSprite* m_presetSprite = nullptr;
-    ButtonSprite* m_player1Sprite = nullptr;
-    ButtonSprite* m_player2Sprite = nullptr;
+    CCMenuItemSpriteExtra* m_backendBtn = nullptr;
+    CCMenuItemSpriteExtra* m_presetBtn = nullptr;
+    CCMenuItemSpriteExtra* m_player1Btn = nullptr;
+    CCMenuItemSpriteExtra* m_player2Btn = nullptr;
     cocos2d::CCLabelBMFont* m_strengthLabel = nullptr;
     cocos2d::CCLabelBMFont* m_sensorLabel = nullptr;
 };

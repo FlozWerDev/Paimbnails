@@ -17,6 +17,7 @@ public:
     static void open(std::string const& type = "presets");
 
 protected:
+    using cocos2d::CCLayer::init;
     bool init(std::string const& type);
     void keyBackClicked() override;
 

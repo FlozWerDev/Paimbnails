@@ -5145,10 +5145,6 @@ inline VertXBuildOutput buildVertXGeometry(VertXBuildInput const& input) {
             return found;
         };
 
-        auto isBoundaryPinned = [&](int vi) {
-            return vi >= 0 && static_cast<std::size_t>(vi) < pinnedBoundary.size() && pinnedBoundary[vi] != 0;
-        };
-
         for (int sweep = 0; sweep < 2; ++sweep) {
             std::unordered_map<std::uint64_t, std::vector<std::size_t>> pEdges;
             std::vector<int> vertDeg(mesh.verts.size(), 0);

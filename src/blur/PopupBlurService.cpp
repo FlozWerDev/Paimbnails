@@ -6,6 +6,7 @@
 #include "../utils/EditorContext.hpp"
 #include "../core/RuntimeLifecycle.hpp"
 #include "../framework/compat/ModCompat.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "PaiblurNode.hpp"
 #include <algorithm>
 #include <unordered_map>
@@ -21,19 +22,19 @@ bool isEditorContextActive() {
 
 struct RegistryEntry {
     Ref<CCNode> blurRef;
-    WeakRef<CCNode> blurWeak;       // liveness oracle
-    WeakRef<CCNode> parentWeak;     // liveness oracle
+    paimon::SafeNodeHandle<CCNode> blurHandle;
+    paimon::SafeNodeHandle<CCNode> parentHandle;
     float ageSeconds = 0.f;
     bool fadingOut = false;
 };
 
 static CCNode* liveBlur(RegistryEntry const& e) {
-    return e.blurWeak.lock().data();
+    return e.blurHandle.get();
 }
 
 // parent liveness guard: never walk or detach a node after its parent dies.
 static bool parentAlive(RegistryEntry const& e) {
-    return e.parentWeak.valid();
+    return e.parentHandle.get() != nullptr;
 }
 
 static std::unordered_map<CCNode*, RegistryEntry>& blurRegistry() {
@@ -135,6 +136,10 @@ static bool popupStillChildOf(CCNode* parent, CCNode* popupPtr) {
 }
 
 void WatchdogTarget::tick(float dt) {
+    if (paimon::isRuntimeShuttingDown()) {
+        unscheduleWatchdogIfIdle();
+        return;
+    }
     auto& reg = blurRegistry();
     if (reg.empty()) {
         unscheduleWatchdogIfIdle();
@@ -221,8 +226,8 @@ static cocos2d::CCNode* applyPaiblurDynamic(CCNode* popup, CCNode* parent, Confi
 
     RegistryEntry entry;
     entry.blurRef = Ref<CCNode>(paiblur);
-    entry.blurWeak = paiblur;
-    entry.parentWeak = parent;
+    entry.blurHandle = paiblur;
+    entry.parentHandle = parent;
     entry.ageSeconds = 0.f;
     entry.fadingOut = false;
     blurRegistry()[popup] = std::move(entry);

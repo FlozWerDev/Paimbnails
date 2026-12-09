@@ -28,10 +28,13 @@ class $modify(PaimonAnimateLevelIdentity, GJGameLevel) {
     }
 
     void encodeWithCoder(DS_Dictionary* dict) override {
-        GJGameLevel::encodeWithCoder(dict);
         if (!dict) return;
+        GJGameLevel::encodeWithCoder(dict);
         if (auto* identity = typeinfo_cast<CCString*>(getUserObject(paimon::animate::kLevelIdentityKey))) {
-            dict->setStringForKey(paimon::animate::kLevelIdentityKey, identity->getCString());
+            auto const* cstr = identity->getCString();
+            if (cstr && cstr[0] != '\0') {
+                dict->setStringForKey(paimon::animate::kLevelIdentityKey, cstr);
+            }
         }
     }
 

@@ -13,6 +13,7 @@
 #include "../utils/MainThreadDelay.hpp"
 #include "../utils/PaimonNotification.hpp"
 #include "../utils/SafeText.hpp"
+#include "../utils/SpriteHelper.hpp"
 #include "../utils/WebHelper.hpp"
 #include "../features/badges/services/RoleService.hpp"
 #include "../features/moderation/ui/VerificationCenterLayer.hpp"
@@ -20,9 +21,12 @@
 #include "../features/twitch-requests/TwitchRequestManager.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
 #include <Geode/binding/ProfilePage.hpp>
+#include <Geode/ui/General.hpp>
 #include <Geode/ui/GeodeUI.hpp>
+#include <Geode/ui/LoadingSpinner.hpp>
 #include <Geode/utils/string.hpp>
 
 #include <algorithm>
@@ -187,8 +191,12 @@ int positiveCommentID(std::string response) {
 void postOfficialGD(AuthIdentity const& identity, std::string endpoint,
     std::string fields, std::function<void(bool, std::string)> callback) {
     auto* account = GJAccountManager::get();
-    if (!isCurrentIdentity(identity) || !account || account->m_GJP2.empty()) {
+    if (!isCurrentIdentity(identity)) {
         callback(false, {});
+        return;
+    }
+    if (!account || account->m_GJP2.empty()) {
+        callback(false, "NO_GJP2");
         return;
     }
     // GD credentials NEVER leave this fixed official Boomlings origin, even on HTTP redirect.
@@ -279,6 +287,10 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
             + "&cType=1&userName=" + HttpClient::encodeQueryParamForm(identity.username);
         postOfficialGD(identity, "uploadGJAccComment20.php", std::move(fields),
             [callback = std::move(callback)](bool ok, std::string body) {
+                if (!ok && body == "NO_GJP2") {
+                    callback(false, 0, "GD no expone tu sesion (GJP2) para publicar automatico. Usa el modo Manual.");
+                    return;
+                }
                 auto id = ok ? positiveCommentID(std::move(body)) : 0;
                 callback(id > 0, id, id > 0 ? "" : "GD no confirmo el comentario. Puedes usar el modo manual.");
             });
@@ -288,12 +300,19 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
             [callback = std::move(callback)](bool ok, std::string const& response) {
                 auto parsed = parseJsonPayload(response);
                 if (!parsed) {
-                    callback({false, false, {}, {}, 0, {}, "Respuesta invalida del servidor. Reintenta."});
+                    callback({false, false, {}, {}, 0, {}, "Respuesta invalida del servidor. Reintenta.", true});
                     return;
                 }
                 auto const& json = *parsed;
                 auto errCode = stringField(json, "code");
                 bool const pending = errCode == "PROFILE_CODE_NOT_FOUND";
+                bool const retryable = pending
+                    || json["retryable"].asBool().unwrapOr(false)
+                    || errCode == "GD_COMMENTS_UNAVAILABLE"
+                    || errCode == "VERIFY_FAILED"
+                    || errCode == "AUTH_COORDINATOR_UNAVAILABLE"
+                    || errCode == "AUTH_STORAGE_FAILED"
+                    || errCode.empty();
                 if (!ok || !json["success"].asBool().unwrapOr(false)) {
                     callback({
                         false,
@@ -304,7 +323,8 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
                         {},
                         pending
                             ? "El comentario aun no aparece en tu perfil de GD."
-                            : mapAuthError(errCode, true)
+                            : mapAuthError(errCode, true),
+                        retryable
                     });
                     return;
                 }
@@ -360,39 +380,60 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
     return flow;
 }
 
-CCMenuItemSpriteExtra* addBtn(CCMenu* menu, char const* title, CCPoint pos,
-    std::function<void()> action, paimon::ui::Btn skin, float scale = .46f, float width = 0.f) {
-    auto* sprite = paimon::ui::makeButtonSprite(title, skin, width, scale, "bigFont.fnt");
-    if (!sprite) return nullptr;
-    auto* button = CCMenuItemExt::createSpriteExtra(sprite,
-        [action = std::move(action)](CCMenuItemSpriteExtra*) { action(); });
-    button->setPosition(pos);
-    menu->addChild(button);
-    return button;
-}
-
-void setBtnEnabled(CCMenuItemSpriteExtra* button, bool enabled) {
-    if (!button) return;
-    button->setEnabled(enabled);
-    button->setOpacity(enabled ? 255 : 105);
+void setNativeButtonEnabled(CCMenuItemSpriteExtra* item, bool enabled, paimon::ui::Btn skin) {
+    if (!item) return;
+    float const baseScale = item->m_baseScale;
+    item->setEnabled(enabled);
+    paimon::ui::setButtonSkin(item, enabled ? skin : paimon::ui::Btn::Gray);
+    if (auto* sprite = typeinfo_cast<ButtonSprite*>(item->getNormalImage())) {
+        if (sprite->m_label) {
+            float const inner = std::max(8.f, sprite->getContentSize().width - 14.f);
+            sprite->m_label->limitLabelWidth(inner, sprite->m_scale, 0.1f);
+            sprite->m_label->setColor(enabled ? ccColor3B{255, 255, 255} : ccColor3B{170, 170, 170});
+        }
+    }
+    item->updateSprite();
+    item->setScale(baseScale);
+    item->m_baseScale = baseScale;
 }
 
 class AccountSessionPopup final : public PaimonPopup {
+    static constexpr float kPopupW   = 460.f;
+    static constexpr float kPopupH   = 300.f;
+    static constexpr float kListW    = 384.f;
+    static constexpr float kListH    = 141.f;
+    static constexpr float kListY    = 41.f;
+    static constexpr float kLeftX    = (kPopupW - kListW) * 0.5f; // 38.f
+    static constexpr float kSummaryH = 38.f;
+    static constexpr float kSummaryY = 223.f;
+    static constexpr float kToolbarY = 203.f;
+    static constexpr float kFooterY  = 22.f;
+    static constexpr float kRowH     = 47.f;
+
     std::shared_ptr<UnifiedAuthFlow> m_flow;
     CCLabelBMFont* m_roleBadge = nullptr;
     CCLabelBMFont* m_status = nullptr;
     CCLabelBMFont* m_code = nullptr;
+    CCLabelBMFont* m_codeCaption = nullptr;
+    CCLabelBMFont* m_codePlaceholder = nullptr;
+    CCLabelBMFont* m_footerLabel = nullptr;
+    geode::LoadingSpinner* m_spinner = nullptr;
     CCMenuItemSpriteExtra* m_automatic = nullptr;
     CCMenuItemSpriteExtra* m_manual = nullptr;
     CCMenuItemSpriteExtra* m_copy = nullptr;
     CCMenuItemSpriteExtra* m_confirm = nullptr;
     CCMenuItemSpriteExtra* m_cleanup = nullptr;
     CCMenuItemSpriteExtra* m_forget = nullptr;
+    CCMenuItemSpriteExtra* m_cancelBtn = nullptr;
     CCMenuItemSpriteExtra* m_refresh = nullptr;
     CCMenuItemSpriteExtra* m_modCenter = nullptr;
     CCMenuItemSpriteExtra* m_logout = nullptr;
     bool m_refreshing = false;
     bool m_loggingOut = false;
+    bool m_lastFooterCanMod = false;
+    bool m_footerLayoutInit = false;
+    bool m_lastFooterAuth = false;
+    float m_summaryLeftMaxW = 240.f;
     std::string m_lastStatus;
     std::string m_lastCode;
     std::string m_lastRole;
@@ -404,110 +445,269 @@ class AccountSessionPopup final : public PaimonPopup {
     bool init() override {
         m_flow = createUnifiedFlow();
         namespace ui = paimon::ui;
-        constexpr float W = 404.f, H = 296.f, cx = W / 2.f;
-        if (!m_flow || !PaimonPopup::init(W, H)) return false;
+        constexpr float cx = kPopupW * 0.5f;
+        if (!m_flow || !PaimonPopup::init(kPopupW, kPopupH)) return false;
 
-        setTitle("Cuenta Paimbnails", "goldFont.fnt", .62f, 18.f);
-        addCorners();
+        paimon::markDynamicPopup(this);
+        setID("account-session-popup"_spr);
+        setTitle("Cuenta Paimbnails", "goldFont.fnt", 0.7f, 20.f);
         addInfoButton("Inicio de sesion unificado",
             "Una sola sesion segura para <cg>todo Paimbnails</c> (Paimon Base, chat, peticiones, perfil y moderacion).\n\n"
             "<cg>Automatico (1 clic):</c> publica un codigo temporal en tu perfil de GD, el servidor comprueba que la cuenta es tuya, "
             "asigna tus <cy>permisos reales</c> (Usuario, VIP, Helper, Idea, Moderador o Admin) y borra solo ese comentario.\n\n"
             "Tu credencial de GD <cy>solo se envia a Geometry Dash</c>; nunca sale hacia Paimbnails.\n\n"
             "<cj>Manual:</c> copias el codigo, lo publicas en tu perfil y pulsas Confirmar.",
-            Anchor::TopRight, {-16.f, -16.f});
-        paimon::markDynamicPopup(this);
-
-        auto* divider = ui::makeDivider(344.f);
-        divider->setPosition({cx, H - 34.f});
-        m_mainLayer->addChild(divider);
-
-        // Account identity + live granted role summary
-        auto account = AccountVerifier::get().verify();
-        auto* headInset = ui::makeInset({372.f, 44.f}, 115);
-        headInset->setPosition({16.f, H - 86.f});
-        m_mainLayer->addChild(headInset);
-
-        auto idStr = fmt::format("{}  #{}", account.username, account.accountID);
-        auto* identityLbl = ui::makeLabel(idStr.c_str(), 350.f, .44f, ui::palette::gold);
-        identityLbl->setPosition({cx, H - 55.f});
-        m_mainLayer->addChild(identityLbl);
-
-        m_roleBadge = CCLabelBMFont::create("Comprobando sesion...", "bigFont.fnt");
-        m_roleBadge->setScale(.34f);
-        m_roleBadge->setPosition({cx, H - 74.f});
-        m_roleBadge->setID("moderation-session-status"_spr);
-        m_mainLayer->addChild(m_roleBadge);
+            Anchor::TopRight, {-18.f, -18.f});
 
         auto* menu = CCMenu::create();
         menu->setPosition({0.f, 0.f});
         menu->setTouchPriority(CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2);
-        m_mainLayer->addChild(menu, 5);
+        m_mainLayer->addChild(menu, 6);
 
-        // Easy login cards: Automatic (1-click) and Manual
-        auto addCard = [&](float x, ccColor3B tint, char const* hint) {
-            auto* card = ui::makeInset({180.f, 54.f}, 92, tint);
-            card->setPosition({x, 148.f});
-            m_mainLayer->addChild(card);
-            auto* text = ui::makeText(hint, 162.f, .31f, ui::palette::muted, kCCTextAlignmentCenter);
-            text->setPosition({x + 90.f, 161.f});
-            m_mainLayer->addChild(text);
-        };
-        addCard(16.f, {20, 75, 28}, "1 clic: publica y borra el codigo.");
-        addCard(208.f, {15, 62, 78}, "Copias, publicas y confirmas.");
+        // Zone 1: Top Summary Inset (384 x 38 at {38, 223})
+        auto account = AccountVerifier::get().verify();
+        auto* headInset = ui::makeInset({kListW, kSummaryH}, 80);
+        headInset->setPosition({kLeftX, kSummaryY});
+        m_mainLayer->addChild(headInset, 1);
 
-        m_automatic = addBtn(menu, "Automatico", {106.f, 184.f}, [this] { onAutomatic(); }, ui::Btn::Green, .48f);
-        m_manual = addBtn(menu, "Manual", {298.f, 184.f}, [this] {
-            m_flow->start(LoginMode::Manual);
-            refreshUI();
-        }, ui::Btn::Cyan, .48f);
+        if (auto* profSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_profileButton_001.png")) {
+            float const dim = std::max(profSpr->getContentWidth(), profSpr->getContentHeight());
+            if (dim > 0.f) profSpr->setScale(22.f / dim);
+            profSpr->setPosition({kLeftX + 20.f, kSummaryY + kSummaryH * 0.5f});
+            m_mainLayer->addChild(profSpr, 2);
+        }
 
-        // Status + challenge code panel
-        auto* statusBox = ui::makeInset({372.f, 46.f}, 122);
-        statusBox->setPosition({16.f, 94.f});
-        m_mainLayer->addChild(statusBox);
+        constexpr float kProfileBtnW = 78.f;
+        float const profileBtnX = kLeftX + kListW - 10.f - kProfileBtnW * 0.5f;
+        auto* profileBtn = ui::makeButton(
+            "Mi perfil",
+            [accountID = account.accountID] {
+                if (auto* profile = ProfilePage::create(accountID, true)) profile->show();
+            },
+            ui::Btn::Gray, kProfileBtnW, 0.60f, "goldFont.fnt"
+        );
+        profileBtn->setPosition({profileBtnX, kSummaryY + kSummaryH * 0.5f});
+        menu->addChild(profileBtn);
 
-        m_status = CCLabelBMFont::create("", "chatFont.fnt", 354.f / .39f, kCCTextAlignmentCenter);
-        m_status->setScale(.39f);
-        m_status->setPosition({cx, 117.f});
-        m_mainLayer->addChild(m_status);
+        constexpr float kTextLeftX = kLeftX + 38.f;
+        float const profileLeftX = profileBtnX - kProfileBtnW * 0.5f;
+        m_summaryLeftMaxW = std::max(40.f, profileLeftX - kTextLeftX - 10.f);
 
-        m_code = CCLabelBMFont::create("", "goldFont.fnt");
-        m_code->setScale(.46f);
-        m_code->setPosition({cx, 104.f});
-        m_mainLayer->addChild(m_code);
+        auto* idLbl = CCLabelBMFont::create(fmt::format(" #{}", account.accountID).c_str(), "goldFont.fnt");
+        idLbl->setScale(0.38f);
+        idLbl->setAnchorPoint({0.f, 0.5f});
 
-        // Row 1: Challenge actions
-        m_copy = addBtn(menu, "Copiar codigo", {76.f, 72.f}, [this] {
-            PlatformToolbox::copyToClipboard(m_flow->code());
-            PaimonNotify::show("Codigo copiado. Publicalo en tu perfil de GD.", NotificationIcon::Info);
-        }, ui::Btn::Gray, .38f);
-        addBtn(menu, "Mi perfil", {cx, 72.f}, [accountID = account.accountID] {
-            if (auto* profile = ProfilePage::create(accountID, true)) profile->show();
-        }, ui::Btn::Gray, .38f);
-        m_confirm = addBtn(menu, "Confirmar", {328.f, 72.f}, [this] {
-            m_flow->confirm();
-            refreshUI();
-        }, ui::Btn::Green, .38f);
+        auto* nameLbl = CCLabelBMFont::create(account.username.c_str(), "bigFont.fnt");
+        nameLbl->setAnchorPoint({0.f, 0.5f});
+        float const idW = idLbl->getScaledContentSize().width;
+        nameLbl->limitLabelWidth(std::max(40.f, m_summaryLeftMaxW - idW), 0.46f, 0.16f);
+        nameLbl->setPosition({kTextLeftX, kSummaryY + 25.f});
+        m_mainLayer->addChild(nameLbl, 2);
 
-        // Cleanup row (visible only when a temporary auto comment needs deletion)
-        m_cleanup = addBtn(menu, "Borrar temporal", {134.f, 47.f}, [this] {
-            m_flow->retryCleanup();
-            refreshUI();
-        }, ui::Btn::Cyan, .34f);
-        m_forget = addBtn(menu, "Ya lo borre", {270.f, 47.f}, [this] { onForgetComment(); }, ui::Btn::Gray, .34f);
+        idLbl->setPosition({kTextLeftX + nameLbl->getScaledContentSize().width, kSummaryY + 25.f});
+        m_mainLayer->addChild(idLbl, 2);
 
-        // Bottom row: Session & Permissions management
-        m_refresh = addBtn(menu, "Permisos", {76.f, 22.f}, [this] { onRefreshSession(); }, ui::Btn::Cyan, .38f);
-        m_modCenter = addBtn(menu, "Moderacion", {cx, 22.f}, [this] { onOpenModCenter(); }, ui::Btn::Green, .38f);
-        m_logout = addBtn(menu, "Cerrar sesion", {328.f, 22.f}, [this] { onLogout(); }, ui::Btn::Red, .38f);
+        m_roleBadge = CCLabelBMFont::create("Comprobando sesion...", "bigFont.fnt");
+        m_roleBadge->setAnchorPoint({0.f, 0.5f});
+        m_roleBadge->limitLabelWidth(m_summaryLeftMaxW, 0.32f, 0.16f);
+        m_roleBadge->setPosition({kTextLeftX, kSummaryY + 11.f});
+        m_roleBadge->setID("moderation-session-status"_spr);
+        m_mainLayer->addChild(m_roleBadge, 2);
 
+        // Zone 2: Flush Method Bar spanning [kLeftX, kLeftX + kListW] (189 + 6 + 189 = 384)
+        constexpr float kMethodBtnW = 189.f;
+        m_automatic = ui::makeButton(
+            "Automatico (1 clic)", [this] { onAutomatic(); },
+            ui::Btn::Green, kMethodBtnW, 0.66f, "goldFont.fnt"
+        );
+        m_automatic->setPosition({kLeftX + kMethodBtnW * 0.5f, kToolbarY});
+        menu->addChild(m_automatic);
+
+        m_manual = ui::makeButton(
+            "Modo manual",
+            [this] {
+                m_flow->start(LoginMode::Manual);
+                refreshUI();
+            },
+            ui::Btn::Cyan, kMethodBtnW, 0.66f, "goldFont.fnt"
+        );
+        m_manual->setPosition({kLeftX + kMethodBtnW + 6.f + kMethodBtnW * 0.5f, kToolbarY});
+        menu->addChild(m_manual);
+
+        // Zone 3: Main Content Well (384 x 141 at {38, 41}) with 3 alternating GD brown stripes
+        constexpr ccColor4B kListColor{191, 114, 62, 255};
+        constexpr ccColor4B kRowDark  {161, 88, 44, 255};
+        constexpr ccColor4B kRowLight {194, 114, 62, 255};
+        constexpr ccColor4B kRowLine  {0, 0, 0, 55};
+
+        auto* wellBg = CCLayerColor::create(kListColor, kListW, kListH);
+        wellBg->setPosition({kLeftX, kListY});
+        m_mainLayer->addChild(wellBg, 2);
+
+        for (int row = 0; row < 3; ++row) {
+            float const rowY = kListY + kListH - (row + 1) * kRowH;
+            auto* stripe = CCLayerColor::create(row % 2 == 0 ? kRowDark : kRowLight, kListW, kRowH);
+            stripe->setPosition({kLeftX, rowY});
+            m_mainLayer->addChild(stripe, 3);
+
+            if (row < 2) {
+                auto* sep = CCLayerColor::create(kRowLine, kListW, 1.f);
+                sep->setPosition({kLeftX, rowY});
+                m_mainLayer->addChild(sep, 4);
+            }
+        }
+
+        if (auto* borders = geode::ListBorders::create()) {
+            borders->setContentSize({kListW, kListH});
+            borders->setPosition({cx, kListY + kListH * 0.5f});
+            m_mainLayer->addChild(borders, 5);
+        }
+
+        // Row 1 (top, y = 135..182): live status + spinner
+        float const row1MidY = kListY + kRowH * 2.5f; // 158.5f
+        m_spinner = geode::LoadingSpinner::create(18.f);
+        if (m_spinner) {
+            m_spinner->setPosition({kLeftX + 18.f, row1MidY});
+            m_spinner->setVisible(false);
+            m_mainLayer->addChild(m_spinner, 4);
+        }
+
+        m_status = CCLabelBMFont::create("", "chatFont.fnt", 332.f / 0.56f, kCCTextAlignmentCenter);
+        m_status->setScale(0.56f);
+        m_status->setColor({255, 245, 230});
+        m_status->setPosition({cx, row1MidY});
+        m_mainLayer->addChild(m_status, 4);
+
+        // Row 2 (middle, y = 88..135): challenge code or placeholder prompt
+        float const row2MidY = kListY + kRowH * 1.5f; // 111.5f
+        m_codeCaption = CCLabelBMFont::create("CODIGO DE VERIFICACION", "goldFont.fnt");
+        m_codeCaption->setScale(0.32f);
+        m_codeCaption->setPosition({cx, row2MidY + 12.5f});
+        m_codeCaption->setVisible(false);
+        m_mainLayer->addChild(m_codeCaption, 4);
+
+        m_codePlaceholder = CCLabelBMFont::create(
+            "Pulsa Automatico (1 clic) o Modo manual para iniciar.", "chatFont.fnt"
+        );
+        m_codePlaceholder->setScale(0.52f);
+        m_codePlaceholder->setColor({255, 235, 210});
+        paimon::ui::shrinkLabelToFit(m_codePlaceholder, kListW - 24.f);
+        m_codePlaceholder->setPosition({cx, row2MidY});
+        m_mainLayer->addChild(m_codePlaceholder, 4);
+
+        m_code = CCLabelBMFont::create("", "bigFont.fnt");
+        m_code->setScale(0.50f);
+        m_code->setColor({255, 225, 100});
+        m_code->setPosition({cx, row2MidY - 7.5f});
+        m_mainLayer->addChild(m_code, 4);
+
+        // Row 3 (bottom, y = 41..88): challenge actions
+        float const row3MidY = kListY + kRowH * 0.5f; // 64.5f
+        m_copy = ui::makeButton(
+            "Copiar codigo",
+            [this] {
+                PlatformToolbox::copyToClipboard(m_flow->code());
+                PaimonNotify::show("Codigo copiado. Publicalo en tu perfil de GD.", NotificationIcon::Info);
+            },
+            ui::Btn::Gray, 146.f, 0.62f, "goldFont.fnt"
+        );
+        m_copy->setPosition({cx - 78.f, row3MidY});
+        menu->addChild(m_copy);
+
+        m_confirm = ui::makeButton(
+            "Confirmar",
+            [this] {
+                m_flow->confirm();
+                refreshUI();
+            },
+            ui::Btn::Green, 146.f, 0.62f, "goldFont.fnt"
+        );
+        m_confirm->setPosition({cx + 78.f, row3MidY});
+        menu->addChild(m_confirm);
+
+        m_cleanup = ui::makeButton(
+            "Borrar temporal",
+            [this] {
+                m_flow->retryCleanup();
+                refreshUI();
+            },
+            ui::Btn::Cyan, 152.f, 0.62f, "goldFont.fnt"
+        );
+        m_cleanup->setPosition({cx - 80.f, row3MidY});
+        menu->addChild(m_cleanup);
+
+        m_forget = ui::makeButton(
+            "Ya lo borre",
+            [this] { onForgetComment(); },
+            ui::Btn::Gray, 140.f, 0.62f, "goldFont.fnt"
+        );
+        m_forget->setPosition({cx + 80.f, row3MidY});
+        menu->addChild(m_forget);
+
+        m_cancelBtn = ui::makeButton(
+            "Cancelar",
+            [this] {
+                if (m_flow) m_flow->cancel();
+                refreshUI();
+            },
+            ui::Btn::Red, 146.f, 0.62f, "goldFont.fnt"
+        );
+        m_cancelBtn->setPosition({cx, row3MidY});
+        m_cancelBtn->setVisible(false);
+        menu->addChild(m_cancelBtn);
+
+        // Zone 4: Footer (y = 22.f)
+        m_footerLabel = CCLabelBMFont::create("Sesion unificada v3", "goldFont.fnt");
+        m_footerLabel->setScale(0.42f);
+        m_footerLabel->setAnchorPoint({0.f, 0.5f});
+        m_footerLabel->setPosition({kLeftX + 4.f, kFooterY});
+        m_mainLayer->addChild(m_footerLabel, 4);
+
+        m_modCenter = ui::makeButton(
+            "Moderacion", [this] { onOpenModCenter(); },
+            ui::Btn::Green, 94.f, 0.60f, "goldFont.fnt"
+        );
+        menu->addChild(m_modCenter);
+
+        m_refresh = ui::makeButton(
+            "Permisos", [this] { onRefreshSession(); },
+            ui::Btn::Cyan, 84.f, 0.60f, "goldFont.fnt"
+        );
+        menu->addChild(m_refresh);
+
+        m_logout = ui::makeButton(
+            "Cerrar sesion", [this] { onLogout(); },
+            ui::Btn::Red, 102.f, 0.60f, "goldFont.fnt"
+        );
+        menu->addChild(m_logout);
+
+        layoutFooter(false);
         refreshUI();
         if (!activeCredential().empty()) {
             onRefreshSession(!isAuthenticated());
         }
         scheduleUpdate();
         return true;
+    }
+
+    void layoutFooter(bool canMod) {
+        std::vector<CCMenuItem*> items;
+        if (canMod && m_modCenter) items.push_back(m_modCenter);
+        if (m_refresh) items.push_back(m_refresh);
+        if (m_logout) items.push_back(m_logout);
+        paimon::ui::layoutButtonRow(items, kLeftX, kLeftX + kListW, kFooterY, 6.f, paimon::ui::RowAlign::Right);
+
+        float rightEdge = kLeftX + kListW;
+        for (auto* item : items) {
+            if (!item) continue;
+            float const halfW = item->getContentSize().width * std::abs(item->getScaleX()) * 0.5f;
+            rightEdge = std::min(rightEdge, item->getPositionX() - halfW);
+        }
+        if (m_footerLabel) {
+            m_footerLabel->setScale(0.42f);
+            float const maxW = std::max(40.f, rightEdge - (kLeftX + 4.f) - 8.f);
+            paimon::ui::shrinkLabelToFit(m_footerLabel, maxW);
+        }
     }
 
     void onAutomatic() {
@@ -598,7 +798,7 @@ class AccountSessionPopup final : public PaimonPopup {
         if (m_lastRole != roleText) {
             m_lastRole = roleText;
             m_roleBadge->setString(roleText.c_str());
-            m_roleBadge->limitLabelWidth(356.f, .34f, .2f);
+            m_roleBadge->limitLabelWidth(m_summaryLeftMaxW, 0.32f, 0.16f);
             m_roleBadge->setColor(roles.authenticated
                 ? (roles.isAdmin ? ccc3(255, 130, 130)
                     : roles.isModerator ? ccc3(110, 240, 150)
@@ -613,31 +813,62 @@ class AccountSessionPopup final : public PaimonPopup {
         }
         if (m_lastCode != m_flow->code()) {
             m_lastCode = m_flow->code();
+            bool const hasCode = !m_lastCode.empty();
             m_code->setString(m_lastCode.c_str());
-            m_status->setPositionY(m_lastCode.empty() ? 117.f : 124.f);
+            m_code->setScale(0.50f);
+            paimon::ui::shrinkLabelToFit(m_code, kListW - 28.f);
+            m_code->setVisible(hasCode);
+            if (m_codeCaption) m_codeCaption->setVisible(hasCode);
+            if (m_codePlaceholder) m_codePlaceholder->setVisible(!hasCode);
         }
 
         bool const pendingCleanup = m_flow->commentID() > 0;
         bool const busy = m_flow->busy() || m_loggingOut;
-        setBtnEnabled(m_automatic, !busy && !pendingCleanup);
-        setBtnEnabled(m_manual, !busy && !pendingCleanup);
-        setBtnEnabled(m_copy, !m_flow->code().empty());
-        setBtnEnabled(m_confirm, m_flow->stage() == LoginStage::Waiting && !busy);
+        bool const canCancelFlow = m_flow->busy() && !m_loggingOut && m_flow->stage() != LoginStage::Cleaning;
+        bool const showCleanupActions = pendingCleanup && !busy;
+        bool const showStandardActions = !showCleanupActions && !canCancelFlow;
+        if (m_spinner) {
+            m_spinner->setVisible(busy || m_refreshing);
+        }
+        setNativeButtonEnabled(m_automatic, !busy && !pendingCleanup, paimon::ui::Btn::Green);
+        setNativeButtonEnabled(m_manual, !busy && !pendingCleanup, paimon::ui::Btn::Cyan);
+        if (m_copy) {
+            m_copy->setVisible(showStandardActions);
+            setNativeButtonEnabled(m_copy, !m_flow->code().empty(), paimon::ui::Btn::Gray);
+        }
+        if (m_confirm) {
+            m_confirm->setVisible(showStandardActions);
+            setNativeButtonEnabled(m_confirm, m_flow->stage() == LoginStage::Waiting && !busy, paimon::ui::Btn::Green);
+        }
         if (m_cleanup) {
-            m_cleanup->setVisible(pendingCleanup);
-            setBtnEnabled(m_cleanup, !busy);
+            m_cleanup->setVisible(showCleanupActions);
+            setNativeButtonEnabled(m_cleanup, !busy, paimon::ui::Btn::Cyan);
         }
         if (m_forget) {
-            m_forget->setVisible(pendingCleanup);
-            setBtnEnabled(m_forget, !busy);
+            m_forget->setVisible(showCleanupActions);
+            setNativeButtonEnabled(m_forget, !busy, paimon::ui::Btn::Gray);
         }
-        setBtnEnabled(m_refresh, !m_refreshing && !m_loggingOut);
+        if (m_cancelBtn) {
+            m_cancelBtn->setVisible(canCancelFlow);
+            setNativeButtonEnabled(m_cancelBtn, canCancelFlow, paimon::ui::Btn::Red);
+        }
+        setNativeButtonEnabled(m_refresh, !m_refreshing && !m_loggingOut, paimon::ui::Btn::Cyan);
+        bool const canMod = roles.hasModAccess();
         if (m_modCenter) {
-            bool const canMod = roles.hasModAccess();
             m_modCenter->setVisible(canMod);
-            setBtnEnabled(m_modCenter, canMod && !m_loggingOut);
+            setNativeButtonEnabled(m_modCenter, canMod && !m_loggingOut, paimon::ui::Btn::Green);
         }
-        setBtnEnabled(m_logout, hasCred && !m_loggingOut);
+        setNativeButtonEnabled(m_logout, hasCred && !m_loggingOut, paimon::ui::Btn::Red);
+
+        if (!m_footerLayoutInit || m_lastFooterCanMod != canMod || m_lastFooterAuth != roles.authenticated) {
+            m_footerLayoutInit = true;
+            m_lastFooterCanMod = canMod;
+            m_lastFooterAuth = roles.authenticated;
+            if (m_footerLabel) {
+                m_footerLabel->setString(roles.authenticated ? "Sesion activa" : "Sesion unificada v3");
+            }
+            layoutFooter(canMod);
+        }
     }
 
     void update(float) override { refreshUI(); }

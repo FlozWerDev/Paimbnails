@@ -54,6 +54,7 @@ struct LoginCompletion {
     int64_t expiresAt = 0;
     SessionRoles roles;
     std::string error;
+    bool retryable = false;
 };
 
 struct LoginActions {
@@ -248,11 +249,20 @@ public:
                 else self->finish();
                 return;
             }
-            if (result.pending) {
+            if (result.pending || result.retryable) {
                 self->m_stage = LoginStage::Waiting;
-                self->m_status = "El comentario aun no aparece en tu perfil de GD...";
+                self->m_status = !result.error.empty()
+                    ? result.error
+                    : (result.pending
+                        ? std::string("El comentario aun no aparece en tu perfil de GD...")
+                        : std::string("Servidores de GD ocupados. Reintenta en unos segundos."));
                 if (self->m_mode == LoginMode::Manual) return;
-                if (self->m_attempts < 24 && self->m_actions.schedule) {
+                int const maxAttempts = result.pending ? 24 : 3;
+                if (self->m_attempts < maxAttempts && self->m_actions.schedule) {
+                    if (result.retryable && !result.pending) {
+                        self->m_status = "Servidores de GD ocupados, reintentando ("
+                            + std::to_string(self->m_attempts) + "/3)...";
+                    }
                     self->m_actions.schedule([self, generation] {
                         if (!self->m_cancelled && self->m_generation == generation) self->confirm();
                     });

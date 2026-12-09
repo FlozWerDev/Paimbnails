@@ -1,3 +1,9 @@
+# <cy>v1.3.1</c>
+
+![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.1</c> con soporte para <cg>Geode 6.1.0</c> en <cg>Geometry Dash 2.2091</c> (<cg>Windows</c> y <cg>Android</c>), bindings 2.2091 actualizados (sin offsets crudos en `ThreadViewImageHook` ni workarounds manuales en `NativeUI`), adopcion de <cl>ButtonBackgroundSprite</c> en `PaimonUI` y `GlassConfigPopup`, compatibilidad de <cl>Liquid Glass</c>, <cl>Custom Hover</c> y <cl>Button Skins</c> con <cg>ButtonBackgroundSprite</c>, <cg>geode::Button</c> y <cg>geode::Label</c>, y mejoras de estabilidad (migracion de <cl>PaimonKernel</c>, `MenuLayer`, `PopupBlurService`, `GlassNode`, `DynamicPanelTransitions`, `CaptureVisibilityState`, `PlayerToggleHelper`, `AmbientNode` y `BeatShaderManager` a `SafeNodeHandle`, proteccion contra bloqueos en `FramebufferCapture` y cierre de app, eliminacion de guardados repetidos en `BanGate` y carga limpia de sprites `paim_anim_*` y fallbacks).
+
+---
+
 # <cy>v1.3.0</c>
 
 ![](flozwer.paimbnails2/paim_Paimon.png?height=32) Lanzamiento oficial de <cl>Paimbnails v1.3.0</c> para <cg>Geode 6.0</c> y <cg>Geometry Dash 2.2091</c> en <cg>Windows</c> y <cg>Android</c>. Incluye <cl>Paimon Mods y PaiForge</c>, el sistema de <cl>Collab Points</c>, el nuevo motor de <cl>Tarjetas de Comentarios</c>, <cl>Ideas</c>, <cl>Feedback Studio</c>, <cl>Pause Tools</c>, <cl>Logger Mode</c> y multiples mejoras de rendimiento y estabilidad.

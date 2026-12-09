@@ -5,6 +5,7 @@
 #include "../../quick-hub/services/QuickButtonSfx.hpp"
 #include "../../quick-hub/ui/QuickButtonEditKit.hpp"
 #include "../../quick-hub/ui/QuickButtonSfxPopup.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/FileDialog.hpp"
@@ -214,7 +215,8 @@ void ButtonSkinPopup::buildLeftColumn() {
     // a grown or moved button must not spill over the rest of the editor.
     constexpr float kInner = 4.f;
     auto* stencil = paimon::SpriteHelper::createRectStencil(kLeftW - kInner * 2.f, kPreviewH - kInner * 2.f);
-    auto* clip = CCClippingNode::create(stencil);
+    auto* clip = stencil ? CCClippingNode::create(stencil) : nullptr;
+    if (!clip) return;
     clip->setPosition({kLeftX + kInner, kPreviewY + kInner});
     m_mainLayer->addChild(clip, 1);
 
@@ -304,15 +306,16 @@ void ButtonSkinPopup::rebuildPreview() {
 }
 
 void ButtonSkinPopup::scheduleRebuild(bool keepScroll) {
+    if (paimon::isRuntimeShuttingDown()) return;
     m_keepScroll = m_rebuildQueued ? (m_keepScroll && keepScroll) : keepScroll;
     if (m_rebuildQueued) return;
     m_rebuildQueued = true;
     // the control that asked still lives in the current scroll: rebuild next frame.
-    this->retain();
-    Loader::get()->queueInMainThread([this] {
-        m_rebuildQueued = false;
-        if (this->getParent()) this->rebuildTab(m_keepScroll);
-        this->release();
+    geode::Ref<ButtonSkinPopup> self = this;
+    Loader::get()->queueInMainThread([self] {
+        self->m_rebuildQueued = false;
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (self->getParent()) self->rebuildTab(self->m_keepScroll);
     });
 }
 

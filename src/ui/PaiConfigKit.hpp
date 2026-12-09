@@ -88,6 +88,7 @@ void stepWheelScroll(geode::ScrollLayer* scrollLayer,
 
 // flalertlayer::show uses the scene m_zorder, so a popup alert can end up underneath.
 void showAbove(FLAlertLayer* alert, cocos2d::CCNode* owner);
+bool hasPopupAbove(cocos2d::CCNode* owner);
 
 constexpr float kTabBarHeight = 24.f;
 cocos2d::CCNode* makeTabBar(

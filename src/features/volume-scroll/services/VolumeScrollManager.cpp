@@ -322,7 +322,6 @@ void VolumeScrollManager::ensureOverlayBuilt() {
 
     auto* musicSpr = paimon::SpriteHelper::createWithFallback(
         "GJ_musicOnBtn_001.png", "GJ_musicIcon_001.png");
-    if (!musicSpr) musicSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_sMusicIcon_001.png");
     if (musicSpr) {
         m_musicIconBaseScale = fitScale(musicSpr, kIconGlyphFit);
         musicSpr->setScale(m_musicIconBaseScale);
@@ -353,9 +352,9 @@ void VolumeScrollManager::ensureOverlayBuilt() {
     }
     m_muteIcon = muteSpr;
 
-    // 6. Classic GD corner star twinkle (GJ_sStar_001.png) on arrival & 100%.
+    // 6. Classic GD corner star twinkle on arrival & 100%.
     for (std::size_t i = 0; i < m_sparkles.size(); ++i) {
-        auto* star = paimon::SpriteHelper::createWithFallback("GJ_sStar_001.png", "particle_01_001.png");
+        auto* star = paimon::SpriteHelper::safeCreateWithFrameName("particle_01_001.png");
         if (star) {
             star->setColor({255, 236, 130});
             star->setBlendFunc({GL_SRC_ALPHA, GL_ONE});

@@ -23,6 +23,7 @@ public:
 
 private:
     void handleOpen();
+    void schedulePing();
     void handleMessage(std::string message);
     void handleLine(std::string_view line);
 

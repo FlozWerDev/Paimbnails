@@ -2,7 +2,7 @@
 
 Fuente: bindings de GD `2.2091` del build configurado y todos sus includes.
 
-Se revisaron **1123 clases** y se extrajeron **471 candidatos** de interfaz, controles y efectos. Este inventario describe cobertura por herencia y puntos de entrada; la validacion visual en Geometry Dash sigue pendiente.
+Se revisaron **1124 clases** y se extrajeron **470 candidatos** de interfaz, controles y efectos. Este inventario describe cobertura por herencia y puntos de entrada; la validacion visual en Geometry Dash sigue pendiente.
 
 Regenerar sin compilar: `python3 tests/audit_dynamic_transition_bindings.py --write`.
 
@@ -28,7 +28,7 @@ Regenerar sin compilar: `python3 tests/audit_dynamic_transition_bindings.py --wr
 | Carga / animacion nativa conservada | 2 |
 | Popup del juego | 280 |
 | Navegacion de escenas | 25 |
-| Componente / animacion nativa conservada | 84 |
+| Componente / animacion nativa conservada | 83 |
 | Control o efecto / animacion nativa conservada | 50 |
 
 ## Popup del juego
@@ -125,7 +125,7 @@ Regenerar sin compilar: `python3 tests/audit_dynamic_transition_bindings.py --wr
 | `KeybindCapturePopup` | `fadeButtonSprite`, `keyDown`, `keyUp`, `onClose` |
 | `KeybindingsLayer` | `onClose` |
 | `KeybindingsSettingsPopup` | `keyBackClicked`, `onClose` |
-| `LevelBadgePopup` | `keyBackClicked`, `show` |
+| `LevelBadgePopup` | `keyBackClicked`, `onClose`, `show` |
 | `LevelBindingsLayer` | `onClose` |
 | `LevelFeatureLayer` | `keyBackClicked`, `onClose` |
 | `LevelLeaderboard` | `keyBackClicked`, `onClose`, `show` |
@@ -415,7 +415,7 @@ Regenerar sin compilar: `python3 tests/audit_dynamic_transition_bindings.py --wr
 | `BoomScrollLayer` | Heredados |
 | `ButtonPage` | Heredados |
 | `CCContentLayer` | Heredados |
-| `CCMenuExtra` | Heredados |
+| `CCMenuExtra` | `onExit` |
 | `CCScrollLayerExt` | Heredados |
 | `CCTextInputMenu` | Heredados |
 | `CCTextInputNode` | `onExit` |
@@ -426,7 +426,6 @@ Regenerar sin compilar: `python3 tests/audit_dynamic_transition_bindings.py --wr
 | `CustomSFXCell` | Heredados |
 | `CustomSFXRowMenu` | Heredados |
 | `CustomSongCell` | Heredados |
-| `DpadMenu` | Heredados |
 | `DrawGridLayer` | Heredados |
 | `EditorSoundConfigCell` | Heredados |
 | `ExtendedLayer` | Heredados |

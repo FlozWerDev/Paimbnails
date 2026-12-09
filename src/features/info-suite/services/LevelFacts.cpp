@@ -240,7 +240,7 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
 
     addNumber(out, FactTab::Level, "Carpeta", level->m_levelFolder);
     addNumber(out, FactTab::Level, "Daily ID", level->m_dailyID.value());
-    addFlag(out, FactTab::Level, "En gauntlet", level->m_gauntletLevel || level->m_gauntletLevel2);
+    addFlag(out, FactTab::Level, "En gauntlet", level->m_gauntletLevel || level->m_gauntletLevelUnlocked);
     addNumber(out, FactTab::Level, "Posicion en lista", level->m_listPosition);
 
     if (level->m_songID > 0) {

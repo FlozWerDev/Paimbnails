@@ -56,13 +56,6 @@ public:
     }
 };
 
-// Always reset WeakRef via move-assignment so Geode's WeakRefController::swap()
-// is never invoked on a previously destroyed CCObject.
-template <class T>
-void resetWeak(geode::WeakRef<T>& ref, T* ptr) {
-    ref = ptr ? geode::WeakRef<T>(ptr) : geode::WeakRef<T>();
-}
-
 KernelTicker* s_ticker = nullptr;
 
 CCPoint anchorPosition(std::string const& anchor, CCSize const& win, int slotIndex, float spacing = 15.f) {
@@ -171,10 +164,10 @@ void PaimonKernel::shutdown() {
         m_busSubscribed = false;
     }
     clearCustomAssetTextureCache();
-    resetWeak(m_fxOverlay, static_cast<CCLayerColor*>(nullptr));
-    resetWeak(m_tryBanner, static_cast<CCNode*>(nullptr));
-    resetWeak(m_activePlayLayer, static_cast<PlayLayer*>(nullptr));
-    resetWeak(m_activeLayerNode, static_cast<CCNode*>(nullptr));
+    m_fxOverlay.reset();
+    m_tryBanner.reset();
+    m_activePlayLayer = nullptr;
+    m_activeLayerNode.reset();
 }
 
 InstalledModEntry* PaimonKernel::findModMut(std::string const& modId) {
@@ -355,7 +348,7 @@ void PaimonKernel::rollbackModResources(std::string const& modId) {
         [&](MusicFadeSpec const& f) { return f.modId == modId; }), m_musicFades.end());
     if (m_letterboxOwner == modId) {
         if (auto lb = m_letterbox.lock()) lb->removeFromParent();
-        resetWeak(m_letterbox, static_cast<CCNode*>(nullptr));
+        m_letterbox.reset();
         m_letterboxOwner.clear();
     }
 
@@ -373,7 +366,7 @@ void PaimonKernel::rollbackModResources(std::string const& modId) {
     }
     applyAudioMix();
 
-    if (auto pl = m_activePlayLayer.lock()) {
+    if (auto* pl = m_activePlayLayer.get()) {
         if (pl->m_player1) {
             pl->m_player1->setScale(eff.playerScale);
             if (!eff.playerTint) pl->m_player1->setColor({255, 255, 255});
@@ -826,7 +819,7 @@ void PaimonKernel::onSceneLayerEntered(std::string const& layerName, CCNode* lay
     ++m_frameCounter;
     bool const changed = (m_currentScreen != layerName) || (m_activeLayerNode.lock().data() != layerNode);
     m_currentScreen = layerName;
-    resetWeak(m_activeLayerNode, layerNode);
+    m_activeLayerNode.reset(layerNode);
     if (layerName == "LevelInfoLayer") {
         if (auto* info = typeinfo_cast<LevelInfoLayer*>(layerNode); info && info->m_level) {
             m_infoLevelId = info->m_level->m_levelID.value();
@@ -843,7 +836,7 @@ void PaimonKernel::onSceneLayerEntered(std::string const& layerName, CCNode* lay
         for (auto& mn : m_modifiedNodes) {
             if (mn.layerName.empty() || mn.layerName == layerName) {
                 mn.hasCapturedOrig = false;
-                resetWeak(mn.node, static_cast<CCNode*>(nullptr));
+                mn.node.reset();
                 applyModifiedNodeOnLayer(mn, layerNode);
             }
         }
@@ -868,7 +861,7 @@ std::string PaimonKernel::detectGamemode(PlayerObject* p) {
 }
 
 void PaimonKernel::onPlayLayerInit(PlayLayer* pl) {
-    resetWeak(m_activePlayLayer, pl);
+    m_activePlayLayer = pl;
     m_currentScreen = "PlayLayer";
     m_newBestTriggeredThisAttempt = false;
     m_baselineBestPct = (pl && pl->m_level) ? pl->m_level->m_normalPercent.value() : 0;
@@ -912,8 +905,8 @@ void PaimonKernel::onKeyPressed(std::string const& keyName) {
 
 void PaimonKernel::onPlayLayerUpdate(PlayLayer* pl, float dt) {
     if (!pl || !isKernelModuleEnabled()) return;
-    if (m_activePlayLayer.lock().data() != pl) {
-        resetWeak(m_activePlayLayer, pl);
+    if (m_activePlayLayer.get() != pl) {
+        m_activePlayLayer = pl;
     }
 
     ++m_frameCounter;
@@ -997,7 +990,7 @@ void PaimonKernel::onPlayLayerExit() {
     if (hasEvent(EVT_LEVEL_EXIT)) {
         dispatchEvent({EVT_LEVEL_EXIT, "", 0.0});
     }
-    resetWeak(m_activePlayLayer, static_cast<PlayLayer*>(nullptr));
+    m_activePlayLayer = nullptr;
     if (m_ownsTimeScale) {
         if (auto* dir = CCDirector::get()) {
             if (auto* sched = dir->getScheduler()) sched->setTimeScale(1.f);
@@ -1040,7 +1033,7 @@ KernelSensorSnapshot PaimonKernel::readSensors() const {
     if (auto* acc = GJAccountManager::sharedState()) {
         snap.username = acc->m_username;
     }
-    if (auto pl = m_activePlayLayer.lock()) {
+    if (auto* pl = m_activePlayLayer.get()) {
         int pctInt = pl->getCurrentPercentInt();
         snap.percent = static_cast<double>(pctInt);
         snap.attempts = pl->m_attempts;
@@ -1126,8 +1119,8 @@ void PaimonKernel::mountSpawnedAsset(SpawnedAssetEntry& entry, bool forceRebuild
     if (!targetParent) {
         if (existing) {
             existing->removeFromParent();
-            resetWeak(entry.hostNode, static_cast<CCNode*>(nullptr));
-            resetWeak(entry.visualSprite, static_cast<CCSprite*>(nullptr));
+            entry.hostNode.reset();
+            entry.visualSprite.reset();
         }
         return;
     }
@@ -1147,8 +1140,8 @@ void PaimonKernel::mountSpawnedAsset(SpawnedAssetEntry& entry, bool forceRebuild
 
     if (existing) {
         existing->removeFromParent();
-        resetWeak(entry.hostNode, static_cast<CCNode*>(nullptr));
-        resetWeak(entry.visualSprite, static_cast<CCSprite*>(nullptr));
+        entry.hostNode.reset();
+        entry.visualSprite.reset();
     }
 
     auto const* modEntry = findMod(entry.modId);
@@ -1191,8 +1184,8 @@ void PaimonKernel::mountSpawnedAsset(SpawnedAssetEntry& entry, bool forceRebuild
     }
 
     targetParent->addChild(host, std::clamp(entry.zOrder, -100, 945));
-    resetWeak(entry.hostNode, host);
-    resetWeak(entry.visualSprite, sprite);
+    entry.hostNode.reset(host);
+    entry.visualSprite.reset(sprite);
 }
 
 void PaimonKernel::mountSceneLabel(SceneLabelEntry& entry, bool forceRebuild) {
@@ -1208,7 +1201,7 @@ void PaimonKernel::mountSceneLabel(SceneLabelEntry& entry, bool forceRebuild) {
     if (!targetParent) {
         if (existing) {
             existing->removeFromParent();
-            resetWeak(entry.node, static_cast<CCLabelBMFont*>(nullptr));
+            entry.node.reset();
         }
         return;
     }
@@ -1227,7 +1220,7 @@ void PaimonKernel::mountSceneLabel(SceneLabelEntry& entry, bool forceRebuild) {
     }
     if (existing) {
         existing->removeFromParent();
-        resetWeak(entry.node, static_cast<CCLabelBMFont*>(nullptr));
+        entry.node.reset();
     }
     if (entry.text.empty()) return;
 
@@ -1242,7 +1235,7 @@ void PaimonKernel::mountSceneLabel(SceneLabelEntry& entry, bool forceRebuild) {
     lbl->setColor(entry.color);
     lbl->setID(("paimon-scene-label-" + entry.modId + "-" + entry.id).c_str());
     targetParent->addChild(lbl, 85);
-    resetWeak(entry.node, lbl);
+    entry.node.reset(lbl);
 }
 
 void PaimonKernel::remountAssetsForCurrentScene() {
@@ -1307,7 +1300,7 @@ void PaimonKernel::syncActiveLayerFromScene(CCScene* scene) {
         // if no hook announced a new one; otherwise report "Other".
         if (m_currentScreen != "Other") {
             m_currentScreen = "Other";
-            resetWeak(m_activeLayerNode, static_cast<CCNode*>(nullptr));
+            m_activeLayerNode.reset();
             if (hasEvent(EVT_SCENE_CHANGED)) dispatchEvent({EVT_SCENE_CHANGED, "Other", 0.0, {}});
         }
         return;
@@ -1315,14 +1308,14 @@ void PaimonKernel::syncActiveLayerFromScene(CCScene* scene) {
 
     bool sameInstance = (m_activeLayerNode.lock().data() == detectedNode && m_currentScreen == detectedName);
     m_currentScreen = detectedName;
-    resetWeak(m_activeLayerNode, detectedNode);
+    m_activeLayerNode.reset(detectedNode);
 
     if (!sameInstance) {
         mountMenuButtonsOnLayer(detectedName, detectedNode);
         for (auto& mn : m_modifiedNodes) {
             if (mn.layerName.empty() || mn.layerName == detectedName) {
                 mn.hasCapturedOrig = false;
-                resetWeak(mn.node, static_cast<CCNode*>(nullptr));
+                mn.node.reset();
                 applyModifiedNodeOnLayer(mn, detectedNode);
             }
         }
@@ -1738,7 +1731,7 @@ void PaimonKernel::applyModifiedNodeOnLayer(ModifiedNodeBackup& mn, CCNode* laye
             mn.origOpacity = other.origOpacity;
             mn.origColor = other.origColor;
             mn.hasCapturedOrig = true;
-            resetWeak(mn.node, target);
+            mn.node.reset(target);
             break;
         }
     }
@@ -1755,7 +1748,7 @@ void PaimonKernel::applyModifiedNodeOnLayer(ModifiedNodeBackup& mn, CCNode* laye
             mn.origHasRgba = false;
         }
         mn.hasCapturedOrig = true;
-        resetWeak(mn.node, target);
+        mn.node.reset(target);
     }
 
     target->setPosition({mn.origPos.x + mn.dx, mn.origPos.y + mn.dy});
@@ -1799,7 +1792,7 @@ void PaimonKernel::restoreModifiedNode(ModifiedNodeBackup& mn) {
         }
     }
     mn.hasCapturedOrig = false;
-    resetWeak(mn.node, static_cast<CCNode*>(nullptr));
+    mn.node.reset();
 }
 
 void PaimonKernel::onSceneModifyNode(
@@ -1854,7 +1847,7 @@ bool PaimonKernel::canNavigateNow() const {
     // (PlayLayer::onQuit / editor save) and can crash GD.
     if (m_navCooldown > 0.f) return false;
     if (m_currentScreen == "PlayLayer" || m_currentScreen == "LevelEditorLayer" || m_currentScreen == "PauseLayer") return false;
-    if (m_activePlayLayer.lock()) return false;
+    if (m_activePlayLayer.get()) return false;
     auto* dir = CCDirector::get();
     if (!dir) return false;
     auto* running = dir->getRunningScene();
@@ -1954,7 +1947,7 @@ void PaimonKernel::applyHudToCurrentScene(HudSpec& spec) {
     lbl->setPosition(anchorPosition(spec.anchor, win, slotIdx));
     lbl->setID(("paimon-mod-hud-" + spec.modId + "-" + spec.id).c_str());
     scene->addChild(lbl, 950);
-    resetWeak(spec.node, lbl);
+    spec.node.reset(lbl);
 }
 
 void PaimonKernel::onHudText(
@@ -2031,9 +2024,9 @@ void PaimonKernel::applyHudBarToCurrentScene(HudBarSpec& spec) {
     root->addChild(lbl, 2);
 
     scene->addChild(root, 950);
-    resetWeak(spec.rootNode, root);
-    resetWeak(spec.fillNode, fill);
-    resetWeak(spec.labelNode, lbl);
+    spec.rootNode.reset(root);
+    spec.fillNode.reset(fill);
+    spec.labelNode.reset(lbl);
 }
 
 void PaimonKernel::onHudBar(
@@ -2150,7 +2143,7 @@ void PaimonKernel::mountMenuButtonsOnLayer(std::string const& layerName, CCNode*
         if (!btn) continue;
         btn->setPosition({win.width - 52.f, win.height - 54.f - static_cast<float>(index) * 26.f});
         menu->addChild(btn);
-        resetWeak(spec.node, btn);
+        spec.node.reset(btn);
         ++index;
     }
 }
@@ -2188,7 +2181,7 @@ void PaimonKernel::onHudOpacity(std::string const& modId, float opacity) {
 void PaimonKernel::onAlert(std::string const&, std::string const& title, std::string const& message) {
     if (m_alertCooldown > 0.f) return;
     // A popup in the middle of a run steals input; only allow it while paused or outside levels.
-    if (m_activePlayLayer.lock() && m_currentScreen != "PauseLayer") return;
+    if (m_activePlayLayer.get() && m_currentScreen != "PauseLayer") return;
     m_alertCooldown = 3.0f;
     FLAlertLayer::create(title.c_str(), message, "OK")->show();
 }
@@ -2289,7 +2282,7 @@ void PaimonKernel::onParticles(
 void PaimonKernel::onRainbowHud(std::string const& modId, bool enabled, float speed) {
     m_stateStack.layerFor(modId).rainbowHud = RainbowHudState{enabled, speed};
     if (!enabled) {
-        if (auto pl = m_activePlayLayer.lock(); pl && pl->m_percentageLabel) {
+        if (auto* pl = m_activePlayLayer.get(); pl && pl->m_percentageLabel) {
             pl->m_percentageLabel->setColor({255, 255, 255});
         }
     }
@@ -2446,7 +2439,7 @@ void PaimonKernel::updateVisualOverlay(float dt) {
     if (!needsOverlay) {
         if (overlay) {
             overlay->removeFromParent();
-            resetWeak(m_fxOverlay, static_cast<CCLayerColor*>(nullptr));
+            m_fxOverlay.reset();
         }
         return;
     }
@@ -2456,7 +2449,7 @@ void PaimonKernel::updateVisualOverlay(float dt) {
         auto* layer = CCLayerColor::create({0, 0, 0, 0});
         layer->setID("paimon-mods-fx-overlay"_spr);
         scene->addChild(layer, 940);
-        resetWeak(m_fxOverlay, layer);
+        m_fxOverlay.reset(layer);
         overlay = layer;
     }
 
@@ -2501,7 +2494,7 @@ void PaimonKernel::updateTryBanner() {
     if (m_ephemeralId.empty()) {
         if (existing) {
             existing->removeFromParent();
-            resetWeak(m_tryBanner, static_cast<CCNode*>(nullptr));
+            m_tryBanner.reset();
         }
         return;
     }
@@ -2551,7 +2544,7 @@ void PaimonKernel::updateTryBanner() {
     menu->addChild(dropBtn);
 
     scene->addChild(bar, 960);
-    resetWeak(m_tryBanner, bar);
+    m_tryBanner.reset(bar);
 }
 
 void PaimonKernel::persistSingleMod(InstalledModEntry const& entry) const {
@@ -2780,7 +2773,7 @@ void PaimonKernel::spawnParticle(CCNode* parent, ccColor3B color, CCPoint pos, C
 }
 
 int PaimonKernel::effectiveLevelId() const {
-    if (auto pl = m_activePlayLayer.lock(); pl && pl->m_level) return pl->m_level->m_levelID.value();
+    if (auto* pl = m_activePlayLayer.get(); pl && pl->m_level) return pl->m_level->m_levelID.value();
     return m_infoLevelId;
 }
 
@@ -2794,7 +2787,7 @@ void PaimonKernel::applyBlurOverlay() {
     for (auto& b : m_blurs) {
         if (&b == strongest) continue;
         if (auto n = b.node.lock()) n->removeFromParent();
-        resetWeak(b.node, static_cast<CCNode*>(nullptr));
+        b.node.reset();
     }
     if (!strongest || !scene || typeinfo_cast<CCTransitionScene*>(scene)) return;
     auto existing = strongest->node.lock();
@@ -2805,7 +2798,7 @@ void PaimonKernel::applyBlurOverlay() {
     if (!node) return;
     node->setID("paimon-mods-blur"_spr);
     scene->addChild(node, 939);
-    resetWeak(strongest->node, static_cast<CCNode*>(node));
+    strongest->node.reset(static_cast<CCNode*>(node));
 }
 
 CCSprite* PaimonKernel::createThumbnailSprite(SpawnedAssetEntry& entry) {
@@ -2917,7 +2910,7 @@ void PaimonKernel::tickExtras(float dt) {
             lbl->setAnchorPoint(anchorAlign(c.anchor));
             lbl->setPosition(anchorPosition(c.anchor, win, slot, 18.f));
             scene->addChild(lbl, 951);
-            resetWeak(c.node, lbl);
+            c.node.reset(lbl);
             node = lbl;
         }
         int secs = static_cast<int>(std::ceil(c.remaining));
@@ -2999,7 +2992,7 @@ void PaimonKernel::tickExtras(float dt) {
             root->addChild(top);
             root->addChild(bottom);
             scene->addChild(root, 945);
-            resetWeak(m_letterbox, root);
+            m_letterbox.reset(root);
         }
     }
 }
@@ -3125,8 +3118,8 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
         copy.id = newId;
         copy.x += static_cast<float>(argNum(a, 2));
         copy.y += static_cast<float>(argNum(a, 3));
-        resetWeak(copy.hostNode, static_cast<CCNode*>(nullptr));
-        resetWeak(copy.visualSprite, static_cast<CCSprite*>(nullptr));
+        copy.hostNode.reset();
+        copy.visualSprite.reset();
         m_spawnedAssets.push_back(std::move(copy));
         mountSpawnedAsset(m_spawnedAssets.back(), true);
         return;
@@ -3135,7 +3128,7 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
     // ── UI ──
     if (kind == "ui.ask") {
         if (m_askCooldown > 0.f) return;
-        if (m_activePlayLayer.lock() && m_currentScreen != "PauseLayer") return;
+        if (m_activePlayLayer.get() && m_currentScreen != "PauseLayer") return;
         m_askCooldown = 1.5f;
         std::string signal = argStr(a, 4);
         std::string mid = modId;
@@ -3227,7 +3220,7 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
             if (node) node->removeFromParent();
             auto* lbl = CCLabelBMFont::create("", "chatFont.fnt", win.width - 40.f, kCCTextAlignmentCenter);
             scene->addChild(lbl, 955);
-            resetWeak(spec->node, lbl);
+            spec->node.reset(lbl);
             node = lbl;
         }
         node->setString("");
@@ -3243,7 +3236,7 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
         auto old = m_letterbox.lock();
         if (old) {
             old->removeFromParent();
-            resetWeak(m_letterbox, static_cast<CCNode*>(nullptr));
+            m_letterbox.reset();
         }
         if (size <= 0.001f) {
             m_letterboxOwner.clear();
@@ -3265,7 +3258,7 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
         scene->addChild(root, 945);
         top->runAction(CCEaseSineOut::create(CCMoveTo::create(std::max(0.01f, dur), {0.f, win.height - h})));
         bottom->runAction(CCEaseSineOut::create(CCMoveTo::create(std::max(0.01f, dur), {0.f, 0.f})));
-        resetWeak(m_letterbox, root);
+        m_letterbox.reset(root);
         return;
     }
     if (kind == "visual.mouse_trail") {
@@ -3361,7 +3354,7 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
         spec->darkness = argF(a, 1, 0.f, 0.9f);
         if (changed) {
             if (auto n = spec->node.lock()) n->removeFromParent();
-            resetWeak(spec->node, static_cast<CCNode*>(nullptr));
+            spec->node.reset();
         }
         bool hadNode = static_cast<bool>(spec->node.lock());
         applyBlurOverlay();
@@ -3436,7 +3429,7 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
     }
     if (kind == "paimon.music_control") {
         if (m_musicCtlCooldown > 0.f) return;
-        if (m_activePlayLayer.lock() || m_currentScreen == "LevelEditorLayer") return;
+        if (m_activePlayLayer.get() || m_currentScreen == "LevelEditorLayer") return;
         m_musicCtlCooldown = 0.5f;
         auto action = argStr(a, 0);
         auto& player = paimon::menumusic::MenuMusicPlayer::get();
@@ -3455,7 +3448,7 @@ PaiValue PaimonKernel::onGenericQuery(std::string const& modId, std::string cons
         for (auto const& e : m_spawnedAssets) if (e.modId == modId && e.id == id) return &e;
         return nullptr;
     };
-    auto pl = m_activePlayLayer.lock();
+    auto* pl = m_activePlayLayer.get();
 
     if (kind == "sensor.asset_exists") return PaiValue::fromBool(findAsset(argStr(a, 0)) != nullptr);
     if (kind == "sensor.asset_hovered") {

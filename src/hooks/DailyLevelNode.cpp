@@ -6,6 +6,7 @@
 #include "../utils/Shaders.hpp"
 #include "../blur/BlurSystem.hpp"
 #include "../utils/SpriteHelper.hpp"
+#include "LevelCellContext.hpp"
 #include <cmath>
 
 #ifndef M_PI
@@ -105,6 +106,12 @@ class $modify(PaimonDailyLevelNode, DailyLevelNode) {
     };
 
     bool init(GJGameLevel* level, DailyLevelPage* page, bool isNew) {
+        struct SuppressCompactScope {
+            bool prev = paimon::hooks::g_suppressCompactLevelCellsInContext;
+            SuppressCompactScope() { paimon::hooks::g_suppressCompactLevelCellsInContext = true; }
+            ~SuppressCompactScope() { paimon::hooks::g_suppressCompactLevelCellsInContext = prev; }
+        } suppressCompactScope;
+
         if (!DailyLevelNode::init(level, page, isNew)) return false;
 
         if (!paimon::modules::isEnabled("paimbnails.thumbnails.browser")) return true;
@@ -125,14 +132,13 @@ class $modify(PaimonDailyLevelNode, DailyLevelNode) {
         CCSize imgArea = CCSize(clipSize.width - padding * 2.f,
                                 clipSize.height - padding * 2.f);
 
+        auto stencil = paimon::SpriteHelper::createRoundedRectStencil(imgArea.width, imgArea.height);
         m_fields->m_paimonClipper = CCClippingNode::create();
-        if (!m_fields->m_paimonClipper) return false;
+        if (!stencil || !m_fields->m_paimonClipper) return false;
         m_fields->m_paimonClipper->setContentSize(imgArea);
         m_fields->m_paimonClipper->setAnchorPoint(clipAnchor);
         m_fields->m_paimonClipper->setPosition(clipPos);
         m_fields->m_paimonClipper->setID("paimon-thumbnail-clipper"_spr);
-
-        auto stencil = paimon::SpriteHelper::createRoundedRectStencil(imgArea.width, imgArea.height);
         m_fields->m_paimonClipper->setStencil(stencil);
 
         this->addChild(m_fields->m_paimonClipper, 1);

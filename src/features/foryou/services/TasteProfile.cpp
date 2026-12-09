@@ -1,12 +1,17 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "TasteProfile.hpp"
 
+#include "LevelTagsClient.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../framework/compat/NativeUI.hpp"
 #include "../../../utils/JsonHelper.hpp"
 
 #include <Geode/binding/GJGameLevel.hpp>
+#include <Geode/binding/GameLevelManager.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <ctime>
 #include <fstream>
@@ -23,8 +28,6 @@ constexpr float kTagShrinkage = 2.5f;
 constexpr float kPinnedTagWeight = 4.f;
 // smaller magnitudes count as noise.
 constexpr float kSignalThreshold = 0.75f;
-// interaction half-life in days.
-constexpr float kHalfLifeDays = 120.f;
 
 constexpr int kMaxRankedTags = 8;
 constexpr int kMaxRankedCreators = 6;
@@ -35,8 +38,24 @@ bool trackingEnabled() {
 }
 
 int epicTierOf(GJGameLevel* level) {
-    int epic = level->m_isEpic;
-    return std::clamp(epic, 0, 3);
+    if (!level) return 0;
+    return std::clamp(static_cast<int>(level->m_isEpic), 0, 3);
+}
+
+GJGameLevel* findLevelInGD(int levelID) {
+    if (levelID <= 0 || paimon::isRuntimeShuttingDown()) return nullptr;
+    auto* glm = GameLevelManager::get();
+    if (!glm) return nullptr;
+    if (auto* saved = glm->getSavedLevel(levelID)) return saved;
+
+    auto const key = std::to_string(levelID);
+    for (auto* dict : {glm->m_onlineLevels, glm->m_downloadedLevels}) {
+        if (!dict) continue;
+        if (auto* lvl = typeinfo_cast<GJGameLevel*>(dict->objectForKey(key))) {
+            return lvl;
+        }
+    }
+    return nullptr;
 }
 
 template <typename K>
@@ -84,10 +103,8 @@ void readSharedInteractionFields(LevelInteraction& rec, matjson::Value const& va
     });
 }
 
-}
-
-namespace {
 std::atomic<bool> s_tasteProfileInitialized{false};
+
 } // namespace
 
 bool TasteProfile::isInitialized() {
@@ -112,105 +129,186 @@ std::filesystem::path TasteProfile::profilePath() const {
     return paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "foryou_profile.json";
 }
 
+void TasteProfile::populateMetadataLocked(LevelInteraction& rec, GJGameLevel* level) {
+    if (!level) return;
+
+    auto const resolved = resolveDifficultyFromRaw(
+        level->m_autoLevel,
+        level->m_demon.value() > 0,
+        level->m_demonDifficulty,
+        level->m_levelType == GJLevelType::Main,
+        static_cast<int>(level->m_difficulty),
+        paimon::compat::averageDifficulty(level),
+        level->m_stars.value(),
+        level->m_starsRequested
+    );
+
+    rec.autoLevel = resolved.isAuto;
+    rec.difficulty = resolved.bucket * 10;
+    rec.demonDifficulty = resolved.demonTier;
+    rec.stars = level->m_stars.value();
+
+    bool const plat = level->isPlatformer() || level->m_levelLength == 5;
+    rec.platformer = plat;
+    rec.length = plat ? 0 : std::clamp<int>(level->m_levelLength, 0, 4);
+    rec.featured = level->m_featured > 0;
+    rec.epicTier = epicTierOf(level);
+    rec.songID = level->m_songID;
+    rec.creatorID = level->m_accountID;
+    rec.creatorUserID = level->m_userID;
+
+    if (rec.creatorID > 0 && rec.creatorUserID > 0) {
+        m_creatorAccountToUserID[rec.creatorID] = rec.creatorUserID;
+    }
+
+    rec.attempts = std::max<int>(rec.attempts, level->m_attempts);
+    rec.bestPercent = std::max<int>(rec.bestPercent, level->m_normalPercent);
+    if (rec.bestPercent >= 100 || (plat && level->m_bestTime > 0)) {
+        rec.completed = true;
+        rec.bestPercent = 100;
+    }
+
+    if (level->m_levelFavorited) {
+        rec.favoriteLevel = true;
+        m_favoriteLevels.insert(level->m_levelID);
+    }
+}
+
+void TasteProfile::backfillLevelAndTags(int levelID, bool fetchTagsIfEmpty) {
+    if (levelID <= 0 || paimon::isRuntimeShuttingDown()) return;
+
+    bool needsMeta = false;
+    bool needsTags = false;
+    {
+        std::lock_guard lock(m_mutex);
+        auto it = m_levels.find(levelID);
+        if (it == m_levels.end()) return;
+        needsMeta = (it->second.difficulty == 0 && !it->second.autoLevel && it->second.creatorID == 0);
+        needsTags = fetchTagsIfEmpty && it->second.tags.empty();
+    }
+
+    if (needsMeta) {
+        if (auto* level = findLevelInGD(levelID)) {
+            std::lock_guard lock(m_mutex);
+            populateMetadataLocked(m_levels[levelID], level);
+            m_dirty = true;
+            m_snapshotStale = true;
+        }
+    }
+
+    if (needsTags && LevelTagsClient::isAvailable()) {
+        if (auto cached = LevelTagsClient::get().cachedTagsFor(levelID)) {
+            if (!cached->empty()) onTagsResolved(levelID, *cached);
+        } else {
+            LevelTagsClient::get().fetchTags({levelID}, [levelID](LevelTagMap tags) {
+                auto it = tags.find(levelID);
+                if (it == tags.end() || it->second.empty()) return;
+                TasteProfile::get().onTagsResolved(levelID, it->second);
+            });
+        }
+    }
+}
 
 void TasteProfile::onLevelEnter(GJGameLevel* level) {
     if (!trackingEnabled()) return;
     if (!level || level->m_levelID <= 0) return;
 
-    std::lock_guard lock(m_mutex);
+    {
+        std::lock_guard lock(m_mutex);
 
-    int id = level->m_levelID;
-    m_activeSessionLevelID = id;
-    m_sessionStart = std::chrono::steady_clock::now();
+        int id = level->m_levelID;
+        m_activeSessionLevelID = id;
+        m_sessionStart = std::chrono::steady_clock::now();
 
-    auto& rec = m_levels[id];
-    rec.playCount++;
-    rec.difficulty = static_cast<int>(level->m_difficulty);
-    rec.demonDifficulty = level->m_demonDifficulty;
-    rec.stars = level->m_stars;
-    rec.length = level->m_levelLength;
-    rec.platformer = level->isPlatformer();
-    rec.featured = level->m_featured > 0;
-    rec.epicTier = epicTierOf(level);
-    rec.songID = level->m_songID;
-    rec.creatorID = level->m_accountID;
-    rec.attempts = level->m_attempts;
-    rec.bestPercent = std::max<int>(rec.bestPercent, level->m_normalPercent);
-    rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
+        auto& rec = m_levels[id];
+        rec.playCount++;
+        populateMetadataLocked(rec, level);
+        rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
 
-    // mirror gd's favourite flag as a positive signal.
-    if (level->m_levelFavorited) {
-        rec.favoriteLevel = true;
-        m_favoriteLevels.insert(id);
+        m_dirty = true;
+        m_snapshotStale = true;
     }
-
-    m_dirty = true;
-    m_snapshotStale = true;
 }
 
 void TasteProfile::onLevelExit(GJGameLevel* level) {
     if (!trackingEnabled()) return;
     if (!level || level->m_levelID <= 0) return;
 
-    std::lock_guard lock(m_mutex);
+    bool shouldSave = false;
+    {
+        std::lock_guard lock(m_mutex);
 
-    int id = level->m_levelID;
-    if (m_activeSessionLevelID != id) return;
+        int id = level->m_levelID;
+        if (m_activeSessionLevelID != id) return;
 
-    auto elapsed = std::chrono::steady_clock::now() - m_sessionStart;
+        auto elapsed = std::chrono::steady_clock::now() - m_sessionStart;
 
-    auto& rec = m_levels[id];
-    rec.playSeconds += std::chrono::duration<float>(elapsed).count();
-    rec.attempts = std::max<int>(rec.attempts, level->m_attempts);
-    rec.bestPercent = std::max<int>(rec.bestPercent, level->m_normalPercent);
-    if (level->m_levelFavorited) {
-        rec.favoriteLevel = true;
-        m_favoriteLevels.insert(id);
+        auto& rec = m_levels[id];
+        rec.playSeconds += std::chrono::duration<float>(elapsed).count();
+        populateMetadataLocked(rec, level);
+        rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
+
+        m_activeSessionLevelID = 0;
+        m_dirty = true;
+        m_snapshotStale = true;
+        shouldSave = true;
     }
 
-    m_activeSessionLevelID = 0;
-    m_dirty = true;
-    m_snapshotStale = true;
+    if (shouldSave) save();
 }
 
 void TasteProfile::onLevelComplete(GJGameLevel* level) {
     if (!trackingEnabled()) return;
     if (!level || level->m_levelID <= 0) return;
 
-    std::lock_guard lock(m_mutex);
+    {
+        std::lock_guard lock(m_mutex);
 
-    auto& rec = m_levels[level->m_levelID];
-    rec.completed = true;
-    rec.bestPercent = 100;
-    rec.attempts = std::max<int>(rec.attempts, level->m_attempts);
-    rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
-    m_dirty = true;
-    m_snapshotStale = true;
+        auto& rec = m_levels[level->m_levelID];
+        rec.completed = true;
+        rec.bestPercent = 100;
+        populateMetadataLocked(rec, level);
+        rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
+        m_dirty = true;
+        m_snapshotStale = true;
+    }
+
+    save();
 }
 
 void TasteProfile::onLevelVote(int levelID, bool liked) {
     if (!trackingEnabled()) return;
     if (levelID <= 0) return;
 
-    std::lock_guard lock(m_mutex);
+    {
+        std::lock_guard lock(m_mutex);
 
-    auto& rec = m_levels[levelID];
-    rec.vote = liked ? 1 : -1;
-    rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
-    // a like after exclusion is a change of mind.
-    if (liked) rec.dismissed = false;
-    m_dirty = true;
-    m_snapshotStale = true;
+        auto& rec = m_levels[levelID];
+        rec.vote = liked ? 1 : -1;
+        rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
+        // a like after exclusion is a change of mind.
+        if (liked) rec.dismissed = false;
+        m_dirty = true;
+        m_snapshotStale = true;
+    }
+
+    backfillLevelAndTags(levelID, true);
 }
 
 void TasteProfile::onThumbnailRated(int levelID, int stars) {
     if (!trackingEnabled()) return;
     if (levelID <= 0 || stars < 1 || stars > 5) return;
 
-    std::lock_guard lock(m_mutex);
-    m_levels[levelID].thumbnailRating = stars;
-    m_dirty = true;
-    m_snapshotStale = true;
+    {
+        std::lock_guard lock(m_mutex);
+        auto& rec = m_levels[levelID];
+        rec.thumbnailRating = stars;
+        rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
+        m_dirty = true;
+        m_snapshotStale = true;
+    }
+
+    backfillLevelAndTags(levelID, true);
 }
 
 void TasteProfile::onTagsResolved(int levelID, std::vector<std::string> const& tags) {
@@ -230,18 +328,38 @@ void TasteProfile::onTagsResolved(int levelID, std::vector<std::string> const& t
 void TasteProfile::onLevelDismissed(int levelID) {
     if (levelID <= 0) return;
 
+    {
+        std::lock_guard lock(m_mutex);
+        auto& rec = m_levels[levelID];
+        rec.dismissed = true;
+        rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
+        m_dirty = true;
+        m_snapshotStale = true;
+    }
+
+    backfillLevelAndTags(levelID, true);
+}
+
+void TasteProfile::onLevelDismissed(GJGameLevel* level, std::vector<std::string> const& tags) {
+    if (!level || level->m_levelID <= 0) return;
+
     std::lock_guard lock(m_mutex);
-    auto& rec = m_levels[levelID];
+    auto& rec = m_levels[level->m_levelID];
     rec.dismissed = true;
+    populateMetadataLocked(rec, level);
+    if (!tags.empty() && rec.tags.empty()) {
+        rec.tags = tags;
+    }
     rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
     m_dirty = true;
     m_snapshotStale = true;
 }
 
-void TasteProfile::onFavoriteCreator(int creatorID) {
+void TasteProfile::onFavoriteCreator(int creatorID, int userID) {
     if (creatorID <= 0) return;
     std::lock_guard lock(m_mutex);
     m_favoriteCreators.insert(creatorID);
+    if (userID > 0) m_creatorAccountToUserID[creatorID] = userID;
     m_dirty = true;
     m_snapshotStale = true;
 }
@@ -256,9 +374,26 @@ void TasteProfile::onUnfavoriteCreator(int creatorID) {
 
 void TasteProfile::onFavoriteLevel(int levelID) {
     if (levelID <= 0) return;
+    {
+        std::lock_guard lock(m_mutex);
+        m_favoriteLevels.insert(levelID);
+        m_levels[levelID].favoriteLevel = true;
+        m_levels[levelID].lastSeen = static_cast<int64_t>(std::time(nullptr));
+        m_dirty = true;
+        m_snapshotStale = true;
+    }
+    backfillLevelAndTags(levelID, true);
+}
+
+void TasteProfile::onFavoriteLevel(GJGameLevel* level) {
+    if (!level || level->m_levelID <= 0) return;
     std::lock_guard lock(m_mutex);
+    int levelID = level->m_levelID;
     m_favoriteLevels.insert(levelID);
-    m_levels[levelID].favoriteLevel = true;
+    auto& rec = m_levels[levelID];
+    rec.favoriteLevel = true;
+    populateMetadataLocked(rec, level);
+    rec.lastSeen = static_cast<int64_t>(std::time(nullptr));
     m_dirty = true;
     m_snapshotStale = true;
 }
@@ -283,7 +418,6 @@ bool TasteProfile::isLevelFavorited(int levelID) const {
     return m_favoriteLevels.count(levelID) > 0;
 }
 
-
 void TasteProfile::setPinnedTag(std::string const& tag, int vote) {
     if (tag.empty()) return;
     std::lock_guard lock(m_mutex);
@@ -302,96 +436,299 @@ int TasteProfile::pinnedTagVote(std::string const& tag) const {
     return it != m_pinnedTags.end() ? it->second : 0;
 }
 
-void TasteProfile::applySeedLocked(TasteSnapshot& snapshot) const {
-    snapshot.preferredDifficulty = m_seedDifficulty;
-    snapshot.platformerRatio = m_seedPlatformerRatio;
-    snapshot.preferredDemonDifficulty = m_seedDemonDifficulty;
+void TasteProfile::applySeedLocked(
+    TasteSnapshot& snapshot,
+    float& qualityWeight,
+    float& ratedWeight,
+    float& featuredWeight,
+    float& epicWeight,
+    float& legendaryWeight,
+    float& mythicWeight,
+    float& platformerWeight
+) const {
+    float seedAgeDays = 0.f;
+    if (m_seedUpdatedAt > 0) {
+        seedAgeDays = std::max(0.f, static_cast<float>(std::time(nullptr) - m_seedUpdatedAt) / 86400.f);
+    }
+    float const priorW = computeSeedPriorWeight(qualityWeight, seedAgeDays);
 
-    snapshot.difficultyHistogram.fill(0.f);
-    int diffIdx = std::clamp(m_seedDifficulty / 10, 0, static_cast<int>(kDifficultyBuckets) - 1);
-    // keep neighboring difficulties plausible instead of collapsing to one band.
-    snapshot.difficultyHistogram[diffIdx] = 0.6f;
-    if (diffIdx > 0) snapshot.difficultyHistogram[diffIdx - 1] = 0.2f;
-    if (diffIdx + 1 < static_cast<int>(kDifficultyBuckets)) snapshot.difficultyHistogram[diffIdx + 1] = 0.2f;
+    if (m_seedDifficulty >= 10) {
+        int diffIdx = std::clamp(m_seedDifficulty / 10, 1, static_cast<int>(kDifficultyBuckets) - 1);
+        float center = 0.65f;
+        float left = (diffIdx > 1) ? (diffIdx == 6 ? 0.12f : 0.175f) : 0.f;
+        float right = (diffIdx + 1 < static_cast<int>(kDifficultyBuckets)) ? 0.175f : 0.f;
+        float sum = center + left + right;
+        snapshot.difficultyHistogram[diffIdx] += priorW * (center / sum);
+        if (left > 0.f) snapshot.difficultyHistogram[diffIdx - 1] += priorW * (left / sum);
+        if (right > 0.f) snapshot.difficultyHistogram[diffIdx + 1] += priorW * (right / sum);
+    }
 
-    snapshot.lengthHistogram.fill(0.f);
-    if (m_seedLength >= 0 && m_seedLength <= 4) {
-        snapshot.lengthHistogram[m_seedLength] = 0.5f;
-        if (m_seedLength > 0) snapshot.lengthHistogram[m_seedLength - 1] = 0.3f;
-        if (m_seedLength < 4) snapshot.lengthHistogram[m_seedLength + 1] = 0.2f;
-        snapshot.preferredLength = m_seedLength;
+    if (m_seedPlatformerRatio >= 0.75f) {
+        snapshot.lengthHistogram[5] += priorW;
     } else {
-        snapshot.lengthHistogram = std::array<float, kLengthBuckets>{0.15f, 0.20f, 0.25f, 0.25f, 0.15f, 0.f};
-        snapshot.preferredLength = 5;
-    }
-    if (m_seedPlatformerRatio > 0.5f) snapshot.lengthHistogram[5] = 0.5f;
+        float classicShare = (m_seedPlatformerRatio >= 0.35f) ? 0.60f : 1.0f;
+        float platShare = 1.0f - classicShare;
+        if (platShare > 0.f) snapshot.lengthHistogram[5] += priorW * platShare;
 
-    snapshot.demonHistogram.fill(0.f);
-    if (m_seedDemonDifficulty >= 1 && m_seedDemonDifficulty <= 5) {
-        snapshot.demonHistogram[m_seedDemonDifficulty] = 1.f;
+        if (m_seedLength >= 0 && m_seedLength <= 4) {
+            float center = 0.60f;
+            float left = (m_seedLength > 0) ? 0.20f : 0.f;
+            float right = (m_seedLength < 4) ? 0.20f : 0.f;
+            float sum = center + left + right;
+            snapshot.lengthHistogram[m_seedLength] += priorW * classicShare * (center / sum);
+            if (left > 0.f) snapshot.lengthHistogram[m_seedLength - 1] += priorW * classicShare * (left / sum);
+            if (right > 0.f) snapshot.lengthHistogram[m_seedLength + 1] += priorW * classicShare * (right / sum);
+        } else {
+            static constexpr std::array<float, 5> kDefaultClassic = {0.12f, 0.22f, 0.30f, 0.24f, 0.12f};
+            for (int i = 0; i < 5; i++) {
+                snapshot.lengthHistogram[i] += priorW * classicShare * kDefaultClassic[i];
+            }
+        }
     }
 
-    snapshot.starRatedRatio = m_seedStarRated ? 1.f : 0.f;
-    snapshot.featuredRatio = m_seedFeatured ? 0.8f : 0.1f;
-    snapshot.epicRatio = m_seedEpic ? 0.6f : 0.f;
+    if (m_seedDifficulty == 60 && m_seedDemonDifficulty >= 1 && m_seedDemonDifficulty <= 5) {
+        float center = 0.80f;
+        float left = (m_seedDemonDifficulty > 1) ? 0.10f : 0.f;
+        float right = (m_seedDemonDifficulty < 5) ? 0.10f : 0.f;
+        float sum = center + left + right;
+        snapshot.demonHistogram[m_seedDemonDifficulty] += priorW * (center / sum);
+        if (left > 0.f) snapshot.demonHistogram[m_seedDemonDifficulty - 1] += priorW * (left / sum);
+        if (right > 0.f) snapshot.demonHistogram[m_seedDemonDifficulty + 1] += priorW * (right / sum);
+    }
+
+    qualityWeight += priorW;
+    if (m_seedStarRated) ratedWeight += priorW;
+    if (m_seedFeatured) featuredWeight += priorW * 0.85f;
+    if (m_seedEpic) epicWeight += priorW * 0.75f;
+    if (m_seedMinRatingTier >= 3) legendaryWeight += priorW * 0.65f;
+    if (m_seedMinRatingTier >= 4) mythicWeight += priorW * 0.55f;
+    platformerWeight += priorW * std::clamp(m_seedPlatformerRatio, 0.f, 1.f);
 }
 
 void TasteProfile::seedPreferences(int difficulty, float platformerRatio, int length,
-                                   bool starRated, bool featured, bool epic, int demonDifficulty) {
+                                   bool starRated, bool featured, bool epic, int demonDifficulty,
+                                   int minRatingTier) {
     std::lock_guard lock(m_mutex);
 
     m_seeded = true;
-    m_seedDifficulty = difficulty;
-    m_seedPlatformerRatio = platformerRatio;
-    m_seedLength = length;
+    m_seedDifficulty = std::clamp(difficulty, 10, 60);
+    m_seedPlatformerRatio = std::clamp(platformerRatio, 0.f, 1.f);
+    m_seedLength = std::clamp(length, 0, 5);
     m_seedStarRated = starRated;
     m_seedFeatured = featured;
     m_seedEpic = epic;
-    m_seedDemonDifficulty = demonDifficulty;
+    m_seedDemonDifficulty = std::clamp(demonDifficulty, 0, 5);
+    if (minRatingTier >= 0 && minRatingTier <= 4) {
+        m_seedMinRatingTier = minRatingTier;
+    } else if (epic) {
+        m_seedMinRatingTier = 2;
+    } else if (featured) {
+        m_seedMinRatingTier = 1;
+    } else {
+        m_seedMinRatingTier = 0;
+    }
+    m_seedUpdatedAt = static_cast<int64_t>(std::time(nullptr));
 
     m_dirty = true;
     m_snapshotStale = true;
 
-    log::info("[ForYou] Seeded priors: diff={} platformer={:.2f} len={} star={} feat={} epic={} demon={}",
-              difficulty, platformerRatio, length, starRated, featured, epic, demonDifficulty);
+    log::info("[ForYou] Seeded priors: diff={} platformer={:.2f} len={} tier={} demon={}",
+              m_seedDifficulty, m_seedPlatformerRatio, m_seedLength, m_seedMinRatingTier, m_seedDemonDifficulty);
+}
+
+SeedPreferences TasteProfile::currentPreferences() const {
+    std::lock_guard lock(m_mutex);
+    ensureSnapshotLocked();
+
+    SeedPreferences out;
+    out.seeded = m_seeded;
+    if (m_seeded) {
+        out.difficulty = m_seedDifficulty;
+        out.platformerRatio = m_seedPlatformerRatio;
+        out.length = m_seedLength;
+        out.minRatingTier = std::clamp(m_seedMinRatingTier, 0, 4);
+        out.demonDifficulty = m_seedDemonDifficulty;
+        return out;
+    }
+
+    if (m_snapshot.preferredDifficulty >= 10) {
+        out.difficulty = m_snapshot.preferredDifficulty;
+    }
+    out.platformerRatio = m_snapshot.platformerRatio;
+    out.length = (m_snapshot.preferredLength >= 0 && m_snapshot.preferredLength <= 4)
+        ? m_snapshot.preferredLength
+        : 5;
+    out.demonDifficulty = m_snapshot.preferredDemonDifficulty;
+    if (m_snapshot.mythicRatio >= 0.35f) out.minRatingTier = 4;
+    else if (m_snapshot.legendaryRatio >= 0.35f) out.minRatingTier = 3;
+    else if (m_snapshot.epicRatio >= 0.45f) out.minRatingTier = 2;
+    else if (m_snapshot.featuredRatio >= 0.65f) out.minRatingTier = 1;
+    else out.minRatingTier = 0;
+    return out;
+}
+
+void TasteProfile::syncFromGameHistory() {
+    if (paimon::isRuntimeShuttingDown() || !trackingEnabled()) return;
+    auto* glm = GameLevelManager::get();
+    if (!glm) return;
+
+    struct ImportedLevel {
+        int id = 0;
+        GJGameLevel* level = nullptr;
+        int gdVote = 0;
+        bool alreadyPlayed = false;
+        bool worthy = false;
+    };
+
+    std::unordered_map<int, GJGameLevel*> rawLevels;
+    if (auto* saved = glm->getSavedLevels(false, 0)) {
+        for (auto* obj : CCArrayExt<CCObject*>(saved)) {
+            if (auto* lvl = typeinfo_cast<GJGameLevel*>(obj); lvl && lvl->m_levelID > 0) {
+                rawLevels[lvl->m_levelID.value()] = lvl;
+            }
+        }
+    }
+    if (glm->m_downloadedLevels && glm->m_downloadedLevels->m_eDictType == CCDictionary::kCCDictStr) {
+        for (auto [_, obj] : CCDictionaryExt<std::string_view, CCObject*>(glm->m_downloadedLevels)) {
+            if (auto* lvl = typeinfo_cast<GJGameLevel*>(obj); lvl && lvl->m_levelID > 0) {
+                rawLevels.try_emplace(lvl->m_levelID.value(), lvl);
+            }
+        }
+    }
+
+    std::vector<ImportedLevel> imported;
+    imported.reserve(rawLevels.size());
+    for (auto const& [id, lvl] : rawLevels) {
+        int gdVote = 0;
+        if (glm->m_likedLevels) {
+            std::string const likeKey = fmt::format("like_1_{}_1_0", id);
+            std::string const dislikeKey = fmt::format("like_1_{}_0_0", id);
+            if (glm->m_likedLevels->objectForKey(likeKey)) gdVote = 1;
+            else if (glm->m_likedLevels->objectForKey(dislikeKey)) gdVote = -1;
+        }
+
+        bool const plat = lvl->isPlatformer() || lvl->m_levelLength == 5;
+        bool const completed = lvl->m_normalPercent >= 100 || (plat && lvl->m_bestTime > 0);
+        bool const alreadyPlayed = completed || lvl->m_attempts >= 8 || lvl->m_normalPercent >= 50;
+        bool const worthy = completed || lvl->m_levelFavorited ||
+                            lvl->m_normalPercent >= 25 || lvl->m_attempts >= 5 || gdVote != 0;
+
+        if (alreadyPlayed || worthy) {
+            imported.push_back({id, lvl, gdVote, alreadyPlayed, worthy});
+        }
+    }
+
+    std::unordered_set<int> followed;
+    if (glm->m_followedCreators && glm->m_followedCreators->m_eDictType == CCDictionary::kCCDictStr) {
+        for (auto [key, _] : CCDictionaryExt<std::string_view, CCObject*>(glm->m_followedCreators)) {
+            auto parsed = geode::utils::numFromString<int>(key);
+            if (parsed.isOk() && parsed.unwrap() > 0) {
+                followed.insert(parsed.unwrap());
+            }
+        }
+    }
+
+    std::unordered_map<int, int> accountToUser;
+    auto resolveUserId = [&](int accID) {
+        if (accID <= 0 || !glm->m_accountIDtoUserIDDict) return;
+        if (auto* obj = glm->m_accountIDtoUserIDDict->objectForKey(std::to_string(accID))) {
+            if (auto* str = typeinfo_cast<CCString*>(obj)) {
+                auto parsed = geode::utils::numFromString<int>(str->getCString());
+                if (parsed.isOk() && parsed.unwrap() > 0) {
+                    accountToUser[accID] = parsed.unwrap();
+                }
+            }
+        }
+    };
+    for (int accID : followed) resolveUserId(accID);
+    for (auto const& item : imported) {
+        if (item.level && item.level->m_accountID > 0 && item.level->m_userID > 0) {
+            accountToUser[item.level->m_accountID.value()] = item.level->m_userID.value();
+        }
+    }
+
+    int64_t const importedTimestamp = static_cast<int64_t>(std::time(nullptr)) - 14LL * 86400LL;
+    bool changed = false;
+
+    {
+        std::lock_guard lock(m_mutex);
+
+        for (int accID : m_favoriteCreators) {
+            if (!accountToUser.count(accID) && !m_creatorAccountToUserID.count(accID)) {
+                resolveUserId(accID);
+            }
+        }
+
+        if (m_followedCreators != followed) {
+            m_followedCreators = std::move(followed);
+            m_snapshotStale = true;
+            changed = true;
+        }
+
+        for (auto const& [accID, userID] : accountToUser) {
+            auto it = m_creatorAccountToUserID.find(accID);
+            if (it == m_creatorAccountToUserID.end() || it->second != userID) {
+                m_creatorAccountToUserID[accID] = userID;
+                m_snapshotStale = true;
+                changed = true;
+            }
+        }
+
+        for (auto const& item : imported) {
+            if (item.alreadyPlayed && m_gdPlayedIDs.insert(item.id).second) {
+                changed = true;
+            }
+            if (!item.worthy) continue;
+
+            bool const existed = m_levels.count(item.id) > 0;
+            auto& rec = m_levels[item.id];
+            int const prevDiff = rec.difficulty;
+            int const prevDemon = rec.demonDifficulty;
+            int const prevBest = rec.bestPercent;
+            bool const prevComp = rec.completed;
+            bool const prevFav = rec.favoriteLevel;
+            int const prevVote = rec.vote;
+            int const prevCreator = rec.creatorID;
+
+            populateMetadataLocked(rec, item.level);
+            if (rec.vote == 0 && item.gdVote != 0) rec.vote = item.gdVote;
+            if (rec.lastSeen == 0) rec.lastSeen = importedTimestamp;
+
+            if (!existed || rec.difficulty != prevDiff || rec.demonDifficulty != prevDemon ||
+                rec.bestPercent != prevBest || rec.completed != prevComp ||
+                rec.favoriteLevel != prevFav || rec.vote != prevVote ||
+                rec.creatorID != prevCreator) {
+                m_snapshotStale = true;
+                changed = true;
+            }
+        }
+
+        if (changed) m_dirty = true;
+    }
+
+    if (changed) save();
 }
 
 float TasteProfile::interactionWeightLocked(LevelInteraction const& rec) const {
-    float w = 0.f;
+    InteractionSignals signals;
+    signals.playCount = rec.playCount;
+    signals.playSeconds = rec.playSeconds;
+    signals.attempts = rec.attempts;
+    signals.bestPercent = rec.bestPercent;
+    signals.completed = rec.completed;
+    signals.vote = rec.vote;
+    signals.favoriteLevel = rec.favoriteLevel;
+    signals.thumbnailRating = rec.thumbnailRating;
+    signals.dismissed = rec.dismissed;
 
-    // explicit signals dominate.
-    if (rec.vote > 0)      w += 6.f;
-    else if (rec.vote < 0) w -= 8.f;
-    if (rec.favoriteLevel) w += 7.f;
-    if (rec.dismissed)     w -= 5.f;
-    if (rec.thumbnailRating > 0) w += static_cast<float>(rec.thumbnailRating - 3) * 1.2f;
-
-    // implicit signals capture progress and time spent.
-    if (rec.completed)             w += 4.f;
-    else if (rec.bestPercent >= 70) w += 2.f;
-    else if (rec.bestPercent >= 40) w += 0.8f;
-
-    if (rec.playSeconds > 0.f) {
-        w += std::min(3.f, std::log2(1.f + rec.playSeconds / 30.f));
-    }
-    if (rec.attempts > 1) {
-        w += std::min(2.f, std::log2(static_cast<float>(rec.attempts)) * 0.5f);
-    }
-
-    // an immediate quit is a mild negative signal.
-    bool bounced = !rec.completed && rec.playCount <= 1 &&
-                   rec.playSeconds < 8.f && rec.bestPercent < 15;
-    if (bounced) w -= 1.5f;
-
-    if (rec.creatorID > 0 && m_favoriteCreators.count(rec.creatorID)) w += 3.f;
-
-    // age magnitude, not sign; old tastes fade instead of inverting.
+    float ageDays = 0.f;
     if (rec.lastSeen > 0) {
-        float ageDays = static_cast<float>(std::time(nullptr) - rec.lastSeen) / 86400.f;
-        if (ageDays > 0.f) w *= std::pow(0.5f, ageDays / kHalfLifeDays);
+        ageDays = std::max(0.f, static_cast<float>(std::time(nullptr) - rec.lastSeen) / 86400.f);
     }
 
-    return w;
+    bool const favCreator = rec.creatorID > 0 && m_favoriteCreators.count(rec.creatorID) > 0;
+    bool const folCreator = rec.creatorID > 0 && m_followedCreators.count(rec.creatorID) > 0;
+    return computeInteractionWeight(signals, ageDays, favCreator, folCreator);
 }
 
 void TasteProfile::ensureSnapshotLocked() const {
@@ -402,8 +739,11 @@ void TasteProfile::ensureSnapshotLocked() const {
 void TasteProfile::rebuildLocked() const {
     TasteSnapshot snap;
     snap.favoriteCreators = m_favoriteCreators;
+    snap.followedCreators = m_followedCreators;
     snap.favoriteLevels = m_favoriteLevels;
+    snap.creatorAccountToUserID = m_creatorAccountToUserID;
     snap.pinnedTags = m_pinnedTags;
+    snap.explicitMinRatingTier = m_seeded ? m_seedMinRatingTier : -1;
 
     std::unordered_map<std::string, float> tagSum;
     std::unordered_map<std::string, float> tagSupport;
@@ -411,11 +751,14 @@ void TasteProfile::rebuildLocked() const {
     std::unordered_map<int, float> creatorSupport;
     std::unordered_map<int, float> songSum;
     std::unordered_map<int, float> songSupport;
+    std::vector<std::pair<int, float>> positiveLevels;
 
     float qualityWeight = 0.f;
     float ratedWeight = 0.f;
     float featuredWeight = 0.f;
     float epicWeight = 0.f;
+    float legendaryWeight = 0.f;
+    float mythicWeight = 0.f;
     float platformerWeight = 0.f;
 
     for (auto const& [id, rec] : m_levels) {
@@ -445,6 +788,8 @@ void TasteProfile::rebuildLocked() const {
         // only positive interactions shape the preference histograms.
         if (w <= 0.f) continue;
 
+        positiveLevels.emplace_back(id, w);
+
         int diffIdx = std::clamp(rec.difficulty / 10, 0, static_cast<int>(kDifficultyBuckets) - 1);
         snap.difficultyHistogram[diffIdx] += w;
 
@@ -456,44 +801,67 @@ void TasteProfile::rebuildLocked() const {
         }
 
         qualityWeight += w;
-        if (rec.stars > 0)    ratedWeight += w;
-        if (rec.featured)     featuredWeight += w;
-        if (rec.epicTier > 0) epicWeight += w;
-        if (rec.platformer)   platformerWeight += w;
+        if (rec.stars > 0)     ratedWeight += w;
+        if (rec.featured)      featuredWeight += w;
+        if (rec.epicTier >= 1) epicWeight += w;
+        if (rec.epicTier >= 2) legendaryWeight += w;
+        if (rec.epicTier >= 3) mythicWeight += w;
+        if (rec.platformer)    platformerWeight += w;
+    }
+
+    std::sort(positiveLevels.begin(), positiveLevels.end(), [](auto const& a, auto const& b) {
+        return a.second > b.second;
+    });
+    for (size_t i = 0; i < std::min<size_t>(5, positiveLevels.size()); i++) {
+        snap.topPositiveLevels.push_back(positiveLevels[i].first);
+    }
+
+    if (m_seeded) {
+        applySeedLocked(snap, qualityWeight, ratedWeight, featuredWeight,
+                        epicWeight, legendaryWeight, mythicWeight, platformerWeight);
     }
 
     if (qualityWeight > 0.f) {
         snap.starRatedRatio  = ratedWeight / qualityWeight;
         snap.featuredRatio   = featuredWeight / qualityWeight;
         snap.epicRatio       = epicWeight / qualityWeight;
+        snap.legendaryRatio  = legendaryWeight / qualityWeight;
+        snap.mythicRatio     = mythicWeight / qualityWeight;
         snap.platformerRatio = platformerWeight / qualityWeight;
-
-        auto modeOf = [](auto const& histogram) {
-            size_t best = 0;
-            for (size_t i = 1; i < histogram.size(); i++) {
-                if (histogram[i] > histogram[best]) best = i;
-            }
-            return histogram[best] > 0.f ? static_cast<int>(best) : -1;
-        };
-
-        int diffMode = modeOf(snap.difficultyHistogram);
-        if (diffMode >= 0) snap.preferredDifficulty = diffMode * 10;
-
-        int lenMode = modeOf(snap.lengthHistogram);
-        snap.preferredLength = lenMode >= 0 ? lenMode : 5;
-
-        int demonMode = modeOf(snap.demonHistogram);
-        snap.preferredDemonDifficulty = demonMode > 0 ? demonMode : 0;
-    }
-
-    // use onboarding shape priors until the profile has enough signal.
-    if (m_seeded && snap.signalCount < 3) {
-        applySeedLocked(snap);
     }
 
     normalize(snap.difficultyHistogram.data(), snap.difficultyHistogram.size());
     normalize(snap.lengthHistogram.data(), snap.lengthHistogram.size());
     normalize(snap.demonHistogram.data(), snap.demonHistogram.size());
+
+    auto modeOf = [](auto const& histogram, size_t startIdx = 0) {
+        size_t best = startIdx;
+        for (size_t i = startIdx + 1; i < histogram.size(); i++) {
+            if (histogram[i] > histogram[best]) best = i;
+        }
+        return histogram[best] > 0.f ? static_cast<int>(best) : -1;
+    };
+
+    int diffMode = modeOf(snap.difficultyHistogram);
+    if (diffMode >= 0) {
+        snap.preferredDifficulty = diffMode * 10;
+        int secMode = -1;
+        float secMass = 0.179999f;
+        for (size_t i = 1; i < snap.difficultyHistogram.size(); i++) {
+            if (static_cast<int>(i) == diffMode) continue;
+            if (snap.difficultyHistogram[i] > secMass) {
+                secMass = snap.difficultyHistogram[i];
+                secMode = static_cast<int>(i);
+            }
+        }
+        snap.secondaryDifficulty = secMode > 0 ? secMode * 10 : 0;
+    }
+
+    int lenMode = modeOf(snap.lengthHistogram);
+    snap.preferredLength = lenMode >= 0 ? lenMode : 5;
+
+    int demonMode = modeOf(snap.demonHistogram, 1);
+    snap.preferredDemonDifficulty = demonMode > 0 ? demonMode : 0;
 
     // shrink means so rare tags cannot outrank consistent preferences.
     for (auto const& [tag, sum] : tagSum) {
@@ -521,6 +889,11 @@ void TasteProfile::rebuildLocked() const {
     for (auto const& [creatorID, sum] : creatorSum) {
         snap.creatorAffinity[creatorID] = sum / (creatorSupport[creatorID] + 1.f);
     }
+    for (int creatorID : m_followedCreators) {
+        if (!m_favoriteCreators.count(creatorID)) {
+            snap.creatorAffinity[creatorID] = std::max(snap.creatorAffinity[creatorID], 0.f) + 2.0f;
+        }
+    }
     for (int creatorID : m_favoriteCreators) {
         snap.creatorAffinity[creatorID] = std::max(snap.creatorAffinity[creatorID], 0.f) + 5.f;
     }
@@ -534,7 +907,6 @@ void TasteProfile::rebuildLocked() const {
     m_snapshotStale = false;
 }
 
-
 TasteSnapshot TasteProfile::snapshot() const {
     std::lock_guard lock(m_mutex);
     ensureSnapshotLocked();
@@ -544,12 +916,26 @@ TasteSnapshot TasteProfile::snapshot() const {
 bool TasteProfile::isWarm() const {
     std::lock_guard lock(m_mutex);
     ensureSnapshotLocked();
-    return m_seeded || m_snapshot.signalCount >= 3;
+    return m_seeded || m_snapshot.signalCount >= 3 || !m_pinnedTags.empty();
 }
 
 bool TasteProfile::isKnownLevel(int levelID) const {
     std::lock_guard lock(m_mutex);
     return m_levels.count(levelID) > 0;
+}
+
+bool TasteProfile::isAlreadyPlayedInGD(int levelID) const {
+    if (levelID <= 0) return false;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_gdPlayedIDs.count(levelID) > 0) return true;
+    }
+    if (auto* level = findLevelInGD(levelID)) {
+        bool const plat = level->isPlatformer() || level->m_levelLength == 5;
+        bool const completed = level->m_normalPercent >= 100 || (plat && level->m_bestTime > 0);
+        return completed || level->m_attempts >= 8 || level->m_normalPercent >= 50;
+    }
+    return false;
 }
 
 int TasteProfile::favouriteLevelIDForSimilarity() const {
@@ -569,11 +955,32 @@ int TasteProfile::favouriteLevelIDForSimilarity() const {
 std::unordered_set<int> TasteProfile::knownLevelIDs() const {
     std::lock_guard lock(m_mutex);
     std::unordered_set<int> out;
-    out.reserve(m_levels.size());
+    out.reserve(m_levels.size() + m_gdPlayedIDs.size());
     for (auto const& [id, rec] : m_levels) out.insert(id);
+    for (int id : m_gdPlayedIDs) out.insert(id);
     return out;
 }
 
+std::vector<int> TasteProfile::untaggedTopLevelIDs(size_t maxCount) const {
+    std::lock_guard lock(m_mutex);
+    std::vector<std::pair<int, float>> candidates;
+    for (auto const& [id, rec] : m_levels) {
+        if (!rec.tags.empty()) continue;
+        float mag = std::fabs(interactionWeightLocked(rec));
+        if (mag >= 0.5f) {
+            candidates.emplace_back(id, mag);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](auto const& a, auto const& b) {
+        return a.second > b.second;
+    });
+    if (candidates.size() > maxCount) candidates.resize(maxCount);
+
+    std::vector<int> out;
+    out.reserve(candidates.size());
+    for (auto const& [id, _] : candidates) out.push_back(id);
+    return out;
+}
 
 matjson::Value TasteProfile::toJson(LevelInteraction const& rec) const {
     auto obj = matjson::Value::object();
@@ -588,6 +995,7 @@ matjson::Value TasteProfile::toJson(LevelInteraction const& rec) const {
     obj["dismissed"] = rec.dismissed;
     obj["difficulty"] = rec.difficulty;
     obj["demonDifficulty"] = rec.demonDifficulty;
+    obj["autoLevel"] = rec.autoLevel;
     obj["stars"] = rec.stars;
     obj["length"] = rec.length;
     obj["platformer"] = rec.platformer;
@@ -595,6 +1003,7 @@ matjson::Value TasteProfile::toJson(LevelInteraction const& rec) const {
     obj["epicTier"] = rec.epicTier;
     obj["songID"] = rec.songID;
     obj["creatorID"] = rec.creatorID;
+    obj["creatorUserID"] = rec.creatorUserID;
     obj["lastSeen"] = rec.lastSeen;
     if (!rec.tags.empty()) {
         auto tags = matjson::Value::array();
@@ -604,16 +1013,24 @@ matjson::Value TasteProfile::toJson(LevelInteraction const& rec) const {
     return obj;
 }
 
-LevelInteraction TasteProfile::fromJson(matjson::Value const& value) const {
+LevelInteraction TasteProfile::fromJson(matjson::Value const& value, bool migrateV3) const {
     LevelInteraction rec;
     readSharedInteractionFields(rec, value);
     rec.playSeconds = static_cast<float>(value["playSeconds"].asDouble().unwrapOr(0.0));
     rec.vote = std::clamp<int>(static_cast<int>(value["vote"].asInt().unwrapOr(0)), -1, 1);
     rec.favoriteLevel = value["favoriteLevel"].asBool().unwrapOr(false);
     rec.dismissed = value["dismissed"].asBool().unwrapOr(false);
+    rec.autoLevel = value["autoLevel"].asBool().unwrapOr(false);
     rec.platformer = value["platformer"].asBool().unwrapOr(false);
     rec.epicTier = value["epicTier"].asInt().unwrapOr(0);
+    rec.creatorUserID = value["creatorUserID"].asInt().unwrapOr(0);
     rec.lastSeen = static_cast<int64_t>(value["lastSeen"].asInt().unwrapOr(0));
+
+    if (migrateV3) {
+        rec.difficulty = migrateLegacyDifficulty(rec.difficulty, rec.stars);
+        if (rec.stars == 1 && !rec.platformer) rec.autoLevel = true;
+        rec.demonDifficulty = migrateLegacyDemonDifficulty(rec.demonDifficulty, rec.difficulty == 60);
+    }
     return rec;
 }
 
@@ -627,6 +1044,8 @@ LevelInteraction TasteProfile::fromLegacyJson(matjson::Value const& value) const
     rec.platformer = value["isPlatformer"].asBool().unwrapOr(false);
     rec.epicTier = value["epic"].asBool().unwrapOr(false) ? 1 : 0;
     rec.lastSeen = static_cast<int64_t>(value["lastPlayed"].asInt().unwrapOr(0));
+    rec.difficulty = migrateLegacyDifficulty(rec.difficulty, rec.stars);
+    rec.demonDifficulty = migrateLegacyDemonDifficulty(rec.demonDifficulty, rec.difficulty == 60);
     return rec;
 }
 
@@ -658,13 +1077,18 @@ void TasteProfile::load() {
     matjson::Value const& root = document;
 
     int version = root["version"].asInt().unwrapOr(2);
-    bool legacy = version < 3;
+    bool legacyV2 = version < 3;
+    bool migrateV3 = version < 4;
 
     if (root["levels"].isObject()) {
         for (auto const& [key, value] : root["levels"]) {
             auto id = geode::utils::numFromString<int>(key);
             if (!id.isOk()) continue;
-            m_levels[id.unwrap()] = legacy ? fromLegacyJson(value) : fromJson(value);
+            auto rec = legacyV2 ? fromLegacyJson(value) : fromJson(value, migrateV3);
+            if (rec.creatorID > 0 && rec.creatorUserID > 0) {
+                m_creatorAccountToUserID[rec.creatorID] = rec.creatorUserID;
+            }
+            m_levels[id.unwrap()] = std::move(rec);
         }
     }
 
@@ -676,6 +1100,16 @@ void TasteProfile::load() {
         int id = value.asInt().unwrapOr(0);
         if (id > 0) m_favoriteLevels.insert(id);
     });
+
+    if (root["creatorUserIDs"].isObject()) {
+        for (auto const& [accStr, userVal] : root["creatorUserIDs"]) {
+            auto accId = geode::utils::numFromString<int>(accStr);
+            int userId = userVal.asInt().unwrapOr(0);
+            if (accId.isOk() && accId.unwrap() > 0 && userId > 0) {
+                m_creatorAccountToUserID[accId.unwrap()] = userId;
+            }
+        }
+    }
 
     if (root["pinnedTags"].isObject()) {
         for (auto const& [tag, value] : root["pinnedTags"]) {
@@ -696,10 +1130,16 @@ void TasteProfile::load() {
         m_seedFeatured = seed["featured"].asBool().unwrapOr(false);
         m_seedEpic = seed["epic"].asBool().unwrapOr(false);
         m_seedDemonDifficulty = seed["demonDifficulty"].asInt().unwrapOr(0);
+        if (seed.contains("minRatingTier")) {
+            m_seedMinRatingTier = std::clamp<int>(seed["minRatingTier"].asInt().unwrapOr(0), 0, 4);
+        } else {
+            m_seedMinRatingTier = m_seedEpic ? 2 : (m_seedFeatured ? 1 : 0);
+        }
+        m_seedUpdatedAt = static_cast<int64_t>(seed["updatedAt"].asInt().unwrapOr(0));
     }
 
     rebuildLocked();
-    m_dirty = legacy; // rewrite migrated data on the next save.
+    m_dirty = migrateV3; // rewrite migrated data on the next save.
     log::info("[ForYou] Loaded {} tracked levels (v{}, {} likes, {} dislikes)",
               m_levels.size(), version, m_snapshot.likeCount, m_snapshot.dislikeCount);
 }
@@ -709,7 +1149,7 @@ void TasteProfile::save() {
     if (!m_dirty) return;
 
     auto root = matjson::Value::object();
-    root["version"] = 3;
+    root["version"] = 4;
 
     auto levels = matjson::Value::object();
     for (auto const& [id, rec] : m_levels) {
@@ -725,6 +1165,12 @@ void TasteProfile::save() {
     for (int id : m_favoriteLevels) favorites.push(id);
     root["favoriteLevels"] = favorites;
 
+    auto creatorUsers = matjson::Value::object();
+    for (auto const& [accID, userID] : m_creatorAccountToUserID) {
+        if (accID > 0 && userID > 0) creatorUsers[std::to_string(accID)] = userID;
+    }
+    root["creatorUserIDs"] = creatorUsers;
+
     auto pinned = matjson::Value::object();
     for (auto const& [tag, vote] : m_pinnedTags) pinned[tag] = vote;
     root["pinnedTags"] = pinned;
@@ -739,6 +1185,8 @@ void TasteProfile::save() {
         seed["featured"] = m_seedFeatured;
         seed["epic"] = m_seedEpic;
         seed["demonDifficulty"] = m_seedDemonDifficulty;
+        seed["minRatingTier"] = m_seedMinRatingTier;
+        seed["updatedAt"] = m_seedUpdatedAt;
         root["seed"] = seed;
     }
 
@@ -764,4 +1212,4 @@ void TasteProfile::save() {
     m_dirty = false;
 }
 
-}
+} // namespace paimon::foryou

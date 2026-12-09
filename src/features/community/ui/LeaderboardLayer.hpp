@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <Geode/DefaultInclude.hpp>
 #include <Geode/loader/Event.hpp>
 #include <Geode/utils/web.hpp>
@@ -139,6 +139,9 @@ protected:
     void update(float dt) override;
     void updateBackground(int levelID);
     void applyBackground(cocos2d::CCTexture2D* texture);
+    void updateTabBackgroundTint(std::string const& type);
+
+    cocos2d::CCSprite* m_bgGradient = nullptr;
 
 public:
     ~LeaderboardLayer();

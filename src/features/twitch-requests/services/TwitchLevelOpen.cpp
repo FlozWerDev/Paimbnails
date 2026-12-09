@@ -32,6 +32,14 @@ void pushLevelInfo(GJGameLevel* level, bool replaceScene, int64_t entryID) {
     }
 
     auto const previousEntryID = g_currentEntryID;
+    if (replaceScene) {
+        auto* running = CCDirector::get()->getRunningScene();
+        if (!running || !running->getChildByType<LevelInfoLayer>(0)) {
+            g_currentEntryID = previousEntryID;
+            return;
+        }
+    }
+
     g_currentEntryID = entryID;
     auto* layer = paimon::compat::createLevelInfoLayer(level, false);
     if (!layer) {
@@ -41,12 +49,8 @@ void pushLevelInfo(GJGameLevel* level, bool replaceScene, int64_t entryID) {
     }
     if (entryID > 0) {
         auto& manager = TwitchRequestManager::get();
-        auto requests = manager.requests();
-        for (size_t index = 0; index < requests.size(); ++index) {
-            if (requests[index].entryID == entryID) {
-                manager.markPlayed(index, level->m_normalPercent.value());
-                break;
-            }
+        if (auto index = manager.indexForEntry(entryID)) {
+            manager.markPlayed(*index, level->m_normalPercent.value());
         }
     }
     auto* scene = CCScene::create();
@@ -60,12 +64,20 @@ void pushLevelInfo(GJGameLevel* level, bool replaceScene, int64_t entryID) {
 }
 
 void beginOpen(int levelID, bool replaceScene, int64_t entryID) {
-    if (levelID <= 0 || g_opening) return;
+    if (levelID <= 0) return;
+    // Supersede any stuck or older lookup cleanly when user selects a new level.
     auto const generation = ++g_openGeneration;
+    g_opening = false;
 
     if (auto* level = TwitchLevelBriefCache::get().peekLevel(levelID)) {
         pushLevelInfo(level, replaceScene, entryID);
         return;
+    }
+    if (auto* glm = GameLevelManager::get()) {
+        if (auto* saved = glm->getSavedLevel(levelID); saved && !saved->m_levelName.empty()) {
+            pushLevelInfo(saved, replaceScene, entryID);
+            return;
+        }
     }
 
     g_opening = true;
@@ -81,13 +93,17 @@ void beginOpen(int levelID, bool replaceScene, int64_t entryID) {
         pushLevelInfo(level, replaceScene, entryID);
     });
 
-    // nobody ticks the queue out here: move the clock by hand so a hung
-    // lookup never blocks the button.
+    // Advance the cache clock and invalidate this generation on timeout so a late lookup
+    // can never hijack whichever scene the player navigated to afterwards.
     paimon::scheduleMainThreadDelay(13.f, [generation] {
         if (generation != g_openGeneration) return;
         if (paimon::isRuntimeShuttingDown()) return;
         TwitchLevelBriefCache::get().tick();
-        g_opening = false;
+        if (g_opening) {
+            ++g_openGeneration;
+            g_opening = false;
+            PaimonNotify::show("No se pudo abrir el nivel a tiempo", NotificationIcon::Warning);
+        }
     });
 }
 
@@ -98,7 +114,6 @@ void openRequestedLevel(int levelID, bool replaceScene) {
 }
 
 void playRequestAt(size_t index, bool replaceScene) {
-    if (g_opening) return;
     auto& manager = TwitchRequestManager::get();
     auto requests = manager.requests();
     if (index >= requests.size()) return;

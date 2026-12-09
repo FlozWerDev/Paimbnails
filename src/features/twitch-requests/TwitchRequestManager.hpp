@@ -105,11 +105,27 @@ public:
     std::vector<int> pendingLevelIDs() const;
     std::optional<size_t> indexForEntry(int64_t entryID) const;
     // host additions work while intake is paused; capacity and duplicate rules still apply.
-    std::string addManualRequest(std::string_view body, std::string requester);
+    std::string addManualRequest(std::string_view body, std::string requester, std::string targetQueue = {});
     // filtered requests remain stored.
     size_t filteredCount() const;
     size_t removeFiltered();
     uint64_t queueRevision() const { return m_queueRevision; }
+
+    // blocklist management (users & level IDs).
+    struct BlockedUser {
+        Platform platform = Platform::Twitch;
+        std::string key;
+        std::string label;
+    };
+    std::vector<BlockedUser> const& blockedUsers() const { return m_blockedUsers; }
+    std::vector<int> const& blockedLevels() const { return m_blockedLevels; }
+    bool isUserBlocked(Platform platform, std::string_view requester, std::string_view userID = {}) const;
+    bool isLevelBlocked(int levelID) const;
+    void blockUser(Platform platform, std::string requester, std::string userID = {});
+    bool unblockUser(Platform platform, std::string const& key);
+    void blockLevel(int levelID);
+    bool unblockLevel(int levelID);
+    void clearBlocklist();
 
     // index of the next unreviewed request.
     std::optional<size_t> nextPendingIndex() const;
@@ -117,6 +133,9 @@ public:
     // explicit reviewed flag toggle used by the queue list.
     void setReviewed(size_t index, bool reviewed);
     void setPercent(size_t index, int percent);
+    void togglePinned(size_t index);
+    std::string moveToQueue(size_t index, std::string targetQueue);
+    size_t shufflePending();
     bool sendWebFeedback(LevelRequest const& request, std::string decision, int percent,
         std::string note, std::string reason, std::string image,
         std::function<void(bool, std::string)> callback);
@@ -186,6 +205,8 @@ private:
     void appendRequest(LevelRequest request);
     void loadQueue();
     void saveQueue();
+    void loadBlocklist();
+    void saveBlocklist();
     void loadRouting();
     void saveRouting();
     bool rememberEvent(std::string const& key);
@@ -220,6 +241,8 @@ private:
     int64_t m_nextEntryID = 1;
     std::vector<LevelRequest> m_requests;
     std::unordered_map<std::string, int64_t> m_lastRequestAt;
+    std::vector<BlockedUser> m_blockedUsers;
+    std::vector<int> m_blockedLevels;
     SessionStats m_session;
 };
 

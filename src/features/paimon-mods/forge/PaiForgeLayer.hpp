@@ -39,6 +39,7 @@ public:
     void startLiveCode();
 
 protected:
+    using cocos2d::CCLayer::init;
     bool init(PmodDocument doc, std::function<void()> onSaved);
     void keyBackClicked() override;
     void keyDown(cocos2d::enumKeyCodes key, double timestamp) override;

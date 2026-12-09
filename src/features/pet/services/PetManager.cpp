@@ -34,6 +34,16 @@ geode::Ref<CCTexture2D>& whiteTrailTexture() {
 
 constexpr int kPetHostZOrder = std::numeric_limits<int>::max() - 4096;
 
+CCPoint clampPetPos(CCPoint pos, CCSize const& winSize) {
+    if (winSize.width <= 0.f || winSize.height <= 0.f) return pos;
+    float const marginX = std::min(20.f, winSize.width * 0.1f);
+    float const marginY = std::min(20.f, winSize.height * 0.1f);
+    return ccp(
+        std::clamp(pos.x, marginX, std::max(marginX, winSize.width - marginX)),
+        std::clamp(pos.y, marginY, std::max(marginY, winSize.height - marginY))
+    );
+}
+
 void ensurePetNodeIsFrontmost(CCScene* scene, CCNode* petNode) {
     if (!scene || !petNode || petNode->getParent() != scene) return;
     if (petNode->getZOrder() != kPetHostZOrder) {
@@ -1041,6 +1051,7 @@ void PetManager::reloadSprite() {
     if (m_petSprite) {
         m_petSprite->setScale(m_config.scale);
         m_petSprite->setOpacity(static_cast<GLubyte>(m_config.opacity));
+        m_petSprite->setPosition(m_currentPos);
 
         updateTrail();
         createShadow();
@@ -1075,7 +1086,29 @@ void PetManager::attachToScene(CCScene* scene) {
     m_petNode->setVisible(shouldShowOnCurrentScene());
 
     auto winSize = CCDirector::get()->getWinSize();
-    m_currentPos = ccp(winSize.width / 2.f, winSize.height / 2.f);
+    if (!m_hasPosition) {
+        m_currentPos = ccp(winSize.width * 0.5f, winSize.height * 0.5f);
+#if defined(GEODE_IS_MOBILE)
+        CCPoint touchPos = CursorManager::get().pointerPos();
+        if (touchPos.x >= 0.f && touchPos.y >= 0.f &&
+            std::isfinite(touchPos.x) && std::isfinite(touchPos.y)) {
+            m_currentPos = clampPetPos(
+                ccp(touchPos.x + m_config.offsetX, touchPos.y + m_config.offsetY), winSize);
+        }
+#else
+        CCPoint mousePos = geode::cocos::getMousePos();
+        if (std::isfinite(mousePos.x) && std::isfinite(mousePos.y) &&
+            mousePos.x > 1.f && mousePos.y > 1.f &&
+            mousePos.x < winSize.width - 1.f && mousePos.y < winSize.height - 1.f) {
+            m_seenDesktopMouse = true;
+            m_currentPos = clampPetPos(
+                ccp(mousePos.x + m_config.offsetX, mousePos.y + m_config.offsetY), winSize);
+        }
+#endif
+        m_hasPosition = true;
+    } else {
+        m_currentPos = clampPetPos(m_currentPos, winSize);
+    }
     m_targetPos = m_currentPos;
     m_velocity = ccp(0, 0);
 
@@ -1176,14 +1209,31 @@ void PetManager::update(float dt) {
     if (m_pettingCooldown > 0.f) m_pettingCooldown = std::max(0.f, m_pettingCooldown - dt);
     if (m_pettingSquishTimer > 0.f) m_pettingSquishTimer = std::max(0.f, m_pettingSquishTimer - dt);
 
-    auto mousePos = geode::cocos::getMousePos();
+    auto const winSize = CCDirector::get()->getWinSize();
+    bool hasPointer = false;
+    CCPoint pointerPos = m_currentPos;
 #if defined(GEODE_IS_MOBILE)
-    // touch has no mouse: cursor service tracks the finger; negative means no touch yet.
+    // Touch has no mouse: cursor service tracks the finger; negative means no touch yet.
+    // Never fall back to getMousePos() on mobile (it returns 0,0 and pins the pet to a corner).
     CCPoint touchPos = CursorManager::get().pointerPos();
-    if (touchPos.x >= 0.f && touchPos.y >= 0.f) mousePos = touchPos;
+    if (touchPos.x >= 0.f && touchPos.y >= 0.f &&
+        std::isfinite(touchPos.x) && std::isfinite(touchPos.y)) {
+        pointerPos = touchPos;
+        hasPointer = true;
+    }
+#else
+    CCPoint mousePos = geode::cocos::getMousePos();
+    if (std::isfinite(mousePos.x) && std::isfinite(mousePos.y)) {
+        if (mousePos.x != 0.f || mousePos.y != 0.f) {
+            m_seenDesktopMouse = true;
+        }
+        if (m_seenDesktopMouse) {
+            pointerPos = mousePos;
+            hasPointer = true;
+        }
+    }
 #endif
     if (m_config.wanderMode) {
-        auto winSize = CCDirector::get()->getWinSize();
         if (!m_wanderInitialized) {
             m_wanderTarget = m_currentPos;
             m_wanderHoldTimer = 1.5f;
@@ -1207,8 +1257,14 @@ void PetManager::update(float dt) {
         m_targetPos = m_wanderTarget;
     } else {
         m_wanderInitialized = false;
-        m_targetPos.x = mousePos.x + m_config.offsetX;
-        m_targetPos.y = mousePos.y + m_config.offsetY;
+        if (hasPointer) {
+            m_targetPos = clampPetPos(
+                ccp(pointerPos.x + m_config.offsetX, pointerPos.y + m_config.offsetY),
+                winSize
+            );
+        } else {
+            m_targetPos = m_currentPos;
+        }
     }
 
     if (m_config.enableClickInteraction && !m_pendingClicks.empty()) {
@@ -1222,8 +1278,8 @@ void PetManager::update(float dt) {
         }
     }
 
-    if (m_config.enablePetting) {
-        updatePetting(dt, mousePos);
+    if (m_config.enablePetting && hasPointer) {
+        updatePetting(dt, pointerPos);
     }
 
     float lerpFactor = 1.f - std::pow(1.f - m_config.sensitivity, dt * 60.f);
@@ -1549,6 +1605,8 @@ void PetManager::updateTrail() {
         m_trail->setOpacity(static_cast<GLubyte>(m_config.opacity * 0.4f));
         ccBlendFunc blend = {GL_SRC_ALPHA, GL_ONE};
         m_trail->setBlendFunc(blend);
+        m_trail->setPosition(m_currentPos);
+        m_trail->reset();
         m_petNode->addChild(m_trail, -1);
     } else {
         m_trail = nullptr;
@@ -1637,6 +1695,10 @@ void PetManager::createShadow() {
         m_shadowSprite->setScale(m_config.scale * m_config.shadowScale);
         m_shadowSprite->setOpacity(static_cast<GLubyte>(m_config.shadowOpacity));
         m_shadowSprite->setVisible(m_config.showShadow);
+        m_shadowSprite->setPosition({
+            m_currentPos.x + m_config.shadowOffsetX,
+            m_currentPos.y + m_config.shadowOffsetY
+        });
         m_petNode->addChild(m_shadowSprite, 1);
     }
 }

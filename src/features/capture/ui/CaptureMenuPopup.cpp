@@ -195,7 +195,9 @@ bool CaptureMenuPopup::initContents() {
     const float toggleX = rowX0 + rightW - 20.f;
     const float labelX = rowX0 + 12.f;
     float rowY = panelBot + panelH - 38.f;
+#if defined(GEODE_IS_DESKTOP)
     const float rowStep = 31.f;
+#endif
 
     auto addLabel = [&](char const* text, float y) {
         auto* lbl = CCLabelBMFont::create(text, "bigFont.fnt");

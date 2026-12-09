@@ -339,14 +339,12 @@ private:
     };
 
     static constexpr float kTimeoutSeconds = 12.0f;
-    static constexpr float kDelegateWaitLimit = 2.0f;
 
     CollabCreditsService::GdLookupToken m_nextToken = 1;
     std::deque<Request> m_queue;
     Request m_current;
     bool m_inFlight = false;
     bool m_pumpScheduled = false;
-    float m_delegateWaitElapsed = 0.f;
 
     bool isCurrentRequest(char const* key) const {
         return m_inFlight && key && !m_current.key.empty() && m_current.key == key;
@@ -394,15 +392,6 @@ private:
             schedulePump(0.f);
             return;
         }
-
-        if (glm->m_levelManagerDelegate && glm->m_levelManagerDelegate != this) {
-            if (m_delegateWaitElapsed < kDelegateWaitLimit) {
-                m_delegateWaitElapsed += 0.1f;
-                schedulePump(0.1f);
-                return;
-            }
-        }
-        m_delegateWaitElapsed = 0.f;
 
         m_current = std::move(m_queue.front());
         m_queue.pop_front();

@@ -191,7 +191,11 @@ void setMuted(CCMenuItemSpriteExtra* button, bool muted) {
 void bounce(CCNode* node) {
     if (!node || !motionOn()) return;
     node->stopActionByTag(kBounceTag);
-    float const base = node->getScale();
+    float base = 1.f;
+    if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) {
+        base = item->m_baseScale;
+    }
+    node->setScale(base);
     auto* pop = CCSequence::create(
         CCEaseSineOut::create(CCScaleTo::create(animTime(0.08f), base * 1.1f)),
         CCEaseBackOut::create(CCScaleTo::create(animTime(0.18f), base)),

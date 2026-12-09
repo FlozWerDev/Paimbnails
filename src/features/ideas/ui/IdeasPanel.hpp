@@ -23,6 +23,7 @@ public:
     bool handleScrollWheel(float x, float y);
 
 protected:
+    using cocos2d::CCNodeRGBA::init;
     ~IdeasPanel() override;
     bool init(cocos2d::CCSize size, bool gdMode);
     void onExit() override;

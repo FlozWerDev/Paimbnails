@@ -12,6 +12,7 @@
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/ActivePauseLayer.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../framework/compat/ModCompat.hpp"
 
 #include <Geode/loader/Log.hpp>
@@ -141,10 +142,10 @@ void deletePboIfAny();
 int g_waitingTicks = 0;
 constexpr int kMaxWaitingTicks = 6;
 
-using HiddenNodeList = std::vector<std::pair<geode::WeakRef<CCNode>, bool>>;
+using HiddenNodeList = std::vector<std::pair<paimon::SafeNodeHandle<CCNode>, bool>>;
 
 struct HiddenGameObjectState {
-    geode::WeakRef<GameObject> obj;
+    paimon::SafeNodeHandle<GameObject> obj;
     bool disabled2  = false;
     bool invisible  = false;
     bool visible    = true;
@@ -161,48 +162,134 @@ struct CapturePrepState {
     bool             playerVisActive = false;
     bool             playerHide1     = false;
     bool             playerHide2     = false;
-    geode::WeakRef<PlayerObject> player1Ref;
-    geode::WeakRef<PlayerObject> player2Ref;
+    paimon::SafeNodeHandle<PlayerObject> player1Ref;
+    paimon::SafeNodeHandle<PlayerObject> player2Ref;
     PlayerVisState   player1State;
     PlayerVisState   player2State;
 
     bool      plSnapActive = false;
-    geode::WeakRef<cocos2d::CCNode> plRef;
+    paimon::SafeNodeHandle<cocos2d::CCNode> plRef;
     CCPoint   plPos{};
     float     plScaleX = 1.f;
     float     plScaleY = 1.f;
     CCPoint   plAnchor{};
 };
 
-// Heap-leaked so WeakRef<CCNode/PlayerObject/GameObject> never runs in atexit after WeakRefPool teardown.
+// Heap-leaked so SafeNodeHandle/CapturePrepState never runs atexit destructors after shutdown.
 CapturePrepState& g_prep = *new CapturePrepState();
 
-void hideGameplayEffectNodes(PlayLayer* pl, HiddenNodeList& hidden) {
+// scene classification vs dangling children; raw pointers stay out of __try.
+#ifdef GEODE_IS_WINDOWS
+bool sehClassify(bool (*fn)(void*), void* ctx, bool* faulted) noexcept {
+    __try {
+        return fn(ctx);
+    } __except (GetExceptionCode() == 0xC0000005L /* exception_access_violation */
+                    ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        if (faulted) *faulted = true;
+        return false;
+    }
+}
+#else
+bool sehClassify(bool (*fn)(void*), void* ctx, bool*) { return fn(ctx); }
+#endif
+
+struct CollectChildrenCtx {
+    CCNode* cur;
+    std::unordered_set<CCNode*>* liveNodes;
+    std::vector<CCNode*>* stack;
+};
+
+bool collectChildrenStep(void* p) {
+    auto* c = static_cast<CollectChildrenCtx*>(p);
+    auto* kids = c->cur->getChildren();
+    if (!kids) return true;
+    for (auto* k : CCArrayExt<CCNode*>(kids)) {
+        if (k && c->liveNodes->insert(k).second) c->stack->push_back(k);
+    }
+    return true;
+}
+
+std::unordered_set<CCNode*> collectLiveDescendants(CCNode* root) {
+    std::unordered_set<CCNode*> liveNodes;
+    if (!root) return liveNodes;
+    std::vector<CCNode*> stack{root};
+    bool faulted = false;
+    while (!stack.empty()) {
+        CCNode* cur = stack.back();
+        stack.pop_back();
+        CollectChildrenCtx ctx{cur, &liveNodes, &stack};
+        (void)sehClassify(&collectChildrenStep, &ctx, &faulted);
+    }
+    if (faulted) {
+        log::warn("[FramebufferCapture] Skipped dangling child subtree while scanning live nodes");
+    }
+    return liveNodes;
+}
+
+void hideGameplayEffectNodes(
+    PlayLayer* pl,
+    std::unordered_set<CCNode*> const& liveNodes,
+    HiddenNodeList& hidden
+) {
     if (!pl) return;
     auto hideNode = [&](CCNode* n) {
-        if (n && n->isVisible()) {
-            hidden.push_back({n, true});
+        if (n && liveNodes.count(n) && n->isVisible()) {
+            hidden.push_back({paimon::SafeNodeHandle<CCNode>(n), true});
             n->setVisible(false);
         }
     };
 
     if (pl->m_circleWaveArray) {
         for (auto* cw : CCArrayExt<CCCircleWave*>(pl->m_circleWaveArray)) {
-            if (!cw) continue;
+            if (!cw || !liveNodes.count(cw)) continue;
             if (cw->m_target == pl->m_player1 || cw->m_target == pl->m_player2) {
                 hideNode(cw);
             }
         }
     }
 
-    if (pl->m_objectLayer) {
+    if (pl->m_objectLayer && liveNodes.count(pl->m_objectLayer)) {
         for (auto* child : CCArrayExt<CCNode*>(pl->m_objectLayer->getChildren())) {
-            if (typeinfo_cast<ExplodeItemNode*>(child)) hideNode(child);
+            if (child && liveNodes.count(child) && typeinfo_cast<ExplodeItemNode*>(child)) {
+                hideNode(child);
+            }
         }
     }
 }
 
-void hideKnownModNodes(PlayLayer* pl, HiddenNodeList& hidden) {
+struct ModNodeInspectCtx {
+    CCNode* child;
+    std::unordered_set<std::string_view> const* modNodeIds;
+    bool isMatch = false;
+    bool shouldHide = false;
+    bool skipSubtree = false;
+};
+
+bool inspectModNodeStep(void* p) {
+    auto* c = static_cast<ModNodeInspectCtx*>(p);
+    CCNode* child = c->child;
+    constexpr std::string_view kGlobedPrefix = "dankmeme.globed2/";
+    std::string id = child->getID();
+    if (!id.empty()
+        && (c->modNodeIds->contains(std::string_view{id})
+            || std::string_view{id}.starts_with(kGlobedPrefix))) {
+        c->isMatch = true;
+        c->shouldHide = child->isVisible() && !paimon::capture::isUserShown(child);
+        c->skipSubtree = true;
+        return true;
+    }
+    c->skipSubtree =
+        typeinfo_cast<CCSpriteBatchNode*>(child) != nullptr ||
+        typeinfo_cast<CCParticleSystem*>(child)  != nullptr ||
+        typeinfo_cast<GameObject*>(child)        != nullptr;
+    return true;
+}
+
+void hideKnownModNodes(
+    PlayLayer* pl,
+    std::unordered_set<CCNode*> const& liveNodes,
+    HiddenNodeList& hidden
+) {
     if (!pl) return;
 
     static const std::unordered_set<std::string_view> kModNodeIds = {
@@ -223,49 +310,34 @@ void hideKnownModNodes(PlayLayer* pl, HiddenNodeList& hidden) {
         "eclipse.eclipse-menu/hitboxes",
         "eclipse.eclipse-menu/show-trajectory-draw-node",
     };
-    constexpr std::string_view kGlobedPrefix = "dankmeme.globed2/";
 
     std::vector<CCNode*> stack;
     stack.push_back(pl);
+    bool faulted = false;
     while (!stack.empty()) {
         CCNode* cur = stack.back();
         stack.pop_back();
         auto* children = cur->getChildren();
         if (!children) continue;
         for (auto* child : CCArrayExt<CCNode*>(children)) {
-            if (!child) continue;
-            std::string id = child->getID();
-            if (!id.empty()
-                && (kModNodeIds.contains(std::string_view{id})
-                    || std::string_view{id}.starts_with(kGlobedPrefix))) {
-                if (child->isVisible() && !paimon::capture::isUserShown(child)) {
-                    hidden.push_back({child, true});
+            if (!child || !liveNodes.count(child)) continue;
+            ModNodeInspectCtx ctx{child, &kModNodeIds};
+            if (!sehClassify(&inspectModNodeStep, &ctx, &faulted)) continue;
+            if (ctx.isMatch) {
+                if (ctx.shouldHide) {
+                    hidden.push_back({paimon::SafeNodeHandle<CCNode>(child), true});
                     child->setVisible(false);
                 }
                 continue;
             }
-            if (typeinfo_cast<CCSpriteBatchNode*>(child)) continue;
-            if (typeinfo_cast<CCParticleSystem*>(child))  continue;
-            if (typeinfo_cast<GameObject*>(child))        continue;
+            if (ctx.skipSubtree) continue;
             stack.push_back(child);
         }
     }
-}
-
-// scene classification vs dangling children; raw pointers stay out of __try.
-#ifdef GEODE_IS_WINDOWS
-bool sehClassify(bool (*fn)(void*), void* ctx, bool* faulted) noexcept {
-    __try {
-        return fn(ctx);
-    } __except (GetExceptionCode() == 0xC0000005L /* exception_access_violation */
-                    ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
-        if (faulted) *faulted = true;
-        return false;
+    if (faulted) {
+        log::warn("[FramebufferCapture] Skipped one or more dangling mod nodes while hiding UI");
     }
 }
-#else
-bool sehClassify(bool (*fn)(void*), void* ctx, bool*) { return fn(ctx); }
-#endif
 
 struct PLChildClassifyCtx {
     CCNode* child;
@@ -357,48 +429,46 @@ HiddenNodeList hideNonVanillaUI() {
 
     auto hideNode = [&](CCNode* n) {
         if (n && n->isVisible() && !paimon::capture::isUserShown(n)) {
-            hidden.push_back({n, true});
+            hidden.push_back({paimon::SafeNodeHandle<CCNode>(n), true});
             n->setVisible(false);
         }
     };
 
-    if (auto* pl = PlayLayer::get()) {
-        std::unordered_set<CCNode*> keep{
-            pl->m_player1, pl->m_player2, pl->m_objectLayer,
-            pl->m_shaderLayer, pl->m_background, pl->m_middleground,
-            pl->m_groundLayer, pl->m_groundLayer2,
-            pl->m_inShaderObjectLayer, pl->m_aboveShaderObjectLayer,
-            pl->m_objectParent, pl->m_inShaderParent, pl->m_aboveShaderParent,
+    if (auto* pl = paimon::getLivePlayLayer()) {
+        std::unordered_set<CCNode*> liveNodes = collectLiveDescendants(pl);
+
+        std::unordered_set<CCNode*> keep;
+        auto keepIfLive = [&](CCNode* n) {
+            if (n && liveNodes.count(n)) keep.insert(n);
         };
+        keepIfLive(pl->m_player1);
+        keepIfLive(pl->m_player2);
+        keepIfLive(pl->m_objectLayer);
+        keepIfLive(pl->m_shaderLayer);
+        keepIfLive(pl->m_background);
+        keepIfLive(pl->m_middleground);
+        keepIfLive(pl->m_groundLayer);
+        keepIfLive(pl->m_groundLayer2);
+        keepIfLive(pl->m_inShaderObjectLayer);
+        keepIfLive(pl->m_aboveShaderObjectLayer);
+        keepIfLive(pl->m_objectParent);
+        keepIfLive(pl->m_inShaderParent);
+        keepIfLive(pl->m_aboveShaderParent);
         if (pl->m_batchNodes) {
             for (auto* bn : CCArrayExt<CCNode*>(pl->m_batchNodes)) {
-                if (bn) keep.insert(bn);
+                keepIfLive(bn);
             }
         }
-        keep.erase(nullptr);
 
         {
             std::vector<CCNode*> keepRoots(keep.begin(), keep.end());
             for (auto* n : keepRoots) {
-                for (CCNode* a = n->getParent(); a && a != pl; a = a->getParent()) {
-                    keep.insert(a);
+                for (CCNode* a = n->getParent(); a && a != pl && liveNodes.count(a); a = a->getParent()) {
+                    if (!keep.insert(a).second) break;
                 }
             }
         }
 
-        std::unordered_set<CCNode*> liveNodes;
-        {
-            std::vector<CCNode*> stack{pl};
-            while (!stack.empty()) {
-                CCNode* cur = stack.back();
-                stack.pop_back();
-                auto* kids = cur->getChildren();
-                if (!kids) continue;
-                for (auto* k : CCArrayExt<CCNode*>(kids)) {
-                    if (k && liveNodes.insert(k).second) stack.push_back(k);
-                }
-            }
-        }
         auto hideMember = [&](CCNode* n) {
             if (n && liveNodes.count(n)) hideNode(n);
         };
@@ -410,18 +480,18 @@ HiddenNodeList hideNonVanillaUI() {
         hideMember(pl->m_debugDrawNode);
         if (pl->m_debugDrawNode && liveNodes.count(pl->m_debugDrawNode)) {
             auto* ddParent = pl->m_debugDrawNode->getParent();
-            if (ddParent && !keep.count(ddParent)) hideNode(ddParent);
+            if (ddParent && liveNodes.count(ddParent) && !keep.count(ddParent)) hideNode(ddParent);
         }
         hideMember(pl->m_infoLabel);
 
         bool plChildFaulted = false;
         for (auto* child : CCArrayExt<CCNode*>(pl->getChildren())) {
-            if (!child) continue;
+            if (!child || !liveNodes.count(child)) continue;
             if (keep.count(child)) continue;
             if (paimon::capture::isUserShown(child)) continue;
             PLChildClassifyCtx ctx{child, &keep};
             if (sehClassify(&classifyPlayLayerChild, &ctx, &plChildFaulted)) {
-                hidden.push_back({child, true});
+                hidden.push_back({paimon::SafeNodeHandle<CCNode>(child), true});
                 child->setVisible(false);
             }
         }
@@ -430,14 +500,14 @@ HiddenNodeList hideNonVanillaUI() {
                       "children while hiding UI");
         }
 
-            hideGameplayEffectNodes(pl, hidden);
-        hideKnownModNodes(pl, hidden);
+        hideGameplayEffectNodes(pl, liveNodes, hidden);
+        hideKnownModNodes(pl, liveNodes, hidden);
     }
 
     hideNode(director->getNotificationNode());
 
     if (scene) {
-        auto* pl = PlayLayer::get();
+        auto* pl = paimon::getLivePlayLayer();
         bool sceneFaulted = false;
         for (auto* child : CCArrayExt<CCNode*>(scene->getChildren())) {
             if (!child) continue;
@@ -445,7 +515,7 @@ HiddenNodeList hideNonVanillaUI() {
             if (paimon::capture::isUserShown(child)) continue;
             SceneChildClassifyCtx ctx{child};
             if (sehClassify(&classifySceneChild, &ctx, &sceneFaulted)) {
-                hidden.push_back({child, true});
+                hidden.push_back({paimon::SafeNodeHandle<CCNode>(child), true});
                 child->setVisible(false);
             }
         }
@@ -467,7 +537,7 @@ HiddenNodeList hideCaptureChrome() {
 
     auto* notif = director->getNotificationNode();
     if (notif && notif->isVisible() && !paimon::capture::isUserShown(notif)) {
-        hidden.push_back({notif, true});
+        hidden.push_back({paimon::SafeNodeHandle<CCNode>(notif), true});
         notif->setVisible(false);
     }
     return hidden;
@@ -475,13 +545,17 @@ HiddenNodeList hideCaptureChrome() {
 
 std::vector<HiddenGameObjectState> hidePracticeAndEffectObjects() {
     std::vector<HiddenGameObjectState> hidden;
-    auto* pl = PlayLayer::get();
+    auto* pl = paimon::getLivePlayLayer();
     if (!pl) return hidden;
     if (!pl->m_isPracticeMode) return hidden;
 
+    auto const liveObjects = pl->m_objectLayer
+        ? collectLiveDescendants(pl->m_objectLayer)
+        : collectLiveDescendants(pl);
+
     std::unordered_set<GameObject*> seen;
     auto hideObj = [&](GameObject* obj) {
-        if (!obj || seen.count(obj)) return;
+        if (!obj || !liveObjects.count(obj) || seen.count(obj)) return;
         if (obj->m_isInvisible && !obj->isVisible() && obj->getOpacity() == 0) return;
         seen.insert(obj);
 
@@ -514,7 +588,7 @@ std::vector<HiddenGameObjectState> hidePracticeAndEffectObjects() {
 
 void restoreCapturedNodeVisibility(CCNode* node, bool visible) {
     if (auto* pause = typeinfo_cast<PauseLayer*>(node)) {
-        auto* play = PlayLayer::get();
+        auto* play = paimon::getLivePlayLayer();
         if (!play || !play->m_isPaused || !paimon::isPauseLayerOpen(pause)) return;
     }
     node->setVisible(visible);
@@ -524,11 +598,11 @@ void restoreHiddenState() {
     if (!g_prep.active) return;
 
     for (auto& [weakNode, vis] : g_prep.hiddenNodes) {
-        if (auto node = weakNode.lock()) restoreCapturedNodeVisibility(node.data(), vis);
+        if (auto* node = weakNode.get()) restoreCapturedNodeVisibility(node, vis);
     }
 
     for (auto& h : g_prep.hiddenGameObjects) {
-        auto obj = h.obj.lock();
+        auto* obj = h.obj.get();
         if (!obj) continue;
         obj->m_isDisabled2 = h.disabled2;
         obj->m_isInvisible = h.invisible;
@@ -539,19 +613,19 @@ void restoreHiddenState() {
 
     if (g_prep.playerVisActive) {
         if (g_prep.playerHide1) {
-            if (auto player = g_prep.player1Ref.lock()) {
-                paimTogglePlayer(player.data(), g_prep.player1State, false);
+            if (auto* player = g_prep.player1Ref.get()) {
+                paimTogglePlayer(player, g_prep.player1State, false);
             }
         }
         if (g_prep.playerHide2) {
-            if (auto player = g_prep.player2Ref.lock()) {
-                paimTogglePlayer(player.data(), g_prep.player2State, false);
+            if (auto* player = g_prep.player2Ref.get()) {
+                paimTogglePlayer(player, g_prep.player2State, false);
             }
         }
     }
 
     if (g_prep.plSnapActive) {
-        if (auto pl = g_prep.plRef.lock(); pl && pl->getParent()) {
+        if (auto* pl = g_prep.plRef.get(); pl && pl->getParent()) {
             pl->setPosition(g_prep.plPos);
             pl->setScaleX(g_prep.plScaleX);
             pl->setScaleY(g_prep.plScaleY);
@@ -954,7 +1028,7 @@ CaptureValidation FramebufferCapture::validateCaptureConditions() {
         result.reason = Localization::get().getString("capture.needs_no_ldm");
         return result;
     }
-    if (auto* pl = PlayLayer::get()) {
+    if (auto* pl = paimon::getLivePlayLayer()) {
         bool dead = pl->m_playerDied || (pl->m_player1 && pl->m_player1->m_isDead);
         if (!dead) {
             dead = paimon::capture::hasRecentDeath(pl->m_gameState.m_currentProgress);
@@ -1136,6 +1210,11 @@ void FramebufferCapture::executeIfPending() {
     }
 
     if (phase == Phase::ArmedHide) {
+        auto* dir = CCDirector::get();
+        auto* scene = dir ? dir->getRunningScene() : nullptr;
+        if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) {
+            return;
+        }
         if (s_request.nodeToCapture) {
             doCaptureNode(s_request.nodeToCapture.data());
             return;
@@ -1154,8 +1233,8 @@ void FramebufferCapture::executeIfPending() {
             g_prep.hiddenGameObjects = hidePracticeAndEffectObjects();
         }
 
-        auto* pl = PlayLayer::get();
-        if (pl) {
+        auto* pl = paimon::getLivePlayLayer();
+        if (pl && pl->isRunning()) {
             g_prep.plSnapActive = true;
             g_prep.plRef        = pl;
             g_prep.plPos        = pl->getPosition();
@@ -1163,12 +1242,14 @@ void FramebufferCapture::executeIfPending() {
             g_prep.plScaleY     = pl->getScaleY();
             g_prep.plAnchor     = pl->getAnchorPoint();
 
-            if (s_request.hidePlayer1 && pl->m_player1) {
+            if (s_request.hidePlayer1 && pl->m_player1 && pl->m_player1->isRunning() &&
+                paimon::isDirectChildOf(pl->m_objectLayer, pl->m_player1)) {
                 g_prep.player1Ref = pl->m_player1;
                 paimTogglePlayer(pl->m_player1, g_prep.player1State, true);
                 g_prep.playerHide1 = true;
             }
-            if (s_request.hidePlayer2 && pl->m_player2) {
+            if (s_request.hidePlayer2 && pl->m_player2 && pl->m_player2->isRunning() &&
+                paimon::isDirectChildOf(pl->m_objectLayer, pl->m_player2)) {
                 g_prep.player2Ref = pl->m_player2;
                 paimTogglePlayer(pl->m_player2, g_prep.player2State, true);
                 g_prep.playerHide2 = true;
@@ -1176,8 +1257,7 @@ void FramebufferCapture::executeIfPending() {
             g_prep.playerVisActive = (g_prep.playerHide1 || g_prep.playerHide2);
         }
 
-        auto* dir = CCDirector::get();
-        auto* glView = dir ? dir->getOpenGLView() : nullptr;
+        auto* glView = dir->getOpenGLView();
         CCSize fs = glView ? glView->getFrameSize() : CCSize(0, 0);
         s_isCapturing = true;
         s_captureW    = std::max(1, static_cast<int>(fs.width));
@@ -1265,7 +1345,7 @@ void FramebufferCapture::executeIfPending() {
         }
 
         if (s_request.levelID != 0) {
-            if (auto* pl = PlayLayer::get()) {
+            if (auto* pl = paimon::getLivePlayLayer()) {
                 bool dead = pl->m_playerDied || (pl->m_player1 && pl->m_player1->m_isDead);
                 if (!dead) {
                     dead = paimon::capture::hasRecentDeath(pl->m_gameState.m_currentProgress);
@@ -1503,7 +1583,7 @@ void FramebufferCapture::processDeferredCallbacks() {
 CCTexture2D* FramebufferCapture::renderPreviewTexture(
     int width, int height, bool hidePlayer1, bool hidePlayer2)
 {
-    auto* pl = PlayLayer::get();
+    auto* pl = paimon::getLivePlayLayer();
     if (!pl || width <= 0 || height <= 0) return nullptr;
     if (g_phase.load() != Phase::Idle) return nullptr;
 
@@ -1522,10 +1602,10 @@ CCTexture2D* FramebufferCapture::renderPreviewTexture(
     if (hidP2) paimTogglePlayer(pl->m_player2, p2State, false);
 
     for (auto& [weakNode, vis] : hiddenNodes) {
-        if (auto node = weakNode.lock()) restoreCapturedNodeVisibility(node.data(), vis);
+        if (auto* node = weakNode.get()) restoreCapturedNodeVisibility(node, vis);
     }
     for (auto& h : hiddenObjs) {
-        auto obj = h.obj.lock();
+        auto* obj = h.obj.get();
         if (!obj) continue;
         obj->m_isDisabled2 = h.disabled2;
         obj->m_isInvisible = h.invisible;

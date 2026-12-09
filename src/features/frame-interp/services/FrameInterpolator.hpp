@@ -3,6 +3,7 @@
 // interpolates between steps to remove micro-stutter. restores all on draw.
 
 #include "FrameInterpConfig.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 
@@ -57,7 +58,7 @@ private:
     FrameInterpolator& operator=(FrameInterpolator const&) = delete;
 
     struct Slot {
-        geode::WeakRef<cocos2d::CCNode> node;
+        paimon::SafeNodeHandle<cocos2d::CCNode> node;
         cocos2d::CCNode* raw = nullptr;
         Transform prev;
         Transform cur;
@@ -66,7 +67,7 @@ private:
     };
 
     struct ObjectSlot {
-        geode::WeakRef<cocos2d::CCNode> node;
+        paimon::SafeNodeHandle<cocos2d::CCNode> node;
         Transform prev;
         Transform cur;
         bool hasPrev = false;
@@ -92,8 +93,8 @@ private:
     FrameInterpConfig m_config;
     bool m_loaded = false;
 
-    // identity check for the current level; WeakRef guards against pointer reuse after free.
-    geode::WeakRef<cocos2d::CCNode> m_layer;
+    // identity check for the current level; SafeNodeHandle guards against pointer reuse after free without WeakRefPool retention.
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_layer;
     std::vector<Slot> m_tracked;
     std::vector<cocos2d::CCNode*> m_wanted;
     std::unordered_map<cocos2d::CCNode*, ObjectSlot> m_objects;

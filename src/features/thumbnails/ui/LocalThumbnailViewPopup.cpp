@@ -6,6 +6,7 @@
 #include "../../../utils/PaimonLoadingOverlay.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../smooth-scroll/services/SmoothScrollController.hpp"
 
 #include <Geode/ui/Popup.hpp>
@@ -1990,7 +1991,7 @@ void LocalThumbnailViewPopup::onDownloadBtn(CCObject*) {
     Ref<LocalThumbnailViewPopup> safeRef = this;
     int levelID = m_levelID;
 
-    WeakRef<LocalThumbnailViewPopup> weakRef = this;
+    paimon::SafeNodeHandle<LocalThumbnailViewPopup> weakRef(this);
 
     auto notifyResult = [weakRef](bool ok, std::filesystem::path const& savePath) {
         auto popup = weakRef.lock();

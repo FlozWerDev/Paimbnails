@@ -2,6 +2,7 @@
 #include "GlassCapture.hpp"
 #include "GlassDecorator.hpp"
 #include "GlassGeometry.hpp"
+#include "../../transitions/services/DynamicPanelTransitions.hpp"
 #include "../../../utils/GLSLLoader.hpp"
 
 #include <Geode/binding/CCScrollLayerExt.hpp>
@@ -16,6 +17,8 @@
 #include <Geode/cocos/kazmath/include/kazmath/GL/matrix.h>
 #include <Geode/cocos/shaders/ccGLStateCache.h>
 #include <Geode/loader/GameEvent.hpp>
+#include <Geode/ui/Button.hpp>
+#include <Geode/ui/ButtonBackgroundSprite.hpp>
 #include <Geode/ui/General.hpp>
 #include <Geode/ui/NineSlice.hpp>
 
@@ -35,6 +38,7 @@ enum HostType : std::uint8_t {
     kSpriteHost = 3,  // UI button / slider groove sprite
     kLayerHost = 4,   // list frame fill
     kBordersHost = 5, // geode::ListBorders
+    kButtonBgHost = 6, // geode::ButtonBackgroundSprite
 };
 
 // round buttons: the circle's share of the sprite's shorter side. gd's
@@ -208,6 +212,7 @@ bool spriteMaskQuadReady(CCSprite* sprite) {
 }
 
 std::uint8_t hostTypeOf(CCNode* host) {
+    if (typeinfo_cast<ButtonBackgroundSprite*>(host)) return kButtonBgHost;
     if (typeinfo_cast<NineSlice*>(host)) return kNineSliceHost;
     if (typeinfo_cast<extension::CCScale9Sprite*>(host)) return kScale9Host;
     if (auto* sprite = typeinfo_cast<CCSprite*>(host)) {
@@ -297,10 +302,10 @@ void GlassNode::syncArtImmediate() {
 }
 
 void GlassNode::setCompanionArt(std::vector<CCNode*> const& nodes) {
-    // rescans pass the same nodes again; keep the weak references then.
+    // rescans pass the same nodes again; keep the handles then.
     bool same = nodes.size() == m_companions.size();
     for (std::size_t i = 0; same && i < nodes.size(); ++i) {
-        same = m_companions[i].lock().data() == nodes[i];
+        same = m_companions[i].get() == nodes[i];
     }
     if (!same) {
         m_companions.clear();
@@ -317,7 +322,14 @@ void GlassNode::setCompanionArt(std::vector<CCNode*> const& nodes) {
 bool GlassNode::syncToHost() {
     auto size = m_host->getContentSize();
     CCPoint origin{0.f, 0.f};
-    if (m_hostType == kSpriteHost) {
+    if (m_hostType == kButtonBgHost) {
+        auto* btn = static_cast<ButtonBackgroundSprite*>(m_host);
+        auto* bg = btn->getBG();
+        if (bg != m_lastButtonBg) {
+            m_lastButtonBg = bg;
+            refreshButtonBgPlate(this, btn);
+        }
+    } else if (m_hostType == kSpriteHost) {
         auto* sprite = static_cast<CCSprite*>(m_host);
         if (m_dynamicSpriteSync) {
             auto const* tex = sprite->getTexture();
@@ -388,6 +400,11 @@ bool GlassNode::syncToHost() {
 
 void GlassNode::collectArt(std::vector<CCNode*>& out) {
     switch (m_hostType) {
+        case kButtonBgHost:
+            if (auto* bg = static_cast<ButtonBackgroundSprite*>(m_host)->getBG()) {
+                if (auto* batch = bg->getBatchNode()) out.push_back(batch);
+            }
+            break;
         case kNineSliceHost:
             if (auto* batch = static_cast<NineSlice*>(m_host)->getBatchNode()) out.push_back(batch);
             break;
@@ -402,14 +419,14 @@ void GlassNode::collectArt(std::vector<CCNode*>& out) {
         default:
             break;
     }
-    for (auto const& weak : m_companions) {
-        if (auto node = weak.lock()) out.push_back(node.data());
+    for (auto const& handle : m_companions) {
+        if (auto* node = handle.get()) out.push_back(node);
     }
 }
 
 CCNode* GlassNode::lockArt(HiddenArt const& entry, Ref<CCNode>& keep) {
     if (entry.self) return m_host && getParent() == m_host ? m_host : nullptr;
-    keep = entry.node.lock();
+    keep = entry.node.get();
     return keep.data();
 }
 
@@ -456,7 +473,7 @@ void GlassNode::syncArt(std::vector<CCNode*> const& wanted) {
             } else {
                 HiddenArt entry;
                 entry.self = art == m_host;
-                if (!entry.self) entry.node = WeakRef<CCNode>(art);
+                if (!entry.self) entry.node = paimon::SafeNodeHandle<CCNode>(art);
                 entry.raw = art;
                 entry.saved = current;
                 entry.blend = true;
@@ -470,7 +487,7 @@ void GlassNode::syncArt(std::vector<CCNode*> const& wanted) {
             if (!known) {
                 HiddenArt entry;
                 entry.self = art == m_host;
-                if (!entry.self) entry.node = WeakRef<CCNode>(art);
+                if (!entry.self) entry.node = paimon::SafeNodeHandle<CCNode>(art);
                 entry.raw = art;
                 m_hidden.push_back(std::move(entry));
             }
@@ -524,6 +541,10 @@ float GlassNode::hostOpacity() {
     if (!m_host || getParent() != m_host) return 0.f;
     CCRGBAProtocol* rgba = nullptr;
     switch (m_hostType) {
+        case kButtonBgHost:
+            rgba = static_cast<ButtonBackgroundSprite*>(m_host)->getBG();
+            if (!rgba) return 1.f;
+            break;
         case kNineSliceHost:
         case kScale9Host:
         case kSpriteHost: rgba = static_cast<CCNodeRGBA*>(m_host); break;
@@ -569,14 +590,20 @@ float GlassNode::wellFill() {
 
 void GlassNode::resolveItem() {
     m_item = nullptr;
+    m_geodeButton = nullptr;
     m_itemDepth = -1;
     if (m_kind != GlassKind::Button || !m_host) return;
     // a ButtonSprite background sits two levels below its menu item, a
-    // sprite button one level, and a toggler child up to three levels.
+    // sprite button / ButtonBackgroundSprite one level, and a toggler child up to three levels.
     CCNode* node = m_host->getParent();
     for (int depth = 0; node && depth < 3; ++depth, node = node->getParent()) {
         if (auto* item = typeinfo_cast<CCMenuItem*>(node)) {
             m_item = item;
+            m_itemDepth = depth;
+            return;
+        }
+        if (auto* btn = typeinfo_cast<geode::Button*>(node)) {
+            m_geodeButton = btn;
             m_itemDepth = depth;
             return;
         }
@@ -591,12 +618,16 @@ bool GlassNode::hostPressed(bool& disabled) {
     // costs a few pointer hops instead of a cast per level.
     CCNode* node = m_host->getParent();
     for (int depth = 0; node && depth < m_itemDepth; ++depth) node = node->getParent();
-    if (node != m_item) {
+    if (!node || (node != static_cast<CCNode*>(m_item) && node != static_cast<CCNode*>(m_geodeButton))) {
         resolveItem();
-        if (!m_item) return false;
+        if (!m_item && !m_geodeButton) return false;
     }
-    disabled = !m_item->isEnabled();
-    return m_item->isSelected();
+    if (m_item) {
+        disabled = !m_item->isEnabled();
+        return m_item->isSelected();
+    }
+    disabled = !m_geodeButton->isEnabled();
+    return m_geodeButton->isSelected();
 }
 
 void GlassNode::visit() {
@@ -746,11 +777,18 @@ void GlassNode::draw() {
                 luminousTint = 0.85f;
             }
         }
-        bool const rgbaHost = m_hostType == kNineSliceHost || m_hostType == kScale9Host ||
-            m_hostType == kSpriteHost;
-        if (m_hostBound && m_host && rgbaHost) {
+        CCNodeRGBA const* colorSource = nullptr;
+        if (m_hostBound && m_host) {
+            if (m_hostType == kButtonBgHost) {
+                colorSource = static_cast<ButtonBackgroundSprite*>(m_host)->getBG();
+            } else if (m_hostType == kNineSliceHost || m_hostType == kScale9Host ||
+                       m_hostType == kSpriteHost) {
+                colorSource = static_cast<CCNodeRGBA*>(m_host);
+            }
+        }
+        if (colorSource) {
             // buttonSprite::setColor greys disabled buttons and marks selections.
-            auto const color = static_cast<CCNodeRGBA*>(m_host)->getColor();
+            auto const color = const_cast<CCNodeRGBA*>(colorSource)->getColor();
             tintR *= static_cast<float>(color.r) / 255.f;
             tintG *= static_cast<float>(color.g) / 255.f;
             tintB *= static_cast<float>(color.b) / 255.f;
@@ -844,7 +882,8 @@ void GlassNode::draw() {
     auto& capture = GlassCapture::get();
     std::optional<CaptureView> view;
     // a well draws from its uniforms alone and costs no copy.
-    if (profile.live && !well) {
+    // during offscreen panel close capture, skip FBO blits so CCRenderTexture stays intact.
+    if (profile.live && !well && !paimon::transitions::dynamic::isCapturingOffscreen()) {
         GLint framebuffer = 0;
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
         view = capture.acquire(m_root, capture.ordinalFor(m_root, bounds), bounds, framebuffer, viewport);

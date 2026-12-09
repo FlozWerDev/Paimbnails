@@ -79,27 +79,43 @@ std::string keepChars(std::string value, std::string_view extra) {
 
 // youtube.com/watch?v=id, youtu.be/id, youtube.com/live/id
 std::string youtubeVideoId(std::string const& url) {
+    auto isIdChar = [](char ch) {
+        return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '-';
+    };
     auto pick = [&](size_t start) {
         std::string id;
         for (size_t i = start; i < url.size() && id.size() < 11; ++i) {
-            char ch = url[i];
-            if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '-') {
-                id.push_back(ch);
-            } else {
-                break;
-            }
+            if (isIdChar(url[i])) id.push_back(url[i]);
+            else break;
         }
-        return id.size() == 11 ? id : std::string{};
+        if (id.size() != 11) return std::string{};
+        size_t after = start + 11;
+        if (after < url.size() && isIdChar(url[after])) return std::string{};
+        return id;
     };
 
-    if (auto pos = url.find("v="); pos != std::string::npos) {
-        if (auto id = pick(pos + 2); !id.empty()) return id;
+    for (auto prefix : {std::string_view("?v="), std::string_view("&v=")}) {
+        if (auto pos = url.find(prefix); pos != std::string::npos) {
+            if (auto id = pick(pos + prefix.size()); !id.empty()) return id;
+        }
     }
     if (auto pos = url.find("/live/"); pos != std::string::npos) {
         if (auto id = pick(pos + 6); !id.empty()) return id;
     }
     if (auto pos = url.find("youtu.be/"); pos != std::string::npos) {
         if (auto id = pick(pos + 9); !id.empty()) return id;
+    }
+    return {};
+}
+
+// Strips query/fragment and trailing slashes, returning last path segment and parent path.
+std::string stripLastPathSegment(std::string_view url) {
+    if (auto cut = url.find_first_of("?#"); cut != std::string_view::npos) {
+        url = url.substr(0, cut);
+    }
+    while (!url.empty() && url.back() == '/') url.remove_suffix(1);
+    if (auto slash = url.rfind('/'); slash != std::string_view::npos) {
+        return std::string(url.substr(0, slash));
     }
     return {};
 }
@@ -171,6 +187,9 @@ std::string normalizeChannel(Platform platform, std::string value) {
         case Platform::Kick: {
             value = lowered(std::move(value));
             if (value.contains('/')) value = lastSegment(value);
+            while (!value.empty() && (value.front() == '@' || value.front() == '#')) {
+                value.erase(value.begin());
+            }
             std::string_view const extra = platform == Platform::Twitch ? "_" : "_-";
             auto clean = keepChars(value, extra);
             return clean == value ? clean : std::string{};
@@ -180,10 +199,9 @@ std::string normalizeChannel(Platform platform, std::string value) {
             if (lower.contains("youtu")) {
                 if (auto id = youtubeVideoId(value); !id.empty()) return "youtu.be/" + id;
                 auto handle = lastSegment(value);
-                if (handle == "live" || handle == "streams") {
-                    // .../@handle/live -> drop the trailing page
-                    auto trimmedUrl = value.substr(0, value.rfind('/'));
-                    handle = lastSegment(trimmedUrl);
+                auto handleLow = lowered(handle);
+                if (handleLow == "live" || handleLow == "streams") {
+                    handle = lastSegment(stripLastPathSegment(value));
                 }
                 if (!handle.empty() && handle.front() == '@') handle.erase(handle.begin());
                 return keepChars(handle, "_-.");
@@ -194,9 +212,8 @@ std::string normalizeChannel(Platform platform, std::string value) {
         case Platform::TikTok: {
             if (value.contains('/')) {
                 auto segment = lastSegment(value);
-                if (segment == "live") {
-                    auto trimmedUrl = value.substr(0, value.rfind('/'));
-                    segment = lastSegment(trimmedUrl);
+                if (lowered(segment) == "live") {
+                    segment = lastSegment(stripLastPathSegment(value));
                 }
                 value = segment;
                 if (!value.empty() && value.front() == '@') value.erase(value.begin());
@@ -230,6 +247,7 @@ std::string channelLabel(Platform platform, std::string const& channel) {
 
 void ChatSourceBase::stop() {
     m_stopped = true;
+    m_life.reset();
 }
 
 bool ChatSourceBase::alive() const {
@@ -259,9 +277,10 @@ void ChatSourceBase::deliver(ChatMessage message) const {
 // new source, and we do not want two live connections during the backoff.
 void ChatSourceBase::fail(std::string error) {
     if (m_stopped) return;
+    auto onError = std::move(m_callbacks.onError);
     this->stop();
-    if (!paimon::isRuntimeShuttingDown() && m_callbacks.onError) {
-        m_callbacks.onError(std::move(error));
+    if (!paimon::isRuntimeShuttingDown() && onError) {
+        onError(std::move(error));
     }
 }
 

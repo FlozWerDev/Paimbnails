@@ -68,6 +68,7 @@ struct DynamicSongConfig {
 DynamicSongConfig const& config();
 void loadConfig();
 void saveConfig(DynamicSongConfig cfg);
+void normalizeConfig(DynamicSongConfig& cfg);
 
 SubmergeConfig submergePresetConfig(SubmergePreset preset);
 

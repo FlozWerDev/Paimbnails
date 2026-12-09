@@ -198,7 +198,7 @@ void ChatImageViewerPopup::applyImage(LoadedChatImage img) {
 
     if (m_image.isGif) {
         WeakRef<ChatImageViewerPopup> weak = this;
-        AnimatedGIFSprite::createAsync(m_image.rawBytes, "chatimg:" + std::to_string(m_threadID) + ":" + m_ref.id, [weak, fitSprite](AnimatedGIFSprite* gif) mutable {
+        AnimatedGIFSprite::createAsync(m_image.rawBytes, "chatimg:" + std::to_string(m_threadID) + ":" + m_ref.id, [weak](AnimatedGIFSprite* gif) mutable {
             if (paimon::isRuntimeShuttingDown()) return;
             auto self = weak.lock();
             if (!self || self->m_closed || !self->m_contentNode) return;

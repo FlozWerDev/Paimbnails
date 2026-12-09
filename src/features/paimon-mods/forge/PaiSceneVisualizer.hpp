@@ -112,6 +112,7 @@ private:
     std::vector<LiveAssetNode> m_liveAssets;
     std::map<std::string, OrigNodeSnapshot> m_vanillaOrigCache;
 
+    using cocos2d::CCLayer::init;
     bool init(PmodDocument doc, std::function<void(PmodDocument const&)> onApplied);
     void loadFromDoc();
     void applyToDoc();

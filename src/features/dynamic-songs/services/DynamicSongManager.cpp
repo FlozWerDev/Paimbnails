@@ -1,11 +1,14 @@
 #include "../../../utils/MusicChannel.hpp"
 #include "DynamicSongManager.hpp"
 #include "DynamicSongConfig.hpp"
+#include "DynamicSongCore.hpp"
 #include "DynamicSongSubmerge.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/AudioInterop.hpp"
 #include "../../../framework/HookInterceptor.hpp"
 #include "../../audio/services/AudioContextCoordinator.hpp"
+#include "../../menu-music/services/MenuMusicPlayer.hpp"
+#include <Geode/binding/EditLevelLayer.hpp>
 #include <Geode/binding/FLAlertLayer.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/LevelInfoLayer.hpp>
@@ -15,11 +18,15 @@
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/LevelTools.hpp>
 #include <Geode/binding/PlayLayer.hpp>
-#include <random>
+#include <Geode/binding/SongInfoObject.hpp>
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
-#include <sstream>
+#include <random>
 #include <set>
+#include <sstream>
+#include <utility>
 
 using namespace geode::prelude;
 
@@ -28,10 +35,8 @@ using dynsong::SubmergeEffect;
 
 namespace {
 
-std::string fileName(std::string const& path) {
-    auto pos = path.find_last_of("/\\");
-    return (pos != std::string::npos) ? path.substr(pos + 1) : path;
-}
+using dynsong::core::fileName;
+using dynsong::core::sameAudioFile;
 
 template <typename T>
 T nextRandomIn(T lo, T hi) {
@@ -40,7 +45,22 @@ T nextRandomIn(T lo, T hi) {
     return std::uniform_int_distribution<T>(lo, hi)(gen);
 }
 
+cocos2d::CCScheduler* safeScheduler() {
+    if (paimon::isRuntimeShuttingDown()) return nullptr;
+    auto* director = cocos2d::CCDirector::get();
+    return director ? director->getScheduler() : nullptr;
+}
+
 } // namespace
+
+DynamicSongManager::SelfPlayMusicScope::SelfPlayMusicScope()
+    : prev(DynamicSongManager::s_selfPlayMusic) {
+    DynamicSongManager::s_selfPlayMusic = true;
+}
+
+DynamicSongManager::SelfPlayMusicScope::~SelfPlayMusicScope() {
+    DynamicSongManager::s_selfPlayMusic = prev;
+}
 
 static FMOD::Channel* getMainBgChannel(FMODAudioEngine* engine) {
     return paimon::audio::mainMusicChannel(engine);
@@ -58,13 +78,15 @@ public:
     void startFade(float fromVol, float toVol, float durationSec) {
         if (m_active) cancel();
 
+        auto* scheduler = safeScheduler();
+        if (!scheduler) return;
+
         m_fromVol = fromVol;
         m_toVol = toVol;
         m_duration = std::max(durationSec, 0.016f);
         m_elapsed = 0.0f;
         m_active = true;
 
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
         scheduler->scheduleSelector(
             schedule_selector(DynSongFadeNode::onFadeTick),
             this, 0.0f, kCCRepeatForever, 0.0f, false
@@ -74,8 +96,9 @@ public:
     void cancel() {
         if (!m_active) return;
         m_active = false;
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
-        scheduler->unscheduleSelector(schedule_selector(DynSongFadeNode::onFadeTick), this);
+        if (auto* scheduler = safeScheduler()) {
+            scheduler->unscheduleSelector(schedule_selector(DynSongFadeNode::onFadeTick), this);
+        }
     }
 
     bool isActive() const { return m_active; }
@@ -92,18 +115,20 @@ private:
             return;
         }
 
-        m_elapsed += dt;
+        float const clampedDt = std::clamp(dt, 0.f, 0.05f);
+        m_elapsed += clampedDt;
         float t = std::clamp(m_elapsed / m_duration, 0.0f, 1.0f);
 
-        float eT = (t < 0.5f) ? (2.f * t * t) : (1.f - std::pow(-2.f * t + 2.f, 2.f) / 2.f);
+        float eT = dynsong::core::easeInOutQuad(t);
         float vol = m_fromVol + (m_toVol - m_fromVol) * eT;
 
         DynamicSongManager::get()->setDynamicVolume(std::clamp(vol, 0.0f, 1.0f));
 
         if (t >= 1.0f) {
             m_active = false;
-            auto* sched = cocos2d::CCDirector::get()->getScheduler();
-            sched->unscheduleSelector(schedule_selector(DynSongFadeNode::onFadeTick), this);
+            if (auto* sched = safeScheduler()) {
+                sched->unscheduleSelector(schedule_selector(DynSongFadeNode::onFadeTick), this);
+            }
             DynamicSongManager::get()->onFadeComplete();
         }
     }
@@ -203,33 +228,111 @@ void DynamicSongManager::cancelFade() {
     m_postFadeAction = PostFadeAction::None;
 }
 
+int DynamicSongManager::resolveLevelKey(GJGameLevel* level) {
+    if (!level) return 0;
+    int id = level->m_levelID.value();
+    if (id > 0) return id;
+    return dynsong::core::resolveLocalLevelKey(
+        level->m_levelName, level->m_songID, level->m_audioTrack);
+}
+
+std::string DynamicSongManager::resolveSongDisplayName(GJGameLevel* level, std::string const& songPath) {
+    if (songPath.rfind("[stream:", 0) == 0) {
+        int sid = level ? level->m_songID : 0;
+        return sid > 0 ? fmt::format("Stream #{}", sid) : std::string("Stream");
+    }
+    if (level) {
+        int sid = level->m_songID;
+        if (sid > 0) {
+            if (auto* mdm = MusicDownloadManager::sharedState()) {
+                if (auto* info = mdm->getSongInfoObject(sid); info && !info->m_songName.empty()) {
+                    return info->m_songName;
+                }
+            }
+        } else {
+            std::string title = LevelTools::getAudioTitle(level->m_audioTrack);
+            if (!title.empty()) return title;
+        }
+    }
+    return fileName(songPath);
+}
+
+void DynamicSongManager::captureMenuPositionIfNeeded(FMODAudioEngine* engine) {
+    auto* gm = GameManager::get();
+    if (!engine || !gm) return;
+    std::string menuTrack = gm->getMenuMusicFile();
+    if (engine->isMusicPlaying(0) && !menuTrack.empty() && engine->getActiveMusic(0) == menuTrack) {
+        m_savedMenuPos = engine->getMusicTimeMS(0);
+        m_savedMenuTrack = std::move(menuTrack);
+    }
+}
+
 void DynamicSongManager::onFadeComplete() {
     auto* engine = FMODAudioEngine::sharedEngine();
     float menuVol = engine ? engine->m_musicVolume : 1.0f;
+    auto const action = std::exchange(m_postFadeAction, PostFadeAction::None);
 
-    switch (m_postFadeAction) {
+    switch (action) {
     case PostFadeAction::PlayPending: {
         stopStreamingPreview();
-        playOnMainChannel(m_pendingSongPath, 0.0f);
-        applyStartPosition(m_currentPlayingLevelID);
-        m_activeSongPath = m_pendingSongPath;
+        std::string nextPath = std::move(m_pendingSongPath);
         m_pendingSongPath.clear();
+        int const nextLevelID = std::exchange(m_pendingLevelID, 0);
+        std::string nextLevelName = std::move(m_pendingLevelName);
+        m_pendingLevelName.clear();
+        std::string nextSongDisplay = std::move(m_pendingSongDisplay);
+        m_pendingSongDisplay.clear();
+
+        if (nextPath.empty()) {
+            goIdle();
+            break;
+        }
+
+        playOnMainChannel(nextPath, 0.0f);
+        applyStartPosition(nextLevelID);
+        m_activeSongPath = std::move(nextPath);
+        m_currentPlayingLevelID = nextLevelID;
+        m_currentLevelName = std::move(nextLevelName);
+        m_currentSongDisplayName = std::move(nextSongDisplay);
         m_state = DynState::FadingIn;
         m_lastFadeCompleteTime = std::chrono::steady_clock::now();
+
+        auto const& sub = dynsong::config().submerge;
+        auto const sinceGameplay = std::chrono::steady_clock::now() - m_surfaceRequestTime;
+        bool const surface = m_surfaceLevelID != 0 && m_surfaceLevelID == nextLevelID
+                          && sinceGameplay < std::chrono::seconds(15)
+                          && sub.enabled && sub.onLevelExit;
+        m_surfaceLevelID = 0;
+        if (surface) {
+            SubmergeEffect::get().bindTarget(currentChannelControl());
+            SubmergeEffect::get().snapTo(1.0f);
+            SubmergeEffect::get().rampTo(0.0f, sub.surfaceSeconds);
+        } else {
+            SubmergeEffect::get().release();
+        }
+
         fadeVolume(0.0f, dynamicTargetVolume(), getFadeDurationSec(), PostFadeAction::None);
         break;
     }
     case PostFadeAction::RestoreMenu: {
         stopStreamingPreview();
         SubmergeEffect::get().release();
-        loadMenuTrack(0.0f);
+        bool const loaded = loadMenuTrack(0.0f);
         m_activeSongPath.clear();
         m_currentPlayingLevelID = 0;
+        m_currentLevelName.clear();
+        m_currentSongDisplayName.clear();
+        m_pendingSongPath.clear();
+        m_pendingLevelID = 0;
+        m_pendingLevelName.clear();
+        m_pendingSongDisplay.clear();
         m_currentLayer = DynSongLayer::None;
         m_state = DynState::Idle;
         paimon::setDynamicSongInteropActive(false);
         AudioContextCoordinator::get().clearDynamicAudio();
-        fadeVolume(0.0f, menuVol, getFadeDurationSec(), PostFadeAction::None);
+        if (loaded) {
+            fadeVolume(0.0f, menuVol, getFadeDurationSec(), PostFadeAction::None);
+        }
         break;
     }
     case PostFadeAction::Cleanup:
@@ -245,17 +348,17 @@ void DynamicSongManager::onFadeComplete() {
         }
         break;
     }
-
-    m_postFadeAction = PostFadeAction::None;
 }
 
 void DynamicSongManager::playOnMainChannel(const std::string& songPath, float startVolume) {
     auto engine = FMODAudioEngine::sharedEngine();
     if (!engine) return;
 
-    s_selfPlayMusic = true;
-    engine->playMusic(songPath, true, 0.0f, 0);
-    s_selfPlayMusic = false;
+    paimon::audio::clearMusicGroupPause();
+    {
+        SelfPlayMusicScope scope;
+        engine->playMusic(songPath, true, 0.0f, 0);
+    }
 
     if (engine->m_backgroundMusicChannel) {
         engine->m_backgroundMusicChannel->setVolume(startVolume);
@@ -264,26 +367,49 @@ void DynamicSongManager::playOnMainChannel(const std::string& songPath, float st
     AudioContextCoordinator::get().claimDynamicAudio();
 }
 
-void DynamicSongManager::loadMenuTrack(float startVolume) {
+bool DynamicSongManager::loadMenuTrack(float startVolume) {
     auto engine = FMODAudioEngine::sharedEngine();
     auto gm = GameManager::get();
-    if (!engine || !gm) return;
-    if (gm->getGameVariable("0122")) return;
-    if (engine->m_musicVolume <= 0.0f) return;
+    if (!engine || !gm) return false;
+    if (gm->getGameVariable("0122")) return false;
+    if (engine->m_musicVolume <= 0.0f) return false;
+    if (paimon::isVideoAudioInteropActive()) return false;
 
+    auto const& menuPlayer = paimon::menumusic::MenuMusicPlayer::get();
+    if (menuPlayer.isManagingPlayback() &&
+        (menuPlayer.isPaused() || menuPlayer.state().currentTrackId.rfind("spotify_", 0) == 0)) {
+        m_savedMenuPos = 0;
+        m_savedMenuTrack.clear();
+        return false;
+    }
+
+    paimon::audio::clearMusicGroupPause();
     std::string menuTrack = gm->getMenuMusicFile();
-    s_selfPlayMusic = true;
-    engine->playMusic(menuTrack, true, 0.0f, 0);
-    s_selfPlayMusic = false;
+    {
+        SelfPlayMusicScope scope;
+        engine->playMusic(menuTrack, true, 0.0f, 0);
+    }
 
     if (engine->m_backgroundMusicChannel) {
         engine->m_backgroundMusicChannel->setVolume(startVolume);
     }
 
-    if (m_savedMenuPos > 0) {
-        engine->setMusicTimeMS(m_savedMenuPos, true, 0);
-        m_savedMenuPos = 0;
+    if (m_savedMenuPos > 0 && !m_savedMenuTrack.empty() && m_savedMenuTrack == menuTrack) {
+        unsigned int lengthMs = 0;
+        if (auto* bgCh = getMainBgChannel(engine)) {
+            FMOD::Sound* sound = nullptr;
+            if (bgCh->getCurrentSound(&sound) == FMOD_OK && sound) {
+                sound->getLength(&lengthMs, FMOD_TIMEUNIT_MS);
+            }
+        }
+        if (lengthMs == 0 || m_savedMenuPos < lengthMs) {
+            engine->setMusicTimeMS(m_savedMenuPos, true, 0);
+        }
     }
+    m_savedMenuPos = 0;
+    m_savedMenuTrack.clear();
+    AudioContextCoordinator::get().markMenuAudioOwner();
+    return true;
 }
 
 void DynamicSongManager::applyRandomSeek(FMOD::Channel* existingCh) {
@@ -366,23 +492,26 @@ void DynamicSongManager::rememberPosition() {
 
 std::vector<std::string> DynamicSongManager::getAllSongPaths(GJGameLevel* level) {
     std::vector<std::string> paths;
+    if (!level) return paths;
+
     std::set<int> seenIds;
     auto mdm = MusicDownloadManager::sharedState();
 
     if (level->m_songID > 0) {
-        if (mdm->isSongDownloaded(level->m_songID)) {
-            paths.push_back(mdm->pathForSong(level->m_songID));
+        if (mdm && mdm->isSongDownloaded(level->m_songID)) {
+            std::string p = mdm->pathForSong(level->m_songID);
+            if (!p.empty()) paths.push_back(std::move(p));
             seenIds.insert(level->m_songID);
         }
     } else {
         std::string filename = LevelTools::getAudioFileName(level->m_audioTrack);
         std::string fullPath = CCFileUtils::sharedFileUtils()->fullPathForFilename(filename.c_str(), false);
         if (fullPath.empty()) fullPath = filename;
-        if (!fullPath.empty()) paths.push_back(fullPath);
+        if (!fullPath.empty()) paths.push_back(std::move(fullPath));
     }
 
     std::string songIdsStr = level->m_songIDs;
-    if (!songIdsStr.empty()) {
+    if (!songIdsStr.empty() && mdm) {
         std::stringstream ss(songIdsStr);
         std::string token;
         while (std::getline(ss, token, ',')) {
@@ -399,7 +528,8 @@ std::vector<std::string> DynamicSongManager::getAllSongPaths(GJGameLevel* level)
             seenIds.insert(songId);
 
             if (mdm->isSongDownloaded(songId)) {
-                paths.push_back(mdm->pathForSong(songId));
+                std::string p = mdm->pathForSong(songId);
+                if (!p.empty()) paths.push_back(std::move(p));
             }
         }
     }
@@ -417,26 +547,30 @@ std::string DynamicSongManager::getNextRotationSong(GJGameLevel* level) {
     case dynsong::RotationMode::First:
         return allPaths[0];
     case dynsong::RotationMode::Random: {
-        return allPaths[nextRandomIn<size_t>(0, allPaths.size() - 1)];
+        std::vector<std::string> candidates;
+        candidates.reserve(allPaths.size());
+        for (auto const& p : allPaths) {
+            if (!sameAudioFile(p, m_activeSongPath)) {
+                candidates.push_back(p);
+            }
+        }
+        auto const& pool = candidates.empty() ? allPaths : candidates;
+        return pool[nextRandomIn<size_t>(0, pool.size() - 1)];
     }
     case dynsong::RotationMode::Rotate:
     case dynsong::RotationMode::Count:
         break;
     }
 
-    int levelId = level->m_levelID;
-    auto it = m_songRotationCache.find(levelId);
-    if (it == m_songRotationCache.end() || it->second.empty()) {
+    int levelKey = resolveLevelKey(level);
+    auto it = m_songRotationCache.find(levelKey);
+    if (it == m_songRotationCache.end()) {
         if (m_songRotationCache.size() >= MAX_ROTATION_CACHE_LEVELS) {
             m_songRotationCache.erase(m_songRotationCache.begin());
         }
-        m_songRotationCache[levelId] = allPaths;
-        it = m_songRotationCache.find(levelId);
+        it = m_songRotationCache.emplace(levelKey, std::vector<std::string>{}).first;
     }
-
-    std::string nextSong = it->second.front();
-    it->second.erase(it->second.begin());
-    return nextSong;
+    return dynsong::core::popNextRotationSong(it->second, allPaths, m_activeSongPath);
 }
 
 void DynamicSongManager::playSong(GJGameLevel* level) {
@@ -456,11 +590,14 @@ void DynamicSongManager::playSong(GJGameLevel* level) {
         }
         return;
     }
+
+    int const levelKey = resolveLevelKey(level);
     {
         auto now = std::chrono::steady_clock::now();
         auto elapsed = now - m_lastPlaySongTime;
-        if (elapsed < std::chrono::milliseconds(200)) return;
+        if (levelKey == m_lastPlaySongLevelKey && elapsed < std::chrono::milliseconds(200)) return;
         m_lastPlaySongTime = now;
+        m_lastPlaySongLevelKey = levelKey;
     }
     {
         paimon::HookContext ctx;
@@ -470,23 +607,22 @@ void DynamicSongManager::playSong(GJGameLevel* level) {
         if (!result.isAllowed()) return;
     }
 
-    int levelId = level->m_levelID.value();
-    float targetVol = dynamicTargetVolume();
+    float const targetVol = dynamicTargetVolume();
 
     if (isHandingOff()) {
-        if (levelId == m_currentPlayingLevelID) {
+        if (levelKey == m_currentPlayingLevelID || levelKey == m_handoffLevelID) {
             cancelGameplayHandoff();
             return;
         }
         finishGameplayHandoff();
     }
 
-    if (levelId != m_currentPlayingLevelID && (m_streamingPreview || isStreamingPreviewPending() || m_awaitingDownloadOnly)) {
+    if (levelKey != m_currentPlayingLevelID && (m_streamingPreview || isStreamingPreviewPending() || m_awaitingDownloadOnly)) {
         cancelFade();
         goIdle();
     }
 
-    if (isActive() && levelId == m_currentPlayingLevelID && !m_activeSongPath.empty()) {
+    if (isActive() && levelKey == m_currentPlayingLevelID && !m_activeSongPath.empty()) {
         if (m_state == DynState::Playing || m_state == DynState::FadingIn) {
             paimon::setDynamicSongInteropActive(true);
             return;
@@ -494,37 +630,57 @@ void DynamicSongManager::playSong(GJGameLevel* level) {
     }
 
     std::string songPath;
-    if (m_state != DynState::Idle && levelId == m_currentPlayingLevelID && !m_activeSongPath.empty()) {
+    if (m_state != DynState::Idle && levelKey == m_currentPlayingLevelID && !m_activeSongPath.empty()) {
         songPath = m_activeSongPath;
     } else {
         songPath = getNextRotationSong(level);
     }
     if (songPath.empty()) {
+        if (m_state != DynState::Idle) {
+            rememberPosition();
+            cancelFade();
+            SubmergeEffect::get().release();
+            bool const wasSuspended = hasSuspendedPlayback();
+            goIdle();
+            if (!wasSuspended && !dynsong::config().streamPreview) {
+                loadMenuTrack(engine->m_musicVolume);
+            }
+        }
         startStreamingPreview(level);
         return;
     }
 
-    if (hasSuspendedPlayback()) {
+    bool const wasSuspended = hasSuspendedPlayback();
+    if (wasSuspended) {
         m_state = DynState::Idle;
     }
 
     cancelFade();
 
-    m_activeSongPath = songPath;
-    m_currentPlayingLevelID = levelId;
-    paimon::setDynamicSongInteropActive(true);
+    std::string const levelName = level->m_levelName;
+    std::string const songDisplay = resolveSongDisplayName(level, songPath);
 
     if (m_state == DynState::Idle) {
-        if (engine->isMusicPlaying(0) && !isActive()) {
-            m_savedMenuPos = engine->getMusicTimeMS(0);
+        if (!wasSuspended) {
+            captureMenuPositionIfNeeded(engine);
         }
+        m_activeSongPath = songPath;
+        m_currentPlayingLevelID = levelKey;
+        m_currentLevelName = levelName;
+        m_currentSongDisplayName = songDisplay;
+        m_pendingSongPath.clear();
+        m_pendingLevelID = 0;
+        m_pendingLevelName.clear();
+        m_pendingSongDisplay.clear();
+        paimon::setDynamicSongInteropActive(true);
+
         playOnMainChannel(songPath, 0.0f);
-        applyStartPosition(levelId);
+        applyStartPosition(levelKey);
         m_state = DynState::FadingIn;
 
         auto const& sub = dynsong::config().submerge;
         auto const sinceGameplay = std::chrono::steady_clock::now() - m_surfaceRequestTime;
-        bool const surface = m_surfaceLevelID != 0 && m_surfaceLevelID == levelId
+        bool const surface = m_surfaceLevelID != 0 && m_surfaceLevelID == levelKey
                           && sinceGameplay < std::chrono::seconds(15)
                           && sub.enabled && sub.onLevelExit;
         m_surfaceLevelID = 0;
@@ -537,11 +693,53 @@ void DynamicSongManager::playSong(GJGameLevel* level) {
         }
 
         fadeVolume(0.0f, targetVol, getFadeDurationSec(), PostFadeAction::None);
+    } else if (m_state == DynState::FadingOut && sameAudioFile(songPath, m_activeSongPath) && isOurSoundPlaying()) {
+        float const currentVol = getDynamicVolume();
+        m_currentPlayingLevelID = levelKey;
+        m_currentLevelName = levelName;
+        m_currentSongDisplayName = songDisplay;
+        m_pendingSongPath.clear();
+        m_pendingLevelID = 0;
+        m_pendingLevelName.clear();
+        m_pendingSongDisplay.clear();
+        paimon::setDynamicSongInteropActive(true);
+        m_state = DynState::FadingIn;
+        if (SubmergeEffect::get().isEngaged()) {
+            SubmergeEffect::get().rampTo(0.0f, getFadeDurationSec());
+        }
+        float const ratio = std::clamp(
+            (targetVol - currentVol) / std::max(targetVol, 0.01f), 0.15f, 1.0f);
+        fadeVolume(currentVol, targetVol, getFadeDurationSec() * ratio, PostFadeAction::None);
     } else {
-        float currentVol = getDynamicVolume();
-        m_pendingSongPath = songPath;
-        m_state = DynState::FadingOut;
-        fadeVolume(std::max(currentVol, 0.01f), 0.0f, getFadeDurationSec(), PostFadeAction::PlayPending);
+        rememberPosition();
+        float const currentVol = getDynamicVolume();
+        if (currentVol <= 0.01f) {
+            stopStreamingPreview();
+            SubmergeEffect::get().release();
+            m_activeSongPath = songPath;
+            m_currentPlayingLevelID = levelKey;
+            m_currentLevelName = levelName;
+            m_currentSongDisplayName = songDisplay;
+            m_pendingSongPath.clear();
+            m_pendingLevelID = 0;
+            m_pendingLevelName.clear();
+            m_pendingSongDisplay.clear();
+            paimon::setDynamicSongInteropActive(true);
+            playOnMainChannel(songPath, 0.0f);
+            applyStartPosition(levelKey);
+            m_state = DynState::FadingIn;
+            fadeVolume(0.0f, targetVol, getFadeDurationSec(), PostFadeAction::None);
+        } else {
+            m_pendingSongPath = songPath;
+            m_pendingLevelID = levelKey;
+            m_pendingLevelName = levelName;
+            m_pendingSongDisplay = songDisplay;
+            paimon::setDynamicSongInteropActive(true);
+            m_state = DynState::FadingOut;
+            float const ratio = std::clamp(
+                currentVol / std::max(targetVol, 0.01f), 0.15f, 1.0f);
+            fadeVolume(currentVol, 0.0f, getFadeDurationSec() * ratio, PostFadeAction::PlayPending);
+        }
     }
 
     AudioContextCoordinator::get().claimDynamicAudio();
@@ -551,6 +749,12 @@ void DynamicSongManager::goIdle() {
     stopStreamingPreview();
     m_activeSongPath.clear();
     m_currentPlayingLevelID = 0;
+    m_currentLevelName.clear();
+    m_currentSongDisplayName.clear();
+    m_pendingSongPath.clear();
+    m_pendingLevelID = 0;
+    m_pendingLevelName.clear();
+    m_pendingSongDisplay.clear();
     m_state = DynState::Idle;
     paimon::setDynamicSongInteropActive(false);
     AudioContextCoordinator::get().clearDynamicAudio();
@@ -565,6 +769,10 @@ void DynamicSongManager::stopSong() {
     m_surfaceLevelID = 0;
     m_handoffLayer = DynSongLayer::None;
     m_handoffLevelID = 0;
+    m_pendingSongPath.clear();
+    m_pendingLevelID = 0;
+    m_pendingLevelName.clear();
+    m_pendingSongDisplay.clear();
 
     // download-watch mode has no local channel to fade; stop polling and go idle.
     if (m_awaitingDownloadOnly) {
@@ -581,6 +789,7 @@ void DynamicSongManager::stopSong() {
 
     if (hasSuspendedPlayback()) {
         goIdle();
+        m_currentLayer = DynSongLayer::None;
         SubmergeEffect::get().release();
         auto* fmod = FMODAudioEngine::sharedEngine();
         loadMenuTrack(fmod ? fmod->m_musicVolume : 1.0f);
@@ -589,6 +798,8 @@ void DynamicSongManager::stopSong() {
 
     m_activeSongPath.clear();
     m_currentPlayingLevelID = 0;
+    m_currentLevelName.clear();
+    m_currentSongDisplayName.clear();
     m_currentLayer = DynSongLayer::None;
     paimon::setDynamicSongInteropActive(false);
     AudioContextCoordinator::get().clearDynamicAudio();
@@ -605,7 +816,22 @@ void DynamicSongManager::fadeOutForLevelStart() {
     if (!isActive()) return;
 
     cancelFade();
+    stopHandoffWatch();
     rememberPosition();
+    m_surfaceLevelID = 0;
+    m_handoffLayer = DynSongLayer::None;
+    m_handoffLevelID = 0;
+    m_pendingSongPath.clear();
+    m_pendingLevelID = 0;
+    m_pendingLevelName.clear();
+    m_pendingSongDisplay.clear();
+
+    if (hasSuspendedPlayback()) {
+        goIdle();
+        SubmergeEffect::get().release();
+        m_currentLayer = DynSongLayer::None;
+        return;
+    }
 
     // no local channel in download-watch mode; stop polling.
     if (m_awaitingDownloadOnly) {
@@ -622,6 +848,8 @@ void DynamicSongManager::fadeOutForLevelStart() {
 
     m_activeSongPath.clear();
     m_currentPlayingLevelID = 0;
+    m_currentLevelName.clear();
+    m_currentSongDisplayName.clear();
     m_currentLayer = DynSongLayer::None;
     paimon::setDynamicSongInteropActive(false);
     AudioContextCoordinator::get().clearDynamicAudio();
@@ -630,11 +858,15 @@ void DynamicSongManager::fadeOutForLevelStart() {
 
     if (currentVol <= 0.01f) {
         stopStreamingPreview();
+        SubmergeEffect::get().release();
         m_state = DynState::Idle;
         return;
     }
 
     m_state = DynState::FadingOut;
+    if (SubmergeEffect::get().isEngaged()) {
+        SubmergeEffect::get().rampTo(0.0f, getFadeDurationSec());
+    }
     fadeVolume(currentVol, 0.0f, getFadeDurationSec(), PostFadeAction::Cleanup);
 }
 
@@ -651,7 +883,8 @@ public:
     }
 
     void start() {
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
+        auto* scheduler = safeScheduler();
+        if (!scheduler) return;
         scheduler->unscheduleSelector(schedule_selector(DynHandoffWatchNode::onTick), this);
         scheduler->scheduleSelector(
             schedule_selector(DynHandoffWatchNode::onTick),
@@ -660,8 +893,9 @@ public:
     }
 
     void stop() {
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
-        scheduler->unscheduleSelector(schedule_selector(DynHandoffWatchNode::onTick), this);
+        if (auto* scheduler = safeScheduler()) {
+            scheduler->unscheduleSelector(schedule_selector(DynHandoffWatchNode::onTick), this);
+        }
     }
 
 private:
@@ -680,14 +914,22 @@ bool levelScreenStillShowing() {
     auto* scene = director->getRunningScene();
     if (!scene) return false;
     return scene->getChildByType<LevelInfoLayer>(0) != nullptr
-        || scene->getChildByType<LevelSelectLayer>(0) != nullptr;
+        || scene->getChildByType<LevelSelectLayer>(0) != nullptr
+        || scene->getChildByType<EditLevelLayer>(0) != nullptr;
 }
 
-bool sceneHasBlockingLayer() {
+bool sceneIsTransitioningOrBlocked() {
     auto* director = CCDirector::get();
     if (!director) return false;
     auto* scene = director->getRunningScene();
     if (!scene) return false;
+
+    if (auto* lil = scene->getChildByType<LevelInfoLayer>(0)) {
+        if (lil->m_isBusy || lil->m_playScene != nullptr) return true;
+    }
+    if (auto* ell = scene->getChildByType<EditLevelLayer>(0)) {
+        if (ell->m_exiting) return true;
+    }
 
     auto isBlocker = [](CCNode* node) {
         if (!node->isVisible()) return false;
@@ -745,7 +987,7 @@ void DynamicSongManager::handoffWatchTick(float dt) {
         return;
     }
 
-    if (!sceneHasBlockingLayer()) {
+    if (!sceneIsTransitioningOrBlocked()) {
         cancelGameplayHandoff();
     }
 }
@@ -753,14 +995,16 @@ void DynamicSongManager::handoffWatchTick(float dt) {
 void DynamicSongManager::submergeForLevelStart() {
     auto const& sub = dynsong::config().submerge;
 
-    bool const audible = m_state == DynState::Playing
-                      || m_state == DynState::FadingIn
-                      || m_state == DynState::FadingOut;
+    bool const audible = (m_state == DynState::Playing
+                          || m_state == DynState::FadingIn
+                          || (m_state == DynState::FadingOut && m_postFadeAction == PostFadeAction::PlayPending))
+                      && !m_activeSongPath.empty();
     if (!sub.enabled || !isActive() || !audible) {
         fadeOutForLevelStart();
         return;
     }
 
+    float const currentVol = getDynamicVolume();
     cancelFade();
     rememberPosition();
 
@@ -769,12 +1013,20 @@ void DynamicSongManager::submergeForLevelStart() {
     m_handoffClock = 0.f;
     m_currentLayer = DynSongLayer::None;
     m_pendingSongPath.clear();
+    m_pendingLevelID = 0;
+    m_pendingLevelName.clear();
+    m_pendingSongDisplay.clear();
     paimon::setDynamicSongInteropActive(false);
     AudioContextCoordinator::get().clearDynamicAudio();
 
-    setDynamicVolume(dynamicTargetVolume());
-
     m_state = DynState::Handoff;
+
+    float const targetVol = dynamicTargetVolume();
+    if (currentVol < targetVol - 0.02f) {
+        fadeVolume(currentVol, targetVol, std::min(sub.diveSeconds, getFadeDurationSec()), PostFadeAction::None);
+    } else {
+        setDynamicVolume(targetVol);
+    }
 
     SubmergeEffect::get().bindTarget(currentChannelControl());
     SubmergeEffect::get().rampTo(1.0f, sub.diveSeconds);
@@ -795,6 +1047,10 @@ void DynamicSongManager::finishGameplayHandoff(int levelID) {
     auto const& sub = dynsong::config().submerge;
     m_surfaceLevelID = (sub.enabled && sub.onLevelExit) ? surfaceID : 0;
     m_surfaceRequestTime = std::chrono::steady_clock::now();
+}
+
+void DynamicSongManager::finishGameplayHandoff(GJGameLevel* level) {
+    finishGameplayHandoff(level ? resolveLevelKey(level) : 0);
 }
 
 void DynamicSongManager::cancelGameplayHandoff() {
@@ -838,13 +1094,35 @@ void DynamicSongManager::resetToIdle(bool stopOwnSound) {
     stopHandoffWatch();
     SubmergeEffect::get().release();
 
+    bool const shuttingDown = paimon::isRuntimeShuttingDown();
+    auto* sched = safeScheduler();
+
     if (m_fadeNode) {
         m_fadeNode->cancel();
-        m_fadeNode->release();
+        if (!shuttingDown || sched) m_fadeNode->release();
         m_fadeNode = nullptr;
     }
 
-    bool const ourSound = stopOwnSound && isOurSoundPlaying();
+    if (shuttingDown) {
+        if (m_streamPollNode) {
+            if (sched) m_streamPollNode->unscheduleAllSelectors();
+            if (sched) m_streamPollNode->release();
+            m_streamPollNode = nullptr;
+        }
+        if (m_streamRetireNode) {
+            if (sched) m_streamRetireNode->unscheduleAllSelectors();
+            if (sched) m_streamRetireNode->release();
+            m_streamRetireNode = nullptr;
+        }
+        if (m_handoffWatchNode) {
+            if (sched) m_handoffWatchNode->unscheduleAllSelectors();
+            if (sched) m_handoffWatchNode->release();
+            m_handoffWatchNode = nullptr;
+        }
+        m_retiringStreamSounds.clear();
+    }
+
+    bool const ourSound = !shuttingDown && stopOwnSound && isOurSoundPlaying();
 
     m_state = DynState::Idle;
     m_currentLayer = DynSongLayer::None;
@@ -852,23 +1130,43 @@ void DynamicSongManager::resetToIdle(bool stopOwnSound) {
     m_handoffLevelID = 0;
     m_activeSongPath.clear();
     m_pendingSongPath.clear();
+    m_pendingLevelID = 0;
+    m_pendingLevelName.clear();
+    m_pendingSongDisplay.clear();
     m_currentPlayingLevelID = 0;
+    m_currentLevelName.clear();
+    m_currentSongDisplayName.clear();
     m_savedMenuPos = 0;
+    m_savedMenuTrack.clear();
     m_savedDynamicPosMs = 0;
     paimon::setDynamicSongInteropActive(false);
     AudioContextCoordinator::get().clearDynamicAudio();
 
-    auto engine = FMODAudioEngine::sharedEngine();
-    if (engine && engine->m_backgroundMusicChannel) {
-        if (ourSound) engine->m_backgroundMusicChannel->stop();
-        engine->m_backgroundMusicChannel->setVolume(engine->m_musicVolume);
+    if (!shuttingDown) {
+        auto engine = FMODAudioEngine::sharedEngine();
+        if (engine && engine->m_backgroundMusicChannel) {
+            if (ourSound) engine->m_backgroundMusicChannel->stop();
+            engine->m_backgroundMusicChannel->setVolume(engine->m_musicVolume);
+        }
     }
 }
 
 bool DynamicSongManager::isOurSoundPlaying() const {
     if (m_activeSongPath.empty()) return false;
+    if (m_streamingPreview) return m_previewChannel != nullptr;
 
     auto* engine = FMODAudioEngine::sharedEngine();
+    if (!engine) return false;
+
+    if (engine->isMusicPlaying(m_activeSongPath, 0)) {
+        return true;
+    }
+
+    std::string active = engine->getActiveMusic(0);
+    if (!active.empty()) {
+        return sameAudioFile(m_activeSongPath, active);
+    }
+
     auto* bgCh = getMainBgChannel(engine);
     if (!bgCh) return false;
 
@@ -881,7 +1179,7 @@ bool DynamicSongManager::isOurSoundPlaying() const {
     std::string currentName(nameBuffer);
     if (currentName.empty()) return false;
 
-    return fileName(m_activeSongPath) == fileName(currentName);
+    return sameAudioFile(m_activeSongPath, currentName);
 }
 
 void DynamicSongManager::suspendPlaybackForExternalAudio() {
@@ -918,8 +1216,11 @@ void DynamicSongManager::resumeSuspendedPlayback() {
     log::info("[DynSong] resumeSuspendedPlayback: path='{}' layer={} posMs={}",
               m_activeSongPath, static_cast<int>(m_currentLayer), m_savedDynamicPosMs);
 
-    if (GameManager::get()->getGameVariable("0122")) {
-        log::info("[DynSong] resumeSuspendedPlayback: music disabled (0122), idle");
+    if (!Mod::get()->getSettingValue<bool>("dynamic-song")
+        || GameManager::get()->getGameVariable("0122")
+        || paimon::isVideoAudioInteropActive()
+        || paimon::isProfileMusicInteropActive()) {
+        log::info("[DynSong] resumeSuspendedPlayback: gated, idle");
         goIdle();
         return;
     }
@@ -934,10 +1235,7 @@ void DynamicSongManager::resumeSuspendedPlayback() {
     if (m_activeSongPath.empty() || !isInValidLayer()) {
         log::info("[DynSong] resumeSuspendedPlayback: path empty={} validLayer={}, fallback to menu",
                   m_activeSongPath.empty(), isInValidLayer());
-        m_state = DynState::Idle;
-        m_activeSongPath.clear();
-        paimon::setDynamicSongInteropActive(false);
-        AudioContextCoordinator::get().clearDynamicAudio();
+        goIdle();
         loadMenuTrack(engine->m_musicVolume);
         return;
     }
@@ -960,7 +1258,7 @@ void DynamicSongManager::resumeSuspendedPlayback() {
         unsigned int lengthMs = 0;
         if (currentSound) currentSound->getLength(&lengthMs, FMOD_TIMEUNIT_MS);
 
-        if (m_savedDynamicPosMs > 0 && m_savedDynamicPosMs < lengthMs) {
+        if (m_savedDynamicPosMs > 0 && (lengthMs == 0 || m_savedDynamicPosMs < lengthMs)) {
             bgCh->setPosition(m_savedDynamicPosMs, FMOD_TIMEUNIT_MS);
         } else {
             applyStartPosition(m_currentPlayingLevelID, bgCh);
@@ -999,10 +1297,9 @@ void DynamicSongManager::setDynamicVolume(float vol) {
 }
 
 bool DynamicSongManager::verifyPlayback() {
-    if (!isActive() || m_activeSongPath.empty()) return false;
     if (!isInValidLayer()) return false;
-
-    if (isStreamingPreviewPending() || m_streamingPreview) return true;
+    if (m_awaitingDownloadOnly || isStreamingPreviewPending() || m_streamingPreview) return true;
+    if (!isActive() || m_activeSongPath.empty()) return false;
 
     // suspension is intentional external audio, not a hijack.
     if (hasSuspendedPlayback()) {
@@ -1032,19 +1329,7 @@ bool DynamicSongManager::verifyPlayback() {
     engine->m_backgroundMusicChannel->isPlaying(&isPlaying);
     if (!isPlaying) return false;
 
-    auto* bgCh = getMainBgChannel(engine);
-    if (!bgCh) return false;
-
-    FMOD::Sound* currentSound = nullptr;
-    bgCh->getCurrentSound(&currentSound);
-    if (!currentSound) return false;
-
-    char nameBuffer[512] = {};
-    currentSound->getName(nameBuffer, sizeof(nameBuffer));
-    std::string currentName(nameBuffer);
-    if (currentName.empty()) return false;
-
-    return fileName(m_activeSongPath) == fileName(currentName);
+    return isOurSoundPlaying();
 }
 
 // poll for the local download and swap to it when ready.
@@ -1063,7 +1348,8 @@ public:
     void startPolling() {
         // the detached node would be paused by ccnode::schedule(); register it
         // directly with paused=false.
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
+        auto* scheduler = safeScheduler();
+        if (!scheduler) return;
         scheduler->unscheduleSelector(schedule_selector(DynStreamPollNode::pollTick), this);
         scheduler->scheduleSelector(
             schedule_selector(DynStreamPollNode::pollTick),
@@ -1072,8 +1358,9 @@ public:
     }
 
     void stopPolling() {
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
-        scheduler->unscheduleSelector(schedule_selector(DynStreamPollNode::pollTick), this);
+        if (auto* scheduler = safeScheduler()) {
+            scheduler->unscheduleSelector(schedule_selector(DynStreamPollNode::pollTick), this);
+        }
     }
 
 private:
@@ -1101,7 +1388,8 @@ public:
     }
 
     void startReclaiming() {
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
+        auto* scheduler = safeScheduler();
+        if (!scheduler) return;
         scheduler->unscheduleSelector(schedule_selector(DynStreamRetireNode::retireTick), this);
         scheduler->scheduleSelector(
             schedule_selector(DynStreamRetireNode::retireTick),
@@ -1110,8 +1398,9 @@ public:
     }
 
     void stopReclaiming() {
-        auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
-        scheduler->unscheduleSelector(schedule_selector(DynStreamRetireNode::retireTick), this);
+        if (auto* scheduler = safeScheduler()) {
+            scheduler->unscheduleSelector(schedule_selector(DynStreamRetireNode::retireTick), this);
+        }
     }
 
 private:
@@ -1181,6 +1470,7 @@ void DynamicSongManager::pumpRetiringStreamSounds(float /*dt*/) {
 }
 
 void DynamicSongManager::startStreamingPreview(GJGameLevel* level) {
+    if (!level) return;
     if (m_streamingPreview || isStreamingPreviewPending() || m_awaitingDownloadOnly) return;
 
     int songID = level->m_songID;
@@ -1191,25 +1481,44 @@ void DynamicSongManager::startStreamingPreview(GJGameLevel* level) {
     if (!mdm || !engine || !engine->m_system) return;
     if (engine->m_musicVolume <= 0.0f) return;
 
-    // watch for the local download even when streaming is disabled.
-    if (!dynsong::config().streamPreview) {
-        m_previewSongID = songID;
-        m_currentPlayingLevelID = level->m_levelID.value();
-        m_awaitingDownloadOnly = true;
+    int const levelKey = resolveLevelKey(level);
+    std::string const levelName = level->m_levelName;
 
+    auto ensurePollNode = [this]() -> bool {
         if (!m_streamPollNode) {
             m_streamPollNode = DynStreamPollNode::create();
+            if (!m_streamPollNode) return false;
             m_streamPollNode->retain();
         }
         static_cast<DynStreamPollNode*>(m_streamPollNode)->startPolling();
+        return true;
+    };
+
+    // watch for the local download even when streaming is disabled.
+    if (!dynsong::config().streamPreview) {
+        m_previewSongID = songID;
+        m_currentPlayingLevelID = levelKey;
+        m_currentLevelName = levelName;
+        m_currentSongDisplayName.clear();
+        m_awaitingDownloadOnly = true;
+
+        if (!ensurePollNode()) {
+            m_awaitingDownloadOnly = false;
+            m_previewSongID = 0;
+            m_currentPlayingLevelID = 0;
+            m_currentLevelName.clear();
+            return;
+        }
 
         log::info("[DynSong] startStreamingPreview: preview disabled, awaiting download for songID={}", songID);
         return;
     }
 
     m_previewSongID = songID;
-    m_currentPlayingLevelID = level->m_levelID.value();
+    m_currentPlayingLevelID = levelKey;
+    m_currentLevelName = levelName;
     m_activeSongPath = "[stream:" + std::to_string(songID) + "]";
+    m_currentSongDisplayName = resolveSongDisplayName(level, m_activeSongPath);
 
     auto* songInfo = mdm->getSongInfoObject(songID);
     if (!songInfo || songInfo->m_songUrl.empty()) {
@@ -1217,17 +1526,21 @@ void DynamicSongManager::startStreamingPreview(GJGameLevel* level) {
         m_previewAwaitingSongInfo = true;
         m_previewRequestStartTime = std::chrono::steady_clock::now();
 
-        if (!m_streamPollNode) {
-            m_streamPollNode = DynStreamPollNode::create();
-            m_streamPollNode->retain();
+        if (!ensurePollNode()) {
+            goIdle();
+            return;
         }
-        static_cast<DynStreamPollNode*>(m_streamPollNode)->startPolling();
 
         log::info("[DynSong] startStreamingPreview: waiting for song info for songID={}", songID);
         return;
     }
 
     std::string url = songInfo->m_songUrl;
+    if (!(url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0)) {
+        log::warn("[DynSong] startStreamingPreview: invalid url for songID={}", songID);
+        goIdle();
+        return;
+    }
 
     log::info("[DynSong] startStreamingPreview: songID={} url='{}'", songID, url);
 
@@ -1240,9 +1553,7 @@ void DynamicSongManager::startStreamingPreview(GJGameLevel* level) {
     );
     if (result != FMOD_OK || !sound) {
         log::warn("[DynSong] startStreamingPreview: createSound failed ({})", static_cast<int>(result));
-        m_activeSongPath.clear();
-        m_currentPlayingLevelID = 0;
-        m_previewSongID = 0;
+        goIdle();
         return;
     }
 
@@ -1251,11 +1562,10 @@ void DynamicSongManager::startStreamingPreview(GJGameLevel* level) {
     m_streamingPreviewPending = true;
     m_previewRequestStartTime = std::chrono::steady_clock::now();
 
-    if (!m_streamPollNode) {
-        m_streamPollNode = DynStreamPollNode::create();
-        m_streamPollNode->retain();
+    if (!ensurePollNode()) {
+        goIdle();
+        return;
     }
-    static_cast<DynStreamPollNode*>(m_streamPollNode)->startPolling();
 
     log::info("[DynSong] startStreamingPreview: non-blocking open started for songID={}", songID);
 }
@@ -1295,8 +1605,40 @@ void DynamicSongManager::stopStreamingPreview() {
 // never reach it; re-apply the target whenever the fade isn't driving it.
 void DynamicSongManager::syncPreviewVolume() {
     if (!m_streamingPreview || !m_previewChannel) return;
-    if (m_fadeNode && m_fadeNode->isActive()) return;
 
+    auto* engine = FMODAudioEngine::sharedEngine();
+    auto* gm = GameManager::get();
+    bool isPlaying = false;
+    if (m_previewChannel->isPlaying(&isPlaying) != FMOD_OK || !isPlaying) {
+        FMOD_OPENSTATE openState = FMOD_OPENSTATE_READY;
+        bool starving = false;
+        if (!m_previewStreamSound ||
+            m_previewStreamSound->getOpenState(&openState, nullptr, &starving, nullptr) != FMOD_OK ||
+            openState == FMOD_OPENSTATE_ERROR || !starving) {
+            log::warn("[DynSong] syncPreviewVolume: stream ended or errored for songID={}", m_previewSongID);
+            DynSongLayer const layer = m_currentLayer;
+            cancelFade();
+            goIdle();
+            m_currentLayer = layer;
+            if (isInValidLayer()) {
+                loadMenuTrack(engine ? engine->m_musicVolume : 1.0f);
+            }
+            return;
+        }
+    }
+
+    bool const muted = !engine || engine->m_musicVolume <= 0.0f || (gm && gm->getGameVariable("0122"));
+    if (muted) {
+        m_previewChannel->setPaused(true);
+        return;
+    }
+
+    bool paused = false;
+    if (m_previewChannel->getPaused(&paused) == FMOD_OK && paused) {
+        m_previewChannel->setPaused(false);
+    }
+
+    if (m_fadeNode && m_fadeNode->isActive()) return;
     m_previewChannel->setVolume(dynamicTargetVolume());
 }
 
@@ -1311,9 +1653,20 @@ void DynamicSongManager::checkSongInfoSwap(MusicDownloadManager* mdm, FMODAudioE
         return;
     }
 
+    if (!songInfo->m_songName.empty()) {
+        m_currentSongDisplayName = songInfo->m_songName;
+    }
+
+    std::string const& url = songInfo->m_songUrl;
+    if (!(url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0)) {
+        log::warn("[DynSong] checkPreviewSwap: invalid stream url for songID={}", m_previewSongID);
+        goIdle();
+        return;
+    }
+
     FMOD::Sound* sound = nullptr;
     FMOD_RESULT result = engine->m_system->createSound(
-        songInfo->m_songUrl.c_str(),
+        url.c_str(),
         FMOD_CREATESTREAM | FMOD_NONBLOCKING | FMOD_LOOP_NORMAL | FMOD_2D,
         nullptr,
         &sound
@@ -1368,13 +1721,8 @@ void DynamicSongManager::checkPendingStream(FMODAudioEngine* engine) {
         m_previewPlayAttemptSince = std::chrono::steady_clock::now();
     }
 
-    if (engine->isMusicPlaying(0)) {
-        m_savedMenuPos = engine->getMusicTimeMS(0);
-    }
-
-    auto* currentCh = getMainBgChannel(engine);
-    if (currentCh) currentCh->stop();
-
+    // Acquire the paused stream channel BEFORE stopping menu music so a transient
+    // FMOD_ERR_NOTREADY never leaves silence.
     FMOD::Channel* ch = nullptr;
     auto playResult = engine->m_system->playSound(m_previewStreamSound, nullptr, true, &ch);
     if (playResult == FMOD_ERR_NOTREADY) {
@@ -1390,6 +1738,11 @@ void DynamicSongManager::checkPendingStream(FMODAudioEngine* engine) {
         log::warn("[DynSong] checkPreviewSwap: playSound failed ({})", static_cast<int>(playResult));
         goIdle();
         return;
+    }
+
+    captureMenuPositionIfNeeded(engine);
+    if (auto* currentCh = getMainBgChannel(engine)) {
+        currentCh->stop();
     }
 
     ch->setVolume(0.0f);
@@ -1422,15 +1775,22 @@ void DynamicSongManager::checkDownloadSwap(MusicDownloadManager* mdm, FMODAudioE
 
     log::info("[DynSong] checkPreviewSwap: songID={} downloaded, starting playback", m_previewSongID);
 
-    int levelID = m_currentPlayingLevelID;
+    int const levelID = m_currentPlayingLevelID;
+    std::string const levelName = m_currentLevelName;
+    int const songID = m_previewSongID;
+    std::string songDisplay = fileName(localPath);
+    if (auto* info = mdm->getSongInfoObject(songID); info && !info->m_songName.empty()) {
+        songDisplay = info->m_songName;
+    }
+
     stopStreamingPreview();
 
     m_activeSongPath = localPath;
     m_currentPlayingLevelID = levelID;
+    m_currentLevelName = levelName;
+    m_currentSongDisplayName = songDisplay;
 
-    if (engine->isMusicPlaying(0)) {
-        m_savedMenuPos = engine->getMusicTimeMS(0);
-    }
+    captureMenuPositionIfNeeded(engine);
 
     playOnMainChannel(localPath, 0.0f);
     applyStartPosition(levelID);
@@ -1449,6 +1809,26 @@ void DynamicSongManager::checkPreviewSwap() {
     if (!m_streamingPreview && !isStreamingPreviewPending() && !m_awaitingDownloadOnly) return;
     if (m_previewSongID <= 0) return;
 
+    if (m_state == DynState::Handoff || m_state == DynState::Suspended || m_state == DynState::FadingOut) {
+        if (m_state == DynState::Handoff && m_streamingPreview) {
+            syncPreviewVolume();
+        }
+        return;
+    }
+
+    auto* gm = GameManager::get();
+    if (!Mod::get()->getSettingValue<bool>("dynamic-song")
+        || !isInValidLayer()
+        || (m_currentLayer == DynSongLayer::LevelSelect && !dynsong::config().inLevelSelect)
+        || (gm && gm->getGameVariable("0122"))
+        || paimon::isVideoAudioInteropActive()
+        || paimon::isProfileMusicInteropActive()
+        || AudioContextCoordinator::get().isGameplayActive()) {
+        cancelFade();
+        goIdle();
+        return;
+    }
+
     auto* mdm = MusicDownloadManager::sharedState();
     auto* engine = FMODAudioEngine::sharedEngine();
     if (!mdm || !engine || !engine->m_system) {
@@ -1456,8 +1836,14 @@ void DynamicSongManager::checkPreviewSwap() {
         return;
     }
 
-    if (m_awaitingDownloadOnly) {
+    // If the song finished downloading while we were still fetching info or
+    // opening the HTTP stream, switch straight to the local file.
+    if ((m_awaitingDownloadOnly || isStreamingPreviewPending()) && mdm->isSongDownloaded(m_previewSongID)) {
         checkDownloadSwap(mdm, engine);
+        return;
+    }
+
+    if (m_awaitingDownloadOnly) {
         return;
     }
 
@@ -1472,6 +1858,7 @@ void DynamicSongManager::checkPreviewSwap() {
     }
 
     syncPreviewVolume();
+    if (!m_streamingPreview) return;
 
     if (!mdm->isSongDownloaded(m_previewSongID)) return;
 
@@ -1480,12 +1867,177 @@ void DynamicSongManager::checkPreviewSwap() {
     std::string localPath = mdm->pathForSong(m_previewSongID);
     if (localPath.empty()) return;
 
+    unsigned int streamPosMs = 0;
+    if (m_previewChannel) {
+        m_previewChannel->getPosition(&streamPosMs, FMOD_TIMEUNIT_MS);
+    }
+
+    int const songID = m_previewSongID;
+    std::string songDisplay = fileName(localPath);
+    if (auto* info = mdm->getSongInfoObject(songID); info && !info->m_songName.empty()) {
+        songDisplay = info->m_songName;
+    }
+
     stopStreamingPreview();
 
     m_activeSongPath = localPath;
+    m_currentSongDisplayName = songDisplay;
     playOnMainChannel(localPath, 0.0f);
-    applyStartPosition(m_currentPlayingLevelID);
+
+    bool soughtStreamPos = false;
+    if (streamPosMs > 0) {
+        if (auto* bgCh = getMainBgChannel(engine)) {
+            FMOD::Sound* sound = nullptr;
+            unsigned int lengthMs = 0;
+            if (bgCh->getCurrentSound(&sound) == FMOD_OK && sound) {
+                sound->getLength(&lengthMs, FMOD_TIMEUNIT_MS);
+            }
+            if (lengthMs == 0 || streamPosMs < lengthMs) {
+                bgCh->setPosition(streamPosMs, FMOD_TIMEUNIT_MS);
+                soughtStreamPos = true;
+            }
+        }
+    }
+    if (!soughtStreamPos) {
+        applyStartPosition(m_currentPlayingLevelID);
+    }
 
     m_state = DynState::FadingIn;
     fadeVolume(0.0f, dynamicTargetVolume(), getFadeDurationSec(), PostFadeAction::None);
+}
+
+void DynamicSongManager::refreshLiveVolume() {
+    if (m_state != DynState::Playing) return;
+    if (m_fadeNode && m_fadeNode->isActive()) return;
+    setDynamicVolume(dynamicTargetVolume());
+}
+
+void DynamicSongManager::onSettingChanged(bool enabled) {
+    if (paimon::isRuntimeShuttingDown()) return;
+    if (!enabled) {
+        if (isActive()) {
+            stopSong();
+        }
+        return;
+    }
+    AudioContextCoordinator::get().retryPlayDynamicForCurrentContext();
+}
+
+void DynamicSongManager::onConfigChanged() {
+    if (paimon::isRuntimeShuttingDown()) return;
+    auto const& cfg = dynsong::config();
+
+    if (m_currentLayer == DynSongLayer::LevelSelect) {
+        if (!cfg.inLevelSelect && isActive()) {
+            stopSong();
+            return;
+        }
+        if (cfg.inLevelSelect && !isActive()) {
+            AudioContextCoordinator::get().retryPlayDynamicForCurrentContext();
+        }
+    }
+
+    if (!cfg.streamPreview && (m_streamingPreview || isStreamingPreviewPending())) {
+        int const songID = m_previewSongID;
+        int const levelKey = m_currentPlayingLevelID;
+        std::string const levelName = m_currentLevelName;
+        DynSongLayer const layer = m_currentLayer;
+        cancelFade();
+        goIdle();
+        m_currentLayer = layer;
+        if (layer != DynSongLayer::None) {
+            auto* engine = FMODAudioEngine::sharedEngine();
+            loadMenuTrack(engine ? engine->m_musicVolume : 1.0f);
+            if (songID > 0) {
+                m_previewSongID = songID;
+                m_currentPlayingLevelID = levelKey;
+                m_currentLevelName = levelName;
+                m_awaitingDownloadOnly = true;
+                if (!m_streamPollNode) {
+                    m_streamPollNode = DynStreamPollNode::create();
+                    if (m_streamPollNode) m_streamPollNode->retain();
+                }
+                if (m_streamPollNode) {
+                    static_cast<DynStreamPollNode*>(m_streamPollNode)->startPolling();
+                }
+            }
+        }
+        return;
+    }
+
+    refreshLiveVolume();
+}
+
+void DynamicSongManager::onSongDeleted(int songID) {
+    if (paimon::isRuntimeShuttingDown() || songID <= 0) return;
+
+    std::string deletedPath;
+    if (auto* mdm = MusicDownloadManager::sharedState()) {
+        deletedPath = mdm->pathForSong(songID);
+    }
+
+    std::string const idStr = std::to_string(songID);
+    auto matchesSong = [&](std::string const& path) {
+        if (path.empty()) return false;
+        if (!deletedPath.empty() && sameAudioFile(path, deletedPath)) return true;
+        std::string base = fileName(path);
+        auto dot = base.find_last_of('.');
+        if (dot != std::string::npos) base = base.substr(0, dot);
+        return base == idStr;
+    };
+
+    for (auto it = m_songRotationCache.begin(); it != m_songRotationCache.end(); ) {
+        std::erase_if(it->second, matchesSong);
+        if (it->second.empty()) it = m_songRotationCache.erase(it);
+        else ++it;
+    }
+
+    if (matchesSong(m_pendingSongPath)) {
+        m_pendingSongPath.clear();
+        m_pendingLevelID = 0;
+        m_pendingLevelName.clear();
+        m_pendingSongDisplay.clear();
+        if (m_postFadeAction == PostFadeAction::PlayPending) {
+            m_postFadeAction = PostFadeAction::RestoreMenu;
+        }
+    }
+
+    if (!isActive() || m_streamingPreview || !matchesSong(m_activeSongPath)) return;
+
+    cancelFade();
+    stopHandoffWatch();
+    SubmergeEffect::get().release();
+
+    auto* engine = FMODAudioEngine::sharedEngine();
+    if (engine && engine->m_backgroundMusicChannel && isOurSoundPlaying()) {
+        engine->m_backgroundMusicChannel->stop();
+    }
+
+    DynSongLayer const layer = m_currentLayer;
+    int const levelKey = m_currentPlayingLevelID;
+    std::string const levelName = m_currentLevelName;
+    goIdle();
+    m_currentLayer = layer;
+
+    if (layer != DynSongLayer::None) {
+        loadMenuTrack(engine ? engine->m_musicVolume : 1.0f);
+        m_previewSongID = songID;
+        m_currentPlayingLevelID = levelKey;
+        m_currentLevelName = levelName;
+        m_awaitingDownloadOnly = true;
+        if (!m_streamPollNode) {
+            m_streamPollNode = DynStreamPollNode::create();
+            if (m_streamPollNode) m_streamPollNode->retain();
+        }
+        if (m_streamPollNode) {
+            static_cast<DynStreamPollNode*>(m_streamPollNode)->startPolling();
+        }
+    }
+}
+
+$on_mod(Loaded) {
+    listenForSettingChanges<bool>("dynamic-song", [](bool enabled) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        DynamicSongManager::get()->onSettingChanged(enabled);
+    });
 }

@@ -57,7 +57,6 @@ constexpr char const* kPosYKey = "editor-music-pos-y";
 constexpr ccColor3B kAccentGold = {255, 215, 95};
 constexpr ccColor3B kAccentAqua = {105, 225, 255};
 constexpr ccColor3B kDimText = {165, 178, 202};
-constexpr float kPi = 3.14159265358979323846f;
 
 float clamp01(float v) { return std::clamp(v, 0.f, 1.f); }
 float lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -489,7 +488,7 @@ void EditorMusicPanel::buildUI() {
     m_headerMenu->setTouchPriority(kMenuPriority);
     this->addChild(m_headerMenu, 6);
 
-    m_fxBtn = iconButton({"GJ_fxOnBtn_001.png", "GJ_optionsBtn02_001.png"}, 13.f, [this] {
+    m_fxBtn = iconButton({"GJ_optionsBtn02_001.png"}, 13.f, [this] {
         openPicker(2);
     });
     if (m_fxBtn) {

@@ -4,9 +4,9 @@
 #include <Geode/ui/TextInput.hpp>
 #include "../RequestQueue.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,15 +40,12 @@ private:
     void buildSidePanel();
     void buildQueuePanel();
     void buildFooter();
-    // grouped control cards in the left column.
     void buildStatsCard(cocos2d::CCNode* panel, float width);
     void refreshStats();
     void refreshTabs();
     void refreshNowPlaying();
     void refreshQueueHeader();
 
-    // deferred entry until the transition ends, or the animation plays out
-    // behind the fade.
     void enterBy(cocos2d::CCNode* node, cocos2d::CCPoint offset, float delay, bool bounce = false);
     void runIntro();
 
@@ -70,7 +67,6 @@ private:
     void slideIn(cocos2d::CCNode* node, float dx, float delay);
     void onToggleQueue();
     void onToggleOrder();
-    // page mode: toggle and share your url.
     void onToggleWebPage();
     void onCopyWebUrl();
     void onOpenWebUrl();
@@ -81,24 +77,19 @@ private:
     void onSources();
     void onQueueSelection();
     void onPlayNext();
+    void onOpenAllPendingInGD();
     void playRequest(int64_t entryID);
     void openMessage(int64_t entryID);
-    void openVideo(std::string url);
-    void onQueueTools();
+    void onQueueTools(bool toolsTab = true);
     void onSelectView(int index);
     void onSettings();
     void onBack();
-    // per-row utilities.
-    void copyLevelId(int levelID);
     void toggleReviewed(int64_t entryID);
-    void moveRequestToFront(int64_t entryID);
     void removeRequest(int64_t entryID);
-    // a removed request can be brought back for a few seconds.
     void showUndo(LevelRequest request, size_t index, std::string name);
     void onUndo();
     void hideUndo(float dt = 0.f);
     void onSweepReviewed();
-    // queue search by name / id / requester.
     void onSearchChanged();
     void onClearSearch();
 
@@ -108,8 +99,6 @@ private:
     cocos2d::CCLabelBMFont* m_hintLabel = nullptr;
     cocos2d::CCLabelBMFont* m_channelCaption = nullptr;
     cocos2d::CCLabelBMFont* m_commandCaption = nullptr;
-    // page mode only: the address and its buttons take the channel and
-    // command fields' place.
     cocos2d::CCLabelBMFont* m_webUrlLabel = nullptr;
     cocos2d::CCNode* m_webUrlPlate = nullptr;
     cocos2d::CCMenu* m_webMenu = nullptr;
@@ -124,27 +113,27 @@ private:
     CCMenuItemSpriteExtra* m_queueSelectBtn = nullptr;
     CCMenuItemSpriteExtra* m_sweepBtn = nullptr;
     CCMenuItemSpriteExtra* m_clearSearchBtn = nullptr;
+    CCMenuItemSpriteExtra* m_openAllBtn = nullptr;
     widgets::SegmentBar* m_platformTabs = nullptr;
     widgets::SegmentBar* m_viewTabs = nullptr;
     RequestView m_requestView = RequestView::All;
     cocos2d::CCNode* m_rowsHost = nullptr;
     geode::ScrollLayer* m_scroll = nullptr;
 
-    // live metric counters inside the summary stats panel.
     cocos2d::CCLabelBMFont* m_statReceived = nullptr;
     cocos2d::CCLabelBMFont* m_statPlayed = nullptr;
     cocos2d::CCLabelBMFont* m_statSkipped = nullptr;
     cocos2d::CCLabelBMFont* m_statWait = nullptr;
-    // now-playing chip in the queue footer strip.
+
     cocos2d::CCNode* m_nowPlaying = nullptr;
     cocos2d::CCLabelBMFont* m_nowPlayingLabel = nullptr;
+    int64_t m_nowPlayingEntryID = 0;
     int m_nowPlayingLevel = 0;
     cocos2d::CCNode* m_queuePanel = nullptr;
 
     geode::TextInput* m_searchInput = nullptr;
     std::string m_searchQuery;
     bool m_clearShown = false;
-    // resting spots of the controls that slide in when the platform changes.
     std::vector<std::pair<cocos2d::CCNode*, cocos2d::CCPoint>> m_restSlots;
 
     struct UndoEntry {

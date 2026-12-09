@@ -13,6 +13,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 using namespace geode::prelude;
@@ -99,6 +100,12 @@ bool DynamicSongPopup::init() {
     auto* resetSpr = paimon::ui::makeButtonSprite("Restaurar", paimon::ui::Btn::Red, 0.f, 0.6f, "bigFont.fnt");
     auto* resetBtn = CCMenuItemExt::createSpriteExtra(resetSpr,
         [this](CCMenuItemSpriteExtra*) {
+            this->unschedule(schedule_selector(DynamicSongPopup::previewSurface));
+            m_previewing = false;
+            m_holdingFilter = false;
+            if (!DynamicSongManager::get()->isHandingOff() && SubmergeEffect::get().isEngaged()) {
+                SubmergeEffect::get().rampTo(0.f, 0.25f);
+            }
             m_cfg = DynamicSongConfig{};
             saveConfig(m_cfg);
             m_cfg = config();
@@ -115,17 +122,25 @@ bool DynamicSongPopup::init() {
 
 void DynamicSongPopup::onExit() {
     this->unschedule(schedule_selector(DynamicSongPopup::previewSurface));
-    // a preview left half way down would leave the menu music muffled.
-    if (m_previewing) {
+    // a preview or live audition left engaged would leave menu music muffled.
+    if (m_previewing || m_holdingFilter) {
         m_previewing = false;
-        SubmergeEffect::get().rampTo(0.f, m_cfg.submerge.surfaceSeconds);
+        m_holdingFilter = false;
+        if (!DynamicSongManager::get()->isHandingOff()) {
+            SubmergeEffect::get().rampTo(0.f, m_cfg.submerge.surfaceSeconds);
+        }
     }
-    Popup::onExit();
+    PaimonPopup::onExit();
 }
 
 void DynamicSongPopup::update(float dt) {
     m_uiClock += dt;
     kit::stepWheelScroll(m_scroll, m_scrollTargetY, m_scrollTargetSet, dt);
+
+    if (m_holdingFilter && DynamicSongManager::get()->isHandingOff()) {
+        m_holdingFilter = false;
+        if (m_holdFilterToggle) m_holdFilterToggle->toggle(false);
+    }
 
     if (m_uiClock - m_lastStatusRefresh >= 0.15f) {
         m_lastStatusRefresh = m_uiClock;
@@ -159,10 +174,14 @@ void DynamicSongPopup::previewDive() {
         PaimonNotify::show("Activa el efecto para probarlo", NotificationIcon::Warning);
         return;
     }
-    if (DynamicSongManager::get()->isHandingOff()) return;
+    auto* dsm = DynamicSongManager::get();
+    if (dsm->isHandingOff()) return;
+
+    m_holdingFilter = false;
+    if (m_holdFilterToggle) m_holdFilterToggle->toggle(false);
 
     m_previewing = true;
-    SubmergeEffect::get().bindTarget(nullptr);
+    SubmergeEffect::get().bindTarget(dsm->activeChannelControl());
     SubmergeEffect::get().rampTo(1.f, m_cfg.submerge.diveSeconds);
 
     this->unschedule(schedule_selector(DynamicSongPopup::previewSurface));
@@ -173,7 +192,48 @@ void DynamicSongPopup::previewDive() {
 void DynamicSongPopup::previewSurface(float) {
     if (!m_previewing) return;
     m_previewing = false;
-    SubmergeEffect::get().rampTo(0.f, m_cfg.submerge.surfaceSeconds);
+    if (!DynamicSongManager::get()->isHandingOff()) {
+        SubmergeEffect::get().rampTo(0.f, m_cfg.submerge.surfaceSeconds);
+    }
+}
+
+void DynamicSongPopup::toggleHoldFilter(bool hold) {
+    this->unschedule(schedule_selector(DynamicSongPopup::previewSurface));
+    m_previewing = false;
+
+    auto* dsm = DynamicSongManager::get();
+    if (dsm->isHandingOff()) {
+        m_holdingFilter = false;
+        if (m_holdFilterToggle) m_holdFilterToggle->toggle(false);
+        return;
+    }
+
+    if (hold) {
+        if (!m_cfg.submerge.enabled) {
+            PaimonNotify::show("Activa el efecto de buceo en la pestaña Buceo", NotificationIcon::Warning);
+        }
+        m_holdingFilter = true;
+        SubmergeEffect::get().bindTarget(dsm->activeChannelControl());
+        SubmergeEffect::get().rampTo(1.f, std::min(m_cfg.submerge.diveSeconds, 0.35f));
+    } else {
+        m_holdingFilter = false;
+        SubmergeEffect::get().rampTo(0.f, std::min(m_cfg.submerge.surfaceSeconds, 0.5f));
+    }
+}
+
+void DynamicSongPopup::syncRandomWindowControls() {
+    auto syncOne = [](Slider* slider, CCLabelBMFont* lbl, int value, double minV, double maxV) {
+        if (slider) {
+            float const norm = static_cast<float>(std::clamp((value - minV) / (maxV - minV), 0.0, 1.0));
+            slider->setValue(norm);
+        }
+        if (lbl) {
+            lbl->setString(formatPercent(value).c_str());
+            lbl->limitLabelWidth(72.f, 0.34f, 0.12f);
+        }
+    };
+    syncOne(m_randomMinSlider, m_randomMinLabel, m_cfg.randomMinPct, 0.0, 90.0);
+    syncOne(m_randomMaxSlider, m_randomMaxLabel, m_cfg.randomMaxPct, 5.0, 100.0);
 }
 
 
@@ -181,6 +241,7 @@ CCNode* DynamicSongPopup::makeStatusRow(float width) {
     auto* row = CCNode::create();
     row->setAnchorPoint({0.f, 0.f});
     row->setContentSize({width, 34.f});
+    m_statusSubWidth = std::max(80.f, width - 24.f);
 
     auto* main = CCLabelBMFont::create("--", "bigFont.fnt");
     main->setAnchorPoint({0.f, 1.f});
@@ -210,7 +271,11 @@ void DynamicSongPopup::refreshStatus() {
 
     char const* state = "Inactivo";
     switch (dsm->getState()) {
-        case DynState::Idle:      state = dsm->isStreamingPreviewPending() ? "Cargando" : "Inactivo"; break;
+        case DynState::Idle:
+            if (dsm->isAwaitingDownloadOnly()) state = "Esperando descarga";
+            else if (dsm->isStreamingPreviewPending()) state = "Cargando stream";
+            else state = "Inactivo";
+            break;
         case DynState::FadingIn:  state = "Entrando"; break;
         case DynState::Playing:   state = "Sonando"; break;
         case DynState::FadingOut: state = "Saliendo"; break;
@@ -222,14 +287,23 @@ void DynamicSongPopup::refreshStatus() {
     m_statusMain->setColor(dsm->isActive() ? kit::kValueColor : kit::kOffColor);
 
     std::string sub;
-    if (dsm->getCurrentPlayingLevelID() != 0) {
-        sub = fmt::format("Nivel {}", dsm->getCurrentPlayingLevelID());
+    int const levelId = dsm->getCurrentPlayingLevelID();
+    if (!dsm->currentLevelName().empty()) {
+        sub = dsm->currentLevelName();
+    } else if (levelId > 0) {
+        sub = fmt::format("Nivel {}", levelId);
+    } else if (levelId < 0) {
+        sub = "Nivel local";
     } else {
         sub = "Sin nivel";
+    }
+    if (!dsm->currentSongDisplayName().empty()) {
+        sub += fmt::format("  |  {}", dsm->currentSongDisplayName());
     }
     if (dsm->isStreamingPreview()) sub += "  |  streaming";
     if (wet > 0.005f) sub += fmt::format("  |  filtro {:.0f}%", wet * 100.f);
     m_statusSub->setString(sub.c_str());
+    m_statusSub->limitLabelWidth(m_statusSubWidth, 0.44f, 0.18f);
 }
 
 
@@ -241,6 +315,11 @@ void DynamicSongPopup::rebuild() {
     m_scrollTargetSet = false;
     m_statusMain = nullptr;
     m_statusSub  = nullptr;
+    m_randomMinSlider = nullptr;
+    m_randomMinLabel  = nullptr;
+    m_randomMaxSlider = nullptr;
+    m_randomMaxLabel  = nullptr;
+    m_holdFilterToggle = nullptr;
 
     auto const content = m_mainLayer->getContentSize();
     float const scrollW = content.width - 24.f;
@@ -281,7 +360,10 @@ void DynamicSongPopup::rebuild() {
             kit::makeSliderRow(innerW,
                 "Volumen", "Respecto al volumen de musica del juego.",
                 m_cfg.volumePct, 20.0, 120.0, formatPercent,
-                [this](double v) { m_cfg.volumePct = static_cast<int>(v); persist(); }),
+                [this](double v) {
+                    m_cfg.volumePct = static_cast<int>(std::lround(v));
+                    persist();
+                }),
             kit::makeSliderRow(innerW,
                 "Fundido", "Cuanto tarda en entrar y en salir.",
                 m_cfg.fadeSeconds, 0.05, 3.0, formatSeconds,
@@ -376,16 +458,32 @@ void DynamicSongPopup::rebuild() {
             kit::makeSliderRow(innerW,
                 "Desde", "Punto mas temprano donde puede caer.",
                 m_cfg.randomMinPct, 0.0, 90.0, formatPercent,
-                [this](double v) { m_cfg.randomMinPct = static_cast<int>(v); persist(); }),
+                [this](double v) {
+                    m_cfg.randomMinPct = static_cast<int>(std::lround(v));
+                    persist();
+                    syncRandomWindowControls();
+                },
+                &m_randomMinSlider, &m_randomMinLabel),
             kit::makeSliderRow(innerW,
                 "Hasta", "Punto mas tardio donde puede caer.",
                 m_cfg.randomMaxPct, 5.0, 100.0, formatPercent,
-                [this](double v) { m_cfg.randomMaxPct = static_cast<int>(v); persist(); }),
+                [this](double v) {
+                    m_cfg.randomMaxPct = static_cast<int>(std::lround(v));
+                    persist();
+                    syncRandomWindowControls();
+                },
+                &m_randomMaxSlider, &m_randomMaxLabel),
         }));
 
         if (m_cfg.submerge.preset == SubmergePreset::Custom) {
             auto const& sub = m_cfg.submerge;
             items.push_back(kit::makeCard(scrollW, "Filtro personalizado", {255, 140, 220}, {
+                kit::makeToggleRow(innerW,
+                    "Mantener filtro activo",
+                    "Deja el buceo puesto para ajustar los controles de oido.",
+                    m_holdingFilter,
+                    [this](bool v) { toggleHoldFilter(v); },
+                    &m_holdFilterToggle),
                 kit::makeSliderRow(innerW,
                     "Corte de agudos", "Mas a la izquierda = mas tapada.",
                     sub.cutoffHz, 120.0, 6000.0, formatHz,
@@ -411,9 +509,28 @@ void DynamicSongPopup::rebuild() {
                     "Probar", [this]() { previewDive(); }),
             }));
         } else {
+            items.push_back(kit::makeCard(scrollW, "Filtro del estilo", {255, 140, 220}, {
+                kit::makeButtonRow(innerW,
+                    "Personalizar desde este estilo",
+                    "Copia el corte, volumen, reverb y tono del estilo actual a Personalizado.",
+                    "Editar",
+                    [this]() {
+                        auto const timing = m_cfg.submerge;
+                        m_cfg.submerge = submergePresetConfig(timing.preset);
+                        m_cfg.submerge.preset         = SubmergePreset::Custom;
+                        m_cfg.submerge.enabled        = timing.enabled;
+                        m_cfg.submerge.diveSeconds    = timing.diveSeconds;
+                        m_cfg.submerge.surfaceSeconds = timing.surfaceSeconds;
+                        m_cfg.submerge.onLevelExit    = timing.onLevelExit;
+                        m_cfg.submerge.holdSeconds    = timing.holdSeconds;
+                        persist();
+                        scheduleRebuild();
+                    },
+                    paimon::ui::Btn::Cyan),
+            }));
             items.push_back(kit::makeHint(scrollW,
                 "El filtro lo manda el estilo elegido en la pestaña Buceo. "
-                "Elige Personalizado para editarlo aqui."));
+                "Pulsa Editar o elige Personalizado para ajustarlo aqui."));
         }
     }
 

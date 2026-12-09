@@ -204,7 +204,7 @@ CCMenuItemSpriteExtra* makeCustomIconButton(GJGarageLayer* layer,
     }
 
     Ref<CCNode> wrapRef = wrap;
-    IconThumbs::get().request(entry.id, [wrapRef, kBox](CCTexture2D* texture) {
+    IconThumbs::get().request(entry.id, [wrapRef](CCTexture2D* texture) {
         if (paimon::isRuntimeShuttingDown() || !wrapRef || !texture) return;
         auto* spr = CCSprite::createWithTexture(texture);
         if (!spr) return;

@@ -71,6 +71,7 @@ protected:
     void fail(std::string error);
 
     bool stopped() const { return m_stopped; }
+    std::weak_ptr<uint8_t> lifeToken() const { return m_life; }
 
     void onMain(std::function<void()> work);
     void later(float seconds, std::function<void()> work);

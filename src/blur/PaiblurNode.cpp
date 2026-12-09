@@ -1,4 +1,5 @@
 #include "PaiblurNode.hpp"
+#include "../features/transitions/services/DynamicPanelTransitions.hpp"
 #include "../utils/FramePerf.hpp"
 
 #include <Geode/Geode.hpp>
@@ -434,7 +435,7 @@ void PaiblurNode::fadeIn(float duration) {
 }
 
 void PaiblurNode::visit() {
-    if (m_broken || !isVisible()) return;
+    if (m_broken || !isVisible() || paimon::transitions::dynamic::isCapturingOffscreen()) return;
 #if defined(GEODE_IS_ANDROID)
     if (void const* curCtx = eglGetCurrentContext()) {
         if (m_contextToken && m_contextToken != curCtx) {

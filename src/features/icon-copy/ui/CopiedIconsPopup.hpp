@@ -4,9 +4,11 @@
 // user it came from.
 
 #include <Geode/Geode.hpp>
-#include <Geode/ui/Popup.hpp>
+#include <Geode/ui/ListView.hpp>
+#include <Geode/ui/TextInput.hpp>
 
 #include <cstddef>
+#include <string>
 
 namespace paimon::iconcopy {
 
@@ -17,17 +19,26 @@ public:
     static CopiedIconsPopup* create();
 
 protected:
-    bool init();
+    bool init() override;
+    void onClose(cocos2d::CCObject* sender) override;
     void rebuild();
-    cocos2d::CCNode* makeRow(IconSet const& set, size_t index, float width);
+    cocos2d::CCNode* makeRow(IconSet const& set, float width);
 
+    void onSearchChanged(std::string const& text);
+    void onSearchSubmit();
     void use(IconSet const& set);
     void showIcons(IconSet const& set);
     void erase(IconSet const& set);
-    void onClearAll(cocos2d::CCObject*);
+    void onClearAll();
     void queueRebuild();
 
-    cocos2d::CCNode* m_body = nullptr;
+    std::string m_query;
+    cocos2d::CCLabelBMFont* m_totalLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_presetsLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_countLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_statusLabel = nullptr;
+    geode::TextInput* m_searchInput = nullptr;
+    geode::ListView* m_listView = nullptr;
     CCMenuItemSpriteExtra* m_clearBtn = nullptr;
 };
 

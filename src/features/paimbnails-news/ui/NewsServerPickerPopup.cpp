@@ -1,5 +1,7 @@
 #include "NewsServerPickerPopup.hpp"
 
+#include "JoinPrivateForumPopup.hpp"
+#include "SuggestNewsForumPopup.hpp"
 #include "TopNewsForumsLayer.hpp"
 #include "../services/PaimbnailsNewsService.hpp"
 #include "../../../core/ModAuthFlow.hpp"
@@ -26,16 +28,17 @@ namespace paimon::news {
 namespace {
 
 constexpr float kWidth = 360.f;
-constexpr float kHeight = 260.f;
+constexpr float kHeight = 280.f;
 constexpr float kPanelWidth = 320.f;
 constexpr float kPanelHeight = 180.f;
-constexpr float kPanelBottom = 16.f;
+constexpr float kPanelBottom = 38.f;
 constexpr float kRowWidth = 302.f;
 constexpr float kRowHeight = 40.f;
 constexpr float kAvatarSize = 24.f;
 constexpr float kFavButtonW = 48.f;
 constexpr float kButtonWidth = 64.f;
 constexpr float kButtonScale = 0.52f;
+constexpr ccColor3B kPrivateTitleColor{95, 230, 255};
 
 int rowMenuTouchPrio() {
     return CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2;
@@ -87,6 +90,38 @@ bool NewsServerPickerPopup::init(std::function<void()> onChanged) {
         headerMenu->addChild(topBtn);
     }
 
+    auto* suggestBtn = paimon::ui::makeButton(
+        tr("pai.news.top.suggest_btn", "Sugerir").c_str(),
+        [weakSelf] {
+            if (auto self = weakSelf.lock()) self->onOpenSuggest();
+        },
+        paimon::ui::Btn::Green, 96.f, 0.48f, "goldFont.fnt"
+    );
+    auto* codeBtn = paimon::ui::makeButton(
+        tr("pai.news.servers.code_btn", "+ Código").c_str(),
+        [weakSelf] {
+            if (auto self = weakSelf.lock()) self->onOpenJoinCode();
+        },
+        paimon::ui::Btn::Cyan, 96.f, 0.48f, "goldFont.fnt"
+    );
+    std::vector<CCMenuItem*> footerBtns;
+    if (suggestBtn) {
+        headerMenu->addChild(suggestBtn);
+        footerBtns.push_back(suggestBtn);
+    }
+    if (codeBtn) {
+        headerMenu->addChild(codeBtn);
+        footerBtns.push_back(codeBtn);
+    }
+    paimon::ui::layoutButtonRow(
+        footerBtns,
+        (kWidth - kPanelWidth) * 0.5f,
+        (kWidth + kPanelWidth) * 0.5f,
+        20.f,
+        10.f,
+        paimon::ui::RowAlign::Center
+    );
+
     rebuildList();
     paimon::ui::animateIn(m_panel, 0.04f, 8.f);
 
@@ -95,6 +130,27 @@ bool NewsServerPickerPopup::init(std::function<void()> onChanged) {
         if (auto self = weak.lock()) self->rebuildList();
     });
     return true;
+}
+
+void NewsServerPickerPopup::onOpenJoinCode() {
+    WeakRef<NewsServerPickerPopup> weak = this;
+    if (auto* popup = JoinPrivateForumPopup::create([weak](NewsProvider const&) {
+            auto self = weak.lock();
+            if (!self) return;
+            if (self->m_onChanged) self->m_onChanged();
+            self->rebuildList();
+        })) {
+        paimon::configkit::showAbove(popup, this);
+    }
+}
+
+void NewsServerPickerPopup::onOpenSuggest() {
+    WeakRef<NewsServerPickerPopup> weak = this;
+    if (auto* popup = SuggestNewsForumPopup::create([weak] {
+            if (auto self = weak.lock()) self->rebuildList();
+        })) {
+        paimon::configkit::showAbove(popup, this);
+    }
 }
 
 CCNode* NewsServerPickerPopup::createSourceRow(
@@ -106,7 +162,8 @@ CCNode* NewsServerPickerPopup::createSourceRow(
     bool enabled,
     int favoritesCount,
     bool favoritedByMe,
-    bool canFavorite
+    bool canFavorite,
+    bool isPrivate
 ) {
     auto* row = CCNode::create();
     row->setAnchorPoint({0.f, 0.f});
@@ -123,12 +180,18 @@ CCNode* NewsServerPickerPopup::createSourceRow(
         }
     }
 
-    float const favReserve = canFavorite ? (kFavButtonW + 6.f) : 0.f;
+    bool const hasAuxSlot = canFavorite || isPrivate;
+    float const favReserve = hasAuxSlot ? (kFavButtonW + 6.f) : 0.f;
     float const textMaxW = std::max(40.f, kRowWidth - textLeft - kButtonWidth - favReserve - 16.f);
 
-    auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
+    std::string const shownTitle = isPrivate ? fmt::format("[PRIV] {}", title) : title;
+    auto* titleLbl = CCLabelBMFont::create(shownTitle.c_str(), "bigFont.fnt");
     titleLbl->setAnchorPoint({0.f, 0.5f});
-    titleLbl->setColor(enabled ? paimon::ui::palette::gold : paimon::ui::palette::text);
+    titleLbl->setColor(
+        isPrivate
+            ? (enabled ? kPrivateTitleColor : paimon::ui::palette::text)
+            : (enabled ? paimon::ui::palette::gold : paimon::ui::palette::text)
+    );
     titleLbl->limitLabelWidth(textMaxW, 0.38f, 0.12f);
     titleLbl->setPosition({textLeft, subtitle.empty() ? kRowHeight / 2.f : kRowHeight - 13.f});
     row->addChild(titleLbl, 1);
@@ -148,7 +211,22 @@ CCNode* NewsServerPickerPopup::createSourceRow(
     row->addChild(menu, 5);
 
     WeakRef<NewsServerPickerPopup> weak = this;
-    if (canFavorite) {
+    if (isPrivate) {
+        bool const leaving = m_pendingLeaves.count(sourceId) > 0;
+        auto* leaveBtn = paimon::ui::makeButton(
+            tr("pai.news.servers.leave", "Salir").c_str(),
+            [weak, sourceId] {
+                if (auto self = weak.lock()) self->onLeavePrivate(sourceId);
+            },
+            paimon::ui::Btn::Gray, kFavButtonW, 0.44f, "bigFont.fnt"
+        );
+        if (leaveBtn) {
+            leaveBtn->setEnabled(!leaving);
+            if (leaving) leaveBtn->setOpacity(150);
+            leaveBtn->setPosition({kRowWidth - kButtonWidth - kFavButtonW / 2.f - 14.f, kRowHeight / 2.f});
+            menu->addChild(leaveBtn);
+        }
+    } else if (canFavorite) {
         auto* favFace = CCNode::create();
         favFace->setContentSize({kFavButtonW, 22.f});
         favFace->setAnchorPoint({0.5f, 0.5f});
@@ -204,6 +282,22 @@ CCNode* NewsServerPickerPopup::createSourceRow(
     }
 
     return row;
+}
+
+void NewsServerPickerPopup::onLeavePrivate(std::string const& channelId) {
+    if (m_pendingLeaves.count(channelId) > 0) return;
+    m_pendingLeaves.insert(channelId);
+    rebuildList();
+
+    WeakRef<NewsServerPickerPopup> weak = this;
+    NewsService::get().leavePrivateForum(channelId, [weak, channelId](bool ok, std::string const& msg) {
+        auto self = weak.lock();
+        if (!self) return;
+        self->m_pendingLeaves.erase(channelId);
+        PaimonNotify::show(msg, ok ? NotificationIcon::Success : NotificationIcon::Warning);
+        if (ok && self->m_onChanged) self->m_onChanged();
+        self->rebuildList();
+    });
 }
 
 void NewsServerPickerPopup::onToggleFavorite(std::string const& channelId) {
@@ -294,7 +388,8 @@ void NewsServerPickerPopup::rebuildList() {
             service.isSourceEnabled(p.channelId),
             p.favoritesCount,
             p.favoritedByMe,
-            true
+            !p.isPrivate,
+            p.isPrivate
         ));
     }
 

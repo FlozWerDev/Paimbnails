@@ -690,12 +690,12 @@ class $modify(PaimonProfilePageBlur, ProfilePage) {
     }
 
     $override
-    void keyBackClicked() {
+    void onClose(CCObject* sender) {
         float fadeDur = std::clamp(
             static_cast<float>(paimon::settings::popupblur::fadeDuration()),
             0.0f, 0.6f);
         paimon::popupblur::cleanupWithFade(this, fadeDur);
-        ProfilePage::keyBackClicked();
+        ProfilePage::onClose(sender);
     }
 };
 

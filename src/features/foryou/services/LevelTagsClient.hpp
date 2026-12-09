@@ -52,6 +52,8 @@ public:
 
     // batch uncached ids; cached tags are answered from memory.
     void fetchTags(std::vector<int> const& levelIDs, std::function<void(LevelTagMap)> callback);
+    bool hasCachedTags(int levelID) const;
+    std::optional<std::vector<std::string>> cachedTagsFor(int levelID) const;
 
     // find ids with every include tag and none of the excludes.
     void searchByTags(std::vector<std::string> const& include,

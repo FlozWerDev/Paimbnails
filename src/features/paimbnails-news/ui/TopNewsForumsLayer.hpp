@@ -15,8 +15,9 @@
 
 namespace paimon::news {
 
-// Ranked layer showing the most-voted news channel providers.
-// Voting ("Fav" +1) requires both an active GD account and a verified Paimbnails session.
+// Ranked layer showing the most-voted public news channel providers,
+// plus entry points to suggest a forum, join a private forum via /code,
+// and (for verified Paimbnails admins) inspect hidden private forums.
 class TopNewsForumsLayer final : public cocos2d::CCLayer {
 public:
     using SelectChannelCallback = std::function<void(std::string const& channelId)>;
@@ -26,6 +27,7 @@ public:
     static void open(SelectChannelCallback onSelectChannel = {});
 
 private:
+    using cocos2d::CCLayer::init;
     bool init(SelectChannelCallback onSelectChannel);
     ~TopNewsForumsLayer() override;
     void onExit() override;
@@ -33,9 +35,12 @@ private:
     void keyBackClicked() override;
 
     void buildChrome();
+    void layoutActionRow();
     void refreshAuthBanner();
     void refreshSummaryStats();
     void loadTop(bool force);
+    void loadAdminHidden(bool force);
+    void toggleAdminHiddenView();
     void rebuildList();
     cocos2d::CCNode* createServerIcon(NewsProvider const& provider);
     cocos2d::CCNode* createForumRow(NewsProvider const& provider, float width, std::size_t index);
@@ -43,11 +48,14 @@ private:
     void onBack(cocos2d::CCObject* sender);
     void onRefresh(cocos2d::CCObject* sender);
     void onOpenAuth();
+    void onOpenSuggestPopup();
+    void onOpenJoinCodePopup();
     void onToggleFavorite(std::string const& channelId);
-    void onOpenForum(std::string const& channelId);
+    void onOpenForum(NewsProvider const& provider);
 
     SelectChannelCallback m_onSelectChannel;
     std::vector<NewsProvider> m_providers;
+    std::vector<NewsProvider> m_hiddenProviders;
     std::unordered_set<std::string> m_pendingVotes;
     std::string m_searchQuery;
 
@@ -56,12 +64,16 @@ private:
     cocos2d::CCLabelBMFont* m_authLabel = nullptr;
     CCMenuItemSpriteExtra* m_verifyButton = nullptr;
     CCMenuItemSpriteExtra* m_clearSearchButton = nullptr;
+    CCMenuItemSpriteExtra* m_suggestButton = nullptr;
+    CCMenuItemSpriteExtra* m_codeButton = nullptr;
+    CCMenuItemSpriteExtra* m_hiddenToggleButton = nullptr;
     cocos2d::CCLabelBMFont* m_countLabel = nullptr;
     cocos2d::CCLabelBMFont* m_emptyLabel = nullptr;
     geode::TextInput* m_searchInput = nullptr;
     geode::ScrollLayer* m_scroll = nullptr;
     geode::LoadingSpinner* m_spinner = nullptr;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+    bool m_showingAdminHidden = false;
     bool m_loading = false;
     bool m_isExiting = false;
 };

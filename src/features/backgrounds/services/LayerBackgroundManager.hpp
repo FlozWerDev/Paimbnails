@@ -162,6 +162,9 @@ public:
     // stop video audio without destroying players or visuals.
     void releaseAllVideoAudio();
 
+    // mute active video background audio (without resuming dynamic songs) so menu music can play.
+    bool muteActiveVideoAudio();
+
     bool hasSharedVideo(std::string const& path) const;
 
     size_t getTotalVideoRAMBytes() const;

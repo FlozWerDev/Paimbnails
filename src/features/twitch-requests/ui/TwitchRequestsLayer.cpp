@@ -8,14 +8,13 @@
 #include "RequestSourcesPopup.hpp"
 #include "RequestQueueToolsPopup.hpp"
 #include "../../../core/ModAuthFlow.hpp"
-#include "WebAccountVerificationPopup.hpp"
 #include "../TwitchRequestFilters.hpp"
 #include "../TwitchRequestManager.hpp"
 #include "../TwitchRequestNotify.hpp"
 #include "../TwitchRequestParser.hpp"
 #include "../services/TwitchLevelBriefCache.hpp"
 #include "../services/TwitchLevelOpen.hpp"
-#include "../services/WebAccountVerification.hpp"
+#include "../../transitions/services/TransitionManager.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
@@ -24,11 +23,14 @@
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
+#include "../../../utils/UnicodeLabel.hpp"
 
 #include <Geode/binding/FLAlertLayer.hpp>
 #include <Geode/binding/GJDifficultySprite.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
+#include <Geode/binding/GJSearchObject.hpp>
 #include <Geode/binding/GameLevelManager.hpp>
+#include <Geode/binding/LevelBrowserLayer.hpp>
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
@@ -50,20 +52,20 @@ namespace ui = widgets;
 
 namespace {
 
-constexpr float kMargin = 12.f;
-constexpr float kSideWidth = 204.f;
-constexpr float kSidePad = 12.f;
-constexpr float kPanelTopGap = 80.f;
+constexpr float kMargin = 10.f;
+constexpr float kSideWidth = 198.f;
+constexpr float kSidePad = 10.f;
+constexpr float kPanelTopGap = 78.f;
 constexpr float kPanelBottom = 44.f;
-constexpr float kRowHeight = 52.f;
+constexpr float kRowHeight = 56.f;
 constexpr float kRowGap = 5.f;
 constexpr float kStatsCardBottom = 6.f;
-constexpr float kStatsCardHeight = 30.f;
+constexpr float kStatsCardHeight = 32.f;
 constexpr float kStatColumnW = (kSideWidth - 2.f * kSidePad) / 4.f;
 constexpr float kStatValueScale = 0.36f;
-constexpr float kHintScale = 0.3f;
+constexpr float kHintScale = 0.33f;
 constexpr float kStripHeight = 20.f;
-constexpr float kQueueHeaderHeight = 56.f;
+constexpr float kQueueHeaderHeight = 54.f;
 constexpr float kUndoSeconds = 6.f;
 
 constexpr int kTintTag = 0x7a1;
@@ -145,13 +147,30 @@ void breathe(CCNode* node, float from, float to, float seconds) {
     )));
 }
 
-// scales a control in or out; the caller tracks the logical state.
 void popVisible(CCNode* node, bool visible) {
     if (!node) return;
     node->stopAllActions();
     if (!motionOn()) {
         node->setVisible(visible);
-        node->setScale(1.f);
+        if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) {
+            node->setScale(item->m_baseScale);
+        } else {
+            node->setScale(1.f);
+        }
+        return;
+    }
+    if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) {
+        float const base = item->m_baseScale;
+        if (visible) {
+            node->setVisible(true);
+            node->setScale(0.f);
+            node->runAction(CCEaseBackOut::create(CCScaleTo::create(animTime(0.22f), base)));
+            return;
+        }
+        node->runAction(CCSequence::create(
+            CCEaseSineIn::create(CCScaleTo::create(animTime(0.12f), 0.f)),
+            CCHide::create(),
+            nullptr));
         return;
     }
     if (visible) {
@@ -214,22 +233,25 @@ CCNode* makePlate(float width, float height, GLubyte opacity = 255) {
 CCLabelBMFont* makeCaption(char const* text) {
     auto* label = CCLabelBMFont::create(text, "goldFont.fnt");
     label->setAnchorPoint({0.f, 0.5f});
-    label->setScale(0.4f);
+    label->setScale(0.38f);
     return label;
 }
 
+// Scales the CCMenuItemSpriteExtra (never inner sprite) so hitboxes match visuals.
 CCMenuItemSpriteExtra* makeFrameButton(
     char const* frameName, float targetHeight, std::function<void()> action) {
     auto* icon = paimon::SpriteHelper::safeCreateWithFrameName(frameName);
     if (!icon) return nullptr;
-    icon->setScale(targetHeight / std::max(icon->getContentSize().height, 1.f));
-    return CCMenuItemExt::createSpriteExtra(icon,
+    float const scale = targetHeight / std::max(icon->getContentSize().height, 1.f);
+    auto* item = CCMenuItemExt::createSpriteExtra(icon,
         [action = std::move(action)](CCMenuItemSpriteExtra*) {
             if (action) action();
         });
+    item->setScale(scale);
+    item->m_baseScale = scale;
+    return item;
 }
 
-// stock circle button with an icon on top; a rotated icon gets a host so it stays centred.
 CCMenuItemSpriteExtra* makeCircleButton(
     char const* frameName,
     CircleBaseColor color,
@@ -254,14 +276,15 @@ CCMenuItemSpriteExtra* makeCircleButton(
     }
     if (!sprite) return nullptr;
 
-    sprite->setScale(scale);
-    return CCMenuItemExt::createSpriteExtra(sprite,
+    auto* item = CCMenuItemExt::createSpriteExtra(sprite,
         [action = std::move(action)](CCMenuItemSpriteExtra*) {
             if (action) action();
         });
+    item->setScale(scale);
+    item->m_baseScale = scale;
+    return item;
 }
 
-// truncate text to its slot; shrinking below gd's readable scale is worse.
 bool fitLabel(CCLabelBMFont* label, std::string text, float room, float scale) {
     label->setScale(scale);
     label->setString(text.c_str());
@@ -305,7 +328,6 @@ int64_t nowSeconds() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-// compact "hace 3m" style relative time; empty when the stamp is missing.
 std::string timeAgo(int64_t receivedAt) {
     if (receivedAt <= 0) return {};
     int64_t secs = nowSeconds() - receivedAt;
@@ -327,7 +349,6 @@ std::string waitLabel(double seconds) {
     return std::to_string(m / 60) + "h " + std::to_string(m % 60) + "m";
 }
 
-// case-insensitive substring, used by the queue search box.
 bool matchesQuery(std::string const& haystack, std::string const& needle) {
     if (needle.empty()) return true;
     auto lower = [](std::string value) {
@@ -361,7 +382,7 @@ bool popupOnTop() {
     return false;
 }
 
-}
+} // namespace
 
 TwitchRequestsLayer* TwitchRequestsLayer::create() {
     auto* ret = new TwitchRequestsLayer();
@@ -449,38 +470,16 @@ void TwitchRequestsLayer::buildBackground() {
 
 void TwitchRequestsLayer::buildHeader() {
     auto win = CCDirector::get()->getWinSize();
-    float const titleY = win.height - 21.f;
+    float const titleY = win.height - 20.f;
 
     auto* menu = CCMenu::create();
     menu->setPosition({0.f, 0.f});
     addChild(menu, 10);
 
+    float leftEdge = 40.f;
     if (auto* back = makeFrameButton("GJ_arrow_01_001.png", 24.f, [this] { this->onBack(); })) {
         back->setPosition({22.f, titleY});
         menu->addChild(back);
-    }
-
-    auto* title = CCLabelBMFont::create("Level Requests", "goldFont.fnt");
-    title->setScale(0.72f);
-    title->setPosition({win.width / 2.f, titleY});
-    addChild(title, 5);
-
-    if (auto* chat = paimon::SpriteHelper::safeCreateWithFrameName("GJ_chatBtn_001.png")) {
-        chat->setScale(0.42f);
-        chat->setColor(currentAccent());
-        chat->setPosition({
-            win.width / 2.f - title->getScaledContentSize().width / 2.f - 16.f,
-            titleY,
-        });
-        addChild(chat, 5);
-        m_titleIcon = chat;
-        breathe(chat, 0.42f, 0.46f, 1.4f);
-    }
-
-    if (auto* gear = makeFrameButton("GJ_optionsBtn_001.png", 28.f,
-            [this] { this->onSettings(); })) {
-        gear->setPosition({win.width - 24.f, titleY});
-        menu->addChild(gear);
     }
 
     ui::ButtonSpec alerts;
@@ -491,56 +490,98 @@ void TwitchRequestsLayer::buildHeader() {
     alerts.tone = ui::tone::cyan;
     if (auto* button = ui::makeButton(alerts, [this] { this->onNotify(); })) {
         button->setID("request-alerts");
-        button->setPosition({74.f, titleY});
+        button->setPosition({72.f, titleY});
         menu->addChild(button);
+        leftEdge = 106.f;
     }
 
 #if defined(GEODE_IS_DESKTOP)
     ui::ButtonSpec overlay;
-    overlay.label = "Overlay";
-    overlay.width = 58.f;
-    overlay.fontScale = 0.34f;
+    overlay.label = "Overlay OBS";
+    overlay.width = 74.f;
+    overlay.fontScale = 0.32f;
     overlay.tone = ui::tone::violet;
     if (auto* button = ui::makeButton(overlay, [this] { this->onStreamOverlay(); })) {
         button->setID("request-overlay");
-        button->setPosition({136.f, titleY});
+        button->setPosition({146.f, titleY});
         menu->addChild(button);
+        leftEdge = 186.f;
     }
 #endif
+
+    float rightEdge = win.width - 14.f;
+    if (auto* gear = makeFrameButton("GJ_optionsBtn_001.png", 26.f, [this] { this->onSettings(); })) {
+        gear->setPosition({win.width - 22.f, titleY});
+        menu->addChild(gear);
+        rightEdge = win.width - 42.f;
+    }
+
+    if (auto* info = paimon::ui::makeInfoButton(
+            "Level Requests",
+            "<cg>Como usar Level Requests:</c>\n"
+            "1. Elige plataforma arriba (Twitch, YouTube, Kick, TikTok o tu pagina Web) y escribe tu canal.\n"
+            "2. Pulsa <cg>Conectar</c>. Los pedidos llegan a la cola de la derecha.\n"
+            "3. Pulsa <cj>Jugar</c> o <cg>Enter</c> para abrir el siguiente nivel.\n"
+            "4. En <cy>Filtros</c> configuras dificultad, video obligatorio y bloqueos.",
+            0.55f)) {
+        info->setPosition({rightEdge - 10.f, titleY});
+        menu->addChild(info);
+        rightEdge -= 28.f;
+    }
 
     ui::ButtonSpec reconnect;
     reconnect.label = "Reconectar";
     reconnect.icon = "GJ_updateBtn_001.png";
-    reconnect.width = 84.f;
-    reconnect.fontScale = 0.34f;
+    reconnect.width = 82.f;
+    reconnect.fontScale = 0.32f;
     reconnect.tone = ui::tone::blue;
     if (auto* button = ui::makeButton(reconnect, [this] {
             TwitchRequestManager::get().restart();
             this->refreshStatus();
         })) {
         button->setID("request-reconnect");
-        button->setPosition({win.width - 90.f, titleY});
+        button->setPosition({rightEdge - 44.f, titleY});
         menu->addChild(button);
+        rightEdge -= 90.f;
     }
 
-    // one tab per platform: pick it and see its connection light at once.
-    float const tabWidth = std::min(330.f, win.width - 150.f);
-    float const tabY = win.height - 47.f;
+    float const centerMid = (leftEdge + rightEdge) * 0.5f;
+    float const centerRoom = std::max(80.f, rightEdge - leftEdge - 26.f);
+    auto* title = CCLabelBMFont::create("Level Requests", "goldFont.fnt");
+    title->limitLabelWidth(centerRoom, 0.70f, 0.36f);
+    title->setPosition({centerMid + 8.f, titleY});
+    addChild(title, 5);
+
+    if (auto* chat = paimon::SpriteHelper::safeCreateWithFrameName("GJ_chatBtn_001.png")) {
+        float const iconScale = 0.40f;
+        chat->setScale(iconScale);
+        chat->setColor(currentAccent());
+        chat->setPosition({
+            title->getPositionX() - title->getScaledContentSize().width / 2.f - 14.f,
+            titleY,
+        });
+        addChild(chat, 5);
+        m_titleIcon = chat;
+        breathe(chat, iconScale, iconScale * 1.1f, 1.4f);
+    }
+
+    float const tabWidth = std::min(350.f, win.width - 130.f);
+    float const tabY = win.height - 46.f;
     std::vector<ui::SegmentBar::Item> tabs;
     for (int index = 0; index < kSelectableCount; ++index) {
         tabs.push_back({platformName(platformFromIndex(index)), true});
     }
-    m_platformTabs = ui::SegmentBar::create(std::move(tabs), {tabWidth, 22.f},
+    m_platformTabs = ui::SegmentBar::create(std::move(tabs), {tabWidth, 21.f},
         kCCMenuHandlerPriority, [this](int index) { this->onSelectPlatform(index); },
         ui::tone::green);
     if (m_platformTabs) {
-        m_platformTabs->setPosition({(win.width - tabWidth) / 2.f, tabY - 11.f});
+        m_platformTabs->setPosition({(win.width - tabWidth) / 2.f, tabY - 10.5f});
         m_platformTabs->select(static_cast<int>(TwitchRequestManager::get().selected()), false);
         addChild(m_platformTabs, 6);
     }
 
-    float const pillWidth = std::min(330.f, win.width - 120.f);
-    float const pillY = win.height - 69.f;
+    float const pillWidth = std::min(350.f, win.width - 100.f);
+    float const pillY = win.height - 67.f;
     auto* pill = CCNode::create();
     pill->setContentSize({pillWidth, 16.f});
     pill->setPosition({(win.width - pillWidth) / 2.f, pillY - 8.f});
@@ -590,13 +631,12 @@ void TwitchRequestsLayer::buildSidePanel() {
     float const inner = kSideWidth - 2.f * kSidePad;
     float const midX = kSideWidth / 2.f;
 
-    // fixed slots from the top; the stats card owns the bottom strip.
-    float const captionY = height - 13.f;
-    float const inputY = height - 34.f;
-    float const commandCaptionY = height - 58.f;
-    float const commandInputY = height - 79.f;
-    float const primaryY = height - 110.f;
-    float const toggleY = height - 135.f;
+    float const captionY = height - 12.f;
+    float const inputY = height - 32.f;
+    float const commandCaptionY = height - 55.f;
+    float const commandInputY = height - 75.f;
+    float const primaryY = height - 104.f;
+    float const toggleY = height - 129.f;
     float const hintY = (kStatsCardBottom + kStatsCardHeight + toggleY - 10.f) / 2.f;
 
     auto& manager = TwitchRequestManager::get();
@@ -614,11 +654,13 @@ void TwitchRequestsLayer::buildSidePanel() {
         m_channelInput->setMaxCharCount(120);
         m_channelInput->setString(manager.channelSetting(platform));
         m_channelInput->setPosition({midX, inputY});
+        m_channelInput->setEnterCallback([this](std::string const&) {
+            if (inputsDiffer()) onPrimary();
+        });
         panel->addChild(m_channelInput, 3);
         m_restSlots.emplace_back(m_channelInput, m_channelInput->getPosition());
     }
 
-    // web mode: the public address sits in a read-only field.
     m_webUrlPlate = CCNode::create();
     m_webUrlPlate->setContentSize({inner, 24.f});
     m_webUrlPlate->setAnchorPoint({0.5f, 0.5f});
@@ -641,20 +683,22 @@ void TwitchRequestsLayer::buildSidePanel() {
     panel->addChild(m_commandCaption, 2);
     m_restSlots.emplace_back(m_commandCaption, m_commandCaption->getPosition());
 
-    m_commandInput = TextInput::create(inner, "Vacio: comandos generales", "chatFont.fnt");
+    m_commandInput = TextInput::create(inner, "Vacio: !req (general)", "chatFont.fnt");
     if (m_commandInput) {
         m_commandInput->setMaxCharCount(400);
         m_commandInput->setString(manager.commandsSetting(platform));
         m_commandInput->setPosition({midX, commandInputY});
+        m_commandInput->setEnterCallback([this](std::string const&) {
+            if (inputsDiffer()) onPrimary();
+        });
         panel->addChild(m_commandInput, 3);
         m_restSlots.emplace_back(m_commandInput, m_commandInput->getPosition());
     }
 
-    // web has no command field, so its link buttons take that room.
     float const halfW = (inner - 6.f) / 2.f;
     m_webMenu = CCMenu::create();
     m_webMenu->setContentSize({inner, 22.f});
-    m_webMenu->setPosition({midX, height - 62.f});
+    m_webMenu->setPosition({midX, height - 59.f});
     m_webMenu->setTouchPriority(childTouchPrio());
     m_webMenu->setVisible(false);
     panel->addChild(m_webMenu, 5);
@@ -663,7 +707,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     copy.label = "Copiar link";
     copy.width = halfW;
     copy.height = 22.f;
-    copy.fontScale = 0.36f;
+    copy.fontScale = 0.35f;
     copy.tone = ui::tone::slate;
     if (auto* button = ui::makeButton(copy, [this] { this->onCopyWebUrl(); })) {
         m_webMenu->addChild(button);
@@ -672,7 +716,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     open.label = "Abrir";
     open.width = halfW;
     open.height = 22.f;
-    open.fontScale = 0.36f;
+    open.fontScale = 0.35f;
     open.tone = ui::tone::cyan;
     if (auto* button = ui::makeButton(open, [this] { this->onOpenWebUrl(); })) {
         m_webMenu->addChild(button);
@@ -684,7 +728,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     m_restSlots.emplace_back(m_webMenu, m_webMenu->getPosition());
 
     m_webVerificationMenu = CCMenu::create();
-    m_webVerificationMenu->setPosition({midX, height - 86.f});
+    m_webVerificationMenu->setPosition({midX, height - 83.f});
     m_webVerificationMenu->setContentSize({inner, 20.f});
     m_webVerificationMenu->setTouchPriority(childTouchPrio());
     m_webVerificationMenu->setVisible(false);
@@ -693,14 +737,17 @@ void TwitchRequestsLayer::buildSidePanel() {
     verify.label = "Verificar cuenta";
     verify.width = inner - 26.f;
     verify.height = 20.f;
-    verify.fontScale = 0.36f;
+    verify.fontScale = 0.35f;
     verify.tone = ui::tone::violet;
     if (auto* button = ui::makeButton(verify, [this] { onVerifyWebAccount(); })) {
         button->setID("web-account-verification-button"_spr);
         m_webVerificationMenu->addChild(button);
     }
     if (auto* info = paimon::ui::makeInfoButton(
-            "Como funciona la verificacion", webAccountVerificationInfo(), .5f)) {
+            "Verificacion de cuenta Paimbnails",
+            "Vincula tu cuenta de Geometry Dash con Paimbnails para autenticar tu pagina "
+            "publica (<cy>flozwer.org/request/...</c>) y habilitar el envio de feedback a los usuarios.",
+            0.5f)) {
         info->setID("web-account-verification-info"_spr);
         m_webVerificationMenu->addChild(info);
     }
@@ -711,8 +758,8 @@ void TwitchRequestsLayer::buildSidePanel() {
     ui::ButtonSpec primary;
     primary.label = "Conectar";
     primary.width = inner;
-    primary.height = 24.f;
-    primary.fontScale = 0.42f;
+    primary.height = 22.f;
+    primary.fontScale = 0.4f;
     primary.tone = ui::tone::green;
     m_primaryBtn = ui::makeButton(primary, [this] { this->onPrimary(); });
     if (m_primaryBtn) {
@@ -721,7 +768,6 @@ void TwitchRequestsLayer::buildSidePanel() {
         menu->addChild(m_primaryBtn);
     }
 
-    // queue + order share one row; stacked they ran into the stats card.
     ui::ButtonSpec queueToggle;
     queueToggle.label = manager.isAccepting() ? "Abiertos" : "Cerrados";
     queueToggle.icon = manager.isAccepting() ? "GJ_completesIcon_001.png" : "GJ_lock_001.png";
@@ -741,7 +787,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     order.icon = "GJ_sortIcon_001.png";
     order.width = halfW;
     order.height = 20.f;
-    order.fontScale = 0.34f;
+    order.fontScale = 0.33f;
     order.tone = manager.isRandomOrder() ? ui::tone::violet : ui::tone::cyan;
     m_orderBtn = ui::makeButton(order, [this] { this->onToggleOrder(); });
     if (m_orderBtn) {
@@ -775,7 +821,7 @@ void TwitchRequestsLayer::buildStatsCard(CCNode* panel, float width) {
     auto makeStat = [&](char const* caption, int col, ccColor3B color) -> CCLabelBMFont* {
         float const cx = col * colW + colW / 2.f;
         auto* cap = CCLabelBMFont::create(caption, "chatFont.fnt");
-        cap->setScale(0.3f);
+        cap->setScale(0.32f);
         cap->setColor(kDesc);
         cap->setPosition({cx, kStatsCardHeight - 8.f});
         card->addChild(cap);
@@ -788,9 +834,9 @@ void TwitchRequestsLayer::buildStatsCard(CCNode* panel, float width) {
         return value;
     };
 
-    m_statReceived = makeStat("Recibidos", 0, {210, 215, 230});
-    m_statPlayed = makeStat("Jugados", 1, {120, 245, 150});
-    m_statSkipped = makeStat("Saltados", 2, {255, 150, 150});
+    m_statReceived = makeStat("Recib.", 0, {210, 215, 230});
+    m_statPlayed = makeStat("Jugad.", 1, {120, 245, 150});
+    m_statSkipped = makeStat("Quit.", 2, {255, 150, 150});
     m_statWait = makeStat("Espera", 3, kGold);
 }
 
@@ -824,7 +870,7 @@ void TwitchRequestsLayer::refreshTabs() {
 void TwitchRequestsLayer::buildQueuePanel() {
     auto win = CCDirector::get()->getWinSize();
     float const height = win.height - kPanelTopGap - kPanelBottom;
-    float const left = kMargin + kSideWidth + 10.f;
+    float const left = kMargin + kSideWidth + 8.f;
     float const width = win.width - left - kMargin;
 
     auto* panel = CCNode::create();
@@ -843,58 +889,70 @@ void TwitchRequestsLayer::buildQueuePanel() {
     queueMenu->setTouchPriority(childTouchPrio());
     panel->addChild(queueMenu, 6);
 
-    // list filter as a sliding selector with live counts.
-    float const tabsWidth = std::min(216.f, width - 128.f);
+    float const selectorW = std::clamp(width * 0.26f, 74.f, 102.f);
+    float const addW = std::clamp(width * 0.18f, 52.f, 68.f);
+    float const tabsWidth = std::max(90.f, width - selectorW - addW - 26.f);
+
     m_viewTabs = ui::SegmentBar::create(
-        {{"Todos"}, {"Pendientes"}, {"Revisados"}}, {tabsWidth, 20.f}, childTouchPrio(),
+        {{"Todos"}, {"Pend."}, {"Rev."}}, {tabsWidth, 20.f}, childTouchPrio(),
         [this](int index) { this->onSelectView(index); }, ui::tone::cyan);
     if (m_viewTabs) {
-        m_viewTabs->setPosition({10.f, height - 26.f});
+        m_viewTabs->setPosition({8.f, height - 25.f});
         m_viewTabs->select(static_cast<int>(m_requestView), false);
         panel->addChild(m_viewTabs, 5);
     }
 
+    ui::ButtonSpec quickAdd;
+    quickAdd.label = "+ Manual";
+    quickAdd.width = addW;
+    quickAdd.height = 20.f;
+    quickAdd.fontScale = 0.32f;
+    quickAdd.tone = ui::tone::green;
+    if (auto* addBtn = ui::makeButton(quickAdd, [this] { this->onQueueTools(false); })) {
+        addBtn->setID("request-quick-add");
+        addBtn->setPosition({width - 8.f - selectorW - 4.f - addW / 2.f, height - 15.f});
+        queueMenu->addChild(addBtn);
+    }
+
     ui::ButtonSpec selector;
     selector.label = "Cola: Todas";
-    selector.width = 104.f;
+    selector.width = selectorW;
     selector.height = 20.f;
-    selector.fontScale = 0.34f;
+    selector.fontScale = 0.32f;
     selector.tone = ui::tone::slate;
     m_queueSelectBtn = ui::makeButton(selector, [this] { onQueueSelection(); });
     if (m_queueSelectBtn) {
         m_queueSelectBtn->setID("request-queue-selector");
-        m_queueSelectBtn->setPosition({width - 10.f - 52.f, height - 16.f});
+        m_queueSelectBtn->setPosition({width - 8.f - selectorW / 2.f, height - 15.f});
         queueMenu->addChild(m_queueSelectBtn);
     }
 
-    float const searchY = height - 42.f;
-    float const searchLeft = 32.f;
-    float const sweepWidth = 94.f;
-    float const searchRight = width - 10.f - sweepWidth - 6.f - 22.f;
+    float const searchY = height - 39.f;
+    float const searchLeft = 30.f;
+    float const sweepWidth = std::clamp(width * 0.24f, 68.f, 92.f);
+    float const searchRight = width - 8.f - sweepWidth - 6.f - 22.f;
     if (auto* glass = paimon::SpriteHelper::safeCreateWithFrameName("gj_findBtn_001.png")) {
-        glass->setScale(16.f / std::max(glass->getContentSize().height, 1.f));
-        glass->setPosition({20.f, searchY});
+        glass->setScale(15.f / std::max(glass->getContentSize().height, 1.f));
+        glass->setPosition({18.f, searchY});
         panel->addChild(glass, 3);
     }
-    // gd's default 30pt input height crowds the header row.
-    constexpr float kSearchScale = 0.8f;
-    float const searchW = searchRight - searchLeft;
-    m_searchInput = TextInput::create(searchW / kSearchScale, "Buscar nombre, ID o pedidor", "chatFont.fnt");
+    constexpr float kSearchScale = 0.78f;
+    float const searchW = std::max(60.f, searchRight - searchLeft);
+    m_searchInput = TextInput::create(searchW / kSearchScale, "Buscar nombre, ID o usuario", "chatFont.fnt");
     if (m_searchInput) {
+        paimon::ui::enableUnicodeTextInput(m_searchInput, CommonFilter::Text);
         m_searchInput->setMaxCharCount(60);
         m_searchInput->setScale(kSearchScale);
         m_searchInput->setPosition({searchLeft + searchW / 2.f, searchY});
-        m_searchInput->setCommonFilter(CommonFilter::Text);
         m_searchInput->setCallback([this](std::string const&) { this->onSearchChanged(); });
         panel->addChild(m_searchInput, 3);
     }
 
-    // native round close button; it appears only while there is text to clear.
-    m_clearSearchBtn = makeFrameButton("GJ_closeBtn_001.png", 18.f,
+    m_clearSearchBtn = makeFrameButton("GJ_closeBtn_001.png", 17.f,
         [this] { this->onClearSearch(); });
     if (m_clearSearchBtn) {
         m_clearSearchBtn->setID("request-search-clear");
-        m_clearSearchBtn->setPosition({searchRight + 12.f, searchY});
+        m_clearSearchBtn->setPosition({searchRight + 11.f, searchY});
         m_clearSearchBtn->setVisible(false);
         queueMenu->addChild(m_clearSearchBtn);
     }
@@ -902,33 +960,32 @@ void TwitchRequestsLayer::buildQueuePanel() {
     ui::ButtonSpec sweep;
     sweep.label = "Limpiar";
     sweep.width = sweepWidth;
-    sweep.height = 20.f;
-    sweep.fontScale = 0.34f;
+    sweep.height = 19.f;
+    sweep.fontScale = 0.32f;
     sweep.tone = ui::tone::slate;
     m_sweepBtn = ui::makeButton(sweep, [this] { this->onSweepReviewed(); });
     if (m_sweepBtn) {
         m_sweepBtn->setID("request-sweep-reviewed");
-        m_sweepBtn->setPosition({width - 10.f - sweepWidth / 2.f, searchY});
+        m_sweepBtn->setPosition({width - 8.f - sweepWidth / 2.f, searchY});
         queueMenu->addChild(m_sweepBtn);
     }
 
-    // footer strip: queue counters on the left, the level on stream on the right.
     float const stripY = 4.f;
-    if (auto* strip = paimon::ui::makeInset({width - 20.f, kStripHeight}, 110)) {
-        strip->setPosition({10.f, stripY});
+    if (auto* strip = paimon::ui::makeInset({width - 16.f, kStripHeight}, 120)) {
+        strip->setPosition({8.f, stripY});
         panel->addChild(strip, 1);
     }
     m_queueLabel = CCLabelBMFont::create("", "chatFont.fnt");
     m_queueLabel->setAnchorPoint({0.f, 0.5f});
     m_queueLabel->setColor(kDesc);
-    m_queueLabel->setScale(0.34f);
-    m_queueLabel->setPosition({18.f, stripY + kStripHeight / 2.f});
+    m_queueLabel->setScale(0.36f);
+    m_queueLabel->setPosition({15.f, stripY + kStripHeight / 2.f});
     panel->addChild(m_queueLabel, 2);
 
     m_nowPlaying = CCNode::create();
-    m_nowPlaying->setPosition({width - 18.f, stripY + kStripHeight / 2.f});
+    m_nowPlaying->setPosition({width - 14.f, stripY + kStripHeight / 2.f});
     m_nowPlaying->setVisible(false);
-    panel->addChild(m_nowPlaying, 2);
+    panel->addChild(m_nowPlaying, 3);
     if (auto* icon = paimon::SpriteHelper::safeCreateWithFrameName("edit_upBtn_001.png")) {
         icon->setRotation(90.f);
         icon->setScale(9.f / std::max(icon->getContentSize().height, 1.f));
@@ -943,12 +1000,12 @@ void TwitchRequestsLayer::buildQueuePanel() {
     m_nowPlaying->addChild(m_nowPlayingLabel, 1);
 
     float const listBottom = stripY + kStripHeight + 4.f;
-    m_listWidth = width - 20.f;
+    m_listWidth = width - 16.f;
     m_listHeight = height - kQueueHeaderHeight - listBottom;
 
     m_rowsHost = CCNode::create();
     m_rowsHost->setContentSize({m_listWidth, m_listHeight});
-    m_rowsHost->setPosition({10.f, listBottom});
+    m_rowsHost->setPosition({8.f, listBottom});
     panel->addChild(m_rowsHost, 1);
 
     enterBy(panel, {win.width - left + 8.f, 0.f}, 0.1f);
@@ -960,15 +1017,22 @@ void TwitchRequestsLayer::refreshNowPlaying() {
     auto& manager = TwitchRequestManager::get();
     auto requests = manager.requests();
 
-    // the current level on stream: the newest played request, if any.
+    // Most recently played request inside the selected queue (by playedAt, tie-break by entryID).
+    int64_t bestEntryID = 0;
+    int64_t bestPlayedAt = -1;
     int level = 0;
     std::string name;
     std::string requester;
     for (auto const& request : requests) {
-        if (!request.played) continue;
-        level = request.levelID;
-        requester = request.requester;
-        name = cachedLevelName(request.levelID);
+        if (!manager.inSelectedQueue(request) || !request.played) continue;
+        if (request.playedAt > bestPlayedAt
+            || (request.playedAt == bestPlayedAt && request.entryID > bestEntryID)) {
+            bestPlayedAt = request.playedAt;
+            bestEntryID = request.entryID;
+            level = request.levelID;
+            requester = request.requester;
+            name = cachedLevelName(request.levelID);
+        }
     }
 
     if (level == 0) {
@@ -977,19 +1041,23 @@ void TwitchRequestsLayer::refreshNowPlaying() {
             m_lastQueueText.clear();
         }
         m_nowPlayingLevel = 0;
+        m_nowPlayingEntryID = 0;
         return;
     }
 
-    if (level == m_nowPlayingLevel && m_nowPlaying->isVisible()) return;
+    if (bestEntryID == m_nowPlayingEntryID && level == m_nowPlayingLevel && m_nowPlaying->isVisible()) {
+        return;
+    }
+    m_nowPlayingEntryID = bestEntryID;
     m_nowPlayingLevel = level;
     m_nowPlaying->setVisible(true);
     m_lastQueueText.clear();
 
-    auto const text = fmt::format("En pantalla: {}  @{}",
-        name.empty() ? fmt::format("ID {}", level) : shorten(name, 22),
-        shorten(requester, 12));
+    auto const text = fmt::format("Ultimo: {}  @{}",
+        name.empty() ? fmt::format("ID {}", level) : shorten(name, 20),
+        shorten(requester, 11));
     m_nowPlayingLabel->setString(text.c_str());
-    m_nowPlayingLabel->limitLabelWidth(m_listWidth * 0.46f, 0.3f, 0.2f);
+    m_nowPlayingLabel->limitLabelWidth(m_listWidth * 0.45f, 0.3f, 0.18f);
     if (auto* icon = m_nowPlaying->getChildByTag(kNowPlayingIconTag)) {
         icon->setPosition({-m_nowPlayingLabel->getScaledContentSize().width - 8.f, 0.f});
     }
@@ -1024,11 +1092,10 @@ void TwitchRequestsLayer::buildFooter() {
     dock->setPosition({win.width / 2.f, 22.f});
     addChild(dock, 10);
 
-    if (auto* backing = paimon::ui::makeInset({dockWidth, 38.f}, 110)) {
+    if (auto* backing = paimon::ui::makeInset({dockWidth, 38.f}, 115)) {
         dock->addChild(backing, -1);
     }
 
-    // children are placed from the dock's bottom-left corner.
     auto* menu = CCMenu::create();
     menu->setContentSize({dockWidth, 38.f});
     menu->setPosition({0.f, 0.f});
@@ -1038,6 +1105,7 @@ void TwitchRequestsLayer::buildFooter() {
         ui::ButtonSpec spec;
         std::function<void()> action;
         char const* id;
+        bool isOpenAll = false;
     };
     std::vector<Entry> entries;
 
@@ -1046,40 +1114,49 @@ void TwitchRequestsLayer::buildFooter() {
     next.icon = "edit_upBtn_001.png";
     next.iconRotation = 90.f;
     next.badge = "Enter";
-    next.width = 172.f;
+    next.width = 166.f;
     next.height = 28.f;
-    next.fontScale = 0.44f;
+    next.fontScale = 0.42f;
     next.tone = ui::tone::green;
     entries.push_back({next, [this] { this->onPlayNext(); }, "request-play-next"});
 
+    ui::ButtonSpec openGD;
+    openGD.label = "Abrir en GD";
+    openGD.icon = "GJ_playBtn2_001.png";
+    openGD.width = 96.f;
+    openGD.height = 24.f;
+    openGD.fontScale = 0.36f;
+    openGD.tone = ui::tone::cyan;
+    entries.push_back({openGD, [this] { this->onOpenAllPendingInGD(); }, "request-open-gd", true});
+
     ui::ButtonSpec manage;
-    manage.label = "Gestionar";
+    manage.label = "Herramientas";
     manage.icon = "GJ_hammerIcon_001.png";
     manage.width = 96.f;
     manage.height = 24.f;
-    manage.fontScale = 0.38f;
+    manage.fontScale = 0.36f;
     manage.tone = ui::tone::slate;
-    entries.push_back({manage, [this] { this->onQueueTools(); }, "request-queue-tools"});
+    entries.push_back({manage, [this] { this->onQueueTools(true); }, "request-queue-tools"});
 
     ui::ButtonSpec filters;
     filters.label = "Filtros";
     filters.icon = "GJ_filterIcon_001.png";
-    filters.width = 84.f;
+    filters.width = 80.f;
     filters.height = 24.f;
-    filters.fontScale = 0.38f;
+    filters.fontScale = 0.36f;
     filters.tone = ui::tone::blue;
     entries.push_back({filters, [this] { this->onFilters(); }, "request-filters"});
 
     ui::ButtonSpec sources;
     sources.label = "Origenes";
     sources.icon = "GJ_menuBtn_001.png";
-    sources.width = 90.f;
+    sources.width = 86.f;
     sources.height = 24.f;
-    sources.fontScale = 0.38f;
+    sources.fontScale = 0.36f;
     sources.tone = ui::tone::violet;
     entries.push_back({sources, [this] { onSources(); }, "request-sources"});
 
-    constexpr float kGap = 10.f;
+    constexpr float kGap = 8.f;
     float total = kGap * static_cast<float>(entries.size() - 1);
     for (auto const& entry : entries) total += entry.spec.width;
     float const fit = std::min(1.f, (dockWidth - 16.f) / total);
@@ -1091,6 +1168,7 @@ void TwitchRequestsLayer::buildFooter() {
             button->setID(entry.id);
             button->setPosition({cursor + entry.spec.width / 2.f, 19.f});
             menu->addChild(button);
+            if (entry.isOpenAll) m_openAllBtn = button;
         }
         cursor += entry.spec.width + kGap * fit;
     }
@@ -1123,7 +1201,7 @@ void TwitchRequestsLayer::refreshStatus() {
             ? m_statusLabel->getParent()->getContentSize().width - 32.f
             : 260.f;
         m_statusLabel->setString(m_lastStatus.c_str());
-        m_statusLabel->limitLabelWidth(std::max(60.f, labelWidth), 0.4f, 0.24f);
+        m_statusLabel->limitLabelWidth(std::max(60.f, labelWidth), 0.4f, 0.22f);
 
         if (m_statusDot) {
             m_statusDot->removeAllChildren();
@@ -1162,14 +1240,14 @@ void TwitchRequestsLayer::refreshStatus() {
         std::string hint;
         if (web) {
             hint = manager.webEnabled()
-                ? "Comparte tu link: los niveles entran en esta cola"
-                : "Activa la pagina para recibir niveles desde la web";
+                ? "Comparte tu link: entra en tu cola web"
+                : "Activa la pagina para recibir desde web";
         } else if (manager.isActive(platform)) {
             auto const& config = manager.routing().platforms[static_cast<size_t>(platform)];
-            hint = config.commandsEnabled ? fmt::format("{} 12345 descripcion", firstCommand())
-                : "Comandos apagados; configura canjes en Origenes";
+            hint = config.commandsEnabled ? fmt::format("{} <ID> <nota>", firstCommand())
+                : "Comandos apagados; usa canjes en Origenes";
         } else {
-            hint = fmt::format("Vacio: {} no se lee", platformName(platform));
+            hint = fmt::format("Vacio: {} no se escucha", platformName(platform));
         }
         m_hintLabel->setString(hint.c_str());
         m_hintLabel->limitLabelWidth(kSideWidth - 2.f * kSidePad, kHintScale, 0.22f);
@@ -1185,8 +1263,8 @@ void TwitchRequestsLayer::refreshQueueHeader() {
     if (m_viewTabs) {
         std::array<std::string, 3> const labels{
             fmt::format("Todos {}", total),
-            fmt::format("Pendientes {}", pending),
-            fmt::format("Revisados {}", reviewed),
+            fmt::format("Pend. {}", pending),
+            fmt::format("Rev. {}", reviewed),
         };
         for (int index = 0; index < 3; ++index) {
             auto& last = m_lastViewLabels[static_cast<size_t>(index)];
@@ -1197,12 +1275,12 @@ void TwitchRequestsLayer::refreshQueueHeader() {
     }
 
     if (m_queueLabel) {
-        auto text = fmt::format("{} sin revisar  -  {}/{} en cola",
+        auto text = fmt::format("{} pend.  |  {}/{}",
             pending, manager.requestCount(), manager.maxQueueSize());
         if (auto summary = filterSummary(manager.filters()); !summary.empty()) {
-            text += "  -  " + summary;
+            text += "  |  " + summary;
             if (manager.filters().hasLevelFilters()) {
-                text += fmt::format(" ({} ocultos)", manager.filteredCount());
+                text += fmt::format(" ({} oc.)", manager.filteredCount());
             }
         }
         bool const sharing = m_nowPlaying && m_nowPlaying->isVisible();
@@ -1210,15 +1288,15 @@ void TwitchRequestsLayer::refreshQueueHeader() {
         if (m_lastQueueText != key) {
             bool const first = m_lastQueueText.empty();
             m_lastQueueText = key;
-            float const room = sharing ? m_listWidth * 0.5f - 12.f : m_listWidth - 16.f;
-            fitLabel(m_queueLabel, text, room, 0.34f);
+            float const room = sharing ? m_listWidth * 0.52f - 10.f : m_listWidth - 14.f;
+            fitLabel(m_queueLabel, text, room, 0.36f);
             if (!first) pulse(m_queueLabel, m_queueLabel->getScale());
         }
     }
 
     if (m_queueSelectBtn) {
         auto name = manager.selectedQueue().empty() ? "Todas" : manager.selectedQueue();
-        ui::setLabel(m_queueSelectBtn, "Cola: " + shorten(name, 14));
+        ui::setLabel(m_queueSelectBtn, "Cola: " + shorten(name, 12));
     }
 
     if (m_sweepBtn && m_lastReviewed != reviewed) {
@@ -1226,6 +1304,10 @@ void TwitchRequestsLayer::refreshQueueHeader() {
         ui::setLabel(m_sweepBtn, reviewed > 0 ? fmt::format("Limpiar ({})", reviewed) : "Limpiar");
         ui::setMuted(m_sweepBtn, reviewed == 0);
         ui::setTone(m_sweepBtn, reviewed > 0 ? ui::tone::red : ui::tone::slate);
+    }
+
+    if (m_openAllBtn) {
+        ui::setMuted(m_openAllBtn, pending == 0);
     }
 }
 
@@ -1279,12 +1361,12 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
     char const* decoFrame = searching ? "GJ_searchBtn_001.png"
         : (allFiltered ? "GJ_filterIcon_001.png" : "GJ_chatBtn_001.png");
     if (auto* deco = paimon::SpriteHelper::safeCreateWithFrameName(decoFrame)) {
-        deco->setScale(0.7f);
-        deco->setOpacity(120);
+        deco->setScale(0.68f);
+        deco->setOpacity(130);
         deco->setColor(currentAccent());
-        deco->setPosition({cx, cy + 34.f});
+        deco->setPosition({cx, cy + 32.f});
         m_rowsHost->addChild(deco);
-        breathe(deco, 0.66f, 0.74f, 1.3f);
+        breathe(deco, 0.64f, 0.72f, 1.3f);
     }
 
     char const* emptyText = searching ? "Sin coincidencias"
@@ -1292,11 +1374,11 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
             : (emptyView ? (m_requestView == RequestView::Pending ? "Sin pendientes" : "Sin revisados")
                 : "Todavia no hay requests"));
     auto* empty = CCLabelBMFont::create(emptyText, "bigFont.fnt");
-    empty->setScale(0.44f);
-    empty->setColor({210, 215, 230});
-    empty->setPosition({cx, cy + 4.f});
+    empty->setScale(0.42f);
+    empty->setColor({220, 225, 240});
+    empty->setPosition({cx, cy + 3.f});
     m_rowsHost->addChild(empty);
-    pulse(empty, 0.44f);
+    pulse(empty, 0.42f);
 
     auto& manager = TwitchRequestManager::get();
     std::string hintText;
@@ -1307,18 +1389,18 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
     } else if (emptyView) {
         hintText = "Cambia de pestaña para ver el resto";
     } else {
-        hintText = fmt::format("Escribe {} y una ID en tu chat", firstCommand());
+        hintText = fmt::format("Escribe {} y una ID en tu chat o agrega uno", firstCommand());
     }
     auto* hint = CCLabelBMFont::create(hintText.c_str(), "chatFont.fnt");
-    hint->setScale(0.38f);
+    hint->setScale(0.42f);
     hint->setColor(kDesc);
+    hint->limitLabelWidth(m_listWidth - 20.f, 0.42f, 0.24f);
     hint->setPosition({cx, cy - 12.f});
     m_rowsHost->addChild(hint);
 
-    // one clear way out of every empty state.
     ui::ButtonSpec spec;
-    spec.width = 130.f;
-    spec.height = 20.f;
+    spec.width = 134.f;
+    spec.height = 22.f;
     spec.fontScale = 0.36f;
     std::function<void()> action;
     if (searching) {
@@ -1334,10 +1416,10 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
         spec.tone = ui::tone::cyan;
         action = [this] { this->onSelectView(0); };
     } else {
-        spec.label = "Agregar a mano";
+        spec.label = "Agregar nivel";
         spec.icon = "GJ_plusBtn_001.png";
         spec.tone = ui::tone::green;
-        action = [this] { this->onQueueTools(); };
+        action = [this] { this->onQueueTools(false); };
     }
     auto* menu = CCMenu::create();
     menu->setPosition({0.f, 0.f});
@@ -1380,7 +1462,8 @@ void TwitchRequestsLayer::rebuildRows() {
             auto const& request = requests[index];
             bool const hit = matchesQuery(cachedLevelName(request.levelID), m_searchQuery)
                 || matchesQuery(request.requester, m_searchQuery)
-                || matchesQuery(std::to_string(request.levelID), m_searchQuery);
+                || matchesQuery(std::to_string(request.levelID), m_searchQuery)
+                || matchesQuery(requestNote(request), m_searchQuery);
             if (!hit) continue;
         }
         visible.push_back(index);
@@ -1394,8 +1477,16 @@ void TwitchRequestsLayer::rebuildRows() {
         return;
     }
 
+    // Show pinned pending entries first visually too so queue order matches Play Next.
+    std::stable_sort(visible.begin(), visible.end(), [&requests](size_t a, size_t b) {
+        bool const pa = !requests[a].played && requests[a].pinned;
+        bool const pb = !requests[b].played && requests[b].pinned;
+        return pa && !pb;
+    });
+
     m_scroll = ScrollLayer::create({m_listWidth, m_listHeight});
     if (!m_scroll) return;
+    m_scroll->enableScrollWheel(false);
     m_scroll->setAnchorPoint({0.f, 0.f});
     m_scroll->setPosition({0.f, 0.f});
     m_rowsHost->addChild(m_scroll);
@@ -1406,7 +1497,6 @@ void TwitchRequestsLayer::rebuildRows() {
     auto* content = m_scroll->m_contentLayer;
     content->setContentSize({m_listWidth, contentHeight});
 
-    // the request "play next" will open, so the streamer sees what comes up.
     std::optional<size_t> upNext;
     if (!manager.isRandomOrder()) upNext = manager.nextPendingIndex();
 
@@ -1421,7 +1511,7 @@ void TwitchRequestsLayer::rebuildRows() {
         });
         content->addChild(row);
         if (animate) {
-            enterBy(row, {26.f, 0.f}, std::min(0.035f * static_cast<float>(slot), 0.3f), true);
+            enterBy(row, {26.f, 0.f}, std::min(0.03f * static_cast<float>(slot), 0.25f), true);
         }
     }
 
@@ -1433,7 +1523,7 @@ void TwitchRequestsLayer::rebuildRows() {
 }
 
 CCNode* TwitchRequestsLayer::buildRow(
-    size_t index,
+    size_t,
     size_t position,
     LevelRequest const& request,
     float width,
@@ -1443,19 +1533,26 @@ CCNode* TwitchRequestsLayer::buildRow(
     row->setAnchorPoint({0.f, 0.f});
     row->setContentSize({width, kRowHeight});
 
-    if (auto* plate = makePlate(width, kRowHeight, request.played ? 140 : 240)) {
+    bool const alt = (position % 2) == 0;
+    GLubyte const bgAlpha = request.played ? 115 : (alt ? 215 : 245);
+    if (auto* plate = makePlate(width, kRowHeight, bgAlpha)) {
         plate->setPosition({0.f, 0.f});
         if (isNext) {
-            if (auto* tinted = typeinfo_cast<CCNodeRGBA*>(plate)) tinted->setColor({190, 255, 205});
+            if (auto* tinted = typeinfo_cast<CCNodeRGBA*>(plate)) tinted->setColor({185, 255, 200});
+        } else if (request.pinned && !request.played) {
+            if (auto* tinted = typeinfo_cast<CCNodeRGBA*>(plate)) tinted->setColor({255, 232, 165});
+        } else if (alt && !request.played) {
+            if (auto* tinted = typeinfo_cast<CCNodeRGBA*>(plate)) tinted->setColor({220, 228, 245});
         }
         row->addChild(plate, -1);
     }
-    if (isNext) {
-        if (auto* bar = paimon::SpriteHelper::createRoundedRect(
-                3.f, kRowHeight - 14.f, 1.5f, ccc4FFromccc3B(kNextBar))) {
-            bar->setPosition({4.f, 7.f});
-            row->addChild(bar, 3);
-        }
+
+    ccColor3B const barColor = isNext ? kNextBar
+        : (request.pinned && !request.played ? kGold : platformAccent(request.platform));
+    if (auto* bar = paimon::SpriteHelper::createRoundedRect(
+            3.f, kRowHeight - 12.f, 1.5f, ccc4FFromccc3B(barColor))) {
+        bar->setPosition({4.f, 6.f});
+        row->addChild(bar, 3);
     }
 
     float const midY = kRowHeight / 2.f;
@@ -1463,7 +1560,7 @@ CCNode* TwitchRequestsLayer::buildRow(
         auto* check = paimon::SpriteHelper::safeCreateWithFrameName("GJ_checkOn_001.png");
         if (!check) check = paimon::SpriteHelper::safeCreateWithFrameName("GJ_completesIcon_001.png");
         if (check) {
-            check->setScale(14.f / std::max(check->getContentSize().height, 1.f));
+            check->setScale(13.f / std::max(check->getContentSize().height, 1.f));
             check->setPosition({15.f, midY + 7.f});
             row->addChild(check, 2);
         }
@@ -1476,7 +1573,7 @@ CCNode* TwitchRequestsLayer::buildRow(
         row->addChild(percent, 2);
     } else {
         auto* label = CCLabelBMFont::create(fmt::format("{}", position).c_str(), "goldFont.fnt");
-        label->setScale(0.34f);
+        label->setScale(0.36f);
         label->setPosition({15.f, midY});
         row->addChild(label, 2);
     }
@@ -1486,57 +1583,75 @@ CCNode* TwitchRequestsLayer::buildRow(
 
     if (auto* face = GJDifficultySprite::create(
             brief ? brief->difficulty : 0, GJDifficultyName::Short)) {
-        face->setScale(0.5f);
-        face->setPosition({34.f, midY});
+        face->setScale(0.48f);
+        face->setPosition({36.f, midY + (brief && brief->stars > 0 ? 4.f : 0.f)});
         row->addChild(face, 2);
     }
+    if (brief && brief->stars > 0) {
+        auto* stars = CCLabelBMFont::create(fmt::format("{}*", brief->stars).c_str(), "bigFont.fnt");
+        stars->setScale(0.24f);
+        stars->setColor(kGold);
+        stars->setPosition({36.f, 9.f});
+        row->addChild(stars, 2);
+    }
 
-    // action area on the right: play, then a fixed 3x2 grid of small tools.
-    constexpr float kPlayW = 38.f;
-    constexpr float kTileW = 22.f;
-    constexpr float kTilePitch = 24.f;
-    float const playX = width - 6.f - kPlayW / 2.f;
-    float const gridRight = width - 6.f - kPlayW - 5.f - kTileW / 2.f;
-    float const gridLeft = gridRight - 2.f * kTilePitch - kTileW / 2.f;
+    // One crisp horizontal strip of 4 buttons on the right.
+    constexpr float kPlayH = 26.f;
+    constexpr float kTrashH = 19.f;
+    constexpr float kCircle = 0.56f;
+    float const delX = width - 16.f;
+    float const revX = delX - 24.f;
+    float const infoX = revX - 24.f;
+    float const playX = infoX - 26.f;
 
-    float const textLeft = 50.f;
-    float const textWidth = gridLeft - 6.f - textLeft;
+    float const textLeft = 52.f;
+    float const textRight = playX - 18.f;
+    float const textWidth = std::max(60.f, textRight - textLeft);
     auto const note = requestNote(request);
 
     std::string name = brief && brief->found
         ? brief->name
         : (brief ? "Nivel no encontrado" : "Cargando...");
     float const nameY = kRowHeight - 13.f;
-    auto* nameLabel = CCLabelBMFont::create(shorten(name, 30).c_str(), "bigFont.fnt");
-    nameLabel->setAnchorPoint({0.f, 0.5f});
-    nameLabel->limitLabelWidth(textWidth, 0.46f, 0.24f);
-    nameLabel->setPosition({textLeft, nameY});
-    row->addChild(nameLabel, 2);
 
-    float const starX = textLeft + nameLabel->getScaledContentSize().width + 6.f;
-    if (brief && brief->stars > 0 && starX + 24.f < textLeft + textWidth) {
-        auto* stars = CCLabelBMFont::create(
-            fmt::format("{}", brief->stars).c_str(), "bigFont.fnt");
-        stars->setAnchorPoint({0.f, 0.5f});
-        stars->setScale(0.3f);
-        stars->setColor(kGold);
-        stars->setPosition({starX, nameY});
-        row->addChild(stars, 2);
-
-        if (auto* icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png")) {
-            icon->setScale(0.42f);
-            icon->setAnchorPoint({0.f, 0.5f});
-            icon->setPosition({starX + stars->getScaledContentSize().width + 2.f, nameY});
-            row->addChild(icon, 2);
-        }
+    // Reserve small room at right edge of line 1 for status tags (SIGUIENTE / FIJADO / VIDEO).
+    std::string badgeText;
+    ccColor3B badgeColor = kGold;
+    if (isNext) {
+        badgeText = "[SIGUIENTE]";
+        badgeColor = kNextBar;
+    } else if (request.pinned && !request.played) {
+        badgeText = "[FIJADO]";
+        badgeColor = kGold;
+    } else if (!request.videoUrl.empty()) {
+        badgeText = "[VIDEO]";
+        badgeColor = {110, 215, 255};
     }
 
-    float const metaY = 25.f;
+    float badgeRoom = 0.f;
+    if (!badgeText.empty() && textWidth > 110.f) {
+        auto* badge = CCLabelBMFont::create(badgeText.c_str(), "bigFont.fnt");
+        badge->setAnchorPoint({1.f, 0.5f});
+        badge->setColor(badgeColor);
+        badge->setScale(0.24f);
+        badge->setPosition({textRight, nameY});
+        row->addChild(badge, 2);
+        badgeRoom = badge->getScaledContentSize().width + 5.f;
+    }
+
+    if (auto* nameLabel = paimon::ui::createUnicodeLabel(shorten(name, 28), "bigFont.fnt")) {
+        nameLabel->setAnchorPoint({0.f, 0.5f});
+        nameLabel->setLimitLabelWidth(std::max(40.f, textWidth - badgeRoom), 0.44f, 0.22f);
+        nameLabel->setPosition({textLeft, nameY});
+        row->addChild(nameLabel, 2);
+    }
+
+    float const metaY = 27.f;
     auto* idLabel = CCLabelBMFont::create(
         fmt::format("ID {}", request.levelID).c_str(), "bigFont.fnt");
     idLabel->setAnchorPoint({0.f, 0.5f});
     idLabel->setColor(kDesc);
-    idLabel->limitLabelWidth(textWidth * 0.5f, 0.26f, 0.16f);
+    idLabel->limitLabelWidth(textWidth * 0.46f, 0.27f, 0.16f);
     idLabel->setPosition({textLeft, metaY});
     row->addChild(idLabel, 2);
 
@@ -1544,14 +1659,12 @@ CCNode* TwitchRequestsLayer::buildRow(
     if (brief && !brief->author.empty()) {
         auto* authorLabel = CCLabelBMFont::create("", "goldFont.fnt");
         authorLabel->setAnchorPoint({0.f, 0.5f});
-        if (fitLabel(authorLabel, "por " + brief->author,
-                textLeft + textWidth - authorX, 0.3f)) {
+        if (fitLabel(authorLabel, "por " + brief->author, textRight - authorX, 0.31f)) {
             authorLabel->setPosition({authorX, metaY});
             row->addChild(authorLabel, 2);
         }
     }
 
-    // requester first, then where and when the request came from.
     float const detailY = 11.f;
     auto requesterText = "@" + shorten(
         request.requester, request.platform == Platform::Web ? 11 : 14);
@@ -1561,7 +1674,7 @@ CCNode* TwitchRequestsLayer::buildRow(
     auto* requesterLabel = CCLabelBMFont::create(requesterText.c_str(), "bigFont.fnt");
     requesterLabel->setAnchorPoint({0.f, 0.5f});
     requesterLabel->setColor(platformAccent(request.platform));
-    requesterLabel->limitLabelWidth(textWidth * 0.55f, 0.28f, 0.18f);
+    requesterLabel->limitLabelWidth(textWidth * 0.50f, 0.28f, 0.18f);
     requesterLabel->setPosition({textLeft, detailY});
     row->addChild(requesterLabel, 2);
 
@@ -1571,11 +1684,12 @@ CCNode* TwitchRequestsLayer::buildRow(
         : source;
     if (auto ago = timeAgo(request.receivedAt); !ago.empty()) details += " - " + ago;
     if (!note.empty()) details += " - " + note;
+
     float const detailX = textLeft + requesterLabel->getScaledContentSize().width + 6.f;
     auto* detailsLabel = CCLabelBMFont::create("", "chatFont.fnt");
-    detailsLabel->setAnchorPoint({0.f, .5f});
+    detailsLabel->setAnchorPoint({0.f, 0.5f});
     detailsLabel->setColor(kDesc);
-    if (fitLabel(detailsLabel, details, textLeft + textWidth - detailX, .3f)) {
+    if (fitLabel(detailsLabel, details, textRight - detailX, 0.36f)) {
         detailsLabel->setPosition({detailX, detailY});
         row->addChild(detailsLabel, 2);
     }
@@ -1586,46 +1700,26 @@ CCNode* TwitchRequestsLayer::buildRow(
     row->addChild(menu, 5);
 
     auto const entryID = request.entryID;
-
     auto place = [&](CCMenuItemSpriteExtra* button, float x, float y) {
         if (!button) return;
         button->setPosition({x, y});
         menu->addChild(button);
     };
 
-    place(makeFrameButton("GJ_playBtn2_001.png", 34.f,
+    place(makeFrameButton("GJ_playBtn2_001.png", kPlayH,
         [this, entryID] { this->playRequest(entryID); }), playX, midY);
-
-    // fixed slots so Delete and Video never move between rows.
-    float const columnX[3] = {gridLeft + kTileW / 2.f, gridLeft + kTileW / 2.f + kTilePitch, gridRight};
-    float const rowY[2] = {midY + 11.f, midY - 11.f};
-    constexpr float kCircle = 0.5f;
-
-    if (index > 0) {
-        place(makeCircleButton("GJ_arrow_01_001.png", CircleBaseColor::Cyan, kCircle,
-            [this, entryID] { this->moveRequestToFront(entryID); }, 90.f), columnX[0], rowY[0]);
-    }
-    if (!note.empty()) {
-        place(makeCircleButton("GJ_infoIcon_001.png", CircleBaseColor::Blue, kCircle,
-            [this, entryID] { this->openMessage(entryID); }), columnX[1], rowY[0]);
-    }
-    if (!request.videoUrl.empty()) {
-        place(makeFrameButton("gj_ytIcon_001.png", 17.f,
-            [this, url = request.videoUrl] { this->openVideo(url); }), columnX[2], rowY[0]);
-    }
+    place(makeCircleButton("GJ_infoIcon_001.png", CircleBaseColor::Blue, kCircle,
+        [this, entryID] { this->openMessage(entryID); }), infoX, midY);
     place(makeCircleButton(
         request.played ? "GJ_undoBtn_001.png" : "GJ_completesIcon_001.png",
         request.played ? CircleBaseColor::Gray : CircleBaseColor::Green, kCircle,
-        [this, entryID] { this->toggleReviewed(entryID); }), columnX[0], rowY[1]);
-    place(makeCircleButton("GJ_duplicateBtn_001.png", CircleBaseColor::Gray, kCircle,
-        [this, levelID = request.levelID] { this->copyLevelId(levelID); }), columnX[1], rowY[1]);
-    place(makeFrameButton("GJ_trashBtn_001.png", 21.f,
-        [this, entryID] { this->removeRequest(entryID); }), columnX[2], rowY[1]);
+        [this, entryID] { this->toggleReviewed(entryID); }), revX, midY);
+    place(makeFrameButton("GJ_trashBtn_001.png", kTrashH,
+        [this, entryID] { this->removeRequest(entryID); }), delX, midY);
 
     return row;
 }
 
-// web mode has no editable channel fields.
 bool TwitchRequestsLayer::inputsDiffer() const {
     auto& manager = TwitchRequestManager::get();
     if (manager.selected() == Platform::Web) return false;
@@ -1732,7 +1826,6 @@ void TwitchRequestsLayer::applyPlatformSkin(bool animate) {
     if (m_webVerificationMenu) m_webVerificationMenu->setVisible(web);
 
     if (!animate) return;
-    // the controls that changed glide in from the side, one after another.
     float const dx = web ? 18.f : -18.f;
     slideIn(m_channelCaption, dx, 0.f);
     if (web) {
@@ -1819,9 +1912,7 @@ void TwitchRequestsLayer::openMessage(int64_t entryID) {
     auto index = manager.indexForEntry(entryID);
     if (!index) return;
     auto requests = manager.requests();
-
     auto const& request = requests[*index];
-    if (requestNote(request).empty()) return;
 
     std::string name;
     std::string author;
@@ -1835,23 +1926,6 @@ void TwitchRequestsLayer::openMessage(int64_t entryID) {
             request, std::move(name), std::move(author))) {
         popup->show();
     }
-}
-
-void TwitchRequestsLayer::openVideo(std::string url) {
-    if (url.empty() || !isValidVideoUrl(url)) return;
-    if (isYouTubeUrl(url)) {
-        web::openLinkInBrowser(url);
-        return;
-    }
-
-    geode::createQuickPopup(
-        "Abrir enlace",
-        fmt::format("Del chat, sin verificar:\n<cy>{}</c>", url),
-        "Cancelar", "Abrir",
-        [url](auto, bool confirmed) {
-            if (confirmed) web::openLinkInBrowser(url);
-        }
-    );
 }
 
 void TwitchRequestsLayer::onPlayNext() {
@@ -1870,6 +1944,25 @@ void TwitchRequestsLayer::onPlayNext() {
     playRequestAt(*index, false);
 }
 
+void TwitchRequestsLayer::onOpenAllPendingInGD() {
+    auto const ids = TwitchRequestManager::get().pendingLevelIDs();
+    if (ids.empty()) {
+        PaimonNotify::show("No hay niveles pendientes para abrir", NotificationIcon::Info);
+        return;
+    }
+    std::string idList;
+    size_t const limit = std::min<size_t>(ids.size(), 100);
+    for (size_t i = 0; i < limit; ++i) {
+        if (i > 0) idList += ",";
+        idList += std::to_string(ids[i]);
+    }
+    if (auto* search = GJSearchObject::create(SearchType::MapPackOnClick, idList)) {
+        if (auto* scene = LevelBrowserLayer::scene(search)) {
+            TransitionManager::get().pushScene(scene);
+        }
+    }
+}
+
 void TwitchRequestsLayer::playRequest(int64_t entryID) {
     if (auto index = TwitchRequestManager::get().indexForEntry(entryID)) playRequestAt(*index, false);
 }
@@ -1884,8 +1977,8 @@ void TwitchRequestsLayer::refreshPercents() {
     }
 }
 
-void TwitchRequestsLayer::onQueueTools() {
-    if (auto* popup = RequestQueueToolsPopup::create()) popup->show();
+void TwitchRequestsLayer::onQueueTools(bool toolsTab) {
+    if (auto* popup = RequestQueueToolsPopup::create(toolsTab)) popup->show();
 }
 
 void TwitchRequestsLayer::onSelectView(int index) {
@@ -1935,15 +2028,15 @@ void TwitchRequestsLayer::update(float dt) {
     }
 
     m_popupOnTop = popupOnTop();
-    if (m_scroll) m_scroll->enableScrollWheel(!m_popupOnTop);
-    kit::stepWheelScroll(m_scroll, m_wheelTargetY, m_wheelTargetSet, dt);
+    if (!m_popupOnTop) {
+        kit::stepWheelScroll(m_scroll, m_wheelTargetY, m_wheelTargetSet, dt);
+    }
 }
 
 bool TwitchRequestsLayer::scrollWheel(float x, float y) {
     if (m_popupOnTop) return false;
     if (kit::queueWheelScroll(m_scroll, x, y, m_wheelTargetY, m_wheelTargetSet)) return true;
     return CCLayer::scrollWheel(x, y);
-
 }
 
 TwitchRequestsLayer::~TwitchRequestsLayer() = default;
@@ -1960,12 +2053,16 @@ void TwitchRequestsLayer::keyBackClicked() {
     onBack();
 }
 
-// desktop shortcut: enter plays the next pending request while the scene is on
-// top and nothing is being typed into the queue search.
 void TwitchRequestsLayer::keyDown(enumKeyCodes key, double timestamp) {
-    bool const searching = m_searchInput
-        && !std::string(m_searchInput->getString()).empty();
-    if ((key == KEY_Enter || key == KEY_NumEnter) && !m_popupOnTop && !searching) {
+    if ((key == KEY_Enter || key == KEY_NumEnter) && !m_popupOnTop) {
+        bool const editingSide = (m_channelInput && m_channelInput->isFocused())
+            || (m_commandInput && m_commandInput->isFocused());
+        bool const searching = m_searchInput && m_searchInput->isFocused();
+        if (editingSide) {
+            if (inputsDiffer()) onPrimary();
+            return;
+        }
+        if (searching) return;
         onPlayNext();
         return;
     }
@@ -1975,12 +2072,6 @@ void TwitchRequestsLayer::keyDown(enumKeyCodes key, double timestamp) {
 void TwitchRequestsLayer::onBack() {
     if (inputsDiffer()) applyInputs();
     CCDirector::get()->popSceneWithTransition(0.4f, PopTransition::kPopTransitionFade);
-}
-
-void TwitchRequestsLayer::copyLevelId(int levelID) {
-    geode::utils::clipboard::write(std::to_string(levelID));
-    PaimonNotify::show(
-        fmt::format("ID {} copiado", levelID), NotificationIcon::Success);
 }
 
 void TwitchRequestsLayer::toggleReviewed(int64_t entryID) {
@@ -1993,12 +2084,6 @@ void TwitchRequestsLayer::toggleReviewed(int64_t entryID) {
     PaimonNotify::show(
         next ? "Marcado como revisado" : "Marcado como pendiente",
         NotificationIcon::Info);
-    scheduleRebuild();
-}
-
-void TwitchRequestsLayer::moveRequestToFront(int64_t entryID) {
-    auto& manager = TwitchRequestManager::get();
-    if (auto current = manager.indexForEntry(entryID)) manager.moveToFront(*current);
     scheduleRebuild();
 }
 
@@ -2108,4 +2193,4 @@ void TwitchRequestsLayer::onUndo() {
     PaimonNotify::show("No se pudo restaurar: cola llena o nivel repetido", NotificationIcon::Warning);
 }
 
-}
+} // namespace paimon::twitch

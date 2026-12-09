@@ -1,14 +1,15 @@
-﻿#pragma once
+#pragma once
 
 #include <Geode/Geode.hpp>
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <vector>
 #include <algorithm>
 
 namespace paimon::capture {
-    // user-visible nodes capture must not hide; weakrefs + prune on write
+    // user-visible nodes capture must not hide; SafeNodeHandles + prune on write
     // (raw pointers went stale when the level exited under the popup).
-    inline std::vector<geode::WeakRef<cocos2d::CCNode>>& userShownNodes() {
-        static auto& s = *new std::vector<geode::WeakRef<cocos2d::CCNode>>();
+    inline std::vector<paimon::SafeNodeHandle<cocos2d::CCNode>>& userShownNodes() {
+        static auto& s = *new std::vector<paimon::SafeNodeHandle<cocos2d::CCNode>>();
         return s;
     }
 
@@ -46,7 +47,7 @@ namespace paimon::capture {
     }
 
     struct VisibilityRecord {
-        geode::WeakRef<cocos2d::CCNode> node;
+        paimon::SafeNodeHandle<cocos2d::CCNode> node;
         bool visible = true;
     };
 
@@ -70,7 +71,7 @@ namespace paimon::capture {
         bool ignored = false;
         if (tryGetRecordedVisibility(records, node, ignored)) return;
 
-        records.push_back({node, visible});
+        records.push_back({paimon::SafeNodeHandle<cocos2d::CCNode>(node), visible});
     }
 
     inline void snapshotVisibility(std::vector<VisibilityRecord>& records, cocos2d::CCNode* node) {

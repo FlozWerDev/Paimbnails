@@ -35,6 +35,7 @@ public:
     void filterByTag(std::string const& tag);
 
 protected:
+    using cocos2d::CCNodeRGBA::init;
     ~ForumPanel() override;
     bool init(cocos2d::CCSize size, bool gdMode);
     void onExit() override;

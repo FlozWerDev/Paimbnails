@@ -20,7 +20,9 @@ struct LevelRequest {
     std::string eventID;
     std::string userID;
     int64_t receivedAt = 0;
+    int64_t playedAt = 0;
     bool played = false;
+    bool pinned = false;
     int percent = 0;
     std::string videoUrl;
     Platform platform = Platform::Twitch;

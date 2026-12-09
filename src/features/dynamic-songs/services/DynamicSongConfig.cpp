@@ -1,4 +1,8 @@
 #include "DynamicSongConfig.hpp"
+#include "DynamicSongCore.hpp"
+#include "DynamicSongManager.hpp"
+#include "DynamicSongSubmerge.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 
 #include <Geode/Geode.hpp>
 
@@ -35,127 +39,38 @@ constexpr char const* kKeySubHold     = "dynsong-submerge-hold-seconds";
 DynamicSongConfig g_cfg;
 bool g_loaded = false;
 
-void normalize(DynamicSongConfig& cfg) {
-    cfg.randomMinPct = std::clamp(cfg.randomMinPct, 0, 90);
-    cfg.randomMaxPct = std::clamp(cfg.randomMaxPct, 5, 100);
-    // a window that closed on itself would seek to a single fixed point.
-    if (cfg.randomMaxPct <= cfg.randomMinPct) {
-        cfg.randomMaxPct = std::min(100, cfg.randomMinPct + 5);
-        if (cfg.randomMaxPct <= cfg.randomMinPct) cfg.randomMinPct = cfg.randomMaxPct - 5;
-    }
-
-    cfg.volumePct   = std::clamp(cfg.volumePct, 20, 120);
-    cfg.fadeSeconds = std::clamp(cfg.fadeSeconds, 0.05f, 3.0f);
-
-    auto& sub = cfg.submerge;
-    sub.cutoffHz       = std::clamp(sub.cutoffHz, 120.f, 6000.f);
-    sub.highpassHz     = std::clamp(sub.highpassHz, 20.f, 1600.f);
-    sub.duckDb         = std::clamp(sub.duckDb, -24.f, 0.f);
-    sub.reverbMix      = std::clamp(sub.reverbMix, 0.f, 100.f);
-    sub.pitch          = std::clamp(sub.pitch, 0.5f, 1.5f);
-    sub.diveSeconds    = std::clamp(sub.diveSeconds, 0.05f, 4.0f);
-    sub.surfaceSeconds = std::clamp(sub.surfaceSeconds, 0.05f, 6.0f);
-    sub.holdSeconds    = std::clamp(sub.holdSeconds, 0.1f, 5.0f);
-}
-
 } // namespace
 
+void normalizeConfig(DynamicSongConfig& cfg) {
+    core::normalizeConfig(cfg);
+}
+
 char const* submergePresetId(SubmergePreset preset) {
-    switch (preset) {
-        case SubmergePreset::Custom:     return "custom";
-        case SubmergePreset::Underwater: return "underwater";
-        case SubmergePreset::Muffled:    return "muffled";
-        case SubmergePreset::Deep:       return "deep";
-        case SubmergePreset::Radio:      return "radio";
-        case SubmergePreset::Count:      break;
-    }
-    return "underwater";
+    return core::submergePresetId(preset);
 }
 
 SubmergePreset submergePresetFromId(std::string_view id) {
-    for (int i = 0; i < static_cast<int>(SubmergePreset::Count); ++i) {
-        auto preset = static_cast<SubmergePreset>(i);
-        if (id == submergePresetId(preset)) return preset;
-    }
-    return SubmergePreset::Underwater;
+    return core::submergePresetFromId(id);
 }
 
 char const* startModeId(StartMode mode) {
-    switch (mode) {
-        case StartMode::Random:    return "random";
-        case StartMode::Beginning: return "beginning";
-        case StartMode::Resume:    return "resume";
-        case StartMode::Count:     break;
-    }
-    return "random";
+    return core::startModeId(mode);
 }
 
 StartMode startModeFromId(std::string_view id) {
-    for (int i = 0; i < static_cast<int>(StartMode::Count); ++i) {
-        auto mode = static_cast<StartMode>(i);
-        if (id == startModeId(mode)) return mode;
-    }
-    return StartMode::Random;
+    return core::startModeFromId(id);
 }
 
 char const* rotationModeId(RotationMode mode) {
-    switch (mode) {
-        case RotationMode::Rotate: return "rotate";
-        case RotationMode::Random: return "random";
-        case RotationMode::First:  return "first";
-        case RotationMode::Count:  break;
-    }
-    return "rotate";
+    return core::rotationModeId(mode);
 }
 
 RotationMode rotationModeFromId(std::string_view id) {
-    for (int i = 0; i < static_cast<int>(RotationMode::Count); ++i) {
-        auto mode = static_cast<RotationMode>(i);
-        if (id == rotationModeId(mode)) return mode;
-    }
-    return RotationMode::Rotate;
+    return core::rotationModeFromId(id);
 }
 
 SubmergeConfig submergePresetConfig(SubmergePreset preset) {
-    SubmergeConfig cfg;
-    cfg.preset = preset;
-
-    switch (preset) {
-        case SubmergePreset::Underwater:
-            cfg.cutoffHz = 520.f;
-            cfg.highpassHz = 20.f;
-            cfg.duckDb = -5.f;
-            cfg.reverbMix = 22.f;
-            cfg.pitch = 0.94f;
-            break;
-        case SubmergePreset::Muffled:
-            // behind a door rather than under water: no pitch bend, barely wet.
-            cfg.cutoffHz = 900.f;
-            cfg.highpassHz = 20.f;
-            cfg.duckDb = -4.f;
-            cfg.reverbMix = 6.f;
-            cfg.pitch = 1.f;
-            break;
-        case SubmergePreset::Deep:
-            cfg.cutoffHz = 280.f;
-            cfg.highpassHz = 20.f;
-            cfg.duckDb = -9.f;
-            cfg.reverbMix = 40.f;
-            cfg.pitch = 0.87f;
-            break;
-        case SubmergePreset::Radio:
-            // band-limited both ends, which reads as a small speaker.
-            cfg.cutoffHz = 2600.f;
-            cfg.highpassHz = 500.f;
-            cfg.duckDb = -3.f;
-            cfg.reverbMix = 4.f;
-            cfg.pitch = 1.f;
-            break;
-        case SubmergePreset::Custom:
-        case SubmergePreset::Count:
-            break;
-    }
-    return cfg;
+    return core::submergePresetConfig(preset);
 }
 
 void loadConfig() {
@@ -196,13 +111,13 @@ void loadConfig() {
     sub.onLevelExit    = mod->getSavedValue<bool>(kKeySubOnExit, sub.onLevelExit);
     sub.holdSeconds    = mod->getSavedValue<float>(kKeySubHold, sub.holdSeconds);
 
-    normalize(cfg);
+    normalizeConfig(cfg);
     g_cfg = cfg;
     g_loaded = true;
 }
 
 void saveConfig(DynamicSongConfig cfg) {
-    normalize(cfg);
+    normalizeConfig(cfg);
 
     auto* mod = Mod::get();
     mod->setSavedValue(kKeyStartMode, std::string(startModeId(cfg.startMode)));
@@ -229,6 +144,11 @@ void saveConfig(DynamicSongConfig cfg) {
 
     g_cfg = cfg;
     g_loaded = true;
+
+    if (!paimon::isRuntimeShuttingDown()) {
+        DynamicSongManager::get()->onConfigChanged();
+        SubmergeEffect::get().refreshParameters();
+    }
 }
 
 DynamicSongConfig const& config() {

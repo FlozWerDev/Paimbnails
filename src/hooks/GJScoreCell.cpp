@@ -134,7 +134,7 @@ public:
         grad->setEffect(paimon::scorecell::gradientEffect(), paimon::scorecell::gradientSpeed());
 
         auto stencil = paimon::SpriteHelper::createRoundedRectStencil(cs.width, cs.height, 7.f);
-        auto clip = cocos2d::CCClippingNode::create(stencil);
+        auto clip = stencil ? cocos2d::CCClippingNode::create(stencil) : nullptr;
         if (!clip) return;
         clip->setContentSize(cs);
         clip->setAnchorPoint({0.f, 0.f});
@@ -513,11 +513,13 @@ public:
     constexpr float angle = 18.f;
         CCSize scaledSize{ desiredWidth, contentH * scaleY };
         auto mask = paimon::SpriteHelper::createRectStencil(scaledSize.width, scaledSize.height);
+        if (!mask) return;
         mask->setAnchorPoint({1,0});
         mask->ignoreAnchorPointForPosition(true);
         mask->setSkewX(angle);
 
         auto clip = CCClippingNode::create();
+        if (!clip) return;
         clip->setStencil(mask);
         clip->setContentSize(scaledSize);
         clip->setAnchorPoint({1,0});
@@ -666,7 +668,7 @@ public:
         ProfileThumbs::get().notifyVisible(accountID);
         showLoadingSpinner();
         WeakRef<PaimonGJScoreCell> safeRef = this;
-        ProfileThumbs::get().queueLoad(accountID, username, [safeRef, accountID](bool success, CCTexture2D* texture) {
+        ProfileThumbs::get().queueLoad(accountID, username, [safeRef](bool success, CCTexture2D* texture) {
             auto selfRef = safeRef.lock();
             auto* self = static_cast<PaimonGJScoreCell*>(selfRef.data());
             if (!self) return;

@@ -28,6 +28,7 @@ private:
     std::map<int, geode::Ref<cocos2d::CCTexture2D>> m_imageTex; // slot -> texture
     std::set<std::string> m_requestedImages;
 
+    using PaimonPopup::rebuildContent;
     void fetch(bool forceRefresh = false);
     void rebuildContent(bool resetScroll = false);
     void updateStarVisuals();

@@ -680,7 +680,7 @@ inline void normalizeVanillaStatsMenu(cocos2d::CCNode* mainLayer, cocos2d::CCSiz
     menu->updateLayout();
 }
 
-inline void normalizeVanillaBottomMenu(cocos2d::CCNode* mainLayer, cocos2d::CCSize popupSizeHint = {0.f, 0.f}) {
+inline void normalizeVanillaBottomMenu(cocos2d::CCNode* mainLayer, cocos2d::CCSize = {0.f, 0.f}) {
     using namespace geode::prelude;
     if (!mainLayer || paimon::settings::profiles::redesignEnabled()) return;
     auto* menu = typeinfo_cast<CCMenu*>(mainLayer->getChildByIDRecursive("bottom-menu"));

@@ -36,6 +36,7 @@
 #include "../features/discord-presence/services/DiscordPresenceManager.hpp"
 #include "../features/beat-shaders/ui/BeatShaderConfigLayer.hpp"
 #include "../features/rtx/ui/RTXConfigLayer.hpp"
+#include "../features/snow/ui/SnowConfigPopup.hpp"
 #include "../features/paimon-shop/ui/PaimonShopLayer.hpp"
 #include "../features/dynamic-songs/ui/DynamicSongPopup.hpp"
 #include "../features/dynamic-volume/ui/DynamicVolumePopup.hpp"
@@ -83,6 +84,7 @@
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/General.hpp>
 #include "../features/community-base/ui/CommunityBasePopup.hpp"
+#include "../features/achievements/ui/AchievementsPopup.hpp"
 
 using namespace geode::prelude;
 
@@ -274,6 +276,9 @@ std::vector<HubActionMeta> getHubActions(int categoryIndex) {
                 {"Comunidad", "GJ_button_02.png", [](PaimonHubLayer*) {
                     if (auto* scene = CommunityHubLayer::scene()) CCDirector::get()->pushScene(scene);
                 }, 0, "Creadores, miniaturas y mods compatibles", "paim_hub_community.png"_spr},
+                {"Logros", "GJ_button_05.png", [](PaimonHubLayer*) {
+                    paimon::achievements::AchievementsPopup::openOwn();
+                }, 0, "Logros de Paimbnails y eventos de temporada", "paim_hub_community.png"_spr},
                 {"Top Noticias", "GJ_button_05.png", [](PaimonHubLayer*) {
                     paimon::news::TopNewsForumsLayer::open();
                 }, 0, "Ranking de foros de noticias y votos Fav", "paim_hub_topNews.png"_spr},
@@ -375,6 +380,11 @@ std::vector<HubActionMeta> getHubActions(int categoryIndex) {
                         popup->show();
                     }
                 }, 5, "Luz trazada en todo el juego", "paim_hub_rtx.png"_spr},
+                {"Nieve", "GJ_button_02.png", [](PaimonHubLayer*) {
+                    if (auto popup = paimon::snow::SnowConfigPopup::create()) {
+                        popup->show();
+                    }
+                }, 5, "Nieve suave en botones, limpiable al tocar", "paim_hub_liquidGlass.png"_spr},
                 {"Perfil", "GJ_button_05.png", [](PaimonHubLayer* self) { self->onOpenProfiles(nullptr); }, 5, "Editor de foto de perfil", "paim_hub_profile.png"_spr},
             };
         case 6: // unreachable without discord.

@@ -5,6 +5,7 @@
 #include <Geode/modify/ThreadViewPopup.hpp>
 #include <Geode/binding/TextArea.hpp>
 #include <Geode/binding/GJMessageThread.hpp>
+#include <Geode/binding/GJThreadMessage.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -51,28 +52,15 @@ struct NativeThreadRow {
 static_assert(sizeof(NativeThreadRow) == 0x40, "NativeThreadRow layout changed");
 static_assert(offsetof(NativeThreadRow, height) == 0x0c, "NativeThreadRow layout changed");
 static_assert(offsetof(NativeThreadRow, text) == 0x18, "NativeThreadRow layout changed");
-
-constexpr uintptr_t kMsgSenderOffset = 0x40;
-constexpr uintptr_t kMsgBodyOffset = 0x48;
-constexpr uintptr_t kMsgDeletedOffset = 0x70;
-constexpr uintptr_t kComposeWidthOffset = 0x428;
-
-std::string const* messageBody(GJThreadMessage* msg) {
-    return reinterpret_cast<std::string const*>(reinterpret_cast<uintptr_t>(msg) + kMsgBodyOffset);
-}
-int messageSender(GJThreadMessage* msg) {
-    return *reinterpret_cast<int32_t const*>(reinterpret_cast<uintptr_t>(msg) + kMsgSenderOffset);
-}
-bool messageDeleted(GJThreadMessage* msg) {
-    return *reinterpret_cast<uint8_t const*>(reinterpret_cast<uintptr_t>(msg) + kMsgDeletedOffset) != 0;
-}
 #endif
 
 constexpr float kCardGap = 6.f;
 constexpr float kTextLeft = 32.f;
 constexpr size_t kMaxMessageChars = 500;
+#ifdef GEODE_IS_WINDOWS
 constexpr float kAttachSlotWidth = 26.f;
 constexpr float kAttachGapFromBox = 16.f;
+#endif
 constexpr float kInlineCornerRadius = 8.f;
 
 struct RowImages {
@@ -181,7 +169,7 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
 #ifdef GEODE_IS_WINDOWS
         if (!m_fields->composeLayoutReady || !m_composeBg || !m_messageInput) return;
         auto const& lay = m_fields->composeLayout;
-        *reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(this) + kComposeWidthOffset) = lay.composeWidth;
+        this->m_composeWidth = lay.composeWidth;
 
         if (m_fields->usingNodeIdsCompose) {
             auto* menu = m_fields->composeMenu.data();
@@ -271,7 +259,7 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
         btn->setID("paimon-chat-attach-image"_spr);
         m_fields->attachButton = btn;
 
-        float const origComposeW = *reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(this) + kComposeWidthOffset);
+        float const origComposeW = this->m_composeWidth;
 
         if (hasNodeIdsTree) {
             nodeIdsMenu->addChild(btn);
@@ -425,8 +413,8 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
             if (row.type != 4 || row.messageIndex < 0
                 || static_cast<unsigned>(row.messageIndex) >= m_messages->count()) continue;
             auto* msg = static_cast<GJThreadMessage*>(m_messages->objectAtIndex(row.messageIndex));
-            if (!msg || messageDeleted(msg)) continue;
-            auto parsed = parseChatImages(*messageBody(msg));
+            if (!msg || msg->m_deleted) continue;
+            auto parsed = parseChatImages(msg->m_body);
             if (parsed.images.empty()) continue;
 
             float blockH = 0.f;
@@ -439,7 +427,7 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
                 : blockH + 8.f;
             row.height += extra;
             cumulative += extra;
-            m_fields->rows[static_cast<int>(i)] = RowImages{std::move(parsed), messageSender(msg)};
+            m_fields->rows[static_cast<int>(i)] = RowImages{std::move(parsed), msg->m_accountID};
         }
         m_unk2e0 += cumulative;
 #endif

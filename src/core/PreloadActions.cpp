@@ -11,6 +11,7 @@
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
 #include "../features/global-icon/services/GlobalIconStorage.hpp"
 #include "../features/badges/services/RoleService.hpp"
+#include "../features/achievements/services/AchievementService.hpp"
 #include "../utils/HttpClient.hpp"
 #include "../utils/MainThreadDelay.hpp"
 #include "../utils/ThreadTracker.hpp"
@@ -85,6 +86,10 @@ void startFullPreload() {
     scheduleAfterGameLoaded(1.5f, []() {
         if (paimon::isRuntimeShuttingDown()) return;
         paimon::roles::RoleService::get().preloadDirectory();
+    });
+    scheduleAfterGameLoaded(2.0f, []() {
+        if (paimon::isRuntimeShuttingDown()) return;
+        paimon::achievements::AchievementService::get().preloadCatalog();
     });
     // global icons pile a dir per profile: prune oldest off-thread after startup.
     scheduleAfterGameLoaded(20.0f, []() {

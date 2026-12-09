@@ -2839,8 +2839,9 @@ BuildResult buildAt(
         if (options.paletteRefine)
             refinePaletteAgainstRender(plan, sourcePixels, options.alphaThreshold);
         plan.triggerObjects = chosen.triggers;
-        if (allowTrim &&
-            plan.staticObjects.size() + plan.triggerObjects > options.objectBudget) {
+        if (allowTrim && options.objectBudget > 0 &&
+            plan.staticObjects.size() + plan.triggerObjects >
+                static_cast<std::size_t>(options.objectBudget)) {
             auto const trimmed = trimPlanToBudget(
                 plan, options.objectBudget, sourcePixels, options.alphaThreshold);
             plan.budgetTrimmed = trimmed.fitted;

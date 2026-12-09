@@ -45,7 +45,6 @@ namespace {
 constexpr int kAlphaTrigger = 1007;
 constexpr int kSpawnTrigger = 1268;
 constexpr int kMoveTrigger = 901;
-constexpr int kGradientTrigger = 2903;
 
 struct PreparedImport {
     std::string payload;

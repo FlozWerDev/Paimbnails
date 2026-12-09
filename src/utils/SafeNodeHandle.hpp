@@ -1,6 +1,9 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include <Geode/binding/PlayLayer.hpp>
+#include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <type_traits>
@@ -11,13 +14,13 @@ namespace detail {
 
 class NodeLivenessSentinel final : public cocos2d::CCObject {
 public:
-    std::shared_ptr<bool> alive;
+    std::shared_ptr<std::atomic<bool>> alive;
 
-    NodeLivenessSentinel() : alive(std::make_shared<bool>(true)) {}
+    NodeLivenessSentinel() : alive(std::make_shared<std::atomic<bool>>(true)) {}
 
     ~NodeLivenessSentinel() override {
         if (alive) {
-            *alive = false;
+            alive->store(false, std::memory_order_release);
         }
     }
 };
@@ -38,7 +41,7 @@ class SafeNodeHandle final {
         "SafeNodeHandle requires a CCNode-derived type");
 
     T* m_ptr = nullptr;
-    std::shared_ptr<bool> m_alive;
+    std::shared_ptr<std::atomic<bool>> m_alive;
 
 public:
     SafeNodeHandle() = default;
@@ -55,7 +58,7 @@ public:
 
         auto* existing = geode::cast::typeinfo_cast<detail::NodeLivenessSentinel*>(
             node->getUserObject(detail::nodeSentinelKey()));
-        if (existing && existing->alive && *existing->alive) {
+        if (existing && existing->alive && existing->alive->load(std::memory_order_acquire)) {
             m_ptr = node;
             m_alive = existing->alive;
             return;
@@ -68,18 +71,21 @@ public:
         m_alive = sentinel->alive;
     }
 
-    SafeNodeHandle& operator=(std::nullptr_t) {
-        reset(nullptr);
-        return *this;
-    }
-
     SafeNodeHandle& operator=(T* node) {
         reset(node);
         return *this;
     }
 
     T* get() const {
-        return (m_ptr && m_alive && *m_alive) ? m_ptr : nullptr;
+        return (m_ptr && m_alive && m_alive->load(std::memory_order_acquire)) ? m_ptr : nullptr;
+    }
+
+    bool valid() const {
+        return get() != nullptr;
+    }
+
+    geode::Ref<T> lock() const {
+        return geode::Ref<T>(get());
     }
 
     explicit operator bool() const {
@@ -107,6 +113,18 @@ inline bool isDirectChildOf(cocos2d::CCNode* parent, cocos2d::CCNode const* cand
         }
     }
     return false;
+}
+
+// Validates PlayLayer::get() by pointer identity against the running scene's children
+// without dereferencing the candidate pointer. Prevents crashes when a stale or zombie
+// PlayLayer lingers in GameManager::m_playLayer (e.g. retained only by Geode WeakRefPool).
+inline PlayLayer* getLivePlayLayer() {
+    auto* pl = PlayLayer::get();
+    if (!pl) return nullptr;
+    auto* director = cocos2d::CCDirector::get();
+    auto* scene = director ? director->getRunningScene() : nullptr;
+    if (!scene || geode::cast::typeinfo_cast<cocos2d::CCTransitionScene*>(scene)) return nullptr;
+    return (isDirectChildOf(scene, pl) && pl->isRunning()) ? pl : nullptr;
 }
 
 // CCMenuItemSprite stores m_pNormalImage/m_pSelectedImage/m_pDisabledImage as raw pointers.

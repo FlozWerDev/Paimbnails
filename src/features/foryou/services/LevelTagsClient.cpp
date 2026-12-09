@@ -287,6 +287,20 @@ void LevelTagsClient::fetchTags(std::vector<int> const& levelIDs, std::function<
     }
 }
 
+bool LevelTagsClient::hasCachedTags(int levelID) const {
+    if (levelID <= 0) return false;
+    std::lock_guard lock(m_mutex);
+    return m_levelTags.count(levelID) > 0;
+}
+
+std::optional<std::vector<std::string>> LevelTagsClient::cachedTagsFor(int levelID) const {
+    if (levelID <= 0) return std::nullopt;
+    std::lock_guard lock(m_mutex);
+    auto it = m_levelTags.find(levelID);
+    if (it == m_levelTags.end()) return std::nullopt;
+    return it->second;
+}
+
 void LevelTagsClient::searchByTags(
     std::vector<std::string> const& include,
     std::vector<std::string> const& exclude,

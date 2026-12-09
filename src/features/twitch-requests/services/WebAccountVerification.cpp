@@ -94,7 +94,13 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
                 auto code = value["code"].asString().unwrapOr("");
                 auto challengeToken = value["challengeToken"].asString().unwrapOr("");
                 if (challengeToken.empty()) {
-                    callback({false, {}, {}, "Falta el desafio del servidor. Genera un codigo nuevo.", {}});
+                    auto const serverErr = value["error"].asString().unwrapOr("");
+                    if (code == "RATE_LIMITED") {
+                        callback({false, {}, {}, "Demasiados intentos seguidos. Espera un momento.", {}});
+                        return;
+                    }
+                    callback({false, {}, {},
+                        serverErr.empty() ? "Falta el desafio del servidor. Genera un codigo nuevo." : serverErr, {}});
                     return;
                 }
                 callback({value["success"].asBool().unwrapOr(false), responseIdentity(value),
@@ -144,8 +150,13 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
                     errorMessage = "El codigo vencio. Genera un codigo nuevo e intentalo otra vez.";
                 } else if (errCode == "INVALID_CHALLENGE" || errCode == "CHALLENGE_REQUIRED") {
                     errorMessage = "El desafio de verificacion no es valido. Genera un codigo nuevo.";
+                } else if (errCode == "RATE_LIMITED") {
+                    errorMessage = "Demasiados intentos seguidos. Espera unos segundos.";
                 } else {
-                    errorMessage = "No se pudo comprobar el comentario. Reintenta mas tarde.";
+                    auto const serverErr = value["error"].asString().unwrapOr("");
+                    errorMessage = serverErr.empty()
+                        ? "No se pudo comprobar el comentario. Reintenta mas tarde."
+                        : serverErr;
                 }
                 callback({ok && value["success"].asBool().unwrapOr(false), pending,
                     responseIdentity(value), value["token"].asString().unwrapOr(""),

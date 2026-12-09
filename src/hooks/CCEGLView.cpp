@@ -6,7 +6,7 @@
 #include <atomic>
 #include "../features/capture/services/FramebufferCapture.hpp"
 #include "../features/capture/ui/CaptureMenuPopup.hpp"
-#if defined(GEODE_IS_DESKTOP)
+#if defined(GEODE_IS_DESKTOP) || defined(GEODE_IS_MOBILE)
 #include "../features/cursor/services/CursorManager.hpp"
 #endif
 #include "../features/editor-colorpicker/ui/ColorPickerOverlay.hpp"
@@ -188,9 +188,28 @@ class $modify(CaptureView, CCEGLView) {
 #endif // defined(geode_is_windows) || defined(geode_is_android)
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MOBILE)
 
+namespace {
+#if defined(GEODE_IS_MOBILE)
+CCPoint touchToDesignPoint(float x, float y) {
+    auto* dir = CCDirector::get();
+    auto* glView = dir ? dir->getOpenGLView() : nullptr;
+    auto const win = dir ? dir->getWinSize() : CCSizeZero;
+    auto const frame = glView ? glView->getFrameSize() : CCSizeZero;
+    if (win.width <= 0.f || win.height <= 0.f || frame.width <= 0.f || frame.height <= 0.f) {
+        return {-1.f, -1.f};
+    }
+    return {
+        (x / frame.width) * win.width,
+        ((frame.height - y) / frame.height) * win.height
+    };
+}
+#endif
+}
+
 class $modify(CaptureTouchView, CCEGLViewProtocol) {
     static void onModify(auto& self) {
         paimon::hooks::veryLatePost(self, "cocos2d::CCEGLViewProtocol::handleTouchesBegin");
+        paimon::hooks::veryLatePost(self, "cocos2d::CCEGLViewProtocol::handleTouchesMove");
     }
 
     void handleTouchesBegin(int num, int ids[], float xs[], float ys[], double timestamp) {
@@ -199,26 +218,32 @@ class $modify(CaptureTouchView, CCEGLViewProtocol) {
 #if defined(GEODE_IS_MOBILE)
         if (num <= 0 || !ids || !xs || !ys) return;
 
-        auto* dir = CCDirector::get();
-        auto* glView = dir ? dir->getOpenGLView() : nullptr;
-        auto const win = dir ? dir->getWinSize() : CCSizeZero;
-        auto const frame = glView ? glView->getFrameSize() : CCSizeZero;
-        if (win.width <= 0.f || win.height <= 0.f || frame.width <= 0.f || frame.height <= 0.f) return;
+        auto const firstTouch = touchToDesignPoint(xs[0], ys[0]);
+        if (firstTouch.x < 0.f || firstTouch.y < 0.f) return;
 
-        // Convert top-left raw screen pixels into Cocos2d bottom-left design coordinates.
-        auto const toDesign = [&](int i) {
-            return CCPoint{
-                (xs[i] / frame.width) * win.width,
-                ((frame.height - ys[i]) / frame.height) * win.height
-            };
-        };
+        CursorManager::get().setTouchPoint(firstTouch);
         // Liquid Glass buttons bloom from the finger that pressed them.
-        paimon::glass::GlassRuntime::get().noteTouch(toDesign(0));
+        paimon::glass::GlassRuntime::get().noteTouch(firstTouch);
 
         if (!PetManager::get().config().enabled ||
             !PetManager::get().config().enableClickInteraction) return;
         for (int i = 0; i < num; ++i) {
-            PetManager::get().registerClick(toDesign(i));
+            auto const pt = touchToDesignPoint(xs[i], ys[i]);
+            if (pt.x >= 0.f && pt.y >= 0.f) {
+                PetManager::get().registerClick(pt);
+            }
+        }
+#endif
+    }
+
+    void handleTouchesMove(int num, int ids[], float xs[], float ys[], double timestamp) {
+        CCEGLViewProtocol::handleTouchesMove(num, ids, xs, ys, timestamp);
+
+#if defined(GEODE_IS_MOBILE)
+        if (num <= 0 || !ids || !xs || !ys) return;
+        auto const pt = touchToDesignPoint(xs[0], ys[0]);
+        if (pt.x >= 0.f && pt.y >= 0.f) {
+            CursorManager::get().setTouchPoint(pt);
         }
 #endif
     }

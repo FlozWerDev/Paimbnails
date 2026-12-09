@@ -440,7 +440,7 @@ public:
         BlurFrameTarget const& target,
         MaskLut const& lut,
         std::vector<LightVec>& basis,
-        std::size_t mainCount,
+        std::size_t,
         bool softBackdrop
     )
         : m_width(width),
@@ -448,7 +448,6 @@ public:
           m_target(target),
           m_lut(lut),
           m_basis(basis),
-          m_mainCount(mainCount),
           m_softBackdrop(softBackdrop),
           m_tw((width + kTileSize - 1) / kTileSize),
           m_th((height + kTileSize - 1) / kTileSize),
@@ -1819,7 +1818,6 @@ private:
     BlurFrameTarget const& m_target;
     MaskLut const& m_lut;
     std::vector<LightVec>& m_basis;
-    std::size_t m_mainCount = 0;
     std::vector<float> m_basisNormSq;
     bool m_softBackdrop = true;
     int m_tw = 0;

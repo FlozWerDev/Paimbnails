@@ -8,6 +8,7 @@
 #include "../services/FramePixelCache.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "ParamSliderRow.hpp"
 
@@ -736,7 +737,7 @@ void FusionEditorLayer::rebuildBrowser() {
 void FusionEditorLayer::requestThumbnails(std::vector<Entry> entries, int generation) {
     if (entries.empty()) return;
 
-    WeakRef<FusionEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<FusionEditorLayer> weakSelf(this);
     auto thumbGen = m_thumbGen;
     auto closed = m_closed;
     auto sheets = m_project.sheets;
@@ -925,7 +926,7 @@ void FusionEditorLayer::loadPixelsForSelection() {
     auto closed = m_closed;
     auto sheet = m_project.sheets[m_selected.sheetIndex];
     std::string frameName = m_selected.frameName;
-    WeakRef<FusionEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<FusionEditorLayer> weakSelf(this);
 
     paimon::ThreadTracker::get().spawn(
         [weakSelf, loadGen, closed, gen, sheet, frameName]() {
@@ -1088,7 +1089,7 @@ void FusionEditorLayer::renderPreview(float) {
     auto frameInfo = m_frameInfo;
     std::size_t fi = m_frameIndex;
     auto opts = makeFusionOptions(s);
-    WeakRef<FusionEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<FusionEditorLayer> weakSelf(this);
 
     paimon::ThreadTracker::get().spawn(
         [weakSelf, renderGen, closed, gen, pixels, mask, asset, frameInfo, fi, opts]() {
@@ -1126,7 +1127,7 @@ void FusionEditorLayer::onPickTexture() {
             NotificationIcon::Info, 1.5f)->show();
         return;
     }
-    WeakRef<FusionEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<FusionEditorLayer> weakSelf(this);
     std::string frameName = m_selected.frameName;
     std::string slotId = m_slotId;
     pt::pickImage([weakSelf, frameName, slotId](
@@ -1329,7 +1330,7 @@ void FusionEditorLayer::loadFusionForSelection() {
     if (!m_hasSelection) return;
     std::string frameName = m_selected.frameName;
     std::string slotId = m_slotId;
-    WeakRef<FusionEditorLayer> weakSelf(this);
+    paimon::SafeNodeHandle<FusionEditorLayer> weakSelf(this);
     auto closed = m_closed;
 
     paimon::ThreadTracker::get().spawn([weakSelf, closed, slotId, frameName]() {

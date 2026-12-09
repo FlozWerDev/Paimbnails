@@ -122,13 +122,12 @@ ProfileMusicPopup* ProfileMusicPopup::create(int accountID) {
     return nullptr;
 }
 
-void ProfileMusicPopup::addSeparatorLine(float y) {
-    auto sep = PaimonDrawNode::create();
-    float sepWidth = m_mainLayer->getContentSize().width - 30.f;
-    cocos2d::ccColor4F sepColor = {1.f, 1.f, 1.f, 0.09f};
-    sep->drawSegment(ccp(0, 0), ccp(sepWidth, 0), 0.5f, sepColor);
-    sep->setPosition({15.f, y});
-    m_mainLayer->addChild(sep);
+void ProfileMusicPopup::setSongInfoText(std::string const& text, cocos2d::ccColor3B color) {
+    if (!m_songInfoLabel) return;
+    m_songInfoLabel->setString(text.c_str());
+    m_songInfoLabel->setColor(color);
+    m_songInfoLabel->setScale(0.42f);
+    paimon::ui::shrinkLabelToFit(m_songInfoLabel, 240.f);
 }
 
 cocos2d::CCNode* ProfileMusicPopup::createHandleVisual(float height, cocos2d::ccColor3B color, bool isStart) {
@@ -168,7 +167,7 @@ cocos2d::CCNode* ProfileMusicPopup::createHandleVisual(float height, cocos2d::cc
 }
 
 bool ProfileMusicPopup::init(int accountID) {
-    if (!PaimonPopup::init(410.f, 300.f)) return false;
+    if (!PaimonPopup::init(460.f, 304.f)) return false;
 
     m_accountID = accountID;
 
@@ -177,15 +176,11 @@ bool ProfileMusicPopup::init(int accountID) {
         "Load a song by ID, search your downloads, or import a file.\n\n"
         "Drag the <cg>green</c> and <cr>red</c> handles on the waveform to pick the fragment, or type the "
         "<cy>start</c>/<cy>end</c> times. Preview it, then <cg>Save</c> to set your profile music.");
-    if (m_title) {
-        m_title->setScale(m_title->getScale() * 0.82f);
-    }
 
     m_mainMenu = CCMenu::create();
     m_mainMenu->setID("main-menu"_spr);
     m_mainMenu->setPosition(CCPointZero);
     m_mainLayer->addChild(m_mainMenu);
-
 
     createSongIdInput();
     createWaveformDisplay();
@@ -199,100 +194,128 @@ bool ProfileMusicPopup::init(int accountID) {
 }
 
 void ProfileMusicPopup::createSongIdInput() {
-    auto winSize = m_mainLayer->getContentSize();
+    namespace ui = paimon::ui;
+    constexpr float kInnerW = 396.f;
+    constexpr float kLeftX = 32.f;
+    constexpr float kRowY = 250.f;
+    constexpr float kInputScale = 0.75f;
+    constexpr float kBtnScale = 0.70f;
+    constexpr float kLoadBtnW = 78.f;
+    constexpr float kSearchBtnW = 22.f;
+    constexpr float kCustomBtnW = 76.f;
 
-    const float rowY        = winSize.height - 50.f;
-    const bool  hasCustomBtn = ProfileMusicManager::get().canUploadCustomMusic();
+    bool const hasCustomBtn = ProfileMusicManager::get().canUploadCustomMusic();
+    float const inputW = hasCustomBtn ? 200.f : 284.f;
 
-    auto inputRow = CCMenu::create();
+    auto* inputRow = ui::makeZeroMenu();
     inputRow->setID("input-row"_spr);
-    inputRow->setContentSize({winSize.width - 24.f, 32.f});
-    inputRow->ignoreAnchorPointForPosition(false);
-    inputRow->setAnchorPoint({0.5f, 0.5f});
-    inputRow->setPosition({winSize.width / 2.f, rowY});
+    m_mainLayer->addChild(inputRow, 10);
 
-    auto idLabel = CCLabelBMFont::create(tr("music.song_id_label").c_str(), "bigFont.fnt");
-    idLabel->setScale(0.45f);
-    idLabel->setID("id-label"_spr);
-    inputRow->addChild(idLabel);
-
-    m_songIdInput = TextInput::create(85.f, tr("music.short_id").c_str());
+    m_songIdInput = TextInput::create(
+        inputW / kInputScale,
+        tr("music.song_id_placeholder").c_str(),
+        "bigFont.fnt"
+    );
+    m_songIdInput->setScale(kInputScale);
     m_songIdInput->setCommonFilter(geode::CommonFilter::Uint);
     m_songIdInput->setMaxCharCount(10);
+    m_songIdInput->setPosition({kLeftX + inputW * 0.5f, kRowY});
     m_songIdInput->setID("song-id-input"_spr);
-    inputRow->addChild(m_songIdInput);
+    {
+        WeakRef<ProfileMusicPopup> selfRef = this;
+        m_songIdInput->setEnterCallback([selfRef](std::string const&) {
+            if (auto self = selfRef.lock()) self->onLoadSong(nullptr);
+        });
+    }
+    m_mainLayer->addChild(m_songIdInput, 8);
 
-    auto loadSpr = ButtonSprite::create(tr("music.load_song").c_str(), 62, true,
-        "bigFont.fnt", "GJ_button_01.png", 18.f, 0.45f);
-    auto loadBtn = CCMenuItemSpriteExtra::create(loadSpr, this,
-        menu_selector(ProfileMusicPopup::onLoadSong));
+    float const loadBtnX = kLeftX + inputW + 6.f + kLoadBtnW * 0.5f;
+    auto* loadBtn = ui::makeButton(
+        tr("music.load_song").c_str(),
+        [this] { onLoadSong(nullptr); },
+        ui::Btn::Green, kLoadBtnW, kBtnScale, "goldFont.fnt"
+    );
     loadBtn->setID("load-song-btn"_spr);
+    loadBtn->setPosition({loadBtnX, kRowY});
     inputRow->addChild(loadBtn);
 
+    float const searchBtnX = kLeftX + inputW + 6.f + kLoadBtnW + 6.f + kSearchBtnW * 0.5f;
     CCMenuItemSpriteExtra* searchBtn = nullptr;
-    auto searchSpr = paimon::SpriteHelper::safeCreateWithFrameName("gj_findBtn_001.png");
+    auto* searchSpr = paimon::SpriteHelper::safeCreateWithFrameName("gj_findBtn_001.png");
     if (!searchSpr) searchSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_searchBtn_001.png");
     if (searchSpr) {
-        searchSpr->setScale(0.55f);
         searchBtn = CCMenuItemSpriteExtra::create(searchSpr, this,
             menu_selector(ProfileMusicPopup::onSearchSong));
+        float const scale = 22.f / std::max(1.f, searchSpr->getContentHeight());
+        searchBtn->setScale(scale);
+        searchBtn->m_baseScale = scale;
     } else {
-        auto fbSpr = ButtonSprite::create(tr("music.search.button").c_str(), 62, true,
-            "bigFont.fnt", "GJ_button_05.png", 18.f, 0.45f);
-        searchBtn = CCMenuItemSpriteExtra::create(fbSpr, this,
-            menu_selector(ProfileMusicPopup::onSearchSong));
+        searchBtn = ui::makeButton(
+            tr("music.search.button").c_str(),
+            [this] { onSearchSong(nullptr); },
+            ui::Btn::Cyan, kSearchBtnW, kBtnScale, "goldFont.fnt"
+        );
     }
     searchBtn->setID("search-song-btn"_spr);
+    searchBtn->setPosition({searchBtnX, kRowY});
     inputRow->addChild(searchBtn);
 
     if (hasCustomBtn) {
-        auto customSpr = ButtonSprite::create(tr("music.file").c_str(), 70, true,
-            "bigFont.fnt", "GJ_button_04.png", 18.f, 0.45f);
-        auto customBtn = CCMenuItemSpriteExtra::create(customSpr, this,
-            menu_selector(ProfileMusicPopup::onLoadCustomFile));
+        auto* customBtn = ui::makeButton(
+            tr("music.file").c_str(),
+            [this] { onLoadCustomFile(nullptr); },
+            ui::Btn::Gray, kCustomBtnW, kBtnScale, "goldFont.fnt"
+        );
         customBtn->setID("custom-file-btn"_spr);
+        customBtn->setPosition({kLeftX + kInnerW - kCustomBtnW * 0.5f, kRowY});
         inputRow->addChild(customBtn);
     }
-
-    inputRow->setLayout(
-        RowLayout::create()
-            ->setGap(7.f)
-            ->setAxisAlignment(AxisAlignment::Center)
-            ->setCrossAxisAlignment(AxisAlignment::Center)
-            ->setAutoScale(false)
-            ->setDefaultScaleLimits(0.5f, 1.f)
-    );
-    inputRow->updateLayout();
-
-    m_mainLayer->addChild(inputRow, 10);
-
-    m_songInfoLabel = CCLabelBMFont::create(tr("music.no_song_loaded_short").c_str(), "goldFont.fnt");
-    m_songInfoLabel->setScale(0.34f);
-    m_songInfoLabel->setColor({160, 170, 185});
-    m_songInfoLabel->setPosition({winSize.width / 2.f, winSize.height - 76.f});
-    m_mainLayer->addChild(m_songInfoLabel);
-
 }
 
 void ProfileMusicPopup::createWaveformDisplay() {
-    auto winSize = m_mainLayer->getContentSize();
+    namespace ui = paimon::ui;
+    constexpr float kInnerW = 396.f;
+    constexpr float kLeftX = 32.f;
 
-    m_waveformWidth  = 356.f;
-    m_waveformHeight = 40.f;
-    m_waveformX = (winSize.width - m_waveformWidth) / 2.f;
-    m_waveformY = winSize.height - 140.f;
+    // Band 2: Native Song + Waveform Card (396 x 106 at {32, 128})
+    auto* card = ui::makeInset({kInnerW, 106.f}, 85);
+    card->setPosition({kLeftX, 128.f});
+    m_mainLayer->addChild(card, 0);
 
-    const float bgPad = 6.f;
-    float wfBgW = m_waveformWidth + bgPad * 2.f;
-    float wfBgH = m_waveformHeight + bgPad * 2.f;
-    auto waveformBg = paimon::ui::makeInset({wfBgW, wfBgH}, 155);
-    waveformBg->setPosition({winSize.width / 2.f - wfBgW / 2.f, m_waveformY - bgPad});
-    m_mainLayer->addChild(waveformBg, 0);
+    if (auto* note = paimon::SpriteHelper::safeCreateWithFrameName("GJ_musicOnBtn_001.png")) {
+        float const scale = 16.f / std::max(1.f, note->getContentHeight());
+        note->setScale(scale);
+        note->setPosition({kLeftX + 18.f, 217.f});
+        m_mainLayer->addChild(note, 2);
+    }
+
+    m_songInfoLabel = CCLabelBMFont::create(tr("music.no_song_loaded_short").c_str(), "goldFont.fnt");
+    m_songInfoLabel->setAnchorPoint({0.f, 0.5f});
+    m_songInfoLabel->setPosition({kLeftX + 30.f, 217.f});
+    setSongInfoText(tr("music.no_song_loaded_short"), {255, 255, 255});
+    m_mainLayer->addChild(m_songInfoLabel, 2);
+
+    m_durationLabel = CCLabelBMFont::create(tr("music.duration_unknown").c_str(), "bigFont.fnt");
+    m_durationLabel->setScale(0.30f);
+    m_durationLabel->setColor({205, 205, 215});
+    m_durationLabel->setAnchorPoint({1.f, 0.5f});
+    m_durationLabel->setPosition({kLeftX + kInnerW - 10.f, 217.f});
+    m_mainLayer->addChild(m_durationLabel, 2);
+
+    m_waveformWidth  = 372.f;
+    m_waveformHeight = 52.f;
+    m_waveformX = kLeftX + 12.f;
+    m_waveformY = 144.f;
+
+    constexpr float bgPad = 4.f;
+    auto* waveformBg = ui::makeInset({m_waveformWidth + bgPad * 2.f, m_waveformHeight + bgPad * 2.f}, 140);
+    waveformBg->setPosition({m_waveformX - bgPad, m_waveformY - bgPad});
+    m_mainLayer->addChild(waveformBg, 1);
 
     m_waveformContainer = CCNode::create();
     m_waveformContainer->setPosition({m_waveformX, m_waveformY});
     m_waveformContainer->setContentSize({m_waveformWidth, m_waveformHeight});
-    m_mainLayer->addChild(m_waveformContainer, 1);
+    m_mainLayer->addChild(m_waveformContainer, 2);
 
     m_selectionOverlay = CCLayerColor::create({255, 140, 0, 0});
     m_selectionOverlay->setContentSize({m_waveformWidth, m_waveformHeight});
@@ -310,49 +333,64 @@ void ProfileMusicPopup::createWaveformDisplay() {
     m_endHandle->setVisible(false);
     m_waveformContainer->addChild(m_endHandle, 3);
 
-
-    auto placeholderLabel = CCLabelBMFont::create(tr("music.placeholder").c_str(), "chatFont.fnt");
-    placeholderLabel->setScale(0.72f);
-    placeholderLabel->setOpacity(120);
-    placeholderLabel->setPosition({m_waveformWidth / 2.f, m_waveformHeight / 2.f});
+    auto* placeholderLabel = CCLabelBMFont::create(tr("music.placeholder").c_str(), "bigFont.fnt");
+    placeholderLabel->setScale(0.32f);
+    placeholderLabel->setOpacity(140);
+    ui::shrinkLabelToFit(placeholderLabel, m_waveformWidth - 20.f);
+    placeholderLabel->setPosition({m_waveformWidth * 0.5f, m_waveformHeight * 0.5f});
     placeholderLabel->setID("paimon-waveform-placeholder"_spr);
     m_waveformContainer->addChild(placeholderLabel, 0);
 }
 
 void ProfileMusicPopup::createTimeEditor() {
-    auto winSize = m_mainLayer->getContentSize();
+    namespace ui = paimon::ui;
+    auto const winSize = m_mainLayer->getContentSize();
+    constexpr float kInnerW = 396.f;
+    constexpr float kLeftX = 32.f;
 
-    m_timeEditorY = m_waveformY - 46.f;
-const float groupOffset = 106.f;
-const float labelYOff   = 27.f;
+    // Band 3: Symmetrical Time Trim Panel (396 x 54 at {32, 66})
+    auto* trimPanel = ui::makeInset({kInnerW, 54.f}, 80);
+    trimPanel->setPosition({kLeftX, 66.f});
+    m_mainLayer->addChild(trimPanel, 0);
+
+    m_timeEditorY = 85.f;
+    constexpr float kHeaderY = 108.f;
+    constexpr float kStartCenterX = kLeftX + 66.f;
+    constexpr float kEndCenterX = kLeftX + kInnerW - 66.f;
 
     auto buildGroup = [this](geode::TextInput** inputOut, int minusTag, int plusTag) -> CCMenu* {
-        auto group = CCMenu::create();
-        group->setContentSize({110.f, 30.f});
+        auto* group = CCMenu::create();
+        group->setContentSize({110.f, 26.f});
         group->ignoreAnchorPointForPosition(false);
         group->setAnchorPoint({0.5f, 0.5f});
 
-        auto makeNudge = [this](const char* glyph, int tag) -> CCMenuItemSpriteExtra* {
-            auto spr = ButtonSprite::create(glyph, 22, true, "bigFont.fnt",
-                "GJ_button_04.png", 24.f, 0.7f);
-            auto btn = CCMenuItemSpriteExtra::create(spr, this,
-                menu_selector(ProfileMusicPopup::onNudgeTime));
+        auto makeNudge = [this](char const* glyph, int tag) -> CCMenuItemSpriteExtra* {
+            auto* btn = ui::makeButton(
+                glyph,
+                [this, tag] {
+                    CCNode dummy;
+                    dummy.setTag(tag);
+                    onNudgeTime(&dummy);
+                },
+                ui::Btn::Gray, 24.f, 0.65f, "bigFont.fnt"
+            );
             btn->setTag(tag);
             return btn;
         };
 
-        auto minusBtn = makeNudge("-", minusTag);
+        auto* minusBtn = makeNudge("-", minusTag);
         minusBtn->setID(minusTag <= 2 ? "start-minus"_spr : "end-minus"_spr);
         group->addChild(minusBtn);
 
-        auto input = TextInput::create(48.f, tr("music.time_placeholder").c_str());
+        auto* input = TextInput::create(50.f / 0.70f, tr("music.time_placeholder").c_str(), "bigFont.fnt");
+        input->setScale(0.70f);
         input->setFilter("0123456789:.");
         input->setMaxCharCount(7);
         input->setString("0");
         group->addChild(input);
         *inputOut = input;
 
-        auto plusBtn = makeNudge("+", plusTag);
+        auto* plusBtn = makeNudge("+", plusTag);
         plusBtn->setID(plusTag <= 2 ? "start-plus"_spr : "end-plus"_spr);
         group->addChild(plusBtn);
 
@@ -367,14 +405,14 @@ const float labelYOff   = 27.f;
         return group;
     };
 
-    auto startGroup = buildGroup(&m_startTimeInput, 1, 2);
+    auto* startGroup = buildGroup(&m_startTimeInput, 1, 2);
     startGroup->setID("start-time-group"_spr);
-    startGroup->setPosition({winSize.width / 2.f - groupOffset - 20.f, m_timeEditorY});
+    startGroup->setPosition({kStartCenterX, m_timeEditorY});
     m_mainLayer->addChild(startGroup, 10);
 
-    auto endGroup = buildGroup(&m_endTimeInput, 3, 4);
+    auto* endGroup = buildGroup(&m_endTimeInput, 3, 4);
     endGroup->setID("end-time-group"_spr);
-    endGroup->setPosition({winSize.width / 2.f + groupOffset, m_timeEditorY});
+    endGroup->setPosition({kEndCenterX, m_timeEditorY});
     m_mainLayer->addChild(endGroup, 10);
 
     m_startTimeInput->setCallback(
@@ -384,136 +422,114 @@ const float labelYOff   = 27.f;
         paimon::ui::safeTextInputCallback<ProfileMusicPopup>(
             this, &ProfileMusicPopup::onEndTimeChanged));
 
-    auto startCap = CCLabelBMFont::create(tr("music.start_label").c_str(), "bigFont.fnt");
-    startCap->setScale(0.34f);
-    startCap->setColor({90, 230, 130});
-    startCap->setPosition({winSize.width / 2.f - groupOffset - 20.f, m_timeEditorY + labelYOff});
+    auto* startCap = CCLabelBMFont::create(tr("music.start_label").c_str(), "bigFont.fnt");
+    startCap->setScale(0.30f);
+    startCap->setColor({110, 235, 145});
+    startCap->setAnchorPoint({1.f, 0.5f});
+    startCap->setPosition({kStartCenterX - 4.f, kHeaderY});
     m_mainLayer->addChild(startCap, 5);
 
-    auto endCap = CCLabelBMFont::create(tr("music.end_label").c_str(), "bigFont.fnt");
-    endCap->setScale(0.34f);
-    endCap->setColor({255, 110, 120});
-    endCap->setPosition({winSize.width / 2.f + groupOffset, m_timeEditorY + labelYOff});
+    m_startConvLabel = CCLabelBMFont::create("0:00", "goldFont.fnt");
+    m_startConvLabel->setScale(0.34f);
+    m_startConvLabel->setAnchorPoint({0.f, 0.5f});
+    m_startConvLabel->setPosition({kStartCenterX + 4.f, kHeaderY});
+    m_mainLayer->addChild(m_startConvLabel, 5);
+
+    auto* endCap = CCLabelBMFont::create(tr("music.end_label").c_str(), "bigFont.fnt");
+    endCap->setScale(0.30f);
+    endCap->setColor({255, 115, 125});
+    endCap->setAnchorPoint({1.f, 0.5f});
+    endCap->setPosition({kEndCenterX - 4.f, kHeaderY});
     m_mainLayer->addChild(endCap, 5);
 
-    const float badgeCenterX = winSize.width / 2.f;
-    float badgeW = 80.f, badgeH = 22.f;
-    auto selBg = paimon::ui::makeInset({badgeW, badgeH}, 120);
-    selBg->setPosition({badgeCenterX - badgeW / 2.f, m_timeEditorY - badgeH / 2.f});
+    m_endConvLabel = CCLabelBMFont::create("0:00", "goldFont.fnt");
+    m_endConvLabel->setScale(0.34f);
+    m_endConvLabel->setAnchorPoint({0.f, 0.5f});
+    m_endConvLabel->setPosition({kEndCenterX + 4.f, kHeaderY});
+    m_mainLayer->addChild(m_endConvLabel, 5);
+
+    float const centerX = winSize.width * 0.5f;
+    auto* selCaption = CCLabelBMFont::create(tr("music.selection").c_str(), "goldFont.fnt");
+    selCaption->setScale(0.34f);
+    ui::shrinkLabelToFit(selCaption, 90.f);
+    selCaption->setPosition({centerX, kHeaderY});
+    m_mainLayer->addChild(selCaption, 5);
+
+    auto* selBg = ui::makeInset({84.f, 24.f}, 115);
+    selBg->setPosition({centerX - 42.f, m_timeEditorY - 12.f});
     m_mainLayer->addChild(selBg, 4);
 
     m_selectionLabel = CCLabelBMFont::create("20 seg", "bigFont.fnt");
-    m_selectionLabel->setScale(0.40f);
-    m_selectionLabel->setPosition({badgeCenterX, m_timeEditorY});
+    m_selectionLabel->setScale(0.38f);
+    m_selectionLabel->setPosition({centerX, m_timeEditorY});
     m_mainLayer->addChild(m_selectionLabel, 5);
 
-    m_startConvLabel = CCLabelBMFont::create("0:00", "goldFont.fnt");
-    m_startConvLabel->setScale(0.30f);
-    m_startConvLabel->setColor({150, 190, 220});
-    m_startConvLabel->setPosition({winSize.width / 2.f - groupOffset - 20.f, m_timeEditorY - 28.f});
-    m_mainLayer->addChild(m_startConvLabel, 5);
-
-    m_endConvLabel = CCLabelBMFont::create("0:00", "goldFont.fnt");
-    m_endConvLabel->setScale(0.30f);
-    m_endConvLabel->setColor({150, 190, 220});
-    m_endConvLabel->setPosition({winSize.width / 2.f + groupOffset, m_timeEditorY - 28.f});
-    m_mainLayer->addChild(m_endConvLabel, 5);
-
-    m_durationLabel = CCLabelBMFont::create(tr("music.duration_unknown").c_str(), "bigFont.fnt");
-    m_durationLabel->setScale(0.28f);
-    m_durationLabel->setColor({155, 170, 185});
-    m_durationLabel->setPosition({winSize.width / 2.f, m_timeEditorY - 28.f});
-    m_mainLayer->addChild(m_durationLabel, 1);
-
-    addSeparatorLine(m_timeEditorY - 42.f);
     updateSelectionLabel();
 }
 
 void ProfileMusicPopup::createControlButtons() {
-    auto winSize = m_mainLayer->getContentSize();
+    namespace ui = paimon::ui;
+    constexpr float kInnerW = 396.f;
+    constexpr float kLeftX = 32.f;
+    constexpr float kFooterY = 26.f;
 
-    const float row1Y     = 54.f;
+    auto* playbackMenu = ui::makeZeroMenu("playback-menu"_spr);
+    m_mainLayer->addChild(playbackMenu, 10);
 
-    auto playbackMenu = CCMenu::create();
-    playbackMenu->setID("playback-menu"_spr);
-    playbackMenu->setContentSize({280.f, 38.f});
-    playbackMenu->ignoreAnchorPointForPosition(false);
-    playbackMenu->setAnchorPoint({0.5f, 0.5f});
-    playbackMenu->setPosition({winSize.width / 2.f, row1Y});
-
-    auto makeIconBtn = [this](const char* primaryFrame, const char* fallbackFrame,
-                              const char* fallbackLabelKey, int fallbackWidth, SEL_MenuHandler selector,
-                              float iconScale) -> CCMenuItemSpriteExtra* {
-        auto spr = paimon::SpriteHelper::safeCreateWithFrameName(primaryFrame);
+    auto makeIconBtn = [this](char const* primaryFrame, char const* fallbackFrame,
+                              char const* fallbackLabelKey, SEL_MenuHandler selector,
+                              float targetH) -> CCMenuItemSpriteExtra* {
+        auto* spr = paimon::SpriteHelper::safeCreateWithFrameName(primaryFrame);
         if (!spr) spr = paimon::SpriteHelper::safeCreateWithFrameName(fallbackFrame);
         if (spr) {
-            spr->setScale(iconScale);
-            return CCMenuItemSpriteExtra::create(spr, this, selector);
+            auto* btn = CCMenuItemSpriteExtra::create(spr, this, selector);
+            float const scale = targetH / std::max(1.f, spr->getContentHeight());
+            btn->setScale(scale);
+            btn->m_baseScale = scale;
+            return btn;
         }
-        auto fb = ButtonSprite::create(tr(fallbackLabelKey).c_str(), fallbackWidth, true,
-            "bigFont.fnt", "GJ_button_01.png", 18.f, 0.40f);
+        auto* fb = ui::makeButtonSprite(tr(fallbackLabelKey).c_str(), ui::Btn::Green, 44.f, 0.60f, "goldFont.fnt");
         return CCMenuItemSpriteExtra::create(fb, this, selector);
     };
 
-    auto playBtn = makeIconBtn("GJ_playBtn2_001.png", "GJ_playMusicBtn_001.png",
-        "music.play_preview", 78, menu_selector(ProfileMusicPopup::onPlayPreview), 0.34f);
+    auto* playBtn = makeIconBtn("GJ_playMusicBtn_001.png", "GJ_playBtn2_001.png",
+        "music.play_preview", menu_selector(ProfileMusicPopup::onPlayPreview), 26.f);
     playBtn->setID("play-btn"_spr);
+    playBtn->setPosition({kLeftX + 16.f, kFooterY});
     playbackMenu->addChild(playBtn);
 
-    auto stopBtn = makeIconBtn("GJ_stopMusicBtn_001.png", "GJ_deleteBtn_001.png",
-        "music.stop_preview", 60, menu_selector(ProfileMusicPopup::onStopPreview), 0.40f);
+    auto* stopBtn = makeIconBtn("GJ_stopMusicBtn_001.png", "GJ_deleteBtn_001.png",
+        "music.stop_preview", menu_selector(ProfileMusicPopup::onStopPreview), 26.f);
     stopBtn->setID("stop-btn"_spr);
+    stopBtn->setPosition({kLeftX + 48.f, kFooterY});
     playbackMenu->addChild(stopBtn);
 
-    auto dlBtn = makeIconBtn("GJ_downloadBtn_001.png", "GJ_downloadsIcon_001.png",
-        "music.dl_short", 36, menu_selector(ProfileMusicPopup::onDownloadSong), 0.42f);
+    auto* dlBtn = makeIconBtn("GJ_downloadBtn_001.png", "GJ_downloadsIcon_001.png",
+        "music.dl_short", menu_selector(ProfileMusicPopup::onDownloadSong), 26.f);
     dlBtn->setID("dl-btn"_spr);
+    dlBtn->setPosition({kLeftX + 80.f, kFooterY});
     playbackMenu->addChild(dlBtn);
 
-    playbackMenu->setLayout(
-        RowLayout::create()
-            ->setGap(48.f)
-            ->setAxisAlignment(AxisAlignment::Center)
-            ->setCrossAxisAlignment(AxisAlignment::Center)
-            ->setAutoScale(false)
-            ->setDefaultScaleLimits(0.5f, 1.f)
+    auto* actionsMenu = ui::makeZeroMenu("actions-menu"_spr);
+    m_mainLayer->addChild(actionsMenu, 10);
+
+    auto* deleteBtn = ui::makeButton(
+        tr("music.delete").c_str(),
+        [this] { onDelete(nullptr); },
+        ui::Btn::Red, 86.f, 0.68f, "goldFont.fnt"
     );
-    playbackMenu->updateLayout();
-    m_mainLayer->addChild(playbackMenu, 10);
-
-    const float row2Y = 22.f;
-
-    auto actionsMenu = CCMenu::create();
-    actionsMenu->setID("actions-menu"_spr);
-    actionsMenu->setContentSize({200.f, 32.f});
-    actionsMenu->ignoreAnchorPointForPosition(false);
-    actionsMenu->setAnchorPoint({0.5f, 0.5f});
-    actionsMenu->setPosition({winSize.width / 2.f, row2Y});
-
-    auto saveSpr = ButtonSprite::create(tr("music.save").c_str(), 76, true,
-        "bigFont.fnt", "GJ_button_01.png", 18.f, 0.45f);
-    auto saveBtn = CCMenuItemSpriteExtra::create(saveSpr, this,
-        menu_selector(ProfileMusicPopup::onSave));
-    saveBtn->setID("save-btn"_spr);
-    actionsMenu->addChild(saveBtn);
-
-    auto deleteSpr = ButtonSprite::create(tr("music.delete").c_str(), 76, true,
-        "bigFont.fnt", "GJ_button_06.png", 18.f, 0.45f);
-    auto deleteBtn = CCMenuItemSpriteExtra::create(deleteSpr, this,
-        menu_selector(ProfileMusicPopup::onDelete));
     deleteBtn->setID("delete-btn"_spr);
+    deleteBtn->setPosition({kLeftX + kInnerW - 86.f - 8.f - 43.f, kFooterY});
     actionsMenu->addChild(deleteBtn);
 
-    actionsMenu->setLayout(
-        RowLayout::create()
-            ->setGap(20.f)
-            ->setAxisAlignment(AxisAlignment::Center)
-            ->setCrossAxisAlignment(AxisAlignment::Center)
-            ->setAutoScale(false)
-            ->setDefaultScaleLimits(0.5f, 1.f)
+    auto* saveBtn = ui::makeButton(
+        tr("music.save").c_str(),
+        [this] { onSave(nullptr); },
+        ui::Btn::Green, 86.f, 0.68f, "goldFont.fnt"
     );
-    actionsMenu->updateLayout();
-    m_mainLayer->addChild(actionsMenu, 10);
+    saveBtn->setID("save-btn"_spr);
+    saveBtn->setPosition({kLeftX + kInnerW - 43.f, kFooterY});
+    actionsMenu->addChild(saveBtn);
 }
 
 
@@ -578,11 +594,7 @@ void ProfileMusicPopup::onLoadSong(CCObject*) {
         popup->m_songDurationMs = durationMs;
 
         std::string infoText = fmt::format("{} - {}", popup->m_artistName, popup->m_songName);
-        if (infoText.length() > 50) {
-            infoText = infoText.substr(0, 47) + "...";
-        }
-        popup->m_songInfoLabel->setString(infoText.c_str());
-        popup->m_songInfoLabel->setColor({255, 215, 80});
+        popup->setSongInfoText(infoText, {255, 255, 255});
 
         int mins = popup->m_songDurationMs / 60000;
         int secs = (popup->m_songDurationMs % 60000) / 1000;
@@ -644,11 +656,7 @@ void ProfileMusicPopup::onLoadCustomFile(CCObject*) {
             popup->m_songDurationMs = durationMs;
 
             std::string infoText = fmt::format("{} - {}", popup->m_artistName, popup->m_songName);
-            if (infoText.length() > 50) {
-                infoText = infoText.substr(0, 47) + "...";
-            }
-            popup->m_songInfoLabel->setString(infoText.c_str());
-            popup->m_songInfoLabel->setColor({100, 200, 255});
+            popup->setSongInfoText(infoText, {95, 230, 255});
 
             int mins = popup->m_songDurationMs / 60000;
             int secs = (popup->m_songDurationMs % 60000) / 1000;
@@ -1394,9 +1402,10 @@ void ProfileMusicPopup::onClose(CCObject* sender) {
     unschedulePlaybackTracking();
     m_isPreviewPlaying = false;
 
-    paimon::ui::detachGeodeTextInput(m_songIdInput);
-    paimon::ui::detachGeodeTextInput(m_startTimeInput);
-    paimon::ui::detachGeodeTextInput(m_endTimeInput);
+    paimon::ui::detachGeodeTextInputsRecursive(this);
+    m_songIdInput = nullptr;
+    m_startTimeInput = nullptr;
+    m_endTimeInput = nullptr;
 
     ProfileMusicManager::get().stopPreview();
     Popup::onClose(sender);
@@ -1406,9 +1415,10 @@ void ProfileMusicPopup::onExit() {
     unschedulePlaybackTracking();
     m_isPreviewPlaying = false;
 
-    paimon::ui::detachGeodeTextInput(m_songIdInput);
-    paimon::ui::detachGeodeTextInput(m_startTimeInput);
-    paimon::ui::detachGeodeTextInput(m_endTimeInput);
+    paimon::ui::detachGeodeTextInputsRecursive(this);
+    m_songIdInput = nullptr;
+    m_startTimeInput = nullptr;
+    m_endTimeInput = nullptr;
 
     ProfileMusicManager::get().stopPreview();
     Popup::onExit();
@@ -1431,11 +1441,7 @@ void ProfileMusicPopup::loadExistingConfig() {
 
         if (config.isCustom) {
             std::string infoText = fmt::format("{} - {}", popup->m_artistName, popup->m_songName);
-            if (infoText.length() > 50) {
-                infoText = infoText.substr(0, 47) + "...";
-            }
-            popup->m_songInfoLabel->setString(infoText.c_str());
-            popup->m_songInfoLabel->setColor({100, 200, 255});
+            popup->setSongInfoText(infoText, {95, 230, 255});
         } else {
             popup->m_songIdInput->setString(std::to_string(popup->m_songID));
             popup->onLoadSong(nullptr);

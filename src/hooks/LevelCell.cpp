@@ -2541,6 +2541,9 @@ return;
         if (!fields) return;
 
         fields->m_isBeingDestroyed = false;
+        if (!fields->m_isDailyCell) {
+            fields->m_isDailyCellCached = false;
+        }
 
         ensureMaintenanceTickScheduled();
 
@@ -3164,7 +3167,9 @@ return;
             }
         }
         fields->m_isDailyCell = result;
-        fields->m_isDailyCellCached = true;
+        if (result || this->getParent() != nullptr) {
+            fields->m_isDailyCellCached = true;
+        }
         return result;
     }
     
@@ -3433,6 +3438,9 @@ return;
     // a balanced 3-row card without far-left clutter or text overlaps.
     void applyCompactLayoutAdjustments() {
         if (!m_compactView || !m_level) return;
+        if (isDailyCell() || m_level->m_dailyID.value() > 0 || m_level->m_recallDailyID > 0 || m_height > 65.f) {
+            return;
+        }
         if (this->getUserFlag("compact-adjusted"_spr)) return;
         this->setUserFlag("compact-adjusted"_spr, true);
 
@@ -3644,6 +3652,8 @@ return;
         for (int depth = 0; parent && depth < 16; ++depth, parent = parent->getParent()) {
             std::string_view className(typeid(*parent).name());
             if (className.find("LevelListLayer") != std::string_view::npos ||
+                className.find("DailyLevelNode") != std::string_view::npos ||
+                className.find("DailyLevelPage") != std::string_view::npos ||
                 typeinfo_cast<LevelListLayer*>(parent)) {
                 return true;
             }
@@ -3719,11 +3729,11 @@ return;
         if (isInsideRealtimeSearchPreviewContext()) {
             return true;
         }
-        if (isInCompactExcludedContext()) {
+        if (isInCompactExcludedContext() || isDailyCell()) {
             return false;
         }
         // timed levels keep the vanilla layout
-        if (level && level->m_dailyID > 0) {
+        if (level && (level->m_dailyID.value() > 0 || level->m_recallDailyID > 0)) {
             compact = false;
         }
         return compact;

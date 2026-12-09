@@ -8,6 +8,8 @@
 
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/CCMenuItemToggler.hpp>
+#include <Geode/ui/ButtonBackgroundSprite.hpp>
+#include <Geode/ui/Label.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -211,15 +213,19 @@ std::vector<CCNode*> assetImages(CCMenuItemSprite* item) {
 // a cascading parent already reaches its children: painting both would apply it twice.
 void collectTargets(CCNode* node, bool color, std::vector<PaintTarget>& out) {
     if (!node) return;
-    if (auto* rgba = typeinfo_cast<CCRGBAProtocol*>(node)) {
-        PaintTarget target;
-        target.node = node;
-        target.color = rgba->getColor();
-        target.opacity = rgba->getOpacity();
-        out.push_back(std::move(target));
-        if (color ? rgba->isCascadeColorEnabled() : rgba->isCascadeOpacityEnabled()) return;
+    // ButtonBackgroundSprite forwards setColor/setOpacity to its children without
+    // updating its own RGBA state, so recurse straight into its bg/node/label children.
+    if (!typeinfo_cast<ButtonBackgroundSprite*>(node)) {
+        if (auto* rgba = typeinfo_cast<CCRGBAProtocol*>(node)) {
+            PaintTarget target;
+            target.node = node;
+            target.color = rgba->getColor();
+            target.opacity = rgba->getOpacity();
+            out.push_back(std::move(target));
+            if (color ? rgba->isCascadeColorEnabled() : rgba->isCascadeOpacityEnabled()) return;
+        }
     }
-    if (typeinfo_cast<CCLabelBMFont*>(node)) return;
+    if (typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<geode::Label*>(node)) return;
     auto* children = node->getChildren();
     if (!children) return;
     for (unsigned int i = 0; i < children->count(); ++i) {

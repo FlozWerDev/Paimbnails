@@ -418,7 +418,9 @@ void writeBanCache(std::int32_t accountID, bool banned, std::string const& reaso
     constexpr std::int64_t kPersistRefreshSeconds = 1800;
     static std::optional<BanRecord> s_lastPersisted;
     if (s_lastPersisted &&
-        sameRecord(*s_lastPersisted, record) &&
+        s_lastPersisted->accountID == record.accountID &&
+        s_lastPersisted->banned == record.banned &&
+        s_lastPersisted->reason == record.reason &&
         record.checkedAt >= s_lastPersisted->checkedAt &&
         (record.checkedAt - s_lastPersisted->checkedAt) < kPersistRefreshSeconds) {
         return;

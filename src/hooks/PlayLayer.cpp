@@ -11,6 +11,7 @@
 #include <Geode/binding/GhostTrailEffect.hpp>
 #include <Geode/binding/HardStreak.hpp>
 #include "../utils/PaimonNotification.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/Debug.hpp"
 #include "../core/modules/ModuleRegistry.hpp"
 #include <Geode/loader/SettingV3.hpp>
@@ -732,11 +733,11 @@ static std::atomic<bool> s_hideP1ForCapture{false};
 static std::atomic<bool> s_hideP2ForCapture{false};
 
 // the preview popup pauses gameplay; resume only when no pauselayer took over
-static void resumePlayLayerAfterPopup(WeakRef<PlayLayer> const& owner) {
+static void resumePlayLayerAfterPopup(paimon::SafeNodeHandle<PlayLayer> const& owner) {
     if (paimon::isRuntimeShuttingDown()) return;
-    auto play = owner.lock();
+    auto* play = owner.get();
     auto* director = CCDirector::get();
-    if (!play || play.data() != PlayLayer::get() || !play->getParent() || !play->m_isPaused
+    if (!play || play != paimon::getLivePlayLayer() || !play->getParent() || !play->m_isPaused
         || !director || director->getNextScene() || paimon::hasPauseLayerInScene()) return;
     // use the bound native resume so audio and other mods receive the lifecycle too.
     play->resume();
@@ -849,7 +850,7 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
                     }
 
                     int levelID = this->m_level->m_levelID;
-                    WeakRef<PlayLayer> weakRef = this;
+                    paimon::SafeNodeHandle<PlayLayer> weakRef(this);
                     FramebufferCapture::requestCapture(levelID, [weakRef, levelID, generation](bool success, CCTexture2D* texture, std::shared_ptr<uint8_t> rgbaData, int width, int height) {
                         Ref<CCTexture2D> texRef = texture;
                         Loader::get()->queueInMainThread([weakRef, generation, success, texRef, rgbaData, width, height, levelID]() {
@@ -858,8 +859,8 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
                             auto cleanup = [weakRef]() {
                                 s_captureFlowActive.store(false);
                                 paimon::setCaptureInProgress(false);
-                                auto play = weakRef.lock();
-                                if (play && play.data() == PlayLayer::get() && !play->m_isPaused) {
+                                auto* play = weakRef.get();
+                                if (play && play == paimon::getLivePlayLayer() && !play->m_isPaused) {
                                     if (auto* engine = FMODAudioEngine::sharedEngine()) {
                                         if (engine->m_backgroundMusicChannel) engine->m_backgroundMusicChannel->setPaused(false);
                                     }
@@ -870,12 +871,12 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
                                 return;
                             }
                             CCTexture2D* texture = texRef.data();
-                            auto locked = weakRef.lock();
+                            auto* locked = weakRef.get();
                             if (!locked) {
                                 cleanup();
                                 return;
                             }
-                            auto* self = static_cast<PaimonCapturePlayLayer*>(locked.data());
+                            auto* self = static_cast<PaimonCapturePlayLayer*>(locked);
                             if (!self->getParent()) {
                                 cleanup();
                                 return;
@@ -925,8 +926,8 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
                                     WeakRef<CapturePreviewPopup> weakPopup = popup;
                                     Loader::get()->queueInMainThread([weakRef, weakPopup]() {
                                         if (paimon::isRuntimeShuttingDown()) return;
-                                        auto locked = weakRef.lock(); if (!locked) return;
-                                        auto* self = static_cast<PaimonCapturePlayLayer*>(locked.data());
+                                        auto* locked = weakRef.get(); if (!locked) return;
+                                        auto* self = static_cast<PaimonCapturePlayLayer*>(locked);
                                         if (!self || !self->getParent()) return;
                                         auto popupLocked = weakPopup.lock();
                                         auto* popupPtr = popupLocked
@@ -1091,7 +1092,7 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
         int const levelID = this->m_level->m_levelID;
         bool const hideP1 = s_hideP1ForCapture.load();
         bool const hideP2 = s_hideP2ForCapture.load();
-        WeakRef<PaimonCapturePlayLayer> self = this;
+        paimon::SafeNodeHandle<PaimonCapturePlayLayer> self(this);
         WeakRef<CapturePreviewPopup> weakPopup = existingPopup;
 
         FramebufferCapture::requestCapture(levelID,
@@ -1110,7 +1111,7 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
                         return;
                     }
 
-                    auto layer = self.lock();
+                    auto* layer = self.get();
                     if (!layer || !layer->getParent()) {
                         cleanup();
                         return;
@@ -1155,7 +1156,7 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
                             if (current) s_captureFlowActive.store(false);
                             if (pausedByPopup && current) {
                                 Loader::get()->queueInMainThread([self]() {
-                                    resumePlayLayerAfterPopup(WeakRef<PlayLayer>(self.lock().data()));
+                                    resumePlayLayerAfterPopup(paimon::SafeNodeHandle<PlayLayer>(self.get()));
                                 });
                             }
                             if (okSave && levelIDAccepted > 0 && buf) {
@@ -1170,7 +1171,7 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
                             WeakRef<CapturePreviewPopup> popupWeak = popup;
                             Loader::get()->queueInMainThread([self, popupWeak]() {
                                 if (paimon::isRuntimeShuttingDown()) return;
-                                auto layer = self.lock();
+                                auto* layer = self.get();
                                 if (!layer) return;
                                 auto popupLocked = popupWeak.lock();
                                 if (!popupLocked) return;
@@ -1182,7 +1183,7 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
 
                     if (popup) popup->show();
                     else if (pausedByPopup) {
-                        resumePlayLayerAfterPopup(WeakRef<PlayLayer>(layer.data()));
+                        resumePlayLayerAfterPopup(paimon::SafeNodeHandle<PlayLayer>(layer));
                     }
                 });
             },

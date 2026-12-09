@@ -45,6 +45,8 @@ std::string normalizeRewardID(std::string_view value) {
 
 bool normalizeRoute(RequestRoute& route) {
     route.queue = normalizeQueueName(route.queue);
+    while (!route.name.empty() && std::isspace(static_cast<unsigned char>(route.name.front()))) route.name.erase(0, 1);
+    while (!route.name.empty() && std::isspace(static_cast<unsigned char>(route.name.back()))) route.name.pop_back();
     route.name = route.name.empty() ? "" : normalizeQueueName(route.name);
     if (route.reward) {
         route.platform = "twitch";

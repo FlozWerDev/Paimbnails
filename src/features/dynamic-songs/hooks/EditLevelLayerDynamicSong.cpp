@@ -1,4 +1,5 @@
 #include <Geode/modify/EditLevelLayer.hpp>
+#include <Geode/ui/NodeEvent.hpp>
 #include <Geode/loader/Mod.hpp>
 
 #include "../../audio/services/AudioContextCoordinator.hpp"
@@ -11,9 +12,15 @@ class $modify(PaimonDynamicSongEditLevelLayer, EditLevelLayer) {
         bool m_audioActivated = false;
     };
 
+    $override
     bool init(GJGameLevel* level) {
         if (!EditLevelLayer::init(level)) return false;
         this->scheduleOnce(schedule_selector(PaimonDynamicSongEditLevelLayer::forcePlayDynamic), 0.f);
+        this->addOnExitCallback([this] {
+            if (!AudioContextCoordinator::get().isGameplayActive()) {
+                deactivateDynamic();
+            }
+        });
         return true;
     }
 
@@ -39,9 +46,24 @@ class $modify(PaimonDynamicSongEditLevelLayer, EditLevelLayer) {
         EditLevelLayer::onBack(sender);
     }
 
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
+    $override
+    void keyBackClicked() {
+        deactivateDynamic();
+        EditLevelLayer::keyBackClicked();
+    }
+#endif
+
+    $override
+    void onEdit(CCObject* sender) {
+        deactivateDynamic();
+        EditLevelLayer::onEdit(sender);
+    }
+
     $override
     void onPlay(CCObject* sender) {
-        deactivateDynamic();
+        this->unschedule(schedule_selector(PaimonDynamicSongEditLevelLayer::forcePlayDynamic));
+        AudioContextCoordinator::get().beginGameplayTransition();
         EditLevelLayer::onPlay(sender);
     }
 };

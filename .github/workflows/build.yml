@@ -43,6 +43,7 @@ jobs:
           PAIMBNAILS_CI_STATUS: in_progress
         run: python .github/scripts/publish_build_result.py
 
+      # GD 2.2091 needs Geode 6; "given" installs the SDK and binaries named by mod.json.
       - name: Set up MSVC environment
         if: matrix.config.target == 'Win64'
         uses: ilammy/msvc-dev-cmd@v1
@@ -53,12 +54,24 @@ jobs:
         uses: geode-sdk/build-geode-mod@main
         with:
           sdk: given
+          use-lto: false
+          configure-args: -DPAIMBNAILS_EXTRA_WARNINGS=ON -DPAIMBNAILS_DEPLOY_LOCAL_MOD=OFF
           target: ${{ matrix.config.target }}
           combine: true
           # warm caches across runs: sccache recompiles only changed tus,
           # cpm skips re-downloading third-party sources.
           ccache-variant: sccache
           use-cpm-cache: true
+
+      - name: Run portable regressions
+        if: steps.geode-build.outcome == 'success'
+        continue-on-error: true
+        run: python tests/run_regressions.py --suite portable --build-dir build
+
+      - name: Audit Geode bindings
+        if: steps.geode-build.outcome == 'success'
+        shell: bash
+        run: python tests/run_regressions.py --suite bindings --build-dir build --sdk "$GEODE_SDK"
 
       - name: Show sccache stats
         if: always()
@@ -97,6 +110,8 @@ jobs:
       - name: Combine platform builds
         id: build
         uses: geode-sdk/build-geode-mod/combine@main
+        with:
+          zstd: true
 
       - name: Upload combined mod
         uses: actions/upload-artifact@v4

@@ -510,6 +510,7 @@ bool EditorMusicPlayer::openFile(std::string const& path) {
 
 void EditorMusicPlayer::releaseSound() {
     if (m_channel) {
+        m_channel->setCallback(nullptr);
         m_channel->stop();
         m_channel = nullptr;
     }

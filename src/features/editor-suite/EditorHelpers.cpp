@@ -7,6 +7,7 @@
 #include "../../framework/HookConventions.hpp"
 #include "../../utils/EditorContext.hpp"
 #include "../../utils/ExtendedKeybind.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 #include "../../utils/ScissorClipNode.hpp"
 #if defined(GEODE_IS_DESKTOP)
 #include "../smooth-scroll/services/SmoothScrollController.hpp"
@@ -110,17 +111,17 @@ private:
 
 class $modify(PaimonEditorSuiteUI, EditorUI) {
     struct ToolbarItemEntry {
-        WeakRef<CCMenuItem> item;
+        paimon::SafeNodeHandle<CCMenuItem> item;
         bool scaled = false;
         bool disabledByScroll = false;
     };
 
     struct ToolbarScrollState {
-        WeakRef<paimon::ScissorClipNode> clip;
-        WeakRef<CCMenu> menu;
-        WeakRef<CCLayerColor> track;
-        WeakRef<CCLayerColor> thumb;
-        WeakRef<ToolbarScrollTicker> ticker;
+        paimon::SafeNodeHandle<paimon::ScissorClipNode> clip;
+        paimon::SafeNodeHandle<CCMenu> menu;
+        paimon::SafeNodeHandle<CCLayerColor> track;
+        paimon::SafeNodeHandle<CCLayerColor> thumb;
+        paimon::SafeNodeHandle<ToolbarScrollTicker> ticker;
         std::vector<ToolbarItemEntry> items;
         unsigned int lastMenuChildren = 0;
         CCSize lastWinSize = {0.f, 0.f};
@@ -135,11 +136,11 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
     };
 
     struct Fields {
-        std::vector<WeakRef<CCNode>> hideableNodes;
+        std::vector<paimon::SafeNodeHandle<CCNode>> hideableNodes;
         ToolbarScrollState toolbarScroll;
 
         ~Fields() {
-            if (auto ticker = toolbarScroll.ticker.lock()) {
+            if (auto* ticker = toolbarScroll.ticker.get()) {
                 ticker->detach();
             }
         }
@@ -157,7 +158,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
     void setHideableNodesVisible(bool visible) {
         auto& nodes = m_fields->hideableNodes;
         for (auto it = nodes.begin(); it != nodes.end(); ) {
-            if (auto node = it->lock()) {
+            if (auto* node = it->get()) {
                 node->setVisible(visible);
                 ++it;
             } else {
@@ -194,7 +195,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
             return;
         }
         st.lastWinSize = win;
-        if (auto clip = st.clip.lock()) {
+        if (auto* clip = st.clip.get()) {
             clip->setPosition({win.width - st.viewW - 2.f, 3.f});
         }
     }
@@ -202,7 +203,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
     void syncToolbarItems(bool force = false) {
         auto& st = m_fields->toolbarScroll;
         if (!st.active) return;
-        auto menu = st.menu.lock();
+        auto* menu = st.menu.get();
         if (!menu) return;
 
         unsigned int const childCount = menu->getChildrenCount();
@@ -216,7 +217,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
 
         auto findPrev = [&](CCMenuItem* ptr) -> ToolbarItemEntry const* {
             for (auto const& e : previous) {
-                if (auto locked = e.item.lock(); locked && locked.data() == ptr) {
+                if (e.item.get() == ptr) {
                     return &e;
                 }
             }
@@ -266,8 +267,8 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
         st.targetScroll = std::clamp(st.targetScroll, 0.f, st.maxScroll);
 
         bool const scrollable = st.maxScroll > 0.5f;
-        if (auto track = st.track.lock()) track->setVisible(scrollable);
-        if (auto thumb = st.thumb.lock()) thumb->setVisible(scrollable);
+        if (auto* track = st.track.get()) track->setVisible(scrollable);
+        if (auto* thumb = st.thumb.get()) thumb->setVisible(scrollable);
     }
 
     void enforceClippedButtons() {
@@ -280,7 +281,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
 
         int idx = 0;
         for (auto& entry : st.items) {
-            auto item = entry.item.lock();
+            auto* item = entry.item.get();
             if (!item) continue;
             int const row = idx / kCols;
             float const y = (st.viewH - kPadY - st.cellSize * 0.5f)
@@ -318,7 +319,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
 
         int idx = 0;
         for (auto& entry : st.items) {
-            auto item = entry.item.lock();
+            auto* item = entry.item.get();
             if (!item) continue;
             int const col = idx % kCols;
             int const row = idx / kCols;
@@ -343,7 +344,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
             ++idx;
         }
 
-        if (auto thumb = st.thumb.lock()) {
+        if (auto* thumb = st.thumb.get()) {
             float const trackH = std::max(8.f, st.viewH - 8.f);
             float const ratio = st.contentH > 0.f
                 ? std::clamp(st.viewH / st.contentH, 0.18f, 1.f)
@@ -528,7 +529,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
         syncToolbarItems(false);
         if (st.maxScroll <= 0.5f) return false;
 
-        auto clip = st.clip.lock();
+        auto* clip = st.clip.get();
         bool const uiShown = !m_uiHidden && this->isVisible()
             && (!m_swipeBtn || m_swipeBtn->isVisible());
         if (!clip || !clip->isVisible() || !uiShown) return false;
@@ -547,7 +548,7 @@ class $modify(PaimonEditorSuiteUI, EditorUI) {
         float const delta = (std::abs(raw) > 2.f) ? (raw * 2.4f) : (raw * 28.f);
         if (!std::isfinite(st.targetScroll)) st.targetScroll = 0.f;
         st.targetScroll = std::clamp(st.targetScroll + delta, 0.f, st.maxScroll);
-        if (auto ticker = st.ticker.lock()) {
+        if (auto* ticker = st.ticker.get()) {
             ticker->kick();
         } else {
             st.scrollOffset = st.targetScroll;
@@ -651,8 +652,8 @@ bool hasBlockingModal(LevelEditorLayer* lel, EditorUI* ui) {
 CCMenu* hostToolbarMenu(EditorUI* ui) {
     if (!ui) return nullptr;
     auto* modUI = static_cast<PaimonEditorSuiteUI*>(ui);
-    if (auto menu = modUI->m_fields->toolbarScroll.menu.lock()) {
-        return menu.data();
+    if (auto* menu = modUI->m_fields->toolbarScroll.menu.get()) {
+        return menu;
     }
     if (auto* menu = typeinfo_cast<CCMenu*>(ui->getChildByID("toolbar-toggles-menu"))) return menu;
     if (ui->m_swipeBtn) {
@@ -684,12 +685,12 @@ void registerHideableUI(EditorUI* ui, CCNode* node) {
     auto& nodes = modUI->m_fields->hideableNodes;
     bool exists = false;
     for (auto it = nodes.begin(); it != nodes.end(); ) {
-        auto existing = it->lock();
+        auto* existing = it->get();
         if (!existing) {
             it = nodes.erase(it);
             continue;
         }
-        if (existing.data() == node) {
+        if (existing == node) {
             exists = true;
         }
         ++it;
@@ -714,8 +715,8 @@ void addToolbarButton(
         if (menu->getLayout()) menu->updateLayout();
         registerHideableUI(ui, button);
         auto* modUI = static_cast<PaimonEditorSuiteUI*>(ui);
-        auto scrollMenu = modUI->m_fields->toolbarScroll.menu.lock();
-        if (scrollMenu && scrollMenu.data() == menu) {
+        auto* scrollMenu = modUI->m_fields->toolbarScroll.menu.get();
+        if (scrollMenu && scrollMenu == menu) {
             modUI->onToolbarChildAdded();
         }
     } else {

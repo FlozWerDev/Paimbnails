@@ -13,6 +13,7 @@
 #include <Geode/loader/SettingV3.hpp>
 #include <Geode/utils/string.hpp>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -151,6 +152,39 @@ void markSent(std::string const& name) {
     Mod::get()->setSavedValue(kSentKey, stored);
 }
 
+bool isRelevantPaimbnailsCrashlog(std::string const& content) {
+    size_t const modsPos = content.find("== Installed Mods ==");
+    std::string_view const beforeMods(
+        content.data(),
+        modsPos == std::string::npos ? content.size() : modsPos
+    );
+    if (beforeMods.find("flozwer.paimbnails2") != std::string_view::npos) {
+        return true;
+    }
+    if (modsPos == std::string::npos) {
+        return false;
+    }
+
+    std::string_view tail(content.data() + modsPos, content.size() - modsPos);
+    size_t pos = 0;
+    while (pos < tail.size()) {
+        size_t end = tail.find('\n', pos);
+        if (end == std::string_view::npos) end = tail.size();
+        std::string_view line = tail.substr(pos, end - pos);
+        pos = end + 1;
+        if (line.find("flozwer.paimbnails2") == std::string_view::npos) {
+            continue;
+        }
+        size_t first = line.find_first_not_of(" \t");
+        if (first == std::string_view::npos) continue;
+        std::string_view trimmed = line.substr(first);
+        if (trimmed.rfind("x |", 0) == 0 || trimmed.rfind("x|", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void uploadCrashlog(LogFile const& file, std::string const& geodeVersion, std::string const& gameVersion) {
     auto const& path = file.path;
     auto crashTime = file.time;
@@ -160,6 +194,16 @@ void uploadCrashlog(LogFile const& file, std::string const& geodeVersion, std::s
     report.crashlog = readCapped(path, kMaxCrashBytes, false);
     if (report.crashlog.empty()) {
         log::warn("[CrashReports] Could not read {}", report.crashlogName);
+        return;
+    }
+
+    if (!isRelevantPaimbnailsCrashlog(report.crashlog)) {
+        auto name = report.crashlogName;
+        log::debug("[CrashReports] Skipping non-Paimbnails crashlog {}", name);
+        queueInMainThread([name = std::move(name)]() {
+            if (paimon::isRuntimeShuttingDown()) return;
+            markSent(name);
+        });
         return;
     }
 
@@ -273,8 +317,20 @@ void reportPendingCrashes() {
 
         log::info("[CrashReports] {} crashlog(s) pending upload", pending.size());
 
+        auto const nowFileTime = std::filesystem::file_time_type::clock::now();
+        constexpr auto kMaxCrashAge = std::chrono::hours(24 * 7);
+
         for (auto const& file : pending) {
             if (isRuntimeShuttingDown()) return;
+            if (nowFileTime > file.time && (nowFileTime - file.time) > kMaxCrashAge) {
+                auto name = paimon::paths::toUtf8(file.path.filename());
+                log::debug("[CrashReports] Skipping expired crashlog {}", name);
+                queueInMainThread([name = std::move(name)]() {
+                    if (isRuntimeShuttingDown()) return;
+                    markSent(name);
+                });
+                continue;
+            }
             uploadCrashlog(file, geodeVersion, gameVersion);
         }
     });

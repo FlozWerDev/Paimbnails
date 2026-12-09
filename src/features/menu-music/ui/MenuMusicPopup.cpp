@@ -354,7 +354,7 @@ void MenuMusicPopup::buildTopBar() {
 
     {
         auto spr = createIconSpriteWithFallback(
-            {"GJ_reloadBtn_001.png", "GJ_updateBtn_001.png"},
+            {"GJ_updateBtn_001.png"},
             20.f, ccc4f(1.f, 1.f, 1.f, 1.f));
         if (spr) {
             spr->setScale(fitSpriteToExtent(spr, kUtilIconExtent));
@@ -1088,19 +1088,21 @@ void MenuMusicPopup::refreshFromState() {
 
     applyCovers(resolveCoverPaths(detected));
 
+    const bool isActivePlaying = detected.hasAnything && !player.isPaused() &&
+        (!detected.isPaimonTrack || player.isActuallyPlaying());
+
     if (m_hero) {
-        const bool isPlaying = detected.hasAnything && !player.isPaused();
-        m_hero->setPausedAppearance(!isPlaying);
+        m_hero->setPausedAppearance(!isActivePlaying);
     }
     if (m_disc) {
-        if (detected.hasAnything && !player.isPaused()) {
+        if (isActivePlaying) {
             m_disc->startSpinning();
         } else {
             m_disc->stopSpinning();
         }
     }
 
-    const bool showPause = detected.hasAnything && !player.isPaused();
+    const bool showPause = isActivePlaying;
     if (m_playSprite) m_playSprite->setVisible(!showPause);
     if (m_pauseSprite) m_pauseSprite->setVisible(showPause);
 
@@ -1243,32 +1245,52 @@ void MenuMusicPopup::pollExternalSong(float) {
 void MenuMusicPopup::onPlayPause(CCObject*) {
     if (m_playAfterSync) { m_playAfterSync = false; return; }
     auto& player = MenuMusicPlayer::get();
-    if (!player.currentTrack()) {
-        auto detected = detectActiveSong();
-        if (detected.hasAnything) {
-            if (player.isPaused()) player.resume();
-            else player.pause();
-            refreshFromState();
-            return;
+    if (auto* current = player.currentTrack()) {
+        if (player.isPaused()) {
+            player.ensureAudible(true);
+            player.resume();
+            if (!player.isActuallyPlaying()) {
+                player.playSpecific(current->id, true);
+            }
+        } else if (!player.isActuallyPlaying()) {
+            player.ensureAudible(true);
+            player.playSpecific(current->id, true);
+        } else {
+            player.pause();
         }
-        auto& lib = MenuMusicLibrary::get();
-        if (!lib.hasTracks()) {
-            if (lib.isSyncingDownloadedSongs()) { m_playAfterSync = true; return; }
-            Notification::create("Your music library is empty - use 'Add Music' first.",
-                NotificationIcon::Info)->show();
-            return;
-        }
-        if (lib.mode() == PlaybackMode::Disabled) lib.setMode(PlaybackMode::Library);
-        player.playNext();
+        refreshFromState();
         return;
     }
-    if (player.isPaused()) player.resume();
-    else player.pause();
+
+    auto detected = detectActiveSong();
+    if (detected.hasAnything) {
+        if (player.isPaused()) {
+            player.ensureAudible(true);
+            player.resume();
+        } else {
+            player.pause();
+        }
+        refreshFromState();
+        return;
+    }
+    auto& lib = MenuMusicLibrary::get();
+    if (!lib.hasTracks()) {
+        if (lib.isSyncingDownloadedSongs()) { m_playAfterSync = true; return; }
+        Notification::create("Your music library is empty - use 'Add Music' first.",
+            NotificationIcon::Info)->show();
+        return;
+    }
+    player.ensureAudible(true);
+    if (lib.mode() == PlaybackMode::Disabled) lib.setMode(PlaybackMode::Library);
+    if (!player.playNext()) {
+        Notification::create("No available playable songs in your library.", NotificationIcon::Warning)->show();
+    }
     refreshFromState();
 }
 
 void MenuMusicPopup::onPrev(CCObject*) {
     auto& player = MenuMusicPlayer::get();
+    player.ensureAudible(true);
     if (player.isManagingPlayback()) {
         if (player.playPrevious()) return;
         Notification::create("No previous track in history.", NotificationIcon::Info)->show();
@@ -1280,12 +1302,14 @@ void MenuMusicPopup::onPrev(CCObject*) {
 
 void MenuMusicPopup::onNext(CCObject*) {
     auto& lib = MenuMusicLibrary::get();
+    auto& player = MenuMusicPlayer::get();
+    player.ensureAudible(true);
     if (lib.mode() == PlaybackMode::Disabled) {
         paimon::menuloop::MenuLoopControl::shuffleSong();
         refreshFromState();
         return;
     }
-    if (!MenuMusicPlayer::get().playNext()) {
+    if (!player.playNext()) {
         Notification::create("No available songs in this mode.", NotificationIcon::Warning)->show();
     }
 }
@@ -1302,7 +1326,12 @@ void MenuMusicPopup::onModeLibrary(CCObject*) {
             NotificationIcon::Info)->show();
         return;
     }
-    MenuMusicPlayer::get().setMode(PlaybackMode::Library, true);
+    auto& player = MenuMusicPlayer::get();
+    player.ensureAudible(true);
+    player.setMode(PlaybackMode::Library, true);
+    if (!player.currentTrack()) {
+        Notification::create("No available playable songs in your library.", NotificationIcon::Warning)->show();
+    }
     refreshFromState();
 }
 void MenuMusicPopup::onModePlaylist(CCObject*) {
@@ -1316,7 +1345,12 @@ void MenuMusicPopup::onModePlaylist(CCObject*) {
     if (lib.activePlaylistId().empty()) {
         lib.setActivePlaylistId(lib.playlists().front().id);
     }
-    MenuMusicPlayer::get().setMode(PlaybackMode::Playlist, true);
+    auto& player = MenuMusicPlayer::get();
+    player.ensureAudible(true);
+    player.setMode(PlaybackMode::Playlist, true);
+    if (!player.currentTrack()) {
+        Notification::create("No available playable songs in this playlist.", NotificationIcon::Warning)->show();
+    }
     refreshFromState();
 }
 void MenuMusicPopup::onModeDisabled(CCObject*) {

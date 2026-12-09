@@ -1,4 +1,5 @@
 #include "../../../framework/compat/NativeUI.hpp"
+#include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/MusicChannel.hpp"
 #include "LeaderboardLayer.hpp"
 #include "../../audio/services/CaveAudio.hpp"
@@ -46,6 +47,45 @@ using namespace geode::prelude;
 using namespace Shaders;
 
 namespace {
+    class LeaderboardViewportMenu : public CCMenu {
+    public:
+        static LeaderboardViewportMenu* create(CCNode* viewport) {
+            auto* ret = new LeaderboardViewportMenu();
+            if (ret && ret->init()) {
+                ret->m_viewport = viewport;
+                ret->setPosition({0.f, 0.f});
+                ret->autorelease();
+                return ret;
+            }
+            CC_SAFE_DELETE(ret);
+            return nullptr;
+        }
+
+        bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+            if (!touch) return false;
+            if (auto vp = m_viewport.lock()) {
+                for (CCNode* node = vp.data(); node != nullptr; node = node->getParent()) {
+                    if (!node->isVisible()) return false;
+                }
+                auto const pt = touch->getLocation();
+                auto const sz = vp->getContentSize();
+                auto const bl = vp->convertToWorldSpace({0.f, 0.f});
+                auto const tr = vp->convertToWorldSpace({sz.width, sz.height});
+                float const minX = std::min(bl.x, tr.x);
+                float const maxX = std::max(bl.x, tr.x);
+                float const minY = std::min(bl.y, tr.y);
+                float const maxY = std::max(bl.y, tr.y);
+                if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) {
+                    return false;
+                }
+            }
+            return CCMenu::ccTouchBegan(touch, event);
+        }
+
+    private:
+        WeakRef<CCNode> m_viewport;
+    };
+
     class LeaderboardPaimonSprite : public CCSprite {
     public:
         float m_intensity = 1.0f;
@@ -139,11 +179,7 @@ bool LeaderboardLayer::init() {
     
     auto winSize = CCDirector::get()->getWinSize();
 
-    auto bg = CCLayerColor::create(ccc4(12, 10, 20, 255));
-    bg->setID("background"_spr);
-    bg->setContentSize(winSize);
-    bg->setZOrder(-10);
-    this->addChild(bg);
+    m_bgGradient = paimon::ui::decorateScene(this, {135, 92, 34}, true);
 
     m_bgSprite = LeaderboardPaimonSprite::create(); 
     m_bgSprite->setPosition(winSize / 2);
@@ -161,10 +197,16 @@ bool LeaderboardLayer::init() {
     m_particleContainer->setZOrder(-3);
     this->addChild(m_particleContainer);
 
-    auto vignette = CCLayerColor::create({0, 0, 0, 140});
+    auto vignette = CCLayerColor::create({0, 0, 0, 75});
     vignette->setContentSize(winSize);
     vignette->setZOrder(-2);
     this->addChild(vignette);
+
+    auto headerBar = CCLayerColor::create({10, 12, 22, 130});
+    headerBar->setContentSize({winSize.width, 48.f});
+    headerBar->setPosition({0.f, winSize.height - 48.f});
+    headerBar->setZOrder(5);
+    this->addChild(headerBar);
 
     m_glowOverlay = CCLayerColor::create({255, 180, 50, 0});
     m_glowOverlay->setContentSize(winSize);
@@ -183,12 +225,9 @@ bool LeaderboardLayer::init() {
     menu->setZOrder(20);
     this->addChild(menu);
 
-    auto backBtn = CCMenuItemSpriteExtra::create(
-        CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png"),
-        this,
-        menu_selector(LeaderboardLayer::onBack)
-    );
-    backBtn->setPosition(25, winSize.height - 25);
+    float topY = winSize.height - 24.f;
+    auto backBtn = paimon::ui::makeBackButton([this] { onBack(nullptr); });
+    backBtn->setPosition({26.f, topY});
     menu->addChild(backBtn);
 
     auto tabMenu = CCMenu::create();
@@ -197,73 +236,68 @@ bool LeaderboardLayer::init() {
     this->addChild(tabMenu);
     m_tabsMenu = tabMenu;
 
-    // tab pill from gd assets; active tab accented.
+    // tab pill from gd assets; active tab accented cleanly without oversized outer halos.
     auto createTab = [&](char const* text, char const* id, char const* iconFrame,
+                         char const* fallbackIconFrame,
                          ccColor3B accent, CCPoint pos) -> CCMenuItemToggler* {
-        float pillW = 116.f;
-        float pillH = 34.f;
+        float pillW = 112.f;
+        float pillH = 28.f;
 
         auto buildPill = [&](bool active) -> CCNode* {
             auto node = CCNode::create();
             node->setContentSize({pillW, pillH});
 
-            if (active) {
-                if (auto* glow = paimon::SpriteHelper::safeCreateScale9("square02b_001.png")) {
-                    glow->setContentSize({pillW + 14.f, pillH + 14.f});
-                    glow->setAnchorPoint({0.f, 0.f});
-                    glow->setPosition({-7.f, -7.f});
-                    glow->setColor(accent);
-                    glow->setOpacity(80);
-                    node->addChild(glow, -2);
-                }
-            }
-
             ccColor3B bgCol = active
-                ? ccColor3B{static_cast<GLubyte>(accent.r * 0.30f),
-                            static_cast<GLubyte>(accent.g * 0.30f),
-                            static_cast<GLubyte>(accent.b * 0.30f)}
-                : ccColor3B{14, 16, 24};
-            if (auto* bg = paimon::SpriteHelper::safeCreateScale9("square02b_001.png")) {
-                bg->setContentSize({pillW, pillH});
-                bg->setAnchorPoint({0.f, 0.f});
-                bg->setColor(bgCol);
-                bg->setOpacity(active ? 250 : 210);
+                ? ccColor3B{static_cast<GLubyte>(16 + accent.r * 0.24f),
+                            static_cast<GLubyte>(18 + accent.g * 0.24f),
+                            static_cast<GLubyte>(28 + accent.b * 0.24f)}
+                : ccColor3B{16, 18, 28};
+            if (auto* bg = paimon::ui::makeInset({pillW, pillH}, active ? 245 : 210, bgCol)) {
                 node->addChild(bg, -1);
             }
-            if (auto* border = paimon::SpriteHelper::safeCreateScale9("GJ_square07.png")) {
+            if (auto* border = geode::NineSlice::create("GJ_square07.png")) {
+                border->setScaleMultiplier(0.5f);
                 border->setContentSize({pillW, pillH});
                 border->setAnchorPoint({0.f, 0.f});
                 border->setColor(accent);
-                border->setOpacity(active ? 255 : 80);
+                border->setOpacity(active ? 240 : 85);
                 node->addChild(border, 0);
+            }
+            if (active) {
+                auto* bar = CCLayerColor::create({accent.r, accent.g, accent.b, 255}, pillW - 14.f, 2.5f);
+                bar->setPosition({7.f, 2.f});
+                node->addChild(bar, 1);
             }
 
             float textLeft = 14.f;
-            if (auto* icon = paimon::SpriteHelper::safeCreateWithFrameName(iconFrame)) {
+            auto* icon = paimon::SpriteHelper::safeCreateWithFrameName(iconFrame);
+            if (!icon && fallbackIconFrame) {
+                icon = paimon::SpriteHelper::safeCreateWithFrameName(fallbackIconFrame);
+            }
+            if (!icon) {
+                icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
+            }
+            if (icon) {
                 float maxSide = std::max(icon->getContentSize().width, icon->getContentSize().height);
-                if (maxSide > 0.f) icon->setScale(20.f / maxSide);
-                icon->setPosition({17.f, pillH / 2.f});
+                if (maxSide > 0.f) icon->setScale(16.f / maxSide);
+                icon->setPosition({16.f, pillH / 2.f + (active ? 0.5f : 0.f)});
                 if (!active) {
-                    icon->setColor({135, 140, 158});
-                    icon->setOpacity(180);
+                    icon->setColor({145, 150, 170});
+                    icon->setOpacity(185);
                 }
                 node->addChild(icon, 2);
                 textLeft = 30.f;
             }
 
             auto label = CCLabelBMFont::create(text, "bigFont.fnt");
-            label->setScale(0.40f);
-            float maxLabelW = pillW - textLeft - 10.f;
+            label->setScale(0.36f);
+            float maxLabelW = pillW - textLeft - 8.f;
             if (label->getScaledContentSize().width > maxLabelW) {
                 label->setScale(label->getScale() * (maxLabelW / label->getScaledContentSize().width));
             }
             label->setAnchorPoint({0.f, 0.5f});
-            label->setPosition({textLeft, pillH / 2.f + 1.f});
-            if (active) {
-                label->setColor(accent);
-            } else {
-                label->setColor({150, 155, 172});
-            }
+            label->setPosition({textLeft, pillH / 2.f + (active ? 1.f : 0.5f)});
+            label->setColor(active ? accent : ccColor3B{160, 166, 185});
             node->addChild(label, 2);
 
             return node;
@@ -280,38 +314,30 @@ bool LeaderboardLayer::init() {
         return tab;
     };
 
-    float topY = winSize.height - 24.f;
     float centerX = winSize.width / 2;
-    float btnSpacing = 126.f;
+    float btnSpacing = 120.f;
     auto dailyBtn = createTab(Localization::get().getString("leaderboard.daily").c_str(), "daily",
-        "GJ_dailyBtn_001.png", {255, 190, 60}, {centerX - btnSpacing, topY});
+        "GJ_dailyBtn_001.png", nullptr, {255, 195, 65}, {centerX - btnSpacing, topY});
     dailyBtn->toggle(true);
     tabMenu->addChild(dailyBtn);
 
     auto weeklyBtn = createTab(Localization::get().getString("leaderboard.weekly").c_str(), "weekly",
-        "GJ_weeklyBtn_001.png", {150, 110, 255}, {centerX, topY});
+        "GJ_weeklyBtn_001.png", nullptr, {160, 125, 255}, {centerX, topY});
     tabMenu->addChild(weeklyBtn);
 
     auto forYouBtn = createTab(Localization::get().getString("foryou.tab").c_str(), "foryou",
-        "GJ_heartOn_001.png", {255, 105, 150}, {centerX + btnSpacing, topY});
+        "GJ_likesIcon_001.png", "GJ_starsIcon_001.png", {255, 115, 160}, {centerX + btnSpacing, topY});
     tabMenu->addChild(forYouBtn);
 
-    auto historySpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_menuBtn_001.png");
-    if (!historySpr) historySpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_plainBtn_001.png");
-    if (historySpr) {
-        historySpr->setScale(0.45f);
-        auto historyBtn = CCMenuItemSpriteExtra::create(
-            historySpr, this, menu_selector(LeaderboardLayer::onHistory));
-        historyBtn->setPosition({winSize.width - 30.f, winSize.height - 25.f});
+    auto* historyBtn = paimon::ui::makeCircleButton(
+        "GJ_timeIcon_001.png",
+        [this] { onHistory(nullptr); },
+        CircleBaseColor::Green, CircleBaseSize::Small, 0.9f
+    );
+    if (historyBtn) {
+        historyBtn->setPosition({winSize.width - 26.f, topY});
         m_historyButton = historyBtn;
         menu->addChild(historyBtn);
-
-        if (auto histIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_timeIcon_001.png")) {
-            float side = std::max(histIcon->getContentSize().width, histIcon->getContentSize().height);
-            if (side > 0.f) histIcon->setScale(28.f / side);
-            histIcon->setPosition(historySpr->getContentSize() / 2);
-            historySpr->addChild(histIcon, 10);
-        }
     }
 
     showLoading();
@@ -453,6 +479,7 @@ void LeaderboardLayer::onTab(CCObject* sender) {
     }
 
     m_currentType = type;
+    updateTabBackgroundTint(type);
 
     for (auto tab : m_tabs) {
         tab->toggle(tab == toggler);
@@ -582,29 +609,58 @@ static int lbDifficultySpriteValue(GJGameLevel* level) {
     return diff;
 }
 
+// face-only difficulty sprite (no name label underneath) with native feature ring.
+static CCNode* lbMakeFaceOnlyDifficulty(GJGameLevel* level, float faceHeight) {
+    if (!level) return nullptr;
+    int const difficulty = lbDifficultySpriteValue(level);
+    auto* face = GJDifficultySprite::create(difficulty, GJDifficultyName::Short);
+    if (!face) return nullptr;
+
+    auto const frameName = difficulty < 0
+        ? std::string("diffIcon_auto_btn_001.png")
+        : fmt::format("diffIcon_{:02d}_btn_001.png", std::clamp(difficulty, 0, 10));
+    auto* frame = CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(frameName.c_str());
+    bool const faceOnly = frame && !frame->isUsingFallback();
+    if (faceOnly) face->setDisplayFrame(frame);
+
+    GJFeatureState feat = GJFeatureState::None;
+    if (level->m_isEpic == 3) feat = GJFeatureState::Mythic;
+    else if (level->m_isEpic == 2) feat = GJFeatureState::Legendary;
+    else if (level->m_isEpic == 1) feat = GJFeatureState::Epic;
+    else if (level->m_featured > 0) feat = GJFeatureState::Featured;
+    face->updateFeatureState(feat);
+
+    if (faceOnly) {
+        constexpr float kCoinLabelOffsetY = -5.5f;
+        if (auto* children = face->getChildren()) {
+            for (auto* effect : CCArrayExt<CCNode*>(children)) {
+                effect->setPositionY(effect->getPositionY() + kCoinLabelOffsetY);
+            }
+        }
+    }
+    face->setScale(faceHeight / std::max(1.f, face->getContentHeight()));
+    return face;
+}
+
 // runs when server data arrives.
 static void lbFillDiffChip(CCNode* chip, GJGameLevel* level) {
     if (!chip || !level) return;
     chip->removeAllChildren();
 
     CCSize cs = chip->getContentSize();
-    if (auto* bg = paimon::SpriteHelper::safeCreateScale9("square02b_001.png")) {
-        bg->setContentSize(cs);
-        bg->setAnchorPoint({0.f, 0.f});
-        bg->setColor({10, 11, 18});
-        bg->setOpacity(215);
+    if (auto* bg = paimon::ui::makeInset(cs, 215, {10, 11, 18})) {
         chip->addChild(bg, 0);
     }
-    if (auto* border = paimon::SpriteHelper::safeCreateScale9("GJ_square07.png")) {
+    if (auto* border = geode::NineSlice::create("GJ_square07.png")) {
+        border->setScaleMultiplier(0.4f);
         border->setContentSize(cs);
         border->setAnchorPoint({0.f, 0.f});
         border->setColor({255, 255, 255});
-        border->setOpacity(70);
+        border->setOpacity(75);
         chip->addChild(border, 1);
     }
 
-    if (auto diffSpr = GJDifficultySprite::create(lbDifficultySpriteValue(level), GJDifficultyName::Short)) {
-        diffSpr->setScale(0.62f);
+    if (auto* diffSpr = lbMakeFaceOnlyDifficulty(level, cs.height - 10.f)) {
         diffSpr->setPosition({22.f, cs.height / 2.f});
         chip->addChild(diffSpr, 2);
     }
@@ -651,11 +707,83 @@ void LeaderboardLayer::createList(std::string type) {
     this->addChild(container);
 
     if (!m_featuredLevel) {
-        auto lbl = CCLabelBMFont::create("No Featured Level", "chatFont.fnt");
-        lbl->setScale(0.7f);
-        lbl->setOpacity(150);
-        lbl->setPosition(winSize / 2);
-        container->addChild(lbl);
+        bool const isDaily = (type == "daily");
+        ccColor3B const accent = isDaily ? ccColor3B{255, 195, 65} : ccColor3B{160, 125, 255};
+        float const emptyW = std::min(350.f, winSize.width - 48.f);
+        float const emptyH = 146.f;
+
+        auto* emptyCard = CCNode::create();
+        emptyCard->setContentSize({emptyW, emptyH});
+        emptyCard->setAnchorPoint({0.5f, 0.5f});
+        emptyCard->setPosition({winSize.width * 0.5f, winSize.height * 0.5f - 10.f});
+        container->addChild(emptyCard, 5);
+
+        if (auto* bg = paimon::ui::makeInset({emptyW, emptyH}, 215, {18, 20, 32})) {
+            emptyCard->addChild(bg, 0);
+        }
+        if (auto* border = geode::NineSlice::create("GJ_square07.png")) {
+            border->setScaleMultiplier(0.5f);
+            border->setContentSize({emptyW, emptyH});
+            border->setAnchorPoint({0.f, 0.f});
+            border->setColor(accent);
+            border->setOpacity(160);
+            emptyCard->addChild(border, 1);
+        }
+
+        if (auto* emblem = paimon::SpriteHelper::safeCreateWithFrameName(
+                isDaily ? "GJ_dailyBtn_001.png" : "GJ_weeklyBtn_001.png")) {
+            float const maxSide = std::max(emblem->getContentSize().width, emblem->getContentSize().height);
+            if (maxSide > 0.f) emblem->setScale(34.f / maxSide);
+            emblem->setPosition({emptyW * 0.5f, 114.f});
+            emptyCard->addChild(emblem, 2);
+        }
+
+        auto* heading = CCLabelBMFont::create("No Featured Level", "goldFont.fnt");
+        heading->setScale(0.58f);
+        paimon::ui::shrinkLabelToFit(heading, emptyW - 28.f);
+        heading->setPosition({emptyW * 0.5f, 82.f});
+        emptyCard->addChild(heading, 2);
+
+        auto* hint = CCLabelBMFont::create(
+            "Check back later or explore past levels in History.",
+            "chatFont.fnt", (emptyW - 40.f) / 0.54f, kCCTextAlignmentCenter
+        );
+        hint->setScale(0.54f);
+        hint->setColor({215, 220, 235});
+        hint->setPosition({emptyW * 0.5f, 58.f});
+        emptyCard->addChild(hint, 2);
+
+        auto* actionMenu = CCMenu::create();
+        actionMenu->setPosition({0.f, 0.f});
+        emptyCard->addChild(actionMenu, 5);
+
+        WeakRef<LeaderboardLayer> self = this;
+        auto* historyAction = paimon::ui::makeButton(
+            "History",
+            [self] {
+                if (auto layer = self.lock()) layer->onHistory(nullptr);
+            },
+            paimon::ui::Btn::Cyan, 108.f, 0.56f, "goldFont.fnt"
+        );
+        historyAction->setPosition({emptyW * 0.5f - 60.f, 26.f});
+        actionMenu->addChild(historyAction);
+
+        auto* retryAction = paimon::ui::makeButton(
+            "Retry",
+            [self, type] {
+                if (auto layer = self.lock()) {
+                    layer->m_dataLoaded = false;
+                    layer->m_thumbLoaded = false;
+                    layer->m_listCreated = false;
+                    layer->showLoading();
+                    layer->loadLeaderboard(type);
+                }
+            },
+            paimon::ui::Btn::Green, 108.f, 0.56f, "goldFont.fnt"
+        );
+        retryAction->setPosition({emptyW * 0.5f + 60.f, 26.f});
+        actionMenu->addChild(retryAction);
+
         m_thumbLoaded = true;
         checkLoadingComplete();
         return;
@@ -1118,6 +1246,8 @@ void LeaderboardLayer::loadForYou() {
         }
     }
 
+    paimon::foryou::TasteProfile::get().syncFromGameHistory();
+
     if (!paimon::foryou::TasteProfile::get().isWarm()) {
         settle();
 
@@ -1244,39 +1374,40 @@ void LeaderboardLayer::createForYouList() {
     topMenu->setPosition({0, 0});
     container->addChild(topMenu, 20);
 
-    auto refreshSpr = CCSprite::createWithSpriteFrameName("GJ_updateBtn_001.png");
-    if (refreshSpr) {
-        refreshSpr->setScale(0.7f);
-        auto refreshBtn = CCMenuItemSpriteExtra::create(refreshSpr, this,
+    float const topY = winSize.height - 24.f;
+    if (auto* refreshSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_updateBtn_001.png")) {
+        float const maxSide = std::max(refreshSpr->getContentSize().width, refreshSpr->getContentSize().height);
+        float const scale = maxSide > 0.f ? (28.f / maxSide) : 0.65f;
+        auto* refreshBtn = CCMenuItemSpriteExtra::create(refreshSpr, this,
             menu_selector(LeaderboardLayer::onForYouRefresh));
-        refreshBtn->setPosition({winSize.width - 28.f, winSize.height - 28.f});
-        refreshBtn->m_scaleMultiplier = 1.02f;
+        refreshBtn->setScale(scale);
+        refreshBtn->m_baseScale = scale;
+        refreshBtn->setPosition({winSize.width - 26.f, topY});
         PaimonButtonHighlighter::registerButton(refreshBtn);
         topMenu->addChild(refreshBtn);
     }
 
-    auto prefsSpr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
-    if (prefsSpr) {
-        prefsSpr->setScale(0.45f);
-        auto prefsBtn = CCMenuItemSpriteExtra::create(prefsSpr, this,
+    if (auto* prefsSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_optionsBtn_001.png")) {
+        float const maxSide = std::max(prefsSpr->getContentSize().width, prefsSpr->getContentSize().height);
+        float const scale = maxSide > 0.f ? (28.f / maxSide) : 0.45f;
+        auto* prefsBtn = CCMenuItemSpriteExtra::create(prefsSpr, this,
             menu_selector(LeaderboardLayer::onForYouPreferences));
-        prefsBtn->setPosition({winSize.width - 60.f, winSize.height - 28.f});
-        prefsBtn->m_scaleMultiplier = 1.02f;
+        prefsBtn->setScale(scale);
+        prefsBtn->m_baseScale = scale;
+        prefsBtn->setPosition({winSize.width - 60.f, topY});
         PaimonButtonHighlighter::registerButton(prefsBtn);
         topMenu->addChild(prefsBtn);
     }
 
     // shared frame geometry for empty and populated states.
-    float const listW = std::min(392.f, winSize.width - 40.f);
-    float const listH = winSize.height - 92.f;
+    float const listW = std::min(456.f, winSize.width - 48.f);
+    float const listH = winSize.height - 74.f;
     float const listCX = winSize.width / 2.f;
-    float const listCY = listH / 2.f + 18.f;
+    float const listCY = 16.f + listH / 2.f;
 
-    if (auto* listBg = paimon::SpriteHelper::safeCreateScale9("square02b_001.png")) {
-        listBg->setContentSize({listW, listH});
+    if (auto* listBg = paimon::ui::makeInset({listW, listH}, 215, {14, 16, 26})) {
+        listBg->setAnchorPoint({0.5f, 0.5f});
         listBg->setPosition({listCX, listCY});
-        listBg->setColor({8, 9, 16});
-        listBg->setOpacity(190);
         container->addChild(listBg, 0);
     }
 
@@ -1287,42 +1418,46 @@ void LeaderboardLayer::createForYouList() {
     }
 
     if (m_forYouFeed.empty()) {
-        auto emptyIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_sHeartIcon_001.png");
-        if (!emptyIcon) emptyIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_heartOn_001.png");
+        auto emptyIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_likesIcon_001.png");
+        if (!emptyIcon) emptyIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
         if (emptyIcon) {
             emptyIcon->setScale(0.9f);
-            emptyIcon->setOpacity(70);
+            emptyIcon->setOpacity(110);
             emptyIcon->setPosition({listCX, listCY + 22.f});
             container->addChild(emptyIcon, 5);
         }
 
         auto lbl = CCLabelBMFont::create(loc.getString("foryou.no_results").c_str(), "chatFont.fnt");
-        lbl->setScale(0.55f);
-        lbl->setOpacity(150);
+        lbl->setScale(0.58f);
+        lbl->setColor({220, 224, 240});
         lbl->setPosition({listCX, listCY - 14.f});
-        if (lbl->getScaledContentSize().width > listW - 40.f) {
-            lbl->setScale(lbl->getScale() * ((listW - 40.f) / lbl->getScaledContentSize().width));
-        }
+        paimon::ui::shrinkLabelToFit(lbl, listW - 40.f);
         container->addChild(lbl, 5);
         return;
     }
 
-    auto scroll = ScrollLayer::create({listW - 8.f, listH - 10.f});
+    float const scrollW = listW - 8.f;
+    float const scrollH = listH - 10.f;
+    auto scroll = ScrollLayer::create({scrollW, scrollH});
     if (scroll) scroll->setAnchorPoint({0.f, 0.f});
-    scroll->setPosition({listCX - (listW - 8.f) / 2.f, listCY - (listH - 10.f) / 2.f});
+    scroll->setPosition({listCX - scrollW / 2.f, listCY - scrollH / 2.f});
     container->addChild(scroll, 10);
     m_scroll = scroll;
 
-    float const cardW = listW - 20.f;
-    float const cardH = 86.f;
+    if (auto* scrollbar = geode::Scrollbar::create(scroll)) {
+        scrollbar->setPosition({listCX + listW * 0.5f + 10.f, listCY});
+        container->addChild(scrollbar, 31);
+    }
+
+    float const cardW = listW - 16.f;
+    float const cardH = 96.f;
     float const cardSpacing = 6.f;
 
-    float scrollH = listH - 10.f;
     float totalH = m_forYouFeed.size() * (cardH + cardSpacing) + cardSpacing;
     if (totalH < scrollH) totalH = scrollH;
 
     auto content = scroll->m_contentLayer;
-    content->setContentSize({listW - 8.f, totalH});
+    content->setContentSize({scrollW, totalH});
 
     Ref<LeaderboardLayer> self = this;
     bool showTags = Mod::get()->getSavedValue<bool>("for-you-use-tags", true) &&
@@ -1339,33 +1474,23 @@ void LeaderboardLayer::createForYouList() {
         auto card = CCNode::create();
         card->setContentSize({cardW, cardH});
         card->setAnchorPoint({0.5f, 0.f});
-        card->setPosition({(listW - 8.f) / 2.f, cardY});
+        card->setPosition({scrollW / 2.f, cardY});
         content->addChild(card, 5);
 
-        card->setScale(0.94f);
-        card->runAction(CCSequence::create(
-            CCDelayTime::create(i * 0.05f),
-            CCEaseBackOut::create(CCScaleTo::create(0.28f, 1.0f)),
-            nullptr
-        ));
-
-        ccColor3B rowTint = (i % 2 == 0) ? ccColor3B{26, 28, 42} : ccColor3B{20, 22, 34};
-        if (auto* cardBg = paimon::SpriteHelper::safeCreateScale9("square02b_001.png")) {
-            cardBg->setContentSize({cardW, cardH});
-            cardBg->setAnchorPoint({0.f, 0.f});
-            cardBg->setColor(rowTint);
-            cardBg->setOpacity(245);
+        ccColor3B rowTint = (i % 2 == 0) ? ccColor3B{24, 28, 44} : ccColor3B{19, 22, 36};
+        if (auto* cardBg = paimon::ui::makeInset({cardW, cardH}, 240, rowTint)) {
             card->addChild(cardBg, 0);
         }
-        if (auto* cardBorder = paimon::SpriteHelper::safeCreateScale9("GJ_square07.png")) {
+        if (auto* cardBorder = geode::NineSlice::create("GJ_square07.png")) {
+            cardBorder->setScaleMultiplier(0.5f);
             cardBorder->setContentSize({cardW, cardH});
             cardBorder->setAnchorPoint({0.f, 0.f});
-            cardBorder->setOpacity(60);
+            cardBorder->setOpacity(55);
             card->addChild(cardBorder, 1);
         }
 
-        float const thumbW = 104.f;
-        float const thumbPad = 4.f;
+        float const thumbW = 108.f;
+        float const thumbPad = 5.f;
         float const thumbH = cardH - thumbPad * 2.f;
 
         auto clipper = paimon::ScissorClipNode::create();
@@ -1388,10 +1513,10 @@ void LeaderboardLayer::createForYouList() {
         thumbPlaceholder->setTag(101);
         clipper->addChild(thumbPlaceholder, 0);
 
-        if (auto* fallbackDiff = GJDifficultySprite::create(
-                lbDifficultySpriteValue(level), GJDifficultyName::Short)) {
-            fallbackDiff->setScale(0.72f);
-            fallbackDiff->setOpacity(120);
+        if (auto* fallbackDiff = lbMakeFaceOnlyDifficulty(level, 34.f)) {
+            if (auto* rgba = typeinfo_cast<CCRGBAProtocol*>(fallbackDiff)) {
+                rgba->setOpacity(145);
+            }
             fallbackDiff->setPosition(clipper->getContentSize() / 2);
             fallbackDiff->setTag(102);
             clipper->addChild(fallbackDiff, 1);
@@ -1432,149 +1557,181 @@ void LeaderboardLayer::createForYouList() {
             });
         }
 
-        auto thumbGrad = CCLayerGradient::create({0, 0, 0, 0}, {rowTint.r, rowTint.g, rowTint.b, 250}, {1, 0});
-        thumbGrad->setContentSize({26.f, thumbH});
-        thumbGrad->setPosition({thumbW - 26.f, 0});
+        auto thumbGrad = CCLayerGradient::create({0, 0, 0, 0}, {rowTint.r, rowTint.g, rowTint.b, 220}, {1, 0});
+        thumbGrad->setContentSize({20.f, thumbH});
+        thumbGrad->setPosition({thumbW - 20.f, 0});
         clipper->addChild(thumbGrad, 10);
 
-        auto cellMenu = CCMenu::create();
-        cellMenu->setPosition({0, 0});
-        cellMenu->setContentSize({cardW, cardH});
-        card->addChild(cellMenu, 50);
+        if (auto* cellMenu = LeaderboardViewportMenu::create(scroll)) {
+            cellMenu->setContentSize({cardW, cardH});
+            card->addChild(cellMenu, 50);
 
-        auto hitArea = CCSprite::create();
-        if (hitArea) {
-            hitArea->setTextureRect(CCRect(0, 0, 1, 1));
-            hitArea->setScaleX(cardW);
-            hitArea->setScaleY(cardH);
-            hitArea->setOpacity(0);
+            auto hitArea = CCSprite::create();
+            if (hitArea) {
+                hitArea->setTextureRect(CCRect(0, 0, 1, 1));
+                hitArea->setScaleX(cardW);
+                hitArea->setScaleY(cardH);
+                hitArea->setOpacity(0);
 
-            auto playBtn = CCMenuItemSpriteExtra::create(hitArea, self, menu_selector(LeaderboardLayer::onForYouPlayLevel));
-            playBtn->setUserObject(level);
-            playBtn->setPosition({cardW / 2, cardH / 2});
-            PaimonButtonHighlighter::registerButton(playBtn);
-            cellMenu->addChild(playBtn, 100);
+                auto playBtn = CCMenuItemSpriteExtra::create(hitArea, self, menu_selector(LeaderboardLayer::onForYouPlayLevel));
+                playBtn->setUserObject(level);
+                playBtn->setPosition({cardW / 2.f, cardH / 2.f});
+                PaimonButtonHighlighter::registerButton(playBtn);
+                cellMenu->addChild(playBtn, 100);
+            }
         }
 
-        float const textX = thumbW + 12.f;
-        float const textMaxW = cardW - textX - 56.f;
+        // Center Info Column: 5 strict non-overlapping horizontal bands inside cardH = 96pt
+        float const textX = thumbPad + thumbW + 9.f; // 122.f
+        float const textMaxW = std::max(80.f, cardW - textX - 50.f);
 
+        // Band 1 (y = 81): Level title
         auto nameLbl = CCLabelBMFont::create(level->m_levelName.c_str(), "bigFont.fnt");
         nameLbl->setScale(0.44f);
         nameLbl->setAnchorPoint({0.f, 0.5f});
-        nameLbl->setPosition({textX, cardH - 16.f});
-        if (nameLbl->getScaledContentSize().width > textMaxW) {
-            nameLbl->setScale(nameLbl->getScale() * (textMaxW / nameLbl->getScaledContentSize().width));
-        }
+        nameLbl->setPosition({textX, 81.f});
+        paimon::ui::shrinkLabelToFit(nameLbl, textMaxW);
         card->addChild(nameLbl, 10);
 
+        // Band 2 (y = 65): Creator
         if (level->m_creatorName.size() > 0) {
             auto creatorLbl = CCLabelBMFont::create(
                 ("by " + std::string(level->m_creatorName)).c_str(), "goldFont.fnt");
             creatorLbl->setScale(0.38f);
             creatorLbl->setAnchorPoint({0.f, 0.5f});
-            creatorLbl->setPosition({textX, cardH - 31.f});
-            if (creatorLbl->getScaledContentSize().width > textMaxW) {
-                creatorLbl->setScale(creatorLbl->getScale() * (textMaxW / creatorLbl->getScaledContentSize().width));
-            }
+            creatorLbl->setPosition({textX, 65.f});
+            paimon::ui::shrinkLabelToFit(creatorLbl, textMaxW);
             card->addChild(creatorLbl, 10);
         }
 
-        auto diffChip = CCNode::create();
-        diffChip->setContentSize({46.f, 22.f});
-        diffChip->setAnchorPoint({0.f, 0.f});
-        diffChip->setPosition({textX, 30.f});
-        card->addChild(diffChip, 10);
-        lbFillDiffChip(diffChip, level);
-
+        // Band 3 (y = 46): Single horizontal stats strip (face + stars + length + likes + downloads)
         {
-            float statX = textX + 54.f;
+            float statX = textX;
+            float const statLimitX = cardW - 50.f;
+
+            if (auto* diffSpr = lbMakeFaceOnlyDifficulty(level, 17.f)) {
+                diffSpr->setPosition({statX + 9.f, 46.f});
+                card->addChild(diffSpr, 10);
+                statX += 22.f;
+            }
+
             auto addStat = [&](char const* frame, std::string const& value, float scale) {
-                if (statX > cardW - 60.f) return;
                 auto chip = lbStatChip(frame, value, scale);
-                chip->setPosition({statX, 34.f});
+                float const chipW = chip->getContentSize().width;
+                if (statX + chipW > statLimitX) return;
+                chip->setPosition({statX, 46.f});
                 card->addChild(chip, 10);
-                statX += chip->getContentSize().width + 9.f;
+                statX += chipW + 8.f;
             };
+
+            int const stars = level->m_stars.value();
+            if (stars > 0) {
+                addStat("GJ_starsIcon_001.png", fmt::format("{}", stars), 0.48f);
+            }
 
             static char const* const kLengthNames[] = {"Tiny", "Short", "Medium", "Long", "XL"};
             std::string lengthName = level->isPlatformer()
                 ? "Plat."
                 : kLengthNames[std::clamp(level->m_levelLength, 0, 4)];
-            addStat("GJ_timeIcon_001.png", lengthName, 0.5f);
-            addStat("GJ_likesIcon_001.png", lbShortCount(level->m_likes), 0.42f);
-            addStat("GJ_downloadsIcon_001.png", lbShortCount(level->m_downloads), 0.42f);
+            addStat("GJ_timeIcon_001.png", lengthName, 0.46f);
+            addStat("GJ_likesIcon_001.png", lbShortCount(level->m_likes), 0.38f);
+            addStat("GJ_downloadsIcon_001.png", lbShortCount(level->m_downloads), 0.38f);
         }
 
+        // Band 4 (y = 28): Recommendation reason
         if (!pick.reasonKey.empty()) {
             std::string reason = loc.getString(pick.reasonKey);
             if (!pick.reasonArg.empty() && reason.find("{}") != std::string::npos) {
                 reason = fmt::format(fmt::runtime(reason), pick.reasonArg);
             }
             auto reasonLbl = CCLabelBMFont::create(reason.c_str(), "chatFont.fnt");
-            reasonLbl->setScale(0.38f);
-            reasonLbl->setColor({255, 196, 118});
-            reasonLbl->setOpacity(225);
+            reasonLbl->setScale(0.42f);
+            reasonLbl->setColor({255, 202, 128});
+            reasonLbl->setOpacity(235);
             reasonLbl->setAnchorPoint({0.f, 0.5f});
-            reasonLbl->setPosition({textX, 18.f});
-            if (reasonLbl->getScaledContentSize().width > textMaxW) {
-                reasonLbl->setScale(reasonLbl->getScale() * (textMaxW / reasonLbl->getScaledContentSize().width));
-            }
+            reasonLbl->setPosition({textX, 28.f});
+            paimon::ui::shrinkLabelToFit(reasonLbl, textMaxW);
             card->addChild(reasonLbl, 10);
         }
 
+        // Band 5 (y = 12, height 14pt -> spans [5..19]): Compact tag pills
         if (showTags && !pick.tags.empty()) {
             float tagX = textX;
-            float const tagRowLimit = cardW - 56.f;
+            float const tagRowLimit = cardW - 50.f;
             for (size_t t = 0; t < pick.tags.size() && t < 4; t++) {
                 auto const& tagName = pick.tags[t];
 
-                auto pill = ButtonSprite::create(
-                    tagName.c_str(), 0, false, "bigFont.fnt", "GJ_button_04.png", 18.f, 0.42f);
-                if (!pill) continue;
-
-                float pillW = pill->getScaledContentSize().width;
+                auto* tagLbl = CCLabelBMFont::create(tagName.c_str(), "bigFont.fnt");
+                tagLbl->setScale(0.26f);
+                float const pillW = std::clamp(tagLbl->getScaledContentSize().width + 12.f, 28.f, 92.f);
+                constexpr float kTagH = 14.f;
                 if (tagX + pillW > tagRowLimit) break;
 
+                ccColor3B tagCol{80, 95, 130};
                 if (auto info = paimon::foryou::LevelTagsClient::get().infoFor(tagName)) {
-                    pill->setColor(info->color);
+                    tagCol = info->color;
                 }
-                pill->setAnchorPoint({0.f, 0.5f});
-                pill->setPosition({tagX, 6.f});
-                card->addChild(pill, 10);
+                ccColor3B const fillCol{
+                    static_cast<GLubyte>(tagCol.r * 0.42f),
+                    static_cast<GLubyte>(tagCol.g * 0.42f),
+                    static_cast<GLubyte>(tagCol.b * 0.42f)
+                };
 
+                auto* pill = CCNode::create();
+                pill->setContentSize({pillW, kTagH});
+                pill->setAnchorPoint({0.f, 0.5f});
+                pill->setPosition({tagX, 12.f});
+
+                if (auto* pBg = paimon::ui::makeInset({pillW, kTagH}, 215, fillCol)) {
+                    pill->addChild(pBg, 0);
+                }
+                if (auto* pBorder = geode::NineSlice::create("GJ_square07.png")) {
+                    pBorder->setScaleMultiplier(0.35f);
+                    pBorder->setContentSize({pillW, kTagH});
+                    pBorder->setAnchorPoint({0.f, 0.f});
+                    pBorder->setColor(tagCol);
+                    pBorder->setOpacity(200);
+                    pill->addChild(pBorder, 1);
+                }
+                paimon::ui::shrinkLabelToFit(tagLbl, pillW - 8.f);
+                tagLbl->setPosition({pillW * 0.5f, kTagH * 0.5f + 0.5f});
+                tagLbl->setColor({255, 255, 255});
+                pill->addChild(tagLbl, 2);
+
+                card->addChild(pill, 10);
                 tagX += pillW + 4.f;
             }
         }
 
-        auto actionMenu = CCMenu::create();
-        actionMenu->setPosition({0, 0});
-        card->addChild(actionMenu, 15);
+        if (auto* actionMenu = LeaderboardViewportMenu::create(scroll)) {
+            card->addChild(actionMenu, 60);
 
-        auto playSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_playBtn2_001.png");
-        if (!playSpr) playSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_playBtn_001.png");
-        if (playSpr) {
-            playSpr->setScale(0.46f);
-            auto playBtnVis = CCMenuItemSpriteExtra::create(playSpr, self,
-                menu_selector(LeaderboardLayer::onForYouPlayLevel));
-            playBtnVis->setUserObject(level);
-            playBtnVis->setPosition({cardW - 28.f, cardH / 2.f - 4.f});
-            playBtnVis->m_scaleMultiplier = 1.05f;
-            PaimonButtonHighlighter::registerButton(playBtnVis);
-            actionMenu->addChild(playBtnVis);
-        }
+            auto playSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_playBtn2_001.png");
+            if (!playSpr) playSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_playBtn_001.png");
+            if (playSpr) {
+                auto playBtnVis = CCMenuItemSpriteExtra::create(playSpr, self,
+                    menu_selector(LeaderboardLayer::onForYouPlayLevel));
+                playBtnVis->setUserObject(level);
+                playBtnVis->setScale(0.44f);
+                playBtnVis->m_baseScale = 0.44f;
+                playBtnVis->setPosition({cardW - 24.f, cardH / 2.f - 6.f});
+                playBtnVis->m_scaleMultiplier = 1.06f;
+                PaimonButtonHighlighter::registerButton(playBtnVis);
+                actionMenu->addChild(playBtnVis);
+            }
 
-        auto dismissSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_deleteIcon_001.png");
-        if (dismissSpr) {
-            dismissSpr->setScale(0.36f);
-            dismissSpr->setOpacity(140);
-            auto dismissBtn = CCMenuItemSpriteExtra::create(dismissSpr, self,
-                menu_selector(LeaderboardLayer::onForYouDismiss));
-            dismissBtn->setUserObject(level);
-            dismissBtn->setPosition({cardW - 15.f, cardH - 13.f});
-            dismissBtn->m_scaleMultiplier = 1.08f;
-            PaimonButtonHighlighter::registerButton(dismissBtn);
-            actionMenu->addChild(dismissBtn);
+            if (auto dismissSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_deleteIcon_001.png")) {
+                dismissSpr->setOpacity(170);
+                auto dismissBtn = CCMenuItemSpriteExtra::create(dismissSpr, self,
+                    menu_selector(LeaderboardLayer::onForYouDismiss));
+                dismissBtn->setUserObject(level);
+                dismissBtn->setScale(0.34f);
+                dismissBtn->m_baseScale = 0.34f;
+                dismissBtn->setPosition({cardW - 14.f, cardH - 13.f});
+                dismissBtn->m_scaleMultiplier = 1.1f;
+                PaimonButtonHighlighter::registerButton(dismissBtn);
+                actionMenu->addChild(dismissBtn);
+            }
         }
     }
 
@@ -1606,7 +1763,15 @@ void LeaderboardLayer::onForYouDismiss(CCObject* sender) {
 
     int levelID = level->m_levelID;
     auto& profile = paimon::foryou::TasteProfile::get();
-    profile.onLevelDismissed(levelID);
+
+    std::vector<std::string> dismissedTags;
+    for (auto const& pick : m_forYouFeed) {
+        if (pick.level && static_cast<int>(pick.level->m_levelID) == levelID) {
+            dismissedTags = pick.tags;
+            break;
+        }
+    }
+    profile.onLevelDismissed(level, dismissedTags);
     profile.save();
 
     std::erase_if(m_forYouFeed, [levelID](paimon::foryou::Recommendation const& pick) {
@@ -1818,6 +1983,18 @@ void LeaderboardLayer::applyBackground(CCTexture2D* texture) {
         m_bgOverlay->stopAllActions();
         m_bgOverlay->runAction(CCFadeTo::create(0.5f, 100));
     }
+}
+
+void LeaderboardLayer::updateTabBackgroundTint(std::string const& type) {
+    if (!m_bgGradient) return;
+    ccColor3B target = {135, 92, 34};
+    if (type == "weekly") {
+        target = {72, 48, 148};
+    } else if (type == "foryou") {
+        target = {118, 42, 82};
+    }
+    m_bgGradient->stopAllActions();
+    m_bgGradient->runAction(CCTintTo::create(0.35f, target.r, target.g, target.b));
 }
 
 void LeaderboardLayer::updateBackground(int levelID) {

@@ -7,8 +7,8 @@
 #include "../../../utils/ScissorClipNode.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
-#include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
+#include <Geode/ui/ScrollLayer.hpp>
 
 #include <fmt/format.h>
 
@@ -18,15 +18,15 @@ using namespace cocos2d;
 using namespace geode::prelude;
 
 namespace kit = paimon::configkit;
+namespace ui = paimon::ui;
 
 namespace paimon::twitch {
 
 namespace {
 
-// 420 is the widest that fits 4:3, where the game screen is 426 wide.
 constexpr float kPopupWidth = 420.f;
 constexpr float kPopupHeight = 300.f;
-constexpr float kStripHeight = 88.f;
+constexpr float kStripHeight = 90.f;
 constexpr ccColor3B kAccent = {145, 90, 255};
 constexpr ccColor3B kInfoColor = {171, 197, 232};
 
@@ -39,7 +39,6 @@ std::string optionName(std::vector<std::string> const& names, int index) {
     return names[static_cast<size_t>(index)];
 }
 
-// fake screen background: the game's gradient, dimmed so the card reads on top.
 CCNode* makeFakeScreen(CCSize size) {
     if (auto* bg = paimon::SpriteHelper::safeCreate("GJ_gradientBG.png")) {
         bg->setAnchorPoint({0.f, 0.f});
@@ -76,15 +75,13 @@ TwitchNotifyPopup* TwitchNotifyPopup::create() {
 
 bool TwitchNotifyPopup::init() {
     if (!PaimonPopup::init(kPopupWidth, kPopupHeight)) return false;
-    setTitle("Avisos de request");
+    setTitle("Avisos en juego");
     addCorners();
-    addInfoButton("Avisos de request",
-        "Muestra un aviso en pantalla cuando tu chat pide un nivel, "
-        "estes donde estes.\n\n"
-        "La <cy>vista previa</c> de la izquierda imita tu pantalla real: la esquina, el "
-        "tamaño y los segundos se ven ahi antes de salir en directo. <cg>Probar en "
-        "pantalla</c> lanza un aviso de ejemplo sobre el juego.\n\n"
-        "El nombre del nivel solo aparece si ya se habia cargado; si no, se enseña la ID.");
+    addInfoButton("Avisos en juego",
+        "Muestra una tarjeta flotante dentro de Geometry Dash cuando llega un pedido.\n\n"
+        "La <cy>vista previa</c> imita tu pantalla real: esquina, tamaño y duracion. "
+        "<cg>Probar aviso</c> lanza una tarjeta de ejemplo encima del juego.\n\n"
+        "Esto es independiente de los avisos visuales dentro de OBS.");
     paimon::markDynamicPopup(this);
 
     m_config = notifyConfig();
@@ -97,6 +94,7 @@ bool TwitchNotifyPopup::init() {
     buildOptions({12.f, 8.f}, {width, stripY - 14.f});
 
     rebuildCard(false);
+    scheduleUpdate();
     return true;
 }
 
@@ -106,23 +104,28 @@ void TwitchNotifyPopup::buildPreview(CCPoint origin, CCSize size) {
     panel->setPosition(origin);
     m_mainLayer->addChild(panel);
 
-    if (auto* bg = paimon::ui::makeInset(size, kit::kCardAlpha)) {
+    if (auto* bg = ui::makeInset(size, kit::kCardAlpha)) {
         panel->addChild(bg, -1);
     }
 
-    // the fake screen keeps the real one's shape, so the gap here is what
-    // the notice will take on stream.
     auto const win = CCDirector::get()->getWinSize();
-    float const screenHeight = size.height - 12.f;
-    float const screenWidth = screenHeight * (win.width / std::max(win.height, 1.f));
+    float const aspect = win.width / std::max(win.height, 1.f);
+    float screenHeight = size.height - 12.f;
+    float screenWidth = screenHeight * aspect;
+    // Clamp width on ultrawide monitors so right-hand controls always fit comfortably.
+    float const maxScreenW = std::max(80.f, size.width - 142.f);
+    if (screenWidth > maxScreenW) {
+        screenWidth = maxScreenW;
+        screenHeight = screenWidth / std::max(aspect, 0.5f);
+    }
     m_ratio = screenWidth / std::max(win.width, 1.f);
 
-    // clipped, so the enter animation stays inside the frame.
+    float const screenY = (size.height - screenHeight) * 0.5f;
     CCNode* screen = paimon::ScissorClipNode::create(
         paimon::SpriteHelper::createRectStencil(screenWidth, screenHeight));
     if (!screen) screen = CCNode::create();
     screen->setContentSize({screenWidth, screenHeight});
-    screen->setPosition({6.f, 6.f});
+    screen->setPosition({6.f, screenY});
     panel->addChild(screen);
     m_screen = screen;
 
@@ -133,16 +136,16 @@ void TwitchNotifyPopup::buildPreview(CCPoint origin, CCSize size) {
 
     if (auto* frame = paimon::SpriteHelper::createRoundedRectOutline(
             screenWidth, screenHeight, 3.f, ccc4FFromccc3B({120, 140, 190}), 1.f)) {
-        frame->setPosition({6.f, 6.f});
+        frame->setPosition({6.f, screenY});
         panel->addChild(frame, 3);
     }
 
     float const textLeft = screenWidth + 16.f;
-    float const textWidth = size.width - textLeft - 10.f;
+    float const textWidth = std::max(60.f, size.width - textLeft - 10.f);
 
     auto* caption = CCLabelBMFont::create("Vista previa", "bigFont.fnt");
     caption->setAnchorPoint({0.f, 0.5f});
-    caption->setScale(0.44f);
+    caption->setScale(0.42f);
     caption->setPosition({textLeft, size.height - 12.f});
     panel->addChild(caption);
 
@@ -159,18 +162,13 @@ void TwitchNotifyPopup::buildPreview(CCPoint origin, CCSize size) {
     addInfo(m_sizeLabel);
     addInfo(m_animLabel);
 
-    auto* menu = CCMenu::create();
-    menu->setPosition({0.f, 0.f});
+    auto* menu = ui::makeZeroMenu("notify-preview-menu");
     menu->setTouchPriority(childTouchPrio());
     panel->addChild(menu, 5);
 
-    if (auto* sprite = ButtonSprite::create(
-            "Probar en pantalla", "goldFont.fnt", "GJ_button_01.png", 0.8f)) {
-        sprite->setScale(std::min(0.58f,
-            textWidth / std::max(sprite->getContentSize().width, 1.f)));
-        auto* button = CCMenuItemExt::createSpriteExtra(sprite,
-            [this](CCMenuItemSpriteExtra*) { this->onTest(); });
-        button->setPosition({textLeft + textWidth / 2.f, 15.f});
+    if (auto* button = ui::makeButton("Probar aviso", [this] { this->onTest(); },
+            ui::Btn::Green, std::min(textWidth, 160.f), 0.58f)) {
+        button->setPosition({textLeft + textWidth / 2.f, 16.f});
         menu->addChild(button);
     }
 }
@@ -319,15 +317,11 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
     }));
 
-    items.push_back(kit::makeHint(
-        size.width,
-        "El aviso vive por encima de todo, asi que sale igual en el menu, jugando o en el editor. "
-        "El nombre del nivel solo aparece si ya se habia cargado antes; si no, la tarjeta enseña la ID."
-    ));
-
     m_scroll = kit::makeScrollStack(size, items);
-    m_scroll->setPosition(origin);
-    m_mainLayer->addChild(m_scroll);
+    if (m_scroll) {
+        m_scroll->setPosition(origin);
+        m_mainLayer->addChild(m_scroll);
+    }
 }
 
 void TwitchNotifyPopup::apply(
@@ -337,7 +331,6 @@ void TwitchNotifyPopup::apply(
 ) {
     change(m_config);
     setNotifyConfig(m_config);
-    // setnotifyconfig clamps what overshoots; keep reading the stored one.
     m_config = notifyConfig();
 
     if (rebuild) {
@@ -372,13 +365,13 @@ void TwitchNotifyPopup::syncCard(bool replayEnter) {
     auto setInfo = [this](CCLabelBMFont* label, std::string text) {
         if (!label) return;
         label->setString(text.c_str());
-        label->limitLabelWidth(m_infoWidth, 0.42f, 0.24f);
+        label->limitLabelWidth(m_infoWidth, 0.42f, 0.22f);
     };
     setInfo(m_spotLabel, fmt::format("Sitio: {}",
         optionName(notifySpotNames(), static_cast<int>(m_config.spot))));
-    setInfo(m_sizeLabel, fmt::format("Tamaño {:.0f}%   -   {:.1f} s en pantalla",
+    setInfo(m_sizeLabel, fmt::format("Tamaño {:.0f}%  |  {:.1f}s",
         m_config.scale * 100.f, m_config.seconds));
-    setInfo(m_animLabel, fmt::format("{}  ->  {}",
+    setInfo(m_animLabel, fmt::format("{} -> {}",
         optionName(notifyEnterNames(), static_cast<int>(m_config.enter)),
         optionName(notifyExitNames(), static_cast<int>(m_config.exit))));
 
@@ -394,15 +387,18 @@ void TwitchNotifyPopup::syncCard(bool replayEnter) {
     if (replayEnter) runNotifyEnter(m_card, m_config, rest);
 }
 
-// the exit rehearses in here and the card re-enters on its own, so tweaking
-// the arrows never floods the screen with test notices.
 void TwitchNotifyPopup::replayExit() {
     if (!m_card) return;
+
+    // Reset scale back to the full target scale so repeated Exit clicks do not compound shrink.
+    m_card->stopAllActions();
+    m_card->setScale(m_config.scale * m_ratio);
+    m_card->setRotation(0.f);
+    m_card->setOpacity(255);
 
     Ref<TwitchNotifyPopup> self = this;
     runNotifyExit(m_card, m_config, cardRestPoint(), [self] {
         if (!self) return;
-        // outside the callback: the action that just ended is still alive.
         Loader::get()->queueInMainThread([self] {
             if (self && self->getParent()) self->syncCard(true);
         });
@@ -411,6 +407,18 @@ void TwitchNotifyPopup::replayExit() {
 
 void TwitchNotifyPopup::onTest() {
     showNotifyDemo();
+}
+
+void TwitchNotifyPopup::update(float dt) {
+    if (!kit::hasPopupAbove(this)) {
+        kit::stepWheelScroll(m_scroll, m_wheelTargetY, m_wheelTargetSet, dt);
+    }
+}
+
+bool TwitchNotifyPopup::scrollWheel(float x, float y) {
+    if (kit::hasPopupAbove(this)) return false;
+    if (kit::queueWheelScroll(m_scroll, x, y, m_wheelTargetY, m_wheelTargetSet)) return true;
+    return PaimonPopup::scrollWheel(x, y);
 }
 
 } // namespace paimon::twitch

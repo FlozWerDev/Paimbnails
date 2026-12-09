@@ -60,8 +60,8 @@ struct ModSettingDef {
     double minVal = 0.0;
     double maxVal = 100.0;
     double step = 0.0;            // 0 = free
-    std::string description;
-    std::vector<std::string> options; // "choice" values
+    std::string description = {};
+    std::vector<std::string> options = {}; // "choice" values
     bool userEditable = true;
     float x = 0.f;                // editor canvas position
     float y = 0.f;

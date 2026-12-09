@@ -6,9 +6,12 @@
 #include "../../../core/Settings.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/ActivePauseLayer.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
+#include <Geode/binding/EditorWindowPopup.hpp>
 #include <Geode/cocos/kazmath/include/kazmath/GL/matrix.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <optional>
 #include <vector>
 
@@ -22,7 +25,7 @@ constexpr int kMotionTag = 0x5A9E1;
 enum class PanelKind { None, Popup, Dropdown, Blocking, Dialog };
 
 struct PanelRoute {
-    WeakRef<CCNode> panel;
+    paimon::SafeNodeHandle<CCNode> panel;
     Rect origin;
     bool fromButton;
 };
@@ -33,19 +36,20 @@ struct Plan {
 };
 
 struct PendingOpen {
-    WeakRef<CCNode> panel;
+    paimon::SafeNodeHandle<CCNode> panel;
     Plan plan;
 };
 
-// Heap-leaked so WeakRef<CCNode> destructors never run in atexit after GD/WeakRefPool teardown.
+// Heap-leaked so SafeNodeHandle<CCNode> destructors never run in atexit after static teardown.
 std::vector<PanelRoute>& s_panelRoutes = *new std::vector<PanelRoute>();
 std::vector<PendingOpen>& s_pendingOpen = *new std::vector<PendingOpen>();
-std::vector<WeakRef<CCNode>>& s_moving = *new std::vector<WeakRef<CCNode>>();
-std::vector<WeakRef<CCNode>>& s_ghosts = *new std::vector<WeakRef<CCNode>>();
+std::vector<paimon::SafeNodeHandle<CCNode>>& s_moving = *new std::vector<paimon::SafeNodeHandle<CCNode>>();
+std::vector<paimon::SafeNodeHandle<CCNode>>& s_ghosts = *new std::vector<paimon::SafeNodeHandle<CCNode>>();
 // a hidden-then-removed panel must not leave a second ghost.
-std::vector<WeakRef<CCNode>>& s_closed = *new std::vector<WeakRef<CCNode>>();
+std::vector<paimon::SafeNodeHandle<CCNode>>& s_closed = *new std::vector<paimon::SafeNodeHandle<CCNode>>();
 unsigned s_openDepth = 0;
 std::atomic<int> s_fastBypassDepth{0};
+std::atomic<int> s_offscreenCaptureDepth{0};
 
 template <class T>
 void prune(std::vector<T>& list) {
@@ -56,7 +60,7 @@ void prune(std::vector<T>& list) {
 }
 
 template <class T>
-bool contains(std::vector<WeakRef<T>> const& list, CCNode* node) {
+bool contains(std::vector<paimon::SafeNodeHandle<T>> const& list, CCNode* node) {
     return std::ranges::any_of(list, [node](auto const& entry) { return entry.lock().data() == node; });
 }
 
@@ -85,6 +89,8 @@ PanelKind panelKind(CCNode* node) {
 }
 
 bool allowsPanel(PanelKind kind, CCNode* node, CCScene* scene, Config const& config) {
+    // Floating/resizable editor windows manage their own geometry, scrolling scissors, and lifecycle.
+    if (typeinfo_cast<EditorWindowPopup*>(node)) return false;
     if (!config.animateOtherMods && typeinfo_cast<geode::Popup*>(node)) return false;
     if (!config.animateEditorPanels &&
         (scene->getChildByType<LevelEditorLayer>(0) || scene->getChildByType<EditorUI>(0))) return false;
@@ -147,7 +153,7 @@ std::optional<Plan> planFor(CCNode* panel, CCNode* parent, bool opening) {
     origin = normalizeOrigin(origin, size.width, size.height);
     if (opening && !remembered) {
         if (s_panelRoutes.size() >= 64) s_panelRoutes.erase(s_panelRoutes.begin());
-        s_panelRoutes.push_back({WeakRef<CCNode>(panel), {origin.x / size.width, origin.y / size.height,
+        s_panelRoutes.push_back({paimon::SafeNodeHandle<CCNode>(panel), {origin.x / size.width, origin.y / size.height,
             origin.width / size.width, origin.height / size.height}, fromButton});
     }
     return Plan{config, origin};
@@ -212,6 +218,13 @@ public:
             motion->m_baseScaleY = content->getScaleY();
             motion->m_offset = parent->convertToNodeSpace(pivot + pose.offset) - parent->convertToNodeSpace(pivot);
             motion->m_hiddenScale = pose.scale;
+            if (!std::isfinite(motion->m_basePos.x) || !std::isfinite(motion->m_basePos.y) ||
+                !std::isfinite(motion->m_offset.x) || !std::isfinite(motion->m_offset.y) ||
+                !std::isfinite(motion->m_baseScaleX) || !std::isfinite(motion->m_baseScaleY) ||
+                !std::isfinite(motion->m_hiddenScale)) {
+                delete motion;
+                return nullptr;
+            }
         }
         // a native fade on the backdrop wins; fighting it would flicker.
         auto* dim = typeinfo_cast<CCLayerColor*>(panel);
@@ -244,6 +257,11 @@ public:
         apply(t);
     }
 
+    void stop() override {
+        finish();
+        CCAction::stop();
+    }
+
     void finish() {
         if (m_done) return;
         m_done = true;
@@ -270,7 +288,7 @@ private:
     }
 
     Plan m_plan;
-    WeakRef<CCLayerColor> m_dim;
+    paimon::SafeNodeHandle<CCLayerColor> m_dim;
     CCPoint m_basePos, m_offset;
     float m_baseScaleX = 1.f, m_baseScaleY = 1.f, m_hiddenScale = 1.f;
     float m_duration = .3f, m_elapsed = 0.f;
@@ -296,7 +314,7 @@ void stopMotions(CCNode* panel) {
 
 // renders just the popup box (transparent around it) for the close animation.
 Ref<CCTexture2D> captureContent(CCNode* content, CCSize win) {
-    if (!content || !content->isVisible()) return nullptr;
+    if (!content || !content->isVisible() || !content->isRunning()) return nullptr;
     if (win.width < 1.f || win.height < 1.f) return nullptr;
     auto* director = CCDirector::get();
     if (!director || !director->getOpenGLView() || !director->getRunningScene()) return nullptr;
@@ -304,8 +322,14 @@ Ref<CCTexture2D> captureContent(CCNode* content, CCSize win) {
     if (s_capturing) return nullptr;
     struct CaptureGuard {
         bool& flag;
-        CaptureGuard(bool& f) : flag(f) { flag = true; }
-        ~CaptureGuard() { flag = false; }
+        CaptureGuard(bool& f) : flag(f) {
+            flag = true;
+            s_offscreenCaptureDepth.fetch_add(1, std::memory_order_acq_rel);
+        }
+        ~CaptureGuard() {
+            s_offscreenCaptureDepth.fetch_sub(1, std::memory_order_acq_rel);
+            flag = false;
+        }
     } captureGuard{s_capturing};
 
     int w = std::max(1, static_cast<int>(win.width));
@@ -317,13 +341,30 @@ Ref<CCTexture2D> captureContent(CCNode* content, CCSize win) {
         h = std::min(h, static_cast<int>(maxTex));
     }
 
+#if defined(GEODE_IS_ANDROID)
+    Ref<CCRenderTexture> surface = CCRenderTexture::create(
+        w, h, kCCTexture2DPixelFormat_RGBA8888);
+#else
     Ref<CCRenderTexture> surface = CCRenderTexture::create(
         w, h, kCCTexture2DPixelFormat_RGBA8888, GL_DEPTH24_STENCIL8);
     if (!surface || !surface->getSprite() || !surface->getSprite()->getTexture()) {
         surface = CCRenderTexture::create(w, h, kCCTexture2DPixelFormat_RGBA8888);
     }
+#endif
     if (!surface || !surface->getSprite() || !surface->getSprite()->getTexture()) return nullptr;
+
+    GLboolean const hadScissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLint prevScissor[4] = {0, 0, 0, 0};
+    if (hadScissor) {
+        glGetIntegerv(GL_SCISSOR_BOX, prevScissor);
+        glDisable(GL_SCISSOR_TEST);
+    }
+
+#if defined(GEODE_IS_ANDROID)
+    surface->beginWithClear(0.f, 0.f, 0.f, 0.f);
+#else
     surface->beginWithClear(0.f, 0.f, 0.f, 0.f, 1.f, 0);
+#endif
     kmGLMatrixMode(KM_GL_MODELVIEW);
     kmGLPushMatrix();
     if (auto* parent = content->getParent()) {
@@ -339,6 +380,14 @@ Ref<CCTexture2D> captureContent(CCNode* content, CCSize win) {
     content->visit();
     kmGLPopMatrix();
     surface->end();
+
+    if (hadScissor) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(prevScissor[0], prevScissor[1], prevScissor[2], prevScissor[3]);
+    } else {
+        glDisable(GL_SCISSOR_TEST);
+    }
+
     Ref<CCTexture2D> texture = surface->getSprite()->getTexture();
     texture->setAntiAliasTexParameters();
     return texture;
@@ -431,6 +480,7 @@ private:
 };
 
 bool openPanel(CCNode* panel, CCNode* parent) {
+    stopMotions(panel);
     auto plan = planFor(panel, parent, true);
     if (!plan) return false;
     auto* content = contentOf(panel);
@@ -440,8 +490,6 @@ bool openPanel(CCNode* panel, CCNode* parent) {
         auto node = entry.lock();
         return !node || node.data() == panel;
     });
-    // a restart must measure the resting pose, not a half-animated one.
-    stopMotions(panel);
 
     prune(s_pendingOpen);
     for (auto& pending : s_pendingOpen) {
@@ -450,11 +498,12 @@ bool openPanel(CCNode* panel, CCNode* parent) {
             return true;
         }
     }
-    s_pendingOpen.push_back({WeakRef<CCNode>(panel), *plan});
+    s_pendingOpen.push_back({paimon::SafeNodeHandle<CCNode>(panel), *plan});
 
     // panels attached outside any show scope still start before the next draw.
-    WeakRef<CCNode> weak(panel);
+    paimon::SafeNodeHandle<CCNode> weak(panel);
     Loader::get()->queueInMainThread([weak] {
+        if (paimon::isRuntimeShuttingDown()) return;
         if (auto node = weak.lock()) panelDidOpen(node.data());
     });
     return true;
@@ -466,7 +515,7 @@ bool closePanel(CCNode* panel, CCNode* parent) {
         return !node || node.data() == panel;
     });
     stopMotions(panel);
-    if (!panel || !panel->isVisible() || contains(s_closed, panel)) return false;
+    if (!panel || !panel->isVisible() || !panel->isRunning() || contains(s_closed, panel)) return false;
 
     auto plan = planFor(panel, parent, false);
     if (!plan) return false;
@@ -485,7 +534,7 @@ bool closePanel(CCNode* panel, CCNode* parent) {
     s_closed.emplace_back(panel);
 
     int z = anchor->getZOrder();
-    WeakRef<CCScene> weakScene(scene);
+    paimon::SafeNodeHandle<CCScene> weakScene(scene);
     // the caller may be iterating the scene's children; attach once that's over.
     Loader::get()->queueInMainThread([ghost, weakScene, z] {
         auto scene = weakScene.lock();
@@ -509,13 +558,17 @@ PanelOpenScope::PanelOpenScope(CCNode* panel, CCNode* parent)
 PanelOpenScope::~PanelOpenScope() {
     --s_openDepth;
     // an inner addChild may have queued the panel even if this scope declined it.
-    panelDidOpen(m_panel);
+    if (auto panel = m_panel.lock()) {
+        panelDidOpen(panel.data());
+    }
 }
 
-PanelShowGuard::PanelShowGuard(FLAlertLayer* panel) : m_panel(panel),
-    m_elasticity(panel->m_noElasticity), m_action(panel->m_noAction),
-    m_scope(panel, panel->m_scene ? panel->m_scene : CCDirector::get()->getRunningScene()) {
-    if (m_scope.active()) {
+PanelShowGuard::PanelShowGuard(FLAlertLayer* panel)
+    : m_panel(panel)
+    , m_elasticity(panel ? panel->m_noElasticity : false)
+    , m_action(panel ? panel->m_noAction : false)
+    , m_scope(panel, (panel && panel->m_scene) ? panel->m_scene : CCDirector::get()->getRunningScene()) {
+    if (panel && m_scope.active()) {
         panel->m_noElasticity = true;
         panel->m_noAction = true;
     }
@@ -523,8 +576,10 @@ PanelShowGuard::PanelShowGuard(FLAlertLayer* panel) : m_panel(panel),
 
 PanelShowGuard::~PanelShowGuard() {
     if (m_scope.active()) {
-        m_panel->m_noElasticity = m_elasticity;
-        m_panel->m_noAction = m_action;
+        if (auto panel = m_panel.lock()) {
+            panel->m_noElasticity = m_elasticity;
+            panel->m_noAction = m_action;
+        }
     }
 }
 
@@ -538,6 +593,18 @@ FastBypassGuard::~FastBypassGuard() {
 
 bool isInFastBypass() {
     return s_fastBypassDepth.load(std::memory_order_relaxed) > 0;
+}
+
+bool isCapturingOffscreen() {
+    return s_offscreenCaptureDepth.load(std::memory_order_acquire) > 0;
+}
+
+bool defersOpenToShowLayer(CCNode* panel) {
+    return panel && (
+        typeinfo_cast<GJDropDownLayer*>(panel) ||
+        typeinfo_cast<SlideInLayer*>(panel) ||
+        typeinfo_cast<CCBlockLayer*>(panel)
+    );
 }
 
 bool isPanelTransitionsEnabled() {
@@ -569,6 +636,13 @@ void panelDidOpen(CCNode* panel) {
         attachedScene(panel) != director->getRunningScene()) return;
 
     auto* content = contentOf(panel);
+    if (auto* drop = typeinfo_cast<GJDropDownLayer*>(panel); drop && content == drop->m_mainLayer) {
+        // Never capture an unshown dropdown resting at its off-screen start position.
+        if (drop->m_startPosition.getDistanceSq(drop->m_endPosition) > 1.f &&
+            content->getPosition().getDistanceSq(drop->m_startPosition) < 1.f) {
+            return;
+        }
+    }
     // the popup's own intro is left alone instead of fought.
     if (content && content->numberOfRunningActions() > 0) content = nullptr;
     auto* host = content ? content : panel;

@@ -21,6 +21,7 @@ public:
     // straight back to dry and detached.
     void release();
     void shutdown();
+    void refreshParameters();
 
     float wetness() const { return m_wet; }
     bool isRamping() const { return m_ramping; }
@@ -35,6 +36,7 @@ private:
 
     bool ensureDsps();
     void detachDsps();
+    void applyDspParameters(float wet);
     void applyWetness(float wet);
     void startTicker();
     void stopTicker();
@@ -50,6 +52,7 @@ private:
 
     cocos2d::CCNode* m_ticker = nullptr;
 
+    float m_basePitch = 1.f;
     float m_wet = 0.f;
     float m_from = 0.f;
     float m_to = 0.f;

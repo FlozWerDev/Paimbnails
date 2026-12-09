@@ -11,6 +11,7 @@
 #include "../../gameplay-performance/GameplayPerformance.hpp"
 #include "../../../utils/ActivePauseLayer.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 
 using namespace geode::prelude;
@@ -25,16 +26,14 @@ bool levelHasNoThumbnail(int levelID) {
     return ThumbnailLoader::get().isNotFound(levelID);
 }
 
-void attemptAutoCapture(WeakRef<PlayLayer> weak, int levelID) {
+void attemptAutoCapture(paimon::SafeNodeHandle<PlayLayer> weak, int levelID) {
     if (paimon::isRuntimeShuttingDown()) return;
     if (paimon::gameplayperf::isOptionEnabled(
             paimon::gameplayperf::kAutoPreviewModuleId)) return;
 
-    auto locked = weak.lock();
-    if (!locked) return;
-    auto* pl = static_cast<PlayLayer*>(locked.data());
+    auto* pl = weak.get();
     if (!pl || !pl->getParent()) return;
-    if (PlayLayer::get() != pl) return;
+    if (paimon::getLivePlayLayer() != pl) return;
     if (paimon::hasPauseLayerInScene()) return;
 
     if (!paimon::autopreview::config::enabled()) return;
@@ -92,7 +91,7 @@ class $modify(PaimonAutoPreviewPlayLayer, PlayLayer) {
         paimon::autopreview::AutoPreviewStore::get().markAttempted(levelID);
         float const delay = 1.2f + static_cast<float>(levelID % 1000) / 1000.0f * 1.8f;
 
-        WeakRef<PlayLayer> weak = this;
+        paimon::SafeNodeHandle<PlayLayer> weak(this);
         paimon::scheduleMainThreadDelay(delay, [weak, levelID]() {
             attemptAutoCapture(weak, levelID);
         });

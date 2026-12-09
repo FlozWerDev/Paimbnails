@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <thread>
 #include "../../../core/QualityConfig.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
@@ -498,7 +499,7 @@ void LocalThumbs::loadTextureAsync(int32_t levelID, std::function<void(CCTexture
 
     paimon::ThreadTracker::get().spawn([this, levelID, callback = std::move(callback)]() mutable {
         geode::utils::thread::setName("PaimonLocalThumbLoad");
-        if (m_shuttingDown.load(std::memory_order_acquire)) return;
+        if (m_shuttingDown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
 
         auto data = loadAsRGBA(levelID);
         std::vector<uint8_t> rgba;
@@ -513,7 +514,7 @@ void LocalThumbs::loadTextureAsync(int32_t levelID, std::function<void(CCTexture
 
         geode::Loader::get()->queueInMainThread(
             [this, levelID, rgba = std::move(rgba), w, h, callback = std::move(callback)]() mutable {
-                if (m_shuttingDown.load(std::memory_order_acquire)) return;
+                if (m_shuttingDown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
 
                 CCTexture2D* tex = nullptr;
                 if (!rgba.empty() && w > 0 && h > 0) {

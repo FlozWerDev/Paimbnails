@@ -1,10 +1,10 @@
 #pragma once
-// the card both icon lists are built from: artwork on the right, name and
-// subtitle on the left, and whatever buttons the list hands over in between.
+// the card both icon lists are built from: cube preview on the left, name and
+// subtitle in the middle, and native action buttons on the right.
 
 #include <Geode/Geode.hpp>
+#include "../../../ui/PaimonUI.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -14,22 +14,25 @@ namespace paimon::iconcopy {
 
 struct IconSet;
 
-// a button in the row. a null face is dropped, so a missing sprite frame costs
-// the row nothing but its button.
-struct RowAction {
-    cocos2d::CCNode* face = nullptr;
-    std::function<void()> run;
-};
+constexpr float kRowHeight = 47.f;
 
-constexpr float kRowHeight = 54.f;
+CCMenuItemSpriteExtra* makeRowTextButton(
+    char const* text,
+    paimon::ui::Btn skin,
+    float width,
+    std::function<void()> run
+);
+CCMenuItemSpriteExtra* makeRowIconButton(
+    char const* frameName,
+    std::function<void()> run
+);
 
-cocos2d::CCNode* makeRowTextFace(char const* text, char const* buttonSprite);
-cocos2d::CCNode* makeRowIconFace(char const* frameName);
-
-// `index` only picks the card shade, so a list reads as banded rows.
-cocos2d::CCNode* makeSetRow(IconSet const& set, std::string const& subtitle,
-                            std::size_t index, float width,
-                            std::vector<RowAction> const& actions);
+cocos2d::CCNode* makeSetRow(
+    IconSet const& set,
+    std::string const& subtitle,
+    float width,
+    std::vector<CCMenuItemSpriteExtra*> const& buttons
+);
 
 // "2026-07-26 22:03", or "unknown date" for sets stored before we kept one.
 std::string formatSetDate(std::int64_t epoch);

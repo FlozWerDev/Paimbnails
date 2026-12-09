@@ -24,12 +24,15 @@ public:
 private:
     void resolveChatroom();
     void connectSocket();
+    void schedulePing(float intervalSeconds);
     void handleFrame(std::string frame);
     void handleChatMessage(std::string const& payload);
 
     std::string m_channel;
     int64_t m_chatroom = 0;
     bool m_listening = false;
+    bool m_subscribed = false;
+    float m_pingInterval = 90.f;
     std::unique_ptr<paimon::net::WebSocketClient> m_socket;
 };
 

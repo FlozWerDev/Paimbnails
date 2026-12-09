@@ -405,6 +405,7 @@ bool LayerPreviewNode::initWithBox(CCSize box, std::string const& layerKey) {
 
     auto* stencil = paimon::SpriteHelper::createRectStencil(m_frame.width, m_frame.height);
     auto* clipper = CCClippingNode::create();
+    if (!stencil || !clipper) return false;
     clipper->setStencil(stencil);
     clipper->setAlphaThreshold(0.5f);
     clipper->setContentSize(m_frame);

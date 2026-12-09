@@ -26,6 +26,7 @@ private:
     void editRoute(bool reward, size_t index = SIZE_MAX);
     void editQueue();
 
+    int m_tab = 0; // 0: Plataformas, 1: Comandos, 2: Puntos Twitch
     Platform m_platform = Platform::Twitch;
     geode::ScrollLayer* m_scroll = nullptr;
     cocos2d::CCLabelBMFont* m_status = nullptr;

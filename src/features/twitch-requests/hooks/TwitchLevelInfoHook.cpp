@@ -4,12 +4,15 @@
 #include "../TwitchRequestManager.hpp"
 #include "../services/TwitchLevelOpen.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
+#include <Geode/ui/NodeEvent.hpp>
 
+#include <algorithm>
 #include <string>
 
 using namespace geode::prelude;
@@ -29,9 +32,18 @@ class $modify(PaimonTwitchLevelInfo, LevelInfoLayer) {
         paimon::hooks::veryLatePost(self, "LevelInfoLayer::init");
     }
 
+    struct Fields {
+        Ref<CCMenuItemSpriteExtra> m_prevBtn;
+        Ref<CCMenuItemSpriteExtra> m_nextBtn;
+    };
+
+    $override
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
         addQueueArrows();
+        this->addOnEnterCallback([this] {
+            this->refreshQueueArrows();
+        });
         return true;
     }
 
@@ -66,39 +78,70 @@ class $modify(PaimonTwitchLevelInfo, LevelInfoLayer) {
         auto* title = findTitleLabel();
         if (!title || !title->getParent()) return;
 
-        // the title may hang off another node (redesigns, other mods): convert
-        // its position to layer coordinates.
-        auto const world = title->getParent()->convertToWorldSpace(title->getPosition());
+        auto const box = title->boundingBox();
+        CCPoint const centerLocal{box.getMidX(), box.getMidY()};
+        auto const world = title->getParent()->convertToWorldSpace(centerLocal);
         auto const local = this->convertToNodeSpace(world);
-        float const gap = title->getScaledContentSize().width / 2.f + 20.f;
+        float const gap = box.size.width / 2.f + 20.f;
+        auto const win = CCDirector::get()->getWinSize();
+        float const leftX = std::clamp(local.x - gap, 42.f, win.width - 42.f);
+        float const rightX = std::clamp(local.x + gap, 42.f, win.width - 42.f);
 
         auto* menu = CCMenu::create();
         menu->setID("twitch-requests-nav-menu"_spr);
         menu->setPosition({0.f, 0.f});
         this->addChild(menu, 100);
 
-        auto previous = paimon::twitch::adjacentRequestIndex(m_level->m_levelID, false);
-        auto next = paimon::twitch::adjacentRequestIndex(m_level->m_levelID, true);
-        makeQueueArrow(menu, {local.x - gap, local.y}, false, previous.has_value());
-        makeQueueArrow(menu, {local.x + gap, local.y}, true, next.has_value());
+        m_fields->m_prevBtn = makeQueueArrow(menu, {leftX, local.y}, false);
+        m_fields->m_nextBtn = makeQueueArrow(menu, {rightX, local.y}, true);
+        refreshQueueArrows();
     }
 
-    void makeQueueArrow(CCMenu* menu, CCPoint position, bool forward, bool enabled) {
+    void refreshQueueArrows() {
+        if (!m_level) return;
+        int const levelID = m_level->m_levelID.value();
+        auto& mgr = paimon::twitch::TwitchRequestManager::get();
+        auto updateBtn = [](CCMenuItemSpriteExtra* btn, bool enabled) {
+            if (!btn) return;
+            btn->setEnabled(enabled);
+            if (auto* sprite = typeinfo_cast<CCSprite*>(btn->getNormalImage())) {
+                sprite->setColor(enabled ? kTwitchArrow : ccColor3B{120, 120, 130});
+                sprite->setOpacity(enabled ? 255 : 110);
+            }
+        };
+        auto prev = paimon::twitch::adjacentRequestIndex(levelID, false);
+        auto next = mgr.isRandomOrder()
+            ? mgr.nextPendingIndex()
+            : paimon::twitch::adjacentRequestIndex(levelID, true);
+        updateBtn(m_fields->m_prevBtn, prev.has_value());
+        updateBtn(m_fields->m_nextBtn, next.has_value());
+    }
+
+    CCMenuItemSpriteExtra* makeQueueArrow(CCMenu* menu, CCPoint position, bool forward) {
         auto* sprite = paimon::SpriteHelper::safeCreateWithFrameName("GJ_arrow_01_001.png");
-        if (!sprite) return;
-        sprite->setScale(0.6f);
+        if (!sprite) return nullptr;
         sprite->setFlipX(forward);
-        sprite->setColor(enabled ? kTwitchArrow : ccColor3B{120, 120, 130});
-        if (!enabled) sprite->setOpacity(110);
 
         auto* button = CCMenuItemExt::createSpriteExtra(sprite,
             [levelID = m_level->m_levelID.value(), forward](CCMenuItemSpriteExtra*) {
-                if (auto target = paimon::twitch::adjacentRequestIndex(levelID, forward)) {
+                auto& mgr = paimon::twitch::TwitchRequestManager::get();
+                std::optional<size_t> target;
+                if (forward && mgr.isRandomOrder()) {
+                    target = mgr.nextPendingIndex();
+                } else {
+                    target = paimon::twitch::adjacentRequestIndex(levelID, forward);
+                }
+                if (target) {
                     paimon::twitch::playRequestAt(*target, true);
+                } else {
+                    PaimonNotify::show("No hay otro pedido disponible en esa direccion",
+                        NotificationIcon::Info);
                 }
             });
+        button->setScale(0.6f);
+        button->m_baseScale = 0.6f;
         button->setPosition(position);
-        button->setEnabled(enabled);
         menu->addChild(button);
+        return button;
     }
 };

@@ -23,8 +23,39 @@ std::string jsonField(std::string const& html, std::string_view key) {
 }
 
 std::string firstVideoId(std::string const& html) {
+    // Prefer canonical watch URL when YouTube reports a live stream.
+    bool const liveMarked = html.find(R"("isLive":true)") != std::string::npos
+        || html.find(R"("isLiveNow":true)") != std::string::npos;
+    if (auto canonical = html.find(R"(<link rel="canonical" href="https://www.youtube.com/watch?v=)");
+        canonical != std::string::npos) {
+        size_t idPos = canonical + 60;
+        if (idPos + 11 <= html.size() && liveMarked) {
+            return html.substr(idPos, 11);
+        }
+    }
+    if (!liveMarked && html.find(R"("liveBroadcastDetails")") == std::string::npos) {
+        return {};
+    }
     auto id = jsonField(html, "videoId");
     return id.size() == 11 ? id : std::string{};
+}
+
+// Prefer "Live chat" (unfiltered messages) over "Top chat" when both tokens appear in the menu.
+std::string pickLiveChatContinuation(std::string const& html) {
+    auto liveLabel = html.find(R"("Live chat")");
+    if (liveLabel == std::string::npos) liveLabel = html.find(R"("Chat en vivo")");
+    if (liveLabel == std::string::npos) liveLabel = html.find(R"("Chat en directo")");
+    if (liveLabel != std::string::npos) {
+        auto contPos = html.find(R"("continuation":")", liveLabel);
+        if (contPos != std::string::npos && contPos - liveLabel < 800) {
+            contPos += 16;
+            auto end = html.find('"', contPos);
+            if (end != std::string::npos && end > contPos) {
+                return html.substr(contPos, end - contPos);
+            }
+        }
+    }
+    return jsonField(html, "continuation");
 }
 
 std::string runsText(matjson::Value const& message) {
@@ -48,7 +79,7 @@ YouTubeChatSource::YouTubeChatSource(std::string channel, ChatCallbacks callback
     : ChatSourceBase(std::move(callbacks)), m_channel(std::move(channel)) {}
 
 bool YouTubeChatSource::isOpen() const {
-    return !m_continuation.empty() && m_primed;
+    return !stopped() && !m_continuation.empty() && m_primed;
 }
 
 void YouTubeChatSource::start() {
@@ -94,7 +125,7 @@ void YouTubeChatSource::loadChatPage() {
 
             m_key = jsonField(body, "INNERTUBE_API_KEY");
             m_clientVersion = jsonField(body, "INNERTUBE_CLIENT_VERSION");
-            m_continuation = jsonField(body, "continuation");
+            m_continuation = pickLiveChatContinuation(body);
             if (m_key.empty() || m_continuation.empty()) {
                 fail("Ese directo no tiene chat en vivo");
                 return;
@@ -128,7 +159,6 @@ void YouTubeChatSource::poll() {
                                 [this] { poll(); });
                 return;
             }
-            m_failures = 0;
             handlePoll(response);
         });
 }
@@ -162,13 +192,23 @@ void YouTubeChatSource::handlePoll(std::string const& body) {
         }
     }
 
+    if (next.empty()) {
+        fail("YouTube corto el chat");
+        return;
+    }
+    m_failures = 0;
+
     if (m_primed) {
         if (auto actions = chat["actions"].asArray(); actions) {
             for (auto const& action : actions.unwrap()) {
-                auto item = action["addChatItemAction"]["item"]["liveChatTextMessageRenderer"];
+                auto wrapper = action["addChatItemAction"]["item"];
+                auto item = wrapper["liveChatTextMessageRenderer"];
+                if (!item.isObject()) item = wrapper["liveChatPaidMessageRenderer"];
+                if (!item.isObject()) item = wrapper["liveChatMembershipItemRenderer"];
                 if (!item.isObject()) continue;
                 auto author = runsText(item["authorName"]);
                 auto text = runsText(item["message"]);
+                if (text.empty()) text = runsText(item["headerSubtext"]);
                 if (text.empty()) continue;
                 ChatMessage incoming;
                 incoming.requester = author.empty() ? "YouTube" : std::move(author);
@@ -183,12 +223,9 @@ void YouTubeChatSource::handlePoll(std::string const& body) {
         // the first page is the backlog; the queue only wants what comes next.
         m_primed = true;
         ready("Escuchando el chat de YouTube");
+        if (stopped()) return;
     }
 
-    if (next.empty()) {
-        fail("YouTube corto el chat");
-        return;
-    }
     m_continuation = std::move(next);
     later(wait, [this] { poll(); });
 }

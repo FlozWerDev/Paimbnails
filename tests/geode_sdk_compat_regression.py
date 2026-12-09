@@ -141,7 +141,7 @@ def run(sdk):
         assert any((directory / include).is_file() for directory in header_roots), \
             f"Missing SDK header: {include}"
     for base in sorted(bases):
-        relative = f"Geode/modify/{base}.hpp"
+        relative = f"Geode/modify/{base.rsplit('::', 1)[-1]}.hpp"
         assert any((directory / relative).is_file() for directory in header_roots), \
             f"Missing modify binding: {base}"
 

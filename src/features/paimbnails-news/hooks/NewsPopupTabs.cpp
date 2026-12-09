@@ -7,6 +7,7 @@
 #include "../ui/PaimbnailsNewsPanel.hpp"
 #include "../ui/TopNewsForumsLayer.hpp"
 
+#include "../../../core/ModAuthFlow.hpp"
 #include "../../../framework/HookConventions.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
@@ -74,6 +75,7 @@ class $modify(PaimonNewsPopup, NewsPopup) {
         CCMenuItemSpriteExtra* refreshButton = nullptr;
         std::string vanillaTitle;
         std::string activeTabId;
+        std::string adminAuditChannelId;
         float vanillaTitleScale = 1.f;
         float bgCenterX = 0.f;
         float bgWidth = 420.f;
@@ -199,8 +201,12 @@ class $modify(PaimonNewsPopup, NewsPopup) {
         }
 
         auto& newsService = paimon::news::NewsService::get();
+        auto const pendingAudit = newsService.consumePendingAdminAuditChannel();
         auto const pendingChannel = newsService.consumePendingOpenChannel();
-        if (!pendingChannel.empty()) {
+        if (!pendingAudit.empty() && paimon::modauth::isVerified(true)) {
+            fields->adminAuditChannelId = pendingAudit;
+            fields->activeTabId = pendingAudit;
+        } else if (!pendingChannel.empty()) {
             newsService.setSourceEnabled(pendingChannel, true);
             fields->activeTabId = pendingChannel;
         } else if (newsService.isVanillaEnabled()) {
@@ -253,9 +259,17 @@ class $modify(PaimonNewsPopup, NewsPopup) {
         fields->tabEntries.clear();
 
         auto& newsService = paimon::news::NewsService::get();
+        if (auto const pendingAudit = newsService.consumePendingAdminAuditChannel();
+            !pendingAudit.empty() && paimon::modauth::isVerified(true)) {
+            fields->adminAuditChannelId = pendingAudit;
+            fields->activeTabId = pendingAudit;
+        }
         if (auto const pending = newsService.consumePendingOpenChannel(); !pending.empty()) {
             newsService.setSourceEnabled(pending, true);
             fields->activeTabId = pending;
+        }
+        if (!paimon::modauth::isVerified(true)) {
+            fields->adminAuditChannelId.clear();
         }
         if (newsService.isVanillaEnabled()) {
             fields->tabEntries.push_back(TabEntry{
@@ -270,16 +284,39 @@ class $modify(PaimonNewsPopup, NewsPopup) {
         for (auto const& p : newsService.enabledProviders()) {
             auto* panel = this->ensurePanelForChannel(p.channelId);
             if (!panel) continue;
+            std::string tabLabel = p.isPrivate ? fmt::format("[PRIV] {}", p.name) : p.name;
             std::string popupTitle = p.isDefault
                 ? tr("pai.news.popup.title", "Paimbnails News")
-                : fmt::format("{} News", p.name);
+                : (p.isPrivate ? fmt::format("[PRIV] {} News", p.name) : fmt::format("{} News", p.name));
             fields->tabEntries.push_back(TabEntry{
                 .id = p.channelId,
-                .label = p.name,
+                .label = std::move(tabLabel),
                 .popupTitle = std::move(popupTitle),
                 .isVanilla = false,
                 .panel = panel,
             });
+        }
+
+        // Volatile admin audit tab: never persisted to disk, only visible to verified admins.
+        if (!fields->adminAuditChannelId.empty() && paimon::modauth::isVerified(true)) {
+            bool const alreadyListed = std::any_of(
+                fields->tabEntries.begin(),
+                fields->tabEntries.end(),
+                [&](TabEntry const& entry) { return entry.id == fields->adminAuditChannelId; }
+            );
+            if (!alreadyListed) {
+                if (auto* panel = this->ensurePanelForChannel(fields->adminAuditChannelId)) {
+                    auto auditProv = newsService.findAdminHiddenProvider(fields->adminAuditChannelId);
+                    std::string baseName = auditProv ? auditProv->name : fields->adminAuditChannelId;
+                    fields->tabEntries.push_back(TabEntry{
+                        .id = fields->adminAuditChannelId,
+                        .label = fmt::format("[PRIV] {}", baseName),
+                        .popupTitle = fmt::format("[PRIV] {} (Admin)", baseName),
+                        .isVanilla = false,
+                        .panel = panel,
+                    });
+                }
+            }
         }
 
         // safety fallback if every source was somehow missing.

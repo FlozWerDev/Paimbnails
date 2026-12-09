@@ -9,6 +9,8 @@
 #include <Geode/binding/PlayLayer.hpp>
 #include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 #include <Geode/modify/CCTouchDispatcher.hpp>
+#include <Geode/ui/Button.hpp>
+#include <Geode/ui/Label.hpp>
 #include <Geode/ui/SceneEvent.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/utils/Keyboard.hpp>
@@ -44,13 +46,26 @@ bool pointInNodeBounds(CCNode* node, CCPoint const& worldPoint) {
     return CCRect{0.f, 0.f, size.width, size.height}.containsPoint(local);
 }
 
+bool isHoverButtonEnabled(CCNode* node) {
+    if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) return item->isEnabled();
+    if (auto* btn = typeinfo_cast<geode::Button*>(node)) return btn->isEnabled();
+    return false;
+}
+
+CCNode* hoverVisualOf(CCNode* node) {
+    if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) return paimon::safeNormalImage(item);
+    if (auto* btn = typeinfo_cast<geode::Button*>(node)) return btn->getDisplayNode();
+    return nullptr;
+}
+
 // Non-mutating scene hit-test: reads z-order into a temporary list instead of calling
 // sortAllChildren() during CCScheduler::update().
-CCMenuItemSpriteExtra* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
+CCNode* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
     if (!node || --budget < 0 || !node->isVisible() || !node->isRunning()) return nullptr;
     if (node->getID() == "custom-hover-popup"_spr ||
         typeinfo_cast<PlayLayer*>(node) || typeinfo_cast<LevelEditorLayer*>(node) ||
-        typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<CCParticleSystem*>(node)) {
+        typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<geode::Label*>(node) ||
+        typeinfo_cast<CCParticleSystem*>(node)) {
         return nullptr;
     }
 
@@ -66,7 +81,11 @@ CCMenuItemSpriteExtra* hit(CCNode* node, CCPoint const& point, int& budget, bool
 
     if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) {
         if (!item->isEnabled() || !paimon::safeNormalImage(item)) return nullptr;
-        return pointInNodeBounds(item, point) ? item : nullptr;
+        return pointInNodeBounds(item, point) ? static_cast<CCNode*>(item) : nullptr;
+    }
+    if (auto* btn = typeinfo_cast<geode::Button*>(node)) {
+        if (!btn->isEnabled() || !btn->getDisplayNode()) return nullptr;
+        return pointInNodeBounds(btn, point) ? static_cast<CCNode*>(btn) : nullptr;
     }
 
     auto* children = node->getChildren();
@@ -113,7 +132,7 @@ CCMenuItemSpriteExtra* hit(CCNode* node, CCPoint const& point, int& budget, bool
     return nullptr;
 }
 
-CCMenuItemSpriteExtra* under(CCPoint const& point) {
+CCNode* under(CCPoint const& point) {
     auto* director = CCDirector::get();
     auto* scene = director ? director->getRunningScene() : nullptr;
     if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) return nullptr;
@@ -180,7 +199,7 @@ void applyPoseOnNode(CCNode* node, Pose const& next, Pose& applied) {
 }
 
 struct HoverEntry {
-    paimon::SafeNodeHandle<CCMenuItemSpriteExtra> item;
+    paimon::SafeNodeHandle<CCNode> item;
     paimon::SafeNodeHandle<CCNode> image;
     std::string key;
     uint64_t configRevision = 0;
@@ -201,7 +220,7 @@ struct HoverEntry {
         }
 
         // If another mod (e.g. ButtonSkins) swapped the normal sprite, release the old one cleanly.
-        auto* currentNormal = paimon::safeNormalImage(itemPtr);
+        auto* currentNormal = hoverVisualOf(itemPtr);
         if (!currentNormal) {
             undoPoseOnNode(nodePtr, applied);
             return false;
@@ -213,7 +232,7 @@ struct HoverEntry {
             if (!nodePtr) return false;
         }
 
-        if (!geode::cocos::nodeIsVisible(itemPtr) || !itemPtr->isEnabled()) {
+        if (!geode::cocos::nodeIsVisible(itemPtr) || !isHoverButtonEnabled(itemPtr)) {
             on = false;
         }
 
@@ -239,7 +258,7 @@ struct HoverEntry {
 class Ticker final : public CCNode {
 public:
     std::vector<HoverEntry> animations;
-    paimon::SafeNodeHandle<CCMenuItemSpriteExtra> current;
+    paimon::SafeNodeHandle<CCNode> current;
     float scan = 0.f;
     CCPoint lastMouse{-1e9f, -1e9f};
     CCScene* lastScene = nullptr;
@@ -298,7 +317,7 @@ public:
 
         auto* target = current.get();
         if (target) {
-            if (!target->isRunning() || !target->isEnabled() ||
+            if (!target->isRunning() || !isHoverButtonEnabled(target) ||
                 !geode::cocos::nodeIsVisible(target)) {
                 target = nullptr;
             } else {
@@ -309,7 +328,7 @@ public:
                     auto config = manager.resolve(key);
                     if (!config.enabled) {
                         target = nullptr;
-                    } else if (auto* normal = paimon::safeNormalImage(target)) {
+                    } else if (auto* normal = hoverVisualOf(target)) {
                         HoverEntry entry;
                         entry.item = target;
                         entry.image = normal;

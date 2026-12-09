@@ -9,6 +9,7 @@
 #include <Geode/binding/GameObject.hpp>
 #include <Geode/binding/PlayLayer.hpp>
 #include <Geode/binding/PlayerObject.hpp>
+#include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 
 #include <algorithm>
 #include <cmath>
@@ -236,13 +237,18 @@ void FrameInterpolator::onStepped(double stepped, double leftover) {
 }
 
 bool FrameInterpolator::shouldRun(GJBaseGameLayer* layer) const {
-    if (!layer || !m_config.enabled || paimon::isRuntimeShuttingDown()) return false;
+    if (!layer || !layer->isRunning() || !m_config.enabled || paimon::isRuntimeShuttingDown()) return false;
+    auto* director = CCDirector::get();
+    auto* scene = director ? director->getRunningScene() : nullptr;
+    if (!scene || typeinfo_cast<CCTransitionScene*>(scene) != nullptr) {
+        return false;
+    }
     if (m_config.strength <= 0.001f) return false;
     if (!m_config.camera && !m_config.scenery && !m_config.players && !m_config.movingObjects) {
         return false;
     }
 
-    auto* play = PlayLayer::get();
+    auto* play = paimon::getLivePlayLayer();
     if (play && static_cast<GJBaseGameLayer*>(play) == layer) return m_config.inGameplay;
     return m_config.inEditor;
 }
@@ -275,7 +281,7 @@ void FrameInterpolator::syncTracks(GJBaseGameLayer* layer) {
 
     if (m_wanted.size() == m_tracked.size()) {
         size_t i = 0;
-        while (i < m_wanted.size() && m_tracked[i].raw == m_wanted[i] && m_tracked[i].node.lock()) i++;
+        while (i < m_wanted.size() && m_tracked[i].raw == m_wanted[i] && m_tracked[i].node.get() == m_wanted[i]) i++;
         if (i == m_wanted.size()) return;
     }
 
@@ -300,7 +306,7 @@ void FrameInterpolator::syncObjects(GJBaseGameLayer* layer, bool advanced) {
         seen++;
 
         auto& slot = m_objects[object];
-        if (!slot.node.lock()) {
+        if (!slot.node.get()) {
             slot = ObjectSlot{};
             slot.node = object;
         }
@@ -318,7 +324,7 @@ void FrameInterpolator::syncObjects(GJBaseGameLayer* layer, bool advanced) {
     // so long sessions don't grow it.
     if (m_frame % 600 != 0) return;
     for (auto it = m_objects.begin(); it != m_objects.end();) {
-        it = (!it->second.node.lock() || m_frame - it->second.stamp > 600)
+        it = (!it->second.node.get() || m_frame - it->second.stamp > 600)
             ? m_objects.erase(it)
             : std::next(it);
     }
@@ -355,12 +361,12 @@ void FrameInterpolator::beginVisit(GJBaseGameLayer* layer) {
     m_pending.clear();
 
     if (!shouldRun(layer)) {
-        if (m_layer.lock()) reset();
+        if (m_layer.get()) reset();
         return;
     }
 
-    auto currentLayer = m_layer.lock();
-    if (!currentLayer || currentLayer.data() != layer) {
+    auto* currentLayer = m_layer.get();
+    if (!currentLayer || currentLayer != layer) {
         reset();
         m_layer = layer;
     }
@@ -385,15 +391,15 @@ void FrameInterpolator::beginVisit(GJBaseGameLayer* layer) {
 
     syncTracks(layer);
     for (auto& slot : m_tracked) {
-        auto node = slot.node.lock();
+        auto* node = slot.node.get();
         if (!node) continue;
         if (advanced && slot.hasCur) {
             slot.prev = slot.cur;
             slot.hasPrev = true;
         }
-        slot.cur = readTransform(node.data());
+        slot.cur = readTransform(node);
         slot.hasCur = true;
-        if (slot.hasPrev) applyNode(node.data(), slot.cur, slot.prev);
+        if (slot.hasPrev) applyNode(node, slot.cur, slot.prev);
     }
 
     if (m_config.movingObjects) syncObjects(layer, advanced);

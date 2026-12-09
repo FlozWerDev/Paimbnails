@@ -31,6 +31,7 @@
 #include "../../smooth-scroll/services/SmoothScrollController.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 
@@ -2803,11 +2804,11 @@ void IconEditorLayer::kickPreviewJob() {
     }
     m_previewFast = false;
 
-    Ref<IconEditorLayer> self = this;
+    paimon::SafeNodeHandle<IconEditorLayer> selfHandle(this);
     auto generationBox = m_generation;
 
     paimon::ThreadTracker::get().spawn(
-        [self, generationBox, generation, snapshot, keys, canvasSize, imagesDir, activeKey]() {
+        [selfHandle, generationBox, generation, snapshot, keys, canvasSize, imagesDir, activeKey]() {
             geode::utils::thread::setName("icon-maker-preview");
 
             std::vector<std::pair<std::string, SlotRender>> rendered;
@@ -2818,9 +2819,11 @@ void IconEditorLayer::kickPreviewJob() {
             }
 
             Loader::get()->queueInMainThread(
-                [self, generationBox, generation, activeKey,
+                [selfHandle, generationBox, generation, activeKey,
                  rendered = std::move(rendered)]() mutable {
-                    if (paimon::isRuntimeShuttingDown() || !self) return;
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    auto self = selfHandle.lock();
+                    if (!self) return;
                     self->m_compileBusy = false;
                     if (generationBox->load() != generation) return;
                     self->applyPreview(std::move(rendered), activeKey);

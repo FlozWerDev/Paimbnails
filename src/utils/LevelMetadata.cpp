@@ -95,7 +95,7 @@ std::string collectLevelMetadata(GJGameLevel* level) {
 
     j["dailyID"]        = level->m_dailyID.value();
     j["gauntletLevel"]  = level->m_gauntletLevel;
-    j["gauntletLevel2"] = level->m_gauntletLevel2;
+    j["gauntletLevel2"] = level->m_gauntletLevelUnlocked;
     j["listPosition"]   = level->m_listPosition;
 
     j["unlisted"]               = level->m_unlisted;

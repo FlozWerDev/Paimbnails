@@ -8,6 +8,8 @@
 
 #include "../TwitchRequestNotify.hpp"
 
+namespace geode { class ScrollLayer; }
+
 namespace paimon::twitch {
 
 class TwitchNotifyPopup : public PaimonPopup {
@@ -16,13 +18,13 @@ public:
 
 protected:
     bool init() override;
+    void update(float dt) override;
+    bool scrollWheel(float x, float y) override;
 
     void buildPreview(cocos2d::CCPoint origin, cocos2d::CCSize size);
     void buildOptions(cocos2d::CCPoint origin, cocos2d::CCSize size);
 
-    // rebuilds the preview card (content change).
     void rebuildCard(bool replayEnter);
-    // only repositions and refreshes texts (spot or size change).
     void syncCard(bool replayEnter);
     void replayExit();
     cocos2d::CCPoint cardRestPoint() const;
@@ -35,10 +37,11 @@ protected:
     cocos2d::CCLabelBMFont* m_spotLabel = nullptr;
     cocos2d::CCLabelBMFont* m_sizeLabel = nullptr;
     cocos2d::CCLabelBMFont* m_animLabel = nullptr;
-    // fake screen size relative to the real one.
     float m_ratio = 1.f;
     float m_infoWidth = 240.f;
     geode::ScrollLayer* m_scroll = nullptr;
+    float m_wheelTargetY = 0.f;
+    bool m_wheelTargetSet = false;
 };
 
 } // namespace paimon::twitch

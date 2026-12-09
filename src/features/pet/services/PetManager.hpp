@@ -434,6 +434,8 @@ private:
     cocos2d::CCPoint m_currentPos;
     cocos2d::CCPoint m_targetPos;
     cocos2d::CCPoint m_velocity;
+    bool  m_hasPosition = false;
+    [[maybe_unused]] bool m_seenDesktopMouse = false;
     float m_idleTimer = 0.f;
     float m_walkTimer = 0.f;
     bool  m_walking = false;

@@ -4,8 +4,11 @@
 #include "../TwitchRequestFilters.hpp"
 #include "../TwitchRequestManager.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
+#include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/GeodeTextInputSafe.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/UnicodeLabel.hpp"
 
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/GJDifficultySprite.hpp>
@@ -13,6 +16,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <memory>
 
@@ -20,6 +24,7 @@ using namespace cocos2d;
 using namespace geode::prelude;
 
 namespace kit = paimon::configkit;
+namespace ui = paimon::ui;
 
 namespace paimon::twitch {
 
@@ -73,7 +78,6 @@ CCLabelBMFont* makeDesc(char const* text, float wrapWidth) {
     return label;
 }
 
-// loose label with a comfortable touch area, for the length chips.
 CCNode* makeChip(char const* text) {
     auto* label = CCLabelBMFont::create(text, "bigFont.fnt");
     label->setScale(0.5f);
@@ -102,14 +106,16 @@ std::string formatCooldown(double value) {
     return fmt::format("{}m {}s", seconds / 60, seconds % 60);
 }
 
-// row of checkable options: icons arrive built and unscaled.
+// row of checkable options: scale is applied to the CCMenuItemSpriteExtra (never inner sprite)
+// so hitboxes match visuals accurately.
 CCNode* makeMultiRow(
     float width,
     char const* title,
     char const* desc,
     std::vector<CCNode*> icons,
     uint32_t mask,
-    std::function<void(uint32_t)> onChange
+    std::function<void(uint32_t)> onChange,
+    bool preventEmpty = false
 ) {
     constexpr float kPad = 6.f;
     constexpr float kGap = 4.f;
@@ -126,8 +132,9 @@ CCNode* makeMultiRow(
 
     float const count = static_cast<float>(std::max<size_t>(icons.size(), 1));
     float const room = width - 16.f - kGap * (count - 1.f);
-    float const scale = std::min(0.9f, room / (count * std::max(iconWidth, 1.f)));
-    float const bandHeight = iconHeight * scale + 4.f;
+    float const scale = std::min(0.85f, room / (count * std::max(iconWidth, 1.f)));
+    // Extra +12px room so GJDifficultyName::Short text labels under sprites do not clip.
+    float const bandHeight = iconHeight * scale + 12.f;
 
     float const titleHeight = titleLabel->getScaledContentSize().height;
     float const descHeight = descLabel ? descLabel->getScaledContentSize().height + 2.f : 0.f;
@@ -136,6 +143,7 @@ CCNode* makeMultiRow(
     auto* row = CCNode::create();
     row->setAnchorPoint({0.f, 0.f});
     row->setContentSize({width, rowHeight});
+    row->addChild(ui::makeInset({width, rowHeight}, kit::kRowAlpha), -1);
 
     titleLabel->setPosition({10.f, rowHeight - kPad});
     row->addChild(titleLabel);
@@ -145,7 +153,7 @@ CCNode* makeMultiRow(
     }
 
     auto* menu = CCMenu::create();
-    menu->setPosition({width / 2.f, bandHeight / 2.f + kPad - 2.f});
+    menu->setPosition({width / 2.f, bandHeight / 2.f + kPad + 2.f});
     menu->setContentSize({width - 12.f, bandHeight});
     menu->setTouchPriority(childTouchPrio());
     row->addChild(menu, 5);
@@ -161,19 +169,23 @@ CCNode* makeMultiRow(
 
     for (size_t slot = 0; slot < icons.size(); ++slot) {
         auto* icon = icons[slot];
-        icon->setScale(scale);
         items->push_back(icon);
 
         auto* button = CCMenuItemExt::createSpriteExtra(icon,
-            [state, items, restyle, onChange, slot](CCMenuItemSpriteExtra*) {
+            [state, items, restyle, onChange, slot, preventEmpty](CCMenuItemSpriteExtra*) {
                 uint32_t const all = (1u << items->size()) - 1;
-                // empty draws as all checked, so it counts the same here.
-                uint32_t next = (*state == 0 ? all : *state & all) ^ (1u << slot);
-                if (next == 0) next = all;
+                uint32_t const current = (*state == 0) ? all : (*state & all);
+                uint32_t next = current ^ (1u << slot);
+                if (next == 0) {
+                    if (preventEmpty) return;
+                    next = all;
+                }
                 *state = next;
                 restyle();
                 if (onChange) onChange(next);
             });
+        button->setScale(scale);
+        button->m_baseScale = scale;
         menu->addChild(button);
     }
 
@@ -189,7 +201,7 @@ class AddVideoRulePopup : public PaimonPopup {
 public:
     static AddVideoRulePopup* create(std::function<void()> onAdded) {
         auto* ret = new AddVideoRulePopup();
-        if (ret->init(onAdded)) {
+        if (ret->init(std::move(onAdded))) {
             ret->autorelease();
             return ret;
         }
@@ -199,7 +211,7 @@ public:
 
 protected:
     bool init(std::function<void()> onAdded) {
-        if (!PaimonPopup::init(400.f, 250.f)) return false;
+        if (!PaimonPopup::init(410.f, 270.f)) return false;
         m_onAdded = std::move(onAdded);
         setTitle("Agregar regla de video");
         addCorners();
@@ -229,12 +241,13 @@ protected:
 
         rows.push_back(makeMultiRow(
             innerW,
-            "Dificultades",
+            "Dificultades (min. 1)",
             "Dificultades que exigiran enlace a video.",
             std::move(faces), m_difficulties,
             [this](uint32_t mask) {
                 m_difficulties = mask;
-            }
+            },
+            true
         ));
 
         rows.push_back(kit::makeButtonRow(
@@ -246,18 +259,18 @@ protected:
                 applyFilters([this](RequestFilters& filters) {
                     VideoRequirementRule rule;
                     rule.mode = m_mode;
-                    rule.difficulties = m_difficulties;
+                    rule.difficulties = m_difficulties ? m_difficulties : (1u << 6);
                     filters.videoRules.push_back(rule);
                 });
-                if (m_onAdded) m_onAdded();
+                auto cb = m_onAdded;
                 onClose(nullptr);
+                if (cb) cb();
             }
         ));
 
         auto* card = kit::makeCard(content.width - 24.f, "Nueva regla", {255, 120, 150}, rows);
-        card->setPosition({12.f, 15.f});
+        card->setPosition({12.f, 14.f});
         m_mainLayer->addChild(card);
-
         return true;
     }
 
@@ -278,196 +291,367 @@ TwitchFiltersPopup* TwitchFiltersPopup::create() {
     return nullptr;
 }
 
+TwitchFiltersPopup::~TwitchFiltersPopup() {
+    ui::detachGeodeTextInputsRecursive(this);
+}
+
 bool TwitchFiltersPopup::init() {
-    if (!PaimonPopup::init(420.f, 280.f)) return false;
-    setTitle("Filtros de requests");
+    if (!PaimonPopup::init(430.f, 300.f)) return false;
+    setTitle("Filtros y bloqueos");
     addCorners();
-    addInfoButton("Filtros de requests",
+    addInfoButton("Filtros y bloqueos",
         "Decide que niveles entran en la cola.\n\n"
-        "Lo que no encaja se <cy>guarda</c> pero no se ve en la lista, y Jugar siguiente lo "
-        "salta. Mientras un nivel se carga siempre se muestra, porque aun no sabemos como es.\n\n"
-        "<co>Video obligatorio</c> exige enlace para tipos o dificultades concretas. "
-        "<cg>Solo verificados</c> solo deja pasar pedidos de cuentas de GD validadas por tu "
-        "pagina web (los chats no pueden comprobarlas).");
+        "<cg>Niveles:</c> filtra modo, dificultades y duracion. Lo oculto sigue guardado "
+        "y se puede limpiar aparte.\n"
+        "<co>Limites y video:</c> exige video en ciertas dificultades, cuentas verificadas "
+        "o cooldown por persona.\n"
+        "<cr>Bloqueados:</c> bloquea usuarios o IDs de nivel permanentes para que no entren.");
     paimon::markDynamicPopup(this);
+
+    auto const content = m_mainLayer->getContentSize();
+    auto* tabs = kit::makeTabBar(content.width - 24.f,
+        {"Niveles", "Limites y video", "Bloqueados"}, m_tab, [this](int idx) {
+            m_tab = idx;
+            scheduleRebuild();
+        });
+    if (tabs) {
+        tabs->setPosition({12.f, content.height - 62.f});
+        m_mainLayer->addChild(tabs, 5);
+    }
+
     rebuild();
+    scheduleUpdate();
     return true;
 }
 
+void TwitchFiltersPopup::scheduleRebuild() {
+    Ref<TwitchFiltersPopup> self = this;
+    Loader::get()->queueInMainThread([self] {
+        if (self && self->getParent()) self->rebuild();
+    });
+}
+
 void TwitchFiltersPopup::rebuild() {
+    ui::detachGeodeTextInputsRecursive(m_scroll);
+    m_blockLevelInput = nullptr;
+    m_blockUserInput = nullptr;
+
     if (m_scroll) {
         m_scroll->removeFromParent();
         m_scroll = nullptr;
     }
+    m_wheelTargetSet = false;
 
-    auto const filters = TwitchRequestManager::get().filters();
+    auto& manager = TwitchRequestManager::get();
+    auto const filters = manager.filters();
     auto const content = m_mainLayer->getContentSize();
     float const scrollW = content.width - 24.f;
-    float const scrollH = content.height - 44.f;
+    float const scrollH = content.height - 76.f;
     float const innerW = kit::cardInnerWidth(scrollW);
 
-    std::vector<CCNode*> faces;
-    for (int slot = 0; slot < kDifficultySlotCount; ++slot) {
-        // short: the only variant for na and auto, and on demon it says
-        // "demon" instead of a concrete tier.
-        CCNode* icon = GJDifficultySprite::create(
-            difficultySlotSprite(slot), GJDifficultyName::Short);
-        // the index is the bit, so no slot may be missing.
-        if (!icon) icon = makeChip(difficultySlotName(slot));
-        faces.push_back(icon);
-    }
-
-    std::vector<CCNode*> chips;
-    for (int slot = 0; slot < kLengthSlotCount; ++slot) {
-        chips.push_back(makeChip(lengthSlotName(slot)));
-    }
-
-    std::vector<CCNode*> rows;
-    rows.push_back(kit::makeSelectRow(
-        innerW,
-        "Modo",
-        "Solo clasicos, solo plataformas o los dos.",
-        modeFilterNames(), static_cast<int>(filters.mode),
-        [](int index) {
-            applyFilters([index](RequestFilters& filters) {
-                filters.mode = static_cast<ModeFilter>(
-                    std::clamp(index, 0, kModeFilterCount - 1));
-            });
-        }
-    ));
-
-    rows.push_back(makeMultiRow(
-        innerW,
-        "Dificultad",
-        "Sin rate usa las estrellas pedidas; con rate usa la dificultad actual.",
-        std::move(faces), filters.difficulties,
-        [](uint32_t mask) {
-            applyFilters([mask](RequestFilters& filters) { filters.difficulties = mask; });
-        }
-    ));
-
-    rows.push_back(makeMultiRow(
-        innerW,
-        "Longitud",
-        "Solo cuenta en niveles clasicos.",
-        std::move(chips), filters.lengths,
-        [](uint32_t mask) {
-            applyFilters([mask](RequestFilters& filters) { filters.lengths = mask; });
-        }
-    ));
-
     std::vector<CCNode*> items;
-    items.push_back(kit::makeCard(scrollW, "Que niveles aceptas", kTwitch, rows));
 
-    std::vector<CCNode*> videoRows;
-    for (size_t i = 0; i < filters.videoRules.size(); ++i) {
-        auto const& rule = filters.videoRules[i];
-        videoRows.push_back(kit::makeButtonRow(
+    if (m_tab == 0) {
+        std::vector<CCNode*> faces;
+        for (int slot = 0; slot < kDifficultySlotCount; ++slot) {
+            CCNode* icon = GJDifficultySprite::create(
+                difficultySlotSprite(slot), GJDifficultyName::Short);
+            if (!icon) icon = makeChip(difficultySlotName(slot));
+            faces.push_back(icon);
+        }
+
+        std::vector<CCNode*> chips;
+        for (int slot = 0; slot < kLengthSlotCount; ++slot) {
+            chips.push_back(makeChip(lengthSlotName(slot)));
+        }
+
+        std::vector<CCNode*> rows;
+        rows.push_back(kit::makeSelectRow(
             innerW,
-            fmt::format("Regla #{}", i + 1).c_str(),
-            videoRuleSummary(rule).c_str(),
-            "Quitar",
-            [this, i] {
-                applyFilters([i](RequestFilters& filters) {
-                    if (i < filters.videoRules.size()) {
-                        filters.videoRules.erase(filters.videoRules.begin() + i);
-                    }
+            "Modo",
+            "Solo clasicos, solo plataformas o los dos.",
+            modeFilterNames(), static_cast<int>(filters.mode),
+            [](int index) {
+                applyFilters([index](RequestFilters& f) {
+                    f.mode = static_cast<ModeFilter>(
+                        std::clamp(index, 0, kModeFilterCount - 1));
                 });
-                this->rebuild();
             }
         ));
+
+        rows.push_back(makeMultiRow(
+            innerW,
+            "Dificultad",
+            "Sin rate usa las estrellas pedidas; con rate usa la dificultad actual.",
+            std::move(faces), filters.difficulties,
+            [](uint32_t mask) {
+                applyFilters([mask](RequestFilters& f) { f.difficulties = mask; });
+            }
+        ));
+
+        // Quick preset buttons for difficulties.
+        auto* presetRow = CCNode::create();
+        presetRow->setAnchorPoint({0.f, 0.f});
+        presetRow->setContentSize({innerW, 28.f});
+        presetRow->addChild(ui::makeInset({innerW, 28.f}, kit::kRowAlpha), -1);
+        auto* pMenu = ui::makeZeroMenu("diff-presets-menu");
+        pMenu->setTouchPriority(childTouchPrio());
+        presetRow->addChild(pMenu, 5);
+        std::vector<CCMenuItem*> pBtns;
+        auto addPreset = [&](char const* lbl, uint32_t mask, ui::Btn skin) {
+            if (auto* b = ui::makeButton(lbl, [this, mask] {
+                    applyFilters([mask](RequestFilters& f) { f.difficulties = mask; });
+                    this->scheduleRebuild();
+                }, skin, 0.f, 0.52f)) {
+                pMenu->addChild(b);
+                pBtns.push_back(b);
+            }
+        };
+        addPreset("Todas", kAllDifficulties, ui::Btn::Green);
+        addPreset("Sin Demons", kAllDifficulties & ~(1u << 6), ui::Btn::Cyan);
+        addPreset("Solo Demons", (1u << 6), ui::Btn::Pink);
+        ui::layoutButtonRow(pBtns, 8.f, innerW - 8.f, 14.f, 6.f, ui::RowAlign::Center);
+        rows.push_back(presetRow);
+
+        rows.push_back(makeMultiRow(
+            innerW,
+            "Longitud",
+            "Solo cuenta en niveles clasicos.",
+            std::move(chips), filters.lengths,
+            [](uint32_t mask) {
+                applyFilters([mask](RequestFilters& f) { f.lengths = mask; });
+            }
+        ));
+
+        items.push_back(kit::makeCard(scrollW, "Que niveles aceptas", kTwitch, rows));
+
+        items.push_back(kit::makeCard(scrollW, "Ocultos en la cola", {115, 215, 255}, {
+            kit::makeButtonRow(
+                innerW,
+                "Quitar los ocultos",
+                fmt::format("Ahora hay {} pedidos fuera del filtro.",
+                    manager.filteredCount()).c_str(),
+                "Quitar",
+                [this] { this->onRemoveFiltered(); },
+                ui::Btn::Red
+            ),
+        }));
+    } else if (m_tab == 1) {
+        std::vector<CCNode*> videoRows;
+        for (size_t i = 0; i < filters.videoRules.size(); ++i) {
+            auto const& rule = filters.videoRules[i];
+            videoRows.push_back(kit::makeButtonRow(
+                innerW,
+                fmt::format("Regla #{}", i + 1).c_str(),
+                videoRuleSummary(rule).c_str(),
+                "Quitar",
+                [this, i] {
+                    applyFilters([i](RequestFilters& f) {
+                        if (i < f.videoRules.size()) {
+                            f.videoRules.erase(f.videoRules.begin() + static_cast<std::ptrdiff_t>(i));
+                        }
+                    });
+                    this->scheduleRebuild();
+                },
+                ui::Btn::Red
+            ));
+        }
+
+        videoRows.push_back(kit::makeButtonRow(
+            innerW,
+            "Agregar regla de video",
+            "Exige video obligatorio para tipos o dificultades concretas.",
+            "Agregar",
+            [this] {
+                WeakRef<TwitchFiltersPopup> self = this;
+                auto* popup = AddVideoRulePopup::create([self] {
+                    if (auto locked = self.lock(); locked && locked->getParent()) {
+                        locked->scheduleRebuild();
+                    }
+                });
+                kit::showAbove(popup, this);
+            },
+            ui::Btn::Green
+        ));
+
+        items.push_back(kit::makeCard(scrollW, "Video obligatorio", {255, 120, 150}, videoRows));
+
+        items.push_back(kit::makeCard(scrollW, "Limites por usuario", {255, 175, 95}, {
+            kit::makeToggleRow(
+                innerW,
+                "Solo usuarios verificados",
+                "Exige una cuenta de GD verificada por la pagina web.",
+                filters.verifiedOnly,
+                [](bool value) {
+                    applyFilters([value](RequestFilters& f) { f.verifiedOnly = value; });
+                }
+            ),
+            kit::makeSliderRow(
+                innerW,
+                "Niveles por usuario",
+                "Maximo de pedidos pendientes a la vez.",
+                filters.maxPerUser, 0.0, 20.0,
+                formatPerUser,
+                [](double value) {
+                    int const count = static_cast<int>(std::lround(value));
+                    applyFilters([count](RequestFilters& f) { f.maxPerUser = count; });
+                }
+            ),
+            kit::makeSliderRow(
+                innerW,
+                "Cooldown por usuario",
+                "Espera entre dos pedidos aceptados de la misma persona.",
+                filters.cooldownSeconds, 0.0, 300.0,
+                formatCooldown,
+                [](double value) {
+                    int const seconds = static_cast<int>(std::lround(value));
+                    applyFilters([seconds](RequestFilters& f) { f.cooldownSeconds = seconds; });
+                }
+            ),
+            kit::makeToggleRow(
+                innerW,
+                "Bloquear niveles repetidos",
+                "No deja que la misma ID entre dos veces en la cola.",
+                filters.blockDuplicates,
+                [](bool value) {
+                    applyFilters([value](RequestFilters& f) { f.blockDuplicates = value; });
+                }
+            ),
+        }));
+    } else {
+        // Blocklist tab
+        auto addBlockLevelRow = [&]() -> CCNode* {
+            auto* row = CCNode::create();
+            row->setAnchorPoint({0.f, 0.f});
+            row->setContentSize({innerW, 38.f});
+            row->addChild(ui::makeInset({innerW, 38.f}, kit::kRowAlpha), -1);
+
+            m_blockLevelInput = TextInput::create(innerW - 110.f, "ID del nivel a bloquear...", "chatFont.fnt");
+            if (m_blockLevelInput) {
+                m_blockLevelInput->setCommonFilter(CommonFilter::Uint);
+                m_blockLevelInput->setMaxCharCount(12);
+                m_blockLevelInput->setPosition({(innerW - 110.f) / 2.f + 8.f, 19.f});
+                row->addChild(m_blockLevelInput);
+            }
+            auto* menu = ui::makeZeroMenu("block-level-menu");
+            menu->setTouchPriority(childTouchPrio());
+            row->addChild(menu, 5);
+            if (auto* btn = ui::makeButton("Bloquear ID", [this] {
+                    if (!m_blockLevelInput) return;
+                    std::string s(m_blockLevelInput->getString());
+                    int id = 0;
+                    auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), id);
+                    if (ec != std::errc{} || ptr != s.data() + s.size() || id <= 0) {
+                        PaimonNotify::show("Escribe una ID numerica valida", NotificationIcon::Warning);
+                        return;
+                    }
+                    TwitchRequestManager::get().blockLevel(id);
+                    m_blockLevelInput->setString("");
+                    this->scheduleRebuild();
+                }, ui::Btn::Red, 88.f, 0.56f)) {
+                btn->setPosition({innerW - 50.f, 19.f});
+                menu->addChild(btn);
+            }
+            return row;
+        };
+
+        auto addBlockUserRow = [&]() -> CCNode* {
+            auto* row = CCNode::create();
+            row->setAnchorPoint({0.f, 0.f});
+            row->setContentSize({innerW, 38.f});
+            row->addChild(ui::makeInset({innerW, 38.f}, kit::kRowAlpha), -1);
+
+            m_blockUserInput = TextInput::create(innerW - 110.f, "Usuario a bloquear...", "chatFont.fnt");
+            if (m_blockUserInput) {
+                ui::enableUnicodeTextInput(m_blockUserInput, CommonFilter::Text);
+                m_blockUserInput->setMaxCharCount(64);
+                m_blockUserInput->setPosition({(innerW - 110.f) / 2.f + 8.f, 19.f});
+                row->addChild(m_blockUserInput);
+            }
+            auto* menu = ui::makeZeroMenu("block-user-menu");
+            menu->setTouchPriority(childTouchPrio());
+            row->addChild(menu, 5);
+            if (auto* btn = ui::makeButton("Bloquear", [this] {
+                    if (!m_blockUserInput) return;
+                    std::string who(m_blockUserInput->getString());
+                    if (who.empty()) {
+                        PaimonNotify::show("Escribe un nombre de usuario", NotificationIcon::Warning);
+                        return;
+                    }
+                    TwitchRequestManager::get().blockUser(platformFromIndex(m_blockPlatformIdx), std::move(who));
+                    m_blockUserInput->setString("");
+                    this->scheduleRebuild();
+                }, ui::Btn::Red, 88.f, 0.56f)) {
+                btn->setPosition({innerW - 50.f, 19.f});
+                menu->addChild(btn);
+            }
+            return row;
+        };
+
+        items.push_back(kit::makeCard(scrollW, "Agregar a lista negra", ui::palette::danger, {
+            addBlockLevelRow(),
+            kit::makeSelectRow(
+                innerW,
+                "Plataforma del usuario",
+                "",
+                {"Twitch", "YouTube", "Kick", "TikTok", "Web"},
+                m_blockPlatformIdx,
+                [this](int idx) { m_blockPlatformIdx = idx; }
+            ),
+            addBlockUserRow(),
+        }));
+
+        std::vector<CCNode*> blockedRows;
+        for (auto const& user : manager.blockedUsers()) {
+            blockedRows.push_back(kit::makeButtonRow(
+                innerW,
+                ("@" + user.label).c_str(),
+                platformName(user.platform),
+                "Quitar",
+                [this, p = user.platform, k = user.key] {
+                    TwitchRequestManager::get().unblockUser(p, k);
+                    this->scheduleRebuild();
+                },
+                ui::Btn::Red
+            ));
+        }
+        for (int id : manager.blockedLevels()) {
+            blockedRows.push_back(kit::makeButtonRow(
+                innerW,
+                fmt::format("Nivel ID {}", id).c_str(),
+                "Nivel bloqueado",
+                "Quitar",
+                [this, id] {
+                    TwitchRequestManager::get().unblockLevel(id);
+                    this->scheduleRebuild();
+                },
+                ui::Btn::Red
+            ));
+        }
+        if (blockedRows.empty()) {
+            blockedRows.push_back(kit::makeHint(innerW,
+                "No hay usuarios ni niveles bloqueados."));
+        } else {
+            blockedRows.push_back(kit::makeButtonRow(
+                innerW,
+                "Vaciar bloqueos",
+                "Permite que todos vuelvan a enviar pedidos.",
+                "Vaciar",
+                [this] {
+                    TwitchRequestManager::get().clearBlocklist();
+                    this->scheduleRebuild();
+                },
+                ui::Btn::Red
+            ));
+        }
+        items.push_back(kit::makeCard(scrollW, "Lista de bloqueados", {255, 175, 95}, blockedRows));
     }
 
-    videoRows.push_back(kit::makeButtonRow(
-        innerW,
-        "Agregar regla de video",
-        "Exige video obligatorio para tipos o dificultades concretas.",
-        "+",
-        [this] {
-            AddVideoRulePopup::create([this] {
-                this->rebuild();
-            })->show();
-        }
-    ));
-
-    items.push_back(kit::makeCard(scrollW, "Video obligatorio", {255, 120, 150}, videoRows));
-
-    items.push_back(kit::makeCard(scrollW, "Limites por usuario", {255, 175, 95}, {
-        kit::makeToggleRow(
-            innerW,
-            "Solo usuarios verificados",
-            "Exige una cuenta de GD verificada por la pagina web.",
-            filters.verifiedOnly,
-            [](bool value) {
-                applyFilters([value](RequestFilters& filters) {
-                    filters.verifiedOnly = value;
-                });
-            }
-        ),
-        kit::makeSliderRow(
-            innerW,
-            "Niveles por usuario",
-            "Maximo de pedidos pendientes a la vez.",
-            filters.maxPerUser, 0.0, 20.0,
-            formatPerUser,
-            [](double value) {
-                int const count = static_cast<int>(std::lround(value));
-                applyFilters([count](RequestFilters& filters) {
-                    filters.maxPerUser = count;
-                });
-            }
-        ),
-        kit::makeSliderRow(
-            innerW,
-            "Cooldown por usuario",
-            "Espera entre dos pedidos aceptados de la misma persona.",
-            filters.cooldownSeconds, 0.0, 300.0,
-            formatCooldown,
-            [](double value) {
-                int const seconds = static_cast<int>(std::lround(value));
-                applyFilters([seconds](RequestFilters& filters) {
-                    filters.cooldownSeconds = seconds;
-                });
-            }
-        ),
-        kit::makeToggleRow(
-            innerW,
-            "Bloquear niveles repetidos",
-            "No deja que la misma ID entre dos veces en la cola.",
-            filters.blockDuplicates,
-            [](bool value) {
-                applyFilters([value](RequestFilters& filters) {
-                    filters.blockDuplicates = value;
-                });
-            }
-        ),
-    }));
-
-    items.push_back(kit::makeCard(scrollW, "Requests", {115, 215, 255}, {
-        kit::makeButtonRow(
-            innerW,
-            "Quitar los ocultos",
-            fmt::format("Ahora hay {} pedidos fuera del filtro.",
-                TwitchRequestManager::get().filteredCount()).c_str(),
-            "Quitar",
-            [this] { this->onRemoveFiltered(); }
-        ),
-    }));
-
-    items.push_back(kit::makeHint(
-        scrollW,
-        "Lo que no encaja se queda guardado pero no se ve en la lista, y Jugar siguiente lo salta. "
-        "Mientras un nivel se esta cargando siempre se muestra, porque todavia no sabemos como es."
-    ));
-    items.push_back(kit::makeHint(
-        scrollW,
-        "Los chats no pueden comprobar una cuenta de Geometry Dash. Si activas Solo usuarios "
-        "verificados, solo entran pedidos verificados desde tu pagina web."
-    ));
-
     m_scroll = kit::makeScrollStack({scrollW, scrollH}, items);
-    m_scroll->setPosition({12.f, 8.f});
-    m_mainLayer->addChild(m_scroll);
+    if (m_scroll) {
+        m_scroll->setPosition({12.f, 8.f});
+        m_mainLayer->addChild(m_scroll);
+    }
 }
 
 void TwitchFiltersPopup::onRemoveFiltered() {
@@ -478,12 +662,19 @@ void TwitchFiltersPopup::onRemoveFiltered() {
     }
     PaimonNotify::show(
         fmt::format("{} pedidos quitados", removed), NotificationIcon::Success);
+    scheduleRebuild();
+}
 
-    // never from the callback: rebuild() deletes the menu being touched.
-    Ref<TwitchFiltersPopup> self = this;
-    Loader::get()->queueInMainThread([self] {
-        if (self && self->getParent()) self->rebuild();
-    });
+void TwitchFiltersPopup::update(float dt) {
+    if (!kit::hasPopupAbove(this)) {
+        kit::stepWheelScroll(m_scroll, m_wheelTargetY, m_wheelTargetSet, dt);
+    }
+}
+
+bool TwitchFiltersPopup::scrollWheel(float x, float y) {
+    if (kit::hasPopupAbove(this)) return false;
+    if (kit::queueWheelScroll(m_scroll, x, y, m_wheelTargetY, m_wheelTargetSet)) return true;
+    return PaimonPopup::scrollWheel(x, y);
 }
 
 } // namespace paimon::twitch

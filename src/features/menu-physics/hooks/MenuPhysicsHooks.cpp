@@ -69,8 +69,13 @@ class $modify(PaimonMenuPhysicsGarageLayer, GJGarageLayer) {
 
 class $modify(PaimonMenuPhysicsBrowserLayer, LevelBrowserLayer) {
     $override
-    void onEnterTransitionDidFinish() {
-        LevelBrowserLayer::onEnterTransitionDidFinish();
+    bool init(GJSearchObject* obj) {
+        if (!LevelBrowserLayer::init(obj)) return false;
+        this->scheduleOnce(schedule_selector(PaimonMenuPhysicsBrowserLayer::deferredApply), 0.f);
+        return true;
+    }
+
+    void deferredApply(float) {
         apply(this);
     }
 };

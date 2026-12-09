@@ -33,10 +33,14 @@ bool looksLikeUrl(std::string_view token) {
     return scheme.starts_with("http://") || scheme.starts_with("https://");
 }
 
-// chat links often carry trailing punctuation.
+// chat links often carry surrounding or trailing punctuation.
 std::string cleanUrl(std::string_view token) {
-    constexpr std::string_view junk = ",.;:!?)]}>\"'";
-    while (!token.empty() && junk.find(token.back()) != std::string_view::npos) {
+    constexpr std::string_view leading = "([<\"'";
+    constexpr std::string_view trailing = ",.;:!?)]}>\"'";
+    while (!token.empty() && leading.find(token.front()) != std::string_view::npos) {
+        token.remove_prefix(1);
+    }
+    while (!token.empty() && trailing.find(token.back()) != std::string_view::npos) {
         token.remove_suffix(1);
     }
     if (!isValidVideoUrl(token)) return {};
@@ -47,7 +51,11 @@ std::optional<int> levelNumber(std::string_view token) {
     if (lowerCopy(token).starts_with("id:") || lowerCopy(token).starts_with("id=")) {
         token.remove_prefix(3);
     }
-    while (!token.empty() && (token.ends_with(':') || token.ends_with(',') || token.ends_with(';'))) token.remove_suffix(1);
+    while (!token.empty() && (token.ends_with(':') || token.ends_with(',')
+        || token.ends_with(';') || token.ends_with('.')
+        || token.ends_with('!') || token.ends_with('?'))) {
+        token.remove_suffix(1);
+    }
     if (token.size() >= 2 && ((token.front() == '<' && token.back() == '>')
         || (token.front() == '[' && token.back() == ']') || (token.front() == '(' && token.back() == ')'))) {
         token = token.substr(1, token.size() - 2);
@@ -147,29 +155,35 @@ std::optional<ParsedRequest> parseRequestBody(std::string_view body) {
         token = takeToken(body);
     }
     auto label = lowerCopy(token);
-    if (label == "id" || label == "id:" || label == "id=") token = takeToken(body);
+    if (label == "id" || label == "id:" || label == "id=" || label == "level") {
+        token = takeToken(body);
+        if (token == "=" || token == ":") token = takeToken(body);
+        else if (token.starts_with('=')) token.remove_prefix(1);
+    }
     auto id = levelNumber(token);
     if (!id) return std::nullopt;
     parsed.levelID = *id;
 
     body = trim(body);
-    size_t start = 0;
-    while (start < body.size()) {
-        size_t end = start;
-        while (end < body.size() && !std::isspace(static_cast<unsigned char>(body[end]))) ++end;
-        auto url = cleanUrl(body.substr(start, end - start));
-        if (parsed.url.empty() && !url.empty()) {
-            parsed.url = std::move(url);
-            parsed.description = std::string(trim(body.substr(0, start)));
-            auto tail = trim(body.substr(end));
-            if (!tail.empty()) {
-                if (!parsed.description.empty()) parsed.description += ' ';
-                parsed.description += tail;
+    if (parsed.url.empty()) {
+        size_t start = 0;
+        while (start < body.size()) {
+            size_t end = start;
+            while (end < body.size() && !std::isspace(static_cast<unsigned char>(body[end]))) ++end;
+            auto url = cleanUrl(body.substr(start, end - start));
+            if (!url.empty()) {
+                parsed.url = std::move(url);
+                parsed.description = std::string(trim(body.substr(0, start)));
+                auto tail = trim(body.substr(end));
+                if (!tail.empty()) {
+                    if (!parsed.description.empty()) parsed.description += ' ';
+                    parsed.description += tail;
+                }
+                return parsed;
             }
-            return parsed;
+            start = end;
+            while (start < body.size() && std::isspace(static_cast<unsigned char>(body[start]))) ++start;
         }
-        start = end;
-        while (start < body.size() && std::isspace(static_cast<unsigned char>(body[start]))) ++start;
     }
     parsed.description = std::string(body);
     return parsed;
@@ -178,15 +192,7 @@ std::optional<ParsedRequest> parseRequestBody(std::string_view body) {
 bool isValidVideoUrl(std::string_view url) {
     url = trim(url);
     if (url.size() < 12 || url.size() > 300 || !looksLikeUrl(url)) return false;
-    if (std::ranges::any_of(url, [](unsigned char ch) { return std::isspace(ch); })) {
-        return false;
-    }
-
-    auto const scheme = url.find("://");
-    if (scheme == std::string_view::npos) return false;
-    auto const hostStart = scheme + 3;
-    auto const hostEnd = url.find_first_of("/?#", hostStart);
-    return hostStart < (hostEnd == std::string_view::npos ? url.size() : hostEnd);
+    return paimon::net::isPublicHttpUrl(url);
 }
 
 bool isYouTubeUrl(std::string_view url) {

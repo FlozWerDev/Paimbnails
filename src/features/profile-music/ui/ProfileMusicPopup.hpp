@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "../../../ui/PaimonPopup.hpp"
 
 #include <Geode/Geode.hpp>
@@ -105,7 +105,7 @@ protected:
     int positionToMs(float x);
     float msToPosition(int ms);
     cocos2d::CCNode* createHandleVisual(float height, cocos2d::ccColor3B color, bool isStart);
-    void addSeparatorLine(float y);
+    void setSongInfoText(std::string const& text, cocos2d::ccColor3B color);
 
     bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
     void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;

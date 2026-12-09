@@ -37,9 +37,11 @@ constexpr uint32_t kOpPong = 4;
 // reconnect throttle: don't hammer the ipc endpoint when discord is closed.
 constexpr std::chrono::seconds kReconnectCooldown(15);
 
+#ifdef GEODE_IS_WINDOWS
 // windows overlapped i/o timeouts: writes must never hang the main thread.
 constexpr int kPipeWriteTimeoutMs = 500;
 constexpr int kPipeReadTimeoutMs = 100;
+#endif
 // cap drained replies so a chatty peer can't spin us forever.
 constexpr size_t kMaxDrainBytes = 64 * 1024;
 

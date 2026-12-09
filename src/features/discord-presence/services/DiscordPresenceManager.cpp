@@ -15,7 +15,9 @@ using namespace geode::prelude;
 namespace paimon::discord {
 
 namespace {
+#ifdef PAIMON_HAS_DISCORD_RPC
 constexpr char const* kApplicationID = kDefaultApplicationID;
+#endif
 std::atomic<bool> s_discordInitialized{false};
 }
 
@@ -170,7 +172,7 @@ void DiscordPresenceManager::refreshSoon() {
     });
 }
 
-void DiscordPresenceManager::refreshNow(bool force) {
+void DiscordPresenceManager::refreshNow([[maybe_unused]] bool force) {
     if (m_shutdown || !m_initialized || paimon::isRuntimeShuttingDown()) return;
 #ifdef PAIMON_HAS_DISCORD_RPC
     try {

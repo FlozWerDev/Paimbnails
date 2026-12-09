@@ -23,6 +23,7 @@
 #include <optional>
 #include "../features/profiles/services/ProfileThumbs.hpp"
 #include "../utils/FileDialog.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/SpriteHelper.hpp"
 #include "../utils/BetaUploadWarning.hpp"
 #include "../features/community/ui/CommunityHubLayer.hpp"
@@ -209,7 +210,7 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
     $override
     bool init(LeaderboardType type, LeaderboardStat stat) {
         if (!LeaderboardsLayer::init(type, stat)) return false;
-        this->addOnExitCallback([this] {
+        this->addOnExitCallback([] {
             ProfileThumbs::get().clearAllCache();
             return true;
         });
@@ -421,7 +422,7 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
     }
 
     void processProfileImage(std::filesystem::path path, bool canUploadGIF) {
-        WeakRef<PaimonLeaderboardsLayer> self = this;
+        paimon::SafeNodeHandle<PaimonLeaderboardsLayer> self(this);
         paimon::ThreadTracker::get().spawn([self, path, canUploadGIF]() {
             geode::utils::thread::setName("PaimonProfileImage");
             // Read up to 10 MB off the main thread; the image is decoded and

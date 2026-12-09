@@ -7,6 +7,7 @@
 #include "../core/RuntimeLifecycle.hpp"
 #include "../blur/BlurSystem.hpp"
 #include "../utils/SpriteHelper.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/ThreadTracker.hpp"
 #include <filesystem>
 #include <fstream>
@@ -341,7 +342,7 @@ void PaimonSupportLayer::cycleThumbnail(float) {
     auto filePath = m_cachedThumbPaths[m_currentThumbIndex % m_cachedThumbPaths.size()];
     m_currentThumbIndex++;
 
-    WeakRef<PaimonSupportLayer> safeSelf = this;
+    paimon::SafeNodeHandle<PaimonSupportLayer> safeSelf(this);
     paimon::ThreadTracker::get().spawn([safeSelf, filePath]() {
         geode::utils::thread::setName("SupportLayer BG Loader");
         if (paimon::isRuntimeShuttingDown()) return;

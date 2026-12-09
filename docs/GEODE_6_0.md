@@ -1,24 +1,24 @@
 # Geode 6 integration
 
-Paimbnails targets **Geode 6.0.0** and Geometry Dash **2.2091**.
+Paimbnails targets **Geode 6.1.0** and Geometry Dash **2.2091**.
 
 The current target is
-[v6.0.0](https://github.com/geode-sdk/geode/releases/tag/v6.0.0)
-(2026-11-24), and it requires Geode CLI 4.0.1 or newer.
+[v6.1.0](https://github.com/geode-sdk/geode/releases/tag/v6.1.0)
+(2026-11-28), and it requires Geode CLI 4.0.1 or newer.
 
 ## Setup
 
 ```sh
 winget upgrade --id GeodeSDK.GeodeCLI      # CLI 4.0.1+
-geode sdk update v6.0.0
-geode sdk install-binaries                 # installs bin/6.0.0
+geode sdk update v6.1.0
+geode sdk install-binaries                 # installs bin/6.1.0
 ```
 
 ## Changes in the project
 
-- `mod.json` requires `6.0.0`; CMake rejects SDKs older than 6.0.0.
+- `mod.json` requires `6.1.0`; CMake rejects SDKs older than 6.1.0.
 - `GEODE_LINK_NIGHTLY` now defaults to `OFF`, so the mod links the release
-  import library in `bin/6.0.0` instead of `bin/nightly`. Reconfigure an old
+  import library in `bin/6.1.0` instead of `bin/nightly`. Reconfigure an old
   build directory with `-DGEODE_LINK_NIGHTLY=OFF`.
 - CI uses `sdk: given`, which installs the SDK and binaries named by `mod.json`.
 - `tests/geode_sdk_compat_regression.py` accepts prerelease versions.
@@ -31,6 +31,9 @@ geode sdk install-binaries                 # installs bin/6.0.0
   Latin, Cyrillic, Greek, and vanilla emojis work across the mod UI.
 - `v6.0.0-beta.3` fixes an `Event` port use-after-free, Android C++ demangling
   in `getObjectName`, and the Windows 2.2091 `MessageBoxFix` offsets.
+- `v6.1.0` adds `ButtonBackgroundSprite`, templated `CCNode::getLayoutOptions<T>`,
+  `CommonFilter::Name` allowing digits, Cocos 2.2091 layout fixes, and Geode UI
+  custom node migrations.
 
 ## Loader compatibility
 

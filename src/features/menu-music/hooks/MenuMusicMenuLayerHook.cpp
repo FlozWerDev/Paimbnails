@@ -57,7 +57,7 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
                 // menu music also syncs; an unused player needs no disk scan.
                 lib.syncDownloadedSongs(/*force=*/false);
                 if (!remember || lib.lastTrackId().empty()
-                    || !player.playSpecific(lib.lastTrackId())) {
+                    || !player.playSpecific(lib.lastTrackId(), /*userInitiated=*/false)) {
                     player.playNext();
                 }
             }

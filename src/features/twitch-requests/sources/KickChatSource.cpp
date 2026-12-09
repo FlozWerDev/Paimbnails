@@ -54,6 +54,9 @@ KickChatSource::~KickChatSource() {
 }
 
 void KickChatSource::start() {
+    m_chatroom = 0;
+    m_listening = false;
+    m_subscribed = false;
     status("Buscando el chat de kick/" + m_channel + "...");
     resolveChatroom();
 }
@@ -103,32 +106,55 @@ void KickChatSource::connectSocket() {
 
     bool const started = m_socket->connect(
         std::move(options),
-        [this] {
+        [this, life = lifeToken()] {
+            if (life.expired()) return;
             onMain([this] {
                 if (stopped() || !m_socket) return;
-                m_socket->send(fmt::format(
-                    R"({{"event":"pusher:subscribe","data":{{"auth":"","channel":"chatrooms.{}.v2"}}}})",
-                    m_chatroom));
+                // Fallback subscribe if pusher:connection_established does not arrive separately.
+                if (!m_subscribed) {
+                    m_subscribed = true;
+                    m_socket->send(fmt::format(
+                        R"({{"event":"pusher:subscribe","data":{{"auth":"","channel":"chatrooms.{}.v2"}}}})",
+                        m_chatroom));
+                    schedulePing(m_pingInterval);
+                }
             });
         },
-        [this](std::string frame) {
+        [this, life = lifeToken()](std::string frame) {
+            if (life.expired()) return;
             onMain([this, frame = std::move(frame)]() mutable {
                 handleFrame(std::move(frame));
             });
         },
-        [this](std::string error) {
+        [this, life = lifeToken()](std::string error) {
+            if (life.expired()) return;
             onMain([this, error = std::move(error)]() mutable {
                 fail(error.empty() ? "Chat de Kick desconectado" : std::move(error));
             });
         }
     );
-    if (!started) fail("El chat de Kick solo funciona en Windows");
+    if (!started) {
+#ifdef GEODE_IS_WINDOWS
+        fail("No se pudo iniciar la conexion al chat de Kick");
+#else
+        fail("El chat de Kick solo funciona en Windows");
+#endif
+        return;
+    }
 
     // pusher accepts the subscribe silently when something is off, so give the
     // confirmation a deadline instead of sitting in "connecting" forever.
     later(kSubscribeTimeout, [this] {
         if (stopped() || m_listening) return;
         fail("Kick no confirmo el chat de kick/" + m_channel);
+    });
+}
+
+void KickChatSource::schedulePing(float intervalSeconds) {
+    later(intervalSeconds, [this, intervalSeconds] {
+        if (stopped() || !m_socket || !m_socket->isOpen()) return;
+        m_socket->send(R"({"event":"pusher:ping","data":{}})");
+        schedulePing(intervalSeconds);
     });
 }
 
@@ -141,11 +167,28 @@ void KickChatSource::handleFrame(std::string frame) {
     auto event = value["event"].asString().unwrapOr("");
     if (event.empty()) return;
 
+    if (event == "pusher:connection_established") {
+        if (auto dataStr = value["data"].asString(); dataStr) {
+            if (auto dataJson = matjson::parse(dataStr.unwrap()); dataJson) {
+                auto timeout = dataJson.unwrap()["activity_timeout"].asDouble().unwrapOr(120.0);
+                m_pingInterval = std::clamp(static_cast<float>(timeout) * 0.75f, 30.f, 90.f);
+            }
+        }
+        if (m_socket && !m_subscribed) {
+            m_subscribed = true;
+            m_socket->send(fmt::format(
+                R"({{"event":"pusher:subscribe","data":{{"auth":"","channel":"chatrooms.{}.v2"}}}})",
+                m_chatroom));
+            schedulePing(m_pingInterval);
+        }
+        return;
+    }
     if (event == "pusher:ping") {
         if (m_socket) m_socket->send(R"({"event":"pusher:pong","data":{}})");
         return;
     }
     if (event == "pusher:error") {
+        log::warn("[KickChat] pusher:error payload: {}", frame);
         fail("Kick rechazo la conexion al chat");
         return;
     }

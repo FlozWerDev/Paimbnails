@@ -460,11 +460,13 @@ class $modify(PaimonMessagesPage, MessagesProfilePage) {
         }
     }
 
+#if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override
     void keyBackClicked() {
         detachSearch();
         MessagesProfilePage::keyBackClicked();
     }
+#endif
 
     $override
     void onClose(CCObject* sender) {

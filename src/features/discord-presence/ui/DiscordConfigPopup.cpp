@@ -1056,7 +1056,7 @@ void DiscordConfigPopup::loadPreviewImage(int slot, uint32_t generation, std::st
     request.timeout(asp::Duration::fromSecs(15));
     request.userAgent("Paimbnails/2.x (Geode)");
     WebHelper::dispatch(std::move(request), "GET", url,
-        [current, refreshLater, index, generation, slot](web::WebResponse response) mutable {
+        [current, refreshLater, index, slot](web::WebResponse response) mutable {
             auto self = current();
             if (!self) return;
             bool const ok = response.ok();

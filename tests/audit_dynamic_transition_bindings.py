@@ -47,8 +47,9 @@ def collect(directory):
     entry = directory / "Entry.bro"
     for filename in ["Entry.bro", *re.findall(r"#include <([^>]+)>", entry.read_text())]:
         path = directory / filename
-        source = path.read_text()
-        sources.append({"path": filename, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+        contents = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        source = contents.decode("utf-8-sig")
+        sources.append({"path": filename, "sha256": hashlib.sha256(contents).hexdigest()})
         for match in CLASS.finditer(source):
             name, parents, body = match.groups()
             methods = []

@@ -4,7 +4,12 @@ import argparse
 import json
 from pathlib import Path
 import re
-from build_paths import bindings_directory, build_directory
+from build_paths import (
+    bindings_directory,
+    build_directory,
+    strip_inactive_platform_blocks,
+    target_platform,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,6 +124,7 @@ def run(sdk):
     sdk_headers = sdk / "loader/include"
     generated = build_directory() / "bindings/bindings"
     configured_bindings = bindings_directory()
+    platform = target_platform()
     assert configured_bindings.name == "2.2091", \
         f"Expected GD 2.2091 bindings, got {configured_bindings.name}"
     header_roots = (sdk_headers, generated, configured_bindings.parent / "include")
@@ -128,7 +134,7 @@ def run(sdk):
     for path in (ROOT / "src").rglob("*"):
         if path.suffix not in (".cpp", ".hpp", ".mm", ".h"):
             continue
-        source = read(path)
+        source = strip_inactive_platform_blocks(read(path), platform)
         priority_targets += check_priority_targets(source, generated, path.relative_to(ROOT))
         includes.update(re.findall(r"^\s*#include\s*[<\"](Geode/[^>\"]+)[>\"]", source, re.M))
         for args in re.findall(r"\$modify\(([^)]+)\)", source):
@@ -152,7 +158,7 @@ def run(sdk):
     ):
         assert re.search(signature, read(sdk_headers / header)), f"Missing Geode 5.11 API in {header}"
 
-    print(f"PASS: Geode {installed}, {len(includes)} headers, {len(bases)} modify bases, "
+    print(f"PASS: Geode {installed}, platform {platform}, {len(includes)} headers, {len(bases)} modify bases, "
           f"{priority_targets} priority targets, SDK dependencies and new APIs")
 
 

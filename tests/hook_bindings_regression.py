@@ -14,7 +14,12 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from build_paths import bindings_directory, build_directory
+from build_paths import (
+    bindings_directory,
+    build_directory,
+    strip_inactive_platform_blocks,
+    target_platform,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -399,6 +404,7 @@ def audit(build, report):
     bindings = bindings_directory(build)
     generated = build / "bindings/bindings/Geode/modify"
     classes = parse_bro(bindings)
+    platform = target_platform(build)
 
     errors, warnings = [], []
     platform_limited = set()
@@ -412,7 +418,8 @@ def audit(build, report):
     for path in sorted(ROOT.joinpath("src").rglob("*")):
         if path.suffix not in SOURCES:
             continue
-        source = sanitize(path.read_text(encoding="utf-8-sig"))
+        raw_source = path.read_text(encoding="utf-8-sig")
+        source = sanitize(strip_inactive_platform_blocks(raw_source, platform))
         for base, block, line in modify_blocks(source):
             blocks += 1
             seen_addresses = {}
@@ -470,7 +477,7 @@ def audit(build, report):
         if not method["virtual"] and "0x9999999" in method["bindings"]
     }
     source_text = "\n".join(
-        path.read_text(encoding="utf-8-sig")
+        strip_inactive_platform_blocks(path.read_text(encoding="utf-8-sig"), platform)
         for path in sorted(ROOT.joinpath("src").rglob("*"))
         if path.suffix in SOURCES
     )

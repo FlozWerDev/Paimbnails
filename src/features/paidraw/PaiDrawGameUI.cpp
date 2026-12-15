@@ -1035,10 +1035,10 @@ void PaiDrawGameLayer::refreshHeaderWith(SessionState const& st) {
             txt = st.currentRound.prompt;
             col = {255, 225, 110};
         } else if (st.currentRoom.config.mode == GameMode::Chain) {
-            txt = fmt::format(tx("Cadena {}/{}", "Chain {}/{}"), st.currentRound.chain.step + 1, std::max(1, st.currentRound.chain.totalSteps));
+            txt = fmt::format(fmt::runtime(tx("Cadena {}/{}", "Chain {}/{}")), st.currentRound.chain.step + 1, std::max(1, st.currentRound.chain.totalSteps));
             col = {215, 165, 255};
         } else if (st.currentRound.phase == RoundPhase::Intermission) {
-            txt = fmt::format(tx("Era: {}", "Word: {}"), st.currentRound.correctWord);
+            txt = fmt::format(fmt::runtime(tx("Era: {}", "Word: {}")), st.currentRound.correctWord);
             col = {120, 255, 140};
         } else if (!st.currentRound.drawerWord.empty()) {
             txt = st.currentRound.drawerWord;

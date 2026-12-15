@@ -563,9 +563,9 @@ void CustomTransitionLayer::rebuildPanel() {
             input->setString(fmt::format("{:.3f}", value));
             input->setPosition({x + 60.f, 15.f}); timing->addChild(input);
             input->setCallback([self, selected, duration](std::string const& text) {
-                float seconds = 0.f;
-                auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), seconds);
-                if (error != std::errc{} || end != text.data() + text.size() || !finite(seconds)) return;
+                auto parsed = geode::utils::numFromString<float>(text);
+                if (!parsed || !finite(parsed.unwrap())) return;
+                float const seconds = parsed.unwrap();
                 auto p = self.lock(); if (!p || selected < 0 || selected >= static_cast<int>(p->m_commands.size())) return;
                 auto& command = p->m_commands[selected];
                 if (duration) command.duration = std::clamp(seconds, .01f, 30.f);

@@ -43,11 +43,14 @@ bool collabActive() {
 }
 
 void showBlocked(std::string const& name) {
-    auto popup = PopupManager::get().alertFormat(
+    auto popup = PopupManager::get().alert(
         "Collab Editor",
-        paimon::loc::tx("El host no permitio cambiar <cy>{}</c> en esta sala.",
-                        "The host did not allow changing <cy>{}</c> in this room."),
-        name
+        fmt::format(
+            fmt::runtime(paimon::loc::tx(
+                "El host no permitio cambiar <cy>{}</c> en esta sala.",
+                "The host did not allow changing <cy>{}</c> in this room.")),
+            name
+        )
     );
     popup.setPriority(true);
     popup.showQueue();

@@ -5,6 +5,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -24,11 +25,12 @@ inline matjson::Value const& valueOf(matjson::Value const& val) {
 inline bool parseFloat(std::string_view text, float& out) {
     while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
     if (text.empty()) return false;
-    auto const* begin = text.data();
-    auto const* end = text.data() + text.size();
-    if (*begin == '+') ++begin;
-    auto [ptr, ec] = std::from_chars(begin, end, out);
-    return ec == std::errc() && ptr != begin && std::isfinite(out);
+    std::string copy(text);
+    char* endPtr = nullptr;
+    float const parsed = std::strtof(copy.c_str(), &endPtr);
+    if (endPtr == copy.c_str() || !std::isfinite(parsed)) return false;
+    out = parsed;
+    return true;
 }
 
 inline double numberOf(matjson::Value const& raw, double fallback = 0.0) {

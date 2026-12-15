@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <map>
@@ -1924,11 +1925,11 @@ std::vector<bool> detectElbowCorners(
 }
 
 std::string formatNumber(float value) {
+    if (!std::isfinite(value)) return "0";
     std::array<char, 64> buf{};
-    auto const res = std::to_chars(buf.data(), buf.data() + buf.size(), value,
-                                   std::chars_format::fixed, 4);
-    if (res.ec != std::errc{}) return "0";
-    std::string out(buf.data(), res.ptr);
+    int const n = std::snprintf(buf.data(), buf.size(), "%.4f", static_cast<double>(value));
+    if (n <= 0 || static_cast<size_t>(n) >= buf.size()) return "0";
+    std::string out(buf.data(), static_cast<size_t>(n));
     if (auto dot = out.find('.'); dot != std::string::npos) {
         while (!out.empty() && out.back() == '0') out.pop_back();
         if (!out.empty() && out.back() == '.') out.pop_back();

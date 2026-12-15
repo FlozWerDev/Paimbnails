@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string_view>
@@ -66,10 +67,12 @@ std::filesystem::path resolveFfmpegExecutable() {
 
 bool parseDoubleView(std::string_view sv, double& out) {
     if (sv.empty()) return false;
-    auto const* begin = sv.data();
-    auto const* end = sv.data() + sv.size();
-    auto res = std::from_chars(begin, end, out);
-    return res.ec == std::errc{} && std::isfinite(out);
+    std::string copy(sv);
+    char* endPtr = nullptr;
+    double const parsed = std::strtod(copy.c_str(), &endPtr);
+    if (endPtr == copy.c_str() || !std::isfinite(parsed)) return false;
+    out = parsed;
+    return true;
 }
 
 bool parseIntView(std::string_view sv, int& out) {

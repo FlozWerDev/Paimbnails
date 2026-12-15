@@ -6,6 +6,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace paimon::gifimport {
@@ -55,17 +56,20 @@ inline void field(std::string& output, int key, int value) {
 }
 
 inline void field(std::string& output, int key, float value) {
-    std::array<char, 64> buffer{};
-    auto const result = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
-                                      value, std::chars_format::fixed, 6);
-    if (result.ec != std::errc{}) {
+    if (!std::isfinite(value)) {
         // non-finite coordinates cannot be serialized; emit 0 so the primitive
         // stays parseable instead of unwinding through the editor path.
         output += ',' + std::to_string(key) + ",0";
         return;
     }
+    std::array<char, 64> buffer{};
+    int const n = std::snprintf(buffer.data(), buffer.size(), "%.6f", static_cast<double>(value));
+    if (n <= 0 || static_cast<size_t>(n) >= buffer.size()) {
+        output += ',' + std::to_string(key) + ",0";
+        return;
+    }
     output += ',' + std::to_string(key) + ',';
-    output.append(buffer.data(), result.ptr);
+    output.append(buffer.data(), static_cast<size_t>(n));
 }
 
 } // namespace serialization

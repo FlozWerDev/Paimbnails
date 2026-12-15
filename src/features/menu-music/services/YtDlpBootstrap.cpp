@@ -22,7 +22,8 @@ YtDlpBootstrap& YtDlpBootstrap::get() {
 std::filesystem::path YtDlpBootstrap::bundledPath() const {
 #if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
     return {};
-#elif defined(GEODE_IS_WINDOWS)
+#else
+#if defined(GEODE_IS_WINDOWS)
     constexpr const char* kName = "yt-dlp.exe";
 #elif defined(GEODE_IS_MACOS)
     constexpr const char* kName = "yt-dlp_macos";
@@ -30,6 +31,7 @@ std::filesystem::path YtDlpBootstrap::bundledPath() const {
     constexpr const char* kName = "yt-dlp_linux";
 #endif
     return paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "yt-dlp" / kName;
+#endif
 }
 
 bool YtDlpBootstrap::exists() const {

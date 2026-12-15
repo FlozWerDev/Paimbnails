@@ -62,9 +62,15 @@ def run(build_arg=None):
     duplicates = {address: names for address, names in hooks.items() if len(names) > 1}
     assert not duplicates, f"Duplicate hooks on shared native addresses: {duplicates}"
 
+    # EditorWindowPopup::show and EmotePickerPopup::show are tail-call stubs on
+    # non-Windows targets (too short for TulipHook trampolines), so
+    # DynamicTransitionPanelHook.cpp hooks them only under GEODE_IS_WINDOWS.
+    windows_only_popup_shows = {"EditorWindowPopup", "EmotePickerPopup"}
     popup_shows = {
         re.search(r'\bwin (0x[\da-f]+)\b', method["bindings"])[1]
-        for item in inventory(directory)["classes"] if item["family"] == "popup"
+        for item in inventory(directory)["classes"]
+        if item["family"] == "popup"
+        and (platform == "win" or item["name"] not in windows_only_popup_shows)
         for method in item["methods"] if method["name"] == "show" and
         re.search(r'\bwin (0x[\da-f]+)\b', method["bindings"])
     }

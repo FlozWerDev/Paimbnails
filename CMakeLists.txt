@@ -139,13 +139,23 @@ CPMAddPackage(
 )
 
 if (libwebp_ADDED)
-    foreach(_webp_target webp webpdecoder webpdemux sharpyuv)
+    foreach(_webp_target
+        webp webpdecoder webpdemux sharpyuv
+        webpdecode webpdspdecode webputilsdecode
+        webpencode webpdsp webputils
+    )
         if (TARGET ${_webp_target})
             set_target_properties(${_webp_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
             if (MSVC)
                 target_compile_options(${_webp_target} PRIVATE /w)
             else()
                 target_compile_options(${_webp_target} PRIVATE -w)
+            endif()
+            if (APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
+                # libwebp's cpu.cmake appends -mno-sse2 on universal macOS builds,
+                # which breaks Xcode 26+ <math.h> _Float16 prototypes on x86_64.
+                # Re-enable baseline x86_64 SSE2 (HAVE_CONFIG_H keeps WEBP_USE_SSE2 off).
+                target_compile_options(${_webp_target} PRIVATE "SHELL:-Xarch_x86_64 -msse2")
             endif()
         endif()
     endforeach()

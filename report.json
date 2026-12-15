@@ -1,0 +1,53 @@
+{
+  "head_sha": "bf9ef079ea017f8f611daefac9fb3668cc60738a",
+  "run_id": "49645929613",
+  "run_attempt": "1",
+  "stage": "summary",
+  "status": "cancelled",
+  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49645929613",
+  "updated_at": "2026-12-15T21:00:05.620249+00:00",
+  "jobs": [
+    {
+      "id": 152905273854,
+      "name": "Android64",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49645929613/job/152905273854"
+    },
+    {
+      "id": 152905274291,
+      "name": "Windows",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49645929613/job/152905274291"
+    },
+    {
+      "id": 152905274353,
+      "name": "Android32",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49645929613/job/152905274353"
+    },
+    {
+      "id": 152905933883,
+      "name": "Package all platforms",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49645929613/job/152905933883"
+    },
+    {
+      "id": 152905933922,
+      "name": "Build Windows Installer",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49645929613/job/152905933922"
+    },
+    {
+      "id": 152905934922,
+      "name": "Create official release",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49645929613/job/152905934922"
+    }
+  ]
+}

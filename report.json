@@ -3,7 +3,7 @@
   "run_id": "49625787893",
   "run_attempt": "1",
   "stage": "Android64",
-  "status": "in_progress",
+  "status": "failure",
   "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49625787893",
-  "updated_at": "2026-12-15T19:19:48.276143+00:00"
+  "updated_at": "2026-12-15T19:32:26.820442+00:00"
 }

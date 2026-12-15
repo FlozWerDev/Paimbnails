@@ -117,6 +117,16 @@ if (libyuv_ADDED)
     endif()
 endif()
 
+if (APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
+    # libwebp's cpu.cmake tests WEBP_USE_SSE2/SSE41 across both universal slices
+    # at once, which fails on arm64 and makes it append -mno-sse4.1 -mno-sse2 to
+    # CMAKE_C_FLAGS. On Xcode 26+, -mno-sse2 breaks <math.h> _Float16 prototypes
+    # on x86_64. Pre-seeding these CheckCSourceCompiles cache vars stops
+    # cpu.cmake from injecting those flags (HAVE_CONFIG_H keeps WEBP_USE_SSE2 off).
+    set(FLAG_-mno-sse4.1 FALSE CACHE INTERNAL "Do not inject -mno-sse4.1 into libwebp on universal macOS")
+    set(FLAG_-mno-sse2 FALSE CACHE INTERNAL "Do not inject -mno-sse2 into libwebp on universal macOS")
+endif()
+
 # libwebp — static webp image + animation decoder (bsd-3)
 CPMAddPackage(
     NAME libwebp
@@ -150,12 +160,6 @@ if (libwebp_ADDED)
                 target_compile_options(${_webp_target} PRIVATE /w)
             else()
                 target_compile_options(${_webp_target} PRIVATE -w)
-            endif()
-            if (APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
-                # libwebp's cpu.cmake appends -mno-sse2 on universal macOS builds,
-                # which breaks Xcode 26+ <math.h> _Float16 prototypes on x86_64.
-                # Re-enable baseline x86_64 SSE2 (HAVE_CONFIG_H keeps WEBP_USE_SSE2 off).
-                target_compile_options(${_webp_target} PRIVATE "SHELL:-Xarch_x86_64 -msse2")
             endif()
         endif()
     endforeach()

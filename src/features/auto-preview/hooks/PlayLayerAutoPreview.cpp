@@ -5,6 +5,7 @@
 #include "../AutoPreviewConfig.hpp"
 #include "../services/AutoPreviewStore.hpp"
 #include "../services/AutoPreviewGenerator.hpp"
+#include "../services/OffscreenLevelRenderer.hpp"
 #include "../../capture/services/FramebufferCapture.hpp"
 #include "../../thumbnails/services/ThumbnailLoader.hpp"
 #include "../../thumbnails/services/LocalThumbs.hpp"
@@ -76,7 +77,9 @@ void attemptAutoCapture(paimon::SafeNodeHandle<PlayLayer> weak, int levelID) {
 class $modify(PaimonAutoPreviewPlayLayer, PlayLayer) {
     $override
     bool init(GJGameLevel* level, bool dontCreateObjects) {
+        bool const offscreenRender = paimon::autopreview::OffscreenLevelRenderer::isRendering();
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
+        if (offscreenRender) return true;
 
         if (paimon::gameplayperf::isOptionEnabled(
                 paimon::gameplayperf::kAutoPreviewModuleId)) return true;

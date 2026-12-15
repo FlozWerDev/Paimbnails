@@ -1,6 +1,7 @@
 #include "VolumeScrollManager.hpp"
 
 #include "../../../utils/SpriteHelper.hpp"
+#include "../../status-dock/DeviceStatus.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/ui/OverlayManager.hpp>
@@ -342,6 +343,18 @@ void VolumeScrollManager::ensureOverlayBuilt() {
     }
     m_sfxIcon = sfxSpr;
 
+    auto* systemSpr = paimon::SpriteHelper::safeCreate("paim_dock_speaker.png"_spr);
+    if (!systemSpr) systemSpr = paimon::SpriteHelper::createWithFallback(
+        "GJ_audioOnBtn_001.png", "edit_eSFXBtn_001.png");
+    if (systemSpr) {
+        m_systemIconBaseScale = fitScale(systemSpr, kIconGlyphFit);
+        systemSpr->setScale(m_systemIconBaseScale);
+        systemSpr->setVisible(false);
+        systemSpr->setID("paimon-vs-icon-system"_spr);
+        iconSlot->addChild(systemSpr, 1);
+    }
+    m_systemIcon = systemSpr;
+
     auto* muteSpr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_audioOffBtn_001.png");
     if (muteSpr) {
         m_muteIconBaseScale = fitScale(muteSpr, kIconGlyphFit);
@@ -369,10 +382,25 @@ void VolumeScrollManager::ensureOverlayBuilt() {
     refreshChannelVisuals();
 }
 
+namespace {
+// 0 = music palette, 1 = sfx palette; system sits in the middle (teal).
+float kindBlendTarget(VolumeKind kind) {
+    if (kind == VolumeKind::SFX) return 1.f;
+    if (kind == VolumeKind::System) return 0.5f;
+    return 0.f;
+}
+} // namespace
+
 void VolumeScrollManager::refreshChannelVisuals() {
     if (!m_overlay) return;
     if (m_titleLabel) {
-        m_titleLabel->setString(m_currentKind == VolumeKind::Music ? "MUSIC" : "SFX");
+        char const* title = "MUSIC";
+        if (m_currentKind == VolumeKind::SFX) {
+            title = "SFX";
+        } else if (m_currentKind == VolumeKind::System) {
+            title = statusdock::readSystemVolume().appOnly ? "GAME" : "SYSTEM";
+        }
+        m_titleLabel->setString(title);
     }
 }
 
@@ -430,6 +458,7 @@ void VolumeScrollManager::releaseSharedResources() {
     m_iconFrame = nullptr;
     m_musicIcon = nullptr;
     m_sfxIcon = nullptr;
+    m_systemIcon = nullptr;
     m_muteIcon = nullptr;
     for (auto& star : m_sparkles) {
         star = nullptr;
@@ -439,6 +468,10 @@ void VolumeScrollManager::releaseSharedResources() {
 }
 
 float VolumeScrollManager::readVolume(VolumeKind kind) const {
+    if (kind == VolumeKind::System) {
+        auto const sys = statusdock::readSystemVolume();
+        return sys.available ? std::clamp(sys.level, 0.f, 1.f) : 0.f;
+    }
     auto* engine = FMODAudioEngine::sharedEngine();
     if (!engine) return 0.f;
     if (kind == VolumeKind::Music) {
@@ -448,9 +481,13 @@ float VolumeScrollManager::readVolume(VolumeKind kind) const {
 }
 
 void VolumeScrollManager::writeVolume(VolumeKind kind, float value) {
+    value = std::clamp(value, 0.f, 1.f);
+    if (kind == VolumeKind::System) {
+        statusdock::writeSystemVolume(value);
+        return;
+    }
     auto* engine = FMODAudioEngine::sharedEngine();
     if (!engine) return;
-    value = std::clamp(value, 0.f, 1.f);
 
     if (kind == VolumeKind::Music) {
         engine->m_musicVolume = value;
@@ -579,9 +616,10 @@ void VolumeScrollManager::applyVisualPose(float /*dt*/) {
         }
     };
     bool const fallbackTint = (m_muteIcon == nullptr);
-    applyIcon(m_musicIcon.data(), m_musicIconBaseScale, m_musicIconAlpha, fallbackTint);
-    applyIcon(m_sfxIcon.data(),   m_sfxIconBaseScale,   m_sfxIconAlpha,   fallbackTint);
-    applyIcon(m_muteIcon.data(),  m_muteIconBaseScale,  m_muteIconAlpha,  false);
+    applyIcon(m_musicIcon.data(),  m_musicIconBaseScale,  m_musicIconAlpha,  fallbackTint);
+    applyIcon(m_sfxIcon.data(),    m_sfxIconBaseScale,    m_sfxIconAlpha,    fallbackTint);
+    applyIcon(m_systemIcon.data(), m_systemIconBaseScale, m_systemIconAlpha, fallbackTint);
+    applyIcon(m_muteIcon.data(),   m_muteIconBaseScale,   m_muteIconAlpha,   false);
 
     // 3. Right content zone: header + percentage.
     float const zoneLeft  = -kCardW * 0.5f + kCardH - 2.f;
@@ -686,16 +724,18 @@ void VolumeScrollManager::update(float dt) {
     }
 
     float const kindRate = 1.f - std::exp(-13.f * safeDt);
-    m_kindBlend = lerp(m_kindBlend, (m_currentKind == VolumeKind::SFX) ? 1.f : 0.f, kindRate);
+    m_kindBlend = lerp(m_kindBlend, kindBlendTarget(m_currentKind), kindRate);
 
     bool const muted = (m_targetVolume <= 0.001f);
     float const iconRate = 1.f - std::exp(-15.f * safeDt);
-    float const wantMute  = (muted && m_muteIcon != nullptr) ? 1.f : 0.f;
-    float const wantMusic = (wantMute < 0.5f && m_currentKind == VolumeKind::Music) ? 1.f : 0.f;
-    float const wantSfx   = (wantMute < 0.5f && m_currentKind == VolumeKind::SFX)   ? 1.f : 0.f;
-    m_muteIconAlpha  = lerp(m_muteIconAlpha,  wantMute,  iconRate);
-    m_musicIconAlpha = lerp(m_musicIconAlpha, wantMusic, iconRate);
-    m_sfxIconAlpha   = lerp(m_sfxIconAlpha,   wantSfx,   iconRate);
+    float const wantMute   = (muted && m_muteIcon != nullptr) ? 1.f : 0.f;
+    float const wantMusic  = (wantMute < 0.5f && m_currentKind == VolumeKind::Music)  ? 1.f : 0.f;
+    float const wantSfx    = (wantMute < 0.5f && m_currentKind == VolumeKind::SFX)    ? 1.f : 0.f;
+    float const wantSystem = (wantMute < 0.5f && m_currentKind == VolumeKind::System) ? 1.f : 0.f;
+    m_muteIconAlpha   = lerp(m_muteIconAlpha,   wantMute,   iconRate);
+    m_musicIconAlpha  = lerp(m_musicIconAlpha,  wantMusic,  iconRate);
+    m_sfxIconAlpha    = lerp(m_sfxIconAlpha,    wantSfx,    iconRate);
+    m_systemIconAlpha = lerp(m_systemIconAlpha, wantSystem, iconRate);
     m_muteBlend      = lerp(m_muteBlend, muted ? 1.f : 0.f, iconRate);
 
     // Smooth decay of kinetic impulses.
@@ -785,11 +825,12 @@ bool VolumeScrollManager::onScroll(VolumeKind kind, float delta) {
     // Snap visual states cleanly on cold entrance.
     if (wasHidden) {
         bool const muted = (next <= 0.001f);
-        m_kindBlend      = (kind == VolumeKind::SFX) ? 1.f : 0.f;
-        m_muteBlend      = muted ? 1.f : 0.f;
-        m_muteIconAlpha  = (muted && m_muteIcon != nullptr) ? 1.f : 0.f;
-        m_musicIconAlpha = (m_muteIconAlpha < 0.5f && kind == VolumeKind::Music) ? 1.f : 0.f;
-        m_sfxIconAlpha   = (m_muteIconAlpha < 0.5f && kind == VolumeKind::SFX)   ? 1.f : 0.f;
+        m_kindBlend       = kindBlendTarget(kind);
+        m_muteBlend       = muted ? 1.f : 0.f;
+        m_muteIconAlpha   = (muted && m_muteIcon != nullptr) ? 1.f : 0.f;
+        m_musicIconAlpha  = (m_muteIconAlpha < 0.5f && kind == VolumeKind::Music)  ? 1.f : 0.f;
+        m_sfxIconAlpha    = (m_muteIconAlpha < 0.5f && kind == VolumeKind::SFX)    ? 1.f : 0.f;
+        m_systemIconAlpha = (m_muteIconAlpha < 0.5f && kind == VolumeKind::System) ? 1.f : 0.f;
     }
 
     // Dynamic feedback impulses.

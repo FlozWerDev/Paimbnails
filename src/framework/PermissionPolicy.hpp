@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "../core/Settings.hpp"
+#include "../utils/Localization.hpp"
 #include <string>
 #include <utility>
 
@@ -44,8 +45,8 @@ public:
             return AuthResult::allow();
         }
         return AuthResult::deny(
-            "Se requiere tier " + tierName(required) +
-            ", tier actual: " + tierName(user)
+            std::string(paimon::loc::tx("Se requiere tier ", "Requires tier ")) + tierName(required) +
+            paimon::loc::tx(", tier actual: ", ", current tier: ") + tierName(user)
         );
     }
 

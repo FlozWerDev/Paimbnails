@@ -7,9 +7,11 @@
 #include "../core/RuntimeLifecycle.hpp"
 #include "../framework/compat/ModCompat.hpp"
 #include "../utils/SafeNodeHandle.hpp"
+#include "../utils/MainThreadDelay.hpp"
 #include "PaiblurNode.hpp"
 #include <algorithm>
 #include <unordered_map>
+#include <utility>
 
 using namespace cocos2d;
 using namespace geode::prelude;
@@ -75,18 +77,25 @@ static WatchdogTarget* getWatchdogTarget() {
     return target;
 }
 
-static void fadeAndRemoveBlurNode(CCNode* blur, float duration) {
+static void fadeAndRemoveBlurNode(CCNode* blur, paimon::SafeNodeHandle<CCNode> parentHandle, float duration) {
     if (!blur || !blur->getParent()) return;
+    auto* parent = parentHandle.get();
+    if (!parent || blur->getParent() != parent) return;
     blur->stopAllActions();
     if (duration <= 0.01f) {
         blur->removeFromParent();
         return;
     }
-    blur->runAction(CCSequence::create(
-        CCFadeTo::create(duration, 0),
-        CCCallFunc::create(blur, callfunc_selector(CCNode::removeFromParent)),
-        nullptr
-    ));
+    paimon::SafeNodeHandle<CCNode> blurHandle{blur};
+    blur->runAction(CCFadeTo::create(duration, 0));
+    paimon::scheduleMainThreadDelay(duration, [blurHandle, parentHandle]() {
+        if (paimon::isRuntimeShuttingDown()) return;
+        auto* node = blurHandle.get();
+        auto* owner = parentHandle.get();
+        if (node && owner && node->getParent() == owner) {
+            node->removeFromParent();
+        }
+    });
 }
 
 static void scheduleWatchdogIfNeeded() {
@@ -150,7 +159,7 @@ void WatchdogTarget::tick(float dt) {
     auto* runningScene = director ? director->getRunningScene() : nullptr;
 
     std::vector<CCNode*> toRemoveFromRegistry;
-    std::vector<CCNode*> toFadeBlurs;
+    std::vector<std::pair<CCNode*, paimon::SafeNodeHandle<CCNode>>> toFadeBlurs;
     std::vector<CCNode*> toInstantRemoveBlurs;
 
     for (auto& [popupKey, entry] : reg) {
@@ -182,7 +191,7 @@ void WatchdogTarget::tick(float dt) {
 
         bool popupPresent = popupStillChildOf(parent, popupKey);
         if (!popupPresent && entry.ageSeconds > 0.2f) {
-            toFadeBlurs.push_back(blur);
+            toFadeBlurs.push_back({blur, entry.parentHandle});
             entry.fadingOut = true;
             continue;
         }
@@ -191,8 +200,8 @@ void WatchdogTarget::tick(float dt) {
     for (auto* b : toInstantRemoveBlurs) {
         if (b && b->getParent()) b->removeFromParent();
     }
-    for (auto* b : toFadeBlurs) {
-        fadeAndRemoveBlurNode(b, 0.18f);
+    for (auto& [b, parentHandle] : toFadeBlurs) {
+        fadeAndRemoveBlurNode(b, parentHandle, 0.18f);
     }
     for (auto* k : toRemoveFromRegistry) {
         reg.erase(k);
@@ -249,6 +258,19 @@ bool captureAndApply(CCNode* popup) {
     return captureAndApplyWithConfig(popup, cfg);
 }
 
+void keepBehindPopup(CCNode* popup) {
+    if (!popup) return;
+    auto it = blurRegistry().find(popup);
+    if (it == blurRegistry().end() || it->second.fadingOut) return;
+    CCNode* blur = liveBlur(it->second);
+    if (!blur || !parentAlive(it->second) || !blur->getParent()) return;
+    int const z = popup->getZOrder() - 1;
+    if (blur->getZOrder() != z) {
+        blur->getParent()->reorderChild(blur, z);
+    }
+    updateBlurVisibility();
+}
+
 bool captureAndApplyWithConfig(CCNode* popup, Config cfg) {
     if (!popup) return false;
 
@@ -290,22 +312,21 @@ static void cleanupImpl(CCNode* popup, float fadeDuration) {
     if (!blurNode || !parentAlive(entry) || !blurNode->getParent()) return;
 
     if (fadeDuration <= 0.01f) {
+        auto parentHandle = entry.parentHandle;
+        auto blurHandle = entry.blurHandle;
         Ref<CCNode> keepAlive = Ref<CCNode>(blurNode);
-        Loader::get()->queueInMainThread([keepAlive]() {
+        Loader::get()->queueInMainThread([keepAlive, parentHandle, blurHandle]() {
             if (paimon::isRuntimeShuttingDown()) return;
-            if (auto* node = keepAlive.data(); node && node->getParent()) {
+            auto* node = keepAlive.data();
+            auto* owner = parentHandle.get();
+            if (node && owner && node->getParent() == owner) {
                 node->removeFromParent();
             }
         });
         return;
     }
 
-    blurNode->stopAllActions();
-    blurNode->runAction(CCSequence::create(
-        CCFadeTo::create(fadeDuration, 0),
-        CCCallFunc::create(blurNode, callfunc_selector(CCNode::removeFromParent)),
-        nullptr
-    ));
+    fadeAndRemoveBlurNode(blurNode, entry.parentHandle, fadeDuration);
 }
 
 void cleanup(CCNode* popup) {
@@ -321,19 +342,19 @@ void cleanupAllActive(float fadeDuration) {
     if (reg.empty()) return;
 
     // fade only live parents; reg.clear() disposes orphaned entries safely.
-    std::vector<Ref<CCNode>> toFade;
+    std::vector<std::pair<Ref<CCNode>, paimon::SafeNodeHandle<CCNode>>> toFade;
     toFade.reserve(reg.size());
     for (auto& [_, entry] : reg) {
         CCNode* blur = liveBlur(entry);
         if (blur && parentAlive(entry) && blur->getParent()) {
-            toFade.push_back(Ref<CCNode>(blur));
+            toFade.push_back({Ref<CCNode>(blur), entry.parentHandle});
         }
     }
     reg.clear();
     unscheduleWatchdogIfIdle();
 
-    for (auto& ref : toFade) {
-        fadeAndRemoveBlurNode(ref.data(), fadeDuration);
+    for (auto& [ref, parentHandle] : toFade) {
+        fadeAndRemoveBlurNode(ref.data(), parentHandle, fadeDuration);
     }
 }
 

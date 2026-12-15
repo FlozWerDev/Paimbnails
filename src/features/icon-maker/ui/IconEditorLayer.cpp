@@ -30,6 +30,7 @@
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../smooth-scroll/services/SmoothScrollController.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
@@ -45,7 +46,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
 #include <system_error>
+#include <unordered_map>
 
 using namespace geode::prelude;
 namespace ts = paimon::texture_studio;
@@ -56,6 +60,8 @@ namespace paimon::icon_maker {
 
 namespace {
 
+using paimon::loc::tx;
+
 constexpr float kMargin = 7.f;
 constexpr float kTopBarH = 30.f;
 constexpr float kPanelGap = 7.f;
@@ -64,6 +70,11 @@ constexpr float kMinWorkspaceW = 170.f;
 constexpr float kMinInspectorW = 240.f;
 constexpr float kMaxInspectorW = 330.f;
 constexpr float kStripH = 30.f;
+
+std::vector<geode::WeakRef<IconEditorLayer>>& liveEditors() {
+    static auto* editors = new std::vector<geode::WeakRef<IconEditorLayer>>();
+    return *editors;
+}
 
 // touch hit-testing needs no full canvas resolution; at this size a mask is 14 kb, not 230.
 constexpr int kHitMaskSize = 120;
@@ -137,12 +148,12 @@ Layout layoutFor(CCSize const& win, bool hasParts, int zoneCount, bool showStrip
 }
 
 char const* fillTypeName(FillSpec const& fill) {
-    if (fill.chroma) return "Arcoiris";
+    if (fill.chroma) return tx("Arcoiris", "Rainbow");
     switch (fill.type) {
-        case FillType::Gradient: return "Degradado";
-        case FillType::Image:    return "Imagen";
+        case FillType::Gradient: return tx("Degradado", "Gradient");
+        case FillType::Image:    return tx("Imagen", "Image");
         case FillType::Original: return "Original";
-        case FillType::Pattern:  return "Patron";
+        case FillType::Pattern:  return tx("Patron", "Pattern");
         case FillType::Flat:
         default:                 return "Color";
     }
@@ -171,11 +182,11 @@ ccColor3B fillSwatch(FillSpec const& fill) {
 
 std::string layerSubtitle(IconPiece const& piece) {
     std::string text = fillTypeName(piece.fill);
-    if (piece.fill.outline.enabled) text += " + borde";
-    if (piece.fill.shadow.enabled) text += " + sombra";
-    if (piece.fill.gloss) text += " + brillo";
-    if (piece.locked) text += " (bloq)";
-    if (!piece.visible) text += " (oculta)";
+    if (piece.fill.outline.enabled) text += tx(" + borde", " + outline");
+    if (piece.fill.shadow.enabled) text += tx(" + sombra", " + shadow");
+    if (piece.fill.gloss) text += tx(" + brillo", " + gloss");
+    if (piece.locked) text += tx(" (bloq)", " (locked)");
+    if (!piece.visible) text += tx(" (oculta)", " (hidden)");
     return text;
 }
 
@@ -194,7 +205,9 @@ geode::Result<std::string> importImageFile(std::string const& slotId,
     std::filesystem::copy_file(source, IconPaths::imageFile(slotId, fileName),
         std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        return Err("No se pudo copiar la imagen: {}", ec.message());
+        return Err("{}", fmt::format(fmt::runtime(tx(
+            "No se pudo copiar la imagen: {}",
+            "Could not copy image: {}")), ec.message()));
     }
     return Ok(fileName);
 }
@@ -209,30 +222,107 @@ std::string suffixForZone(AnatomyDef const& def, std::string const& zoneKey, int
     return suffix;
 }
 
-// extract one vanilla frame for the given zone.
-geode::Result<> fillPieceFromTemplate(IconProject const& project, IconPiece& piece,
-                                      int iconId, int part, std::string const& zoneKey) {
-    auto const* def = anatomyFor(project.type);
-    if (!def) return Err("Gamemode no soportado");
+struct TemplateRequest {
+    std::string storageKey;
+    std::string zoneKey;
+    int part = 0;
+    IconPiece piece;
+};
 
-    auto suffix = suffixForZone(*def, zoneKey, part);
-    if (suffix.empty()) return Err("Zona desconocida");
+struct TemplateOutcome {
+    std::string storageKey;
+    std::optional<IconPiece> piece;
+    std::string error;
+};
 
-    auto extracted = TemplateExtractor::extractFrame(
-        project.type, iconId, suffix, def->canvasUhd);
-    if (!extracted) return Err("{}", extracted.unwrapErr());
+void runTemplateRequestsAsync(IconType type, std::string projectId, int iconId, int canvasSize,
+                              std::vector<TemplateRequest> requests,
+                              std::function<void(std::vector<TemplateOutcome>)> onDone) {
+    auto const* def = anatomyFor(type);
+    if (!def) {
+        std::vector<TemplateOutcome> outcomes;
+        outcomes.reserve(requests.size());
+        for (auto& req : requests) {
+            outcomes.push_back({req.storageKey, std::nullopt,
+                std::string(tx("Gamemode no soportado", "Unsupported gamemode"))});
+        }
+        if (onDone) onDone(std::move(outcomes));
+        return;
+    }
 
-    piece.shape.kind = PieceShape::Kind::Template;
-    piece.shape.templateIconId = iconId;
-    piece.shape.templateFrameSuffix = suffix;
-    piece.shape.file = IconPaths::sanitizeFilename(
-        fmt::format("tpl_{}_{}.png", piece.id,
-            TemplateExtractor::sheetBase(project.type, iconId) + suffix));
+    auto work = [type, projectId = std::move(projectId), iconId, canvasSize,
+                 requests = std::move(requests), onDone = std::move(onDone), def]() mutable {
+        std::vector<TemplateOutcome> outcomes;
+        outcomes.reserve(requests.size());
+        auto extracted = TemplateExtractor::extract(type, iconId, canvasSize);
+        if (!extracted) {
+            std::string const err = extracted.unwrapErr();
+            for (auto& req : requests) {
+                outcomes.push_back({req.storageKey, std::nullopt, err});
+            }
+            Loader::get()->queueInMainThread([outcomes = std::move(outcomes), onDone = std::move(onDone)]() mutable {
+                if (paimon::isRuntimeShuttingDown()) return;
+                if (onDone) onDone(std::move(outcomes));
+            });
+            return;
+        }
 
-    auto saved = extracted.unwrap().saveToPng(
-        IconPaths::imageFile(project.id, piece.shape.file));
-    if (!saved) return Err("{}", saved.unwrapErr());
-    return Ok();
+        auto& frames = extracted.unwrap();
+        std::unordered_map<std::string, std::size_t> bySuffix;
+        bySuffix.reserve(frames.size());
+        for (std::size_t i = 0; i < frames.size(); ++i) {
+            bySuffix.emplace(frames[i].suffix, i);
+        }
+        bool const hasAnatomy = def != nullptr;
+        bool dirReady = false;
+        for (auto& req : requests) {
+            TemplateOutcome outcome;
+            outcome.storageKey = req.storageKey;
+            std::string suffix = hasAnatomy ? suffixForZone(*def, req.zoneKey, req.part) : std::string{};
+            if (suffix.empty()) {
+                outcome.error = std::string(tx("Zona desconocida", "Unknown zone"));
+                outcomes.push_back(std::move(outcome));
+                continue;
+            }
+            auto it = bySuffix.find(suffix);
+            if (it == bySuffix.end()) {
+                outcome.error = fmt::format("{} {}", tx("Frame no encontrado:", "Frame not found:"), suffix);
+                outcomes.push_back(std::move(outcome));
+                continue;
+            }
+
+            IconPiece piece = std::move(req.piece);
+            piece.shape.kind = PieceShape::Kind::Template;
+            piece.shape.templateIconId = iconId;
+            piece.shape.templateFrameSuffix = suffix;
+            piece.shape.file = IconPaths::sanitizeFilename(
+                fmt::format("tpl_{}_{}.png", piece.id,
+                    TemplateExtractor::sheetBase(type, iconId) + suffix));
+
+            if (!dirReady) {
+                std::error_code ec;
+                std::filesystem::create_directories(IconPaths::imagesDir(projectId), ec);
+                dirReady = true;
+            }
+            auto saved = frames[it->second].pixels.saveToPng(
+                IconPaths::imageFile(projectId, piece.shape.file));
+            if (!saved) {
+                outcome.error = saved.unwrapErr();
+            } else {
+                outcome.piece = std::move(piece);
+            }
+            outcomes.push_back(std::move(outcome));
+        }
+
+        Loader::get()->queueInMainThread([outcomes = std::move(outcomes), onDone = std::move(onDone)]() mutable {
+            if (paimon::isRuntimeShuttingDown()) return;
+            if (onDone) onDone(std::move(outcomes));
+        });
+    };
+
+    if (!paimon::ThreadTracker::get().spawn(work)) {
+        work();
+    }
 }
 
 // theme grid; each shows the two colors it paints with.
@@ -355,7 +445,33 @@ bool IconEditorLayer::init(std::string const& slotId) {
     scheduleUpdate();
     schedulePreview(false);
     maybeShowTour();
+    {
+        auto& list = liveEditors();
+        list.erase(std::remove_if(list.begin(), list.end(), [](auto const& weak) {
+            return !weak.lock();
+        }), list.end());
+        list.emplace_back(this);
+    }
     return true;
+}
+
+void IconEditorLayer::handleGLContextReload() {
+    m_zoneTextures.clear();
+    m_pieceThumbs.clear();
+    if (m_canvas) m_canvas->setZones({}, "");
+    schedulePreview(false);
+}
+
+void IconEditorLayer::onGLContextReloadAll() {
+    auto& list = liveEditors();
+    for (auto it = list.begin(); it != list.end();) {
+        if (auto ref = it->lock()) {
+            static_cast<IconEditorLayer*>(ref.data())->handleGLContextReload();
+            ++it;
+        } else {
+            it = list.erase(it);
+        }
+    }
 }
 
 void IconEditorLayer::keyBackClicked() {
@@ -426,8 +542,8 @@ void IconEditorLayer::buildTopBar() {
         x -= btn->getScaledContentSize().width / 2.f + 5.f;
     };
 
-    addWideButton("Usar", "GJ_button_01.png", [this] { this->onApply(); });
-    addWideButton("Probar", "GJ_button_02.png", [this] { this->onTry(); });
+    addWideButton(tx("Usar", "Use"), "GJ_button_01.png", [this] { this->onApply(); });
+    addWideButton(tx("Probar", "Preview"), "GJ_button_02.png", [this] { this->onTry(); });
 
     auto addCircle = [&](char const* frame, float glyphScale, CircleBaseColor color,
                          bool flipX, std::function<void()> action, CCSprite** outGlyph) {
@@ -619,9 +735,9 @@ void IconEditorLayer::buildWorkspace() {
         [this](CCMenuItemSpriteExtra*) {
             m_focusMode = (m_focusMode + 1) % 3;
             if (m_canvas) m_canvas->setFocusMode(m_focusMode);
-            setStatus(m_focusMode == 2 ? "Viendo solo esta zona."
-                    : m_focusMode == 1 ? "Enfocando esta zona (resto atenuado)."
-                                       : "Viendo el icono entero al 100%.");
+            setStatus(m_focusMode == 2 ? tx("Viendo solo esta zona.", "Showing only this zone.")
+                    : m_focusMode == 1 ? tx("Enfocando esta zona (resto atenuado).", "Focusing this zone (rest dimmed).")
+                                       : tx("Viendo el icono entero al 100%.", "Showing full icon at 100%."));
             refreshViewTools();
         });
     makeToolButton(toolLeft + toolW * 3.5f, &m_pickToolLabel,
@@ -631,14 +747,15 @@ void IconEditorLayer::buildWorkspace() {
             // icon pixels only reach the canvas with the eyedropper on, so redraw.
             if (m_eyedropper) schedulePreview(false);
             setStatus(m_eyedropper
-                ? "Toca el icono para copiar ese color."
-                : "Cuentagotas apagado.");
+                ? tx("Toca el icono para copiar ese color.", "Tap the icon to pick that color.")
+                : tx("Cuentagotas apagado.", "Eyedropper off."));
             refreshViewTools();
         });
     refreshViewTools();
 
     m_statusLabel = CCLabelBMFont::create(
-        "Toca una capa para elegirla; arrastrala para moverla.", "chatFont.fnt");
+        tx("Toca una capa para elegirla; arrastrala para moverla.",
+           "Tap a layer to select it; drag to move it."), "chatFont.fnt");
     if (m_statusLabel) {
         m_statusLabel->setScale(0.45f);
         m_statusLabel->setColor(kit::kDescColor);
@@ -658,21 +775,21 @@ void IconEditorLayer::refreshViewTools() {
     };
 
     setLabel(m_bgToolLabel, m_backgroundMode == 1
-        ? (compact ? "Claro" : "Fondo: claro")
+        ? (compact ? tx("Claro", "Light") : tx("Fondo: claro", "Bg: light"))
         : m_backgroundMode == 2
-            ? (compact ? "Cuadros" : "Fondo: cuadros")
-            : (compact ? "Oscuro" : "Fondo: oscuro"));
+            ? (compact ? tx("Cuadros", "Grid") : tx("Fondo: cuadros", "Bg: grid"))
+            : (compact ? tx("Oscuro", "Dark") : tx("Fondo: oscuro", "Bg: dark")));
     setLabel(m_guideToolLabel, m_showGuide
-        ? (compact ? "Guia si" : "Guia: si")
-        : (compact ? "Guia no" : "Guia: no"));
+        ? (compact ? tx("Guia si", "Guide on") : tx("Guia: si", "Guide: on"))
+        : (compact ? tx("Guia no", "Guide off") : tx("Guia: no", "Guide: off")));
     setLabel(m_isolateToolLabel, m_focusMode == 2
-        ? (compact ? "Solo" : "Solo esta zona")
+        ? (compact ? tx("Solo", "Solo") : tx("Solo esta zona", "Solo zone"))
         : m_focusMode == 1
-            ? (compact ? "Foco" : "Enfocar zona")
-            : (compact ? "Todo" : "Ver todo"));
+            ? (compact ? tx("Foco", "Focus") : tx("Enfocar zona", "Focus zone"))
+            : (compact ? tx("Todo", "All") : tx("Ver todo", "Show all")));
     setLabel(m_pickToolLabel, m_eyedropper
-        ? (compact ? "Copiando" : "Copiando color")
-        : (compact ? "Pipeta" : "Cuentagotas"));
+        ? (compact ? tx("Copiando", "Picking") : tx("Copiando color", "Picking color"))
+        : (compact ? tx("Pipeta", "Picker") : tx("Cuentagotas", "Eyedropper")));
 }
 
 
@@ -795,14 +912,15 @@ void IconEditorLayer::refreshSelectionStrip() {
     }
 
     auto* name = CCLabelBMFont::create(
-        piece ? piece->name.c_str() : "Ninguna capa elegida", "bigFont.fnt");
+        piece ? piece->name.c_str() : tx("Ninguna capa elegida", "No layer selected"), "bigFont.fnt");
     name->setAnchorPoint({0.f, 0.f});
     name->limitLabelWidth(width - 96.f, 0.36f, 0.12f);
     name->setPosition({31.f, kStripH / 2.f + 1.f});
     holder->addChild(name);
 
     auto* where = CCLabelBMFont::create(
-        fmt::format("{}  -  toca para ver las capas", zone.label).c_str(), "chatFont.fnt");
+        fmt::format(fmt::runtime(tx("{}  -  toca para ver las capas", "{}  -  tap to view layers")),
+                    zone.label).c_str(), "chatFont.fnt");
     where->setAnchorPoint({0.f, 1.f});
     where->setScale(0.34f);
     where->setColor(kit::kDescColor);
@@ -860,7 +978,8 @@ void IconEditorLayer::rebuildInspector() {
     m_tabsHost->removeAllChildren();
     m_tabsHost->setPosition({layout.scrollX, layout.tabsY});
     if (auto* tabs = kit::makeTabBar(layout.scrollW,
-            {"Capas", "Pintura", "Forma", "Icono"}, static_cast<int>(m_tab),
+            {tx("Capas", "Layers"), tx("Pintura", "Paint"),
+             tx("Forma", "Shape"), tx("Icono", "Icon")}, static_cast<int>(m_tab),
             [this](int index) { this->selectTab(static_cast<Tab>(index)); })) {
         m_tabsHost->addChild(tabs);
     }
@@ -906,9 +1025,11 @@ std::vector<CCNode*> IconEditorLayer::buildLayersTab(float width) {
     rows.push_back(kit::makeHint(width, std::string(zone.hint).c_str()));
 
     if (slot.pieces.empty()) {
-        rows.push_back(mkui::makeEmptyState(width, "Zona vacia",
-            "Agrega una capa: una imagen tuya, o la forma de un icono oficial "
-            "para pintarla a tu gusto."));
+        rows.push_back(mkui::makeEmptyState(width, tx("Zona vacia", "Empty zone"),
+            tx("Agrega una capa: una imagen tuya, o la forma de un icono oficial "
+               "para pintarla a tu gusto.",
+               "Add a layer: your own image, or an official icon's shape "
+               "to paint as you like.")));
     }
 
     int const count = static_cast<int>(slot.pieces.size());
@@ -980,13 +1101,14 @@ std::vector<CCNode*> IconEditorLayer::buildLayersTab(float width) {
     }
 
     rows.push_back(mkui::makeTripleButtonRow(width,
-        "+ Forma", [this] { this->onAddShapeLayer(false); },
-        "+ Oficial", [this] { this->onAddTemplateLayer(); },
-        "+ Imagen", [this] { this->onAddImportLayer(); }));
+        tx("+ Forma", "+ Shape"), [this] { this->onAddShapeLayer(false); },
+        tx("+ Oficial", "+ Official"), [this] { this->onAddTemplateLayer(); },
+        tx("+ Imagen", "+ Image"), [this] { this->onAddImportLayer(); }));
 
-    rows.push_back(kit::makeButtonRow(width, "Caras y accesorios",
-        "Ojos GD, bocas, coronas, cuernos, alas, rayos, calaveras y mas.",
-        "+ Agregar", [this] { this->onAddShapeLayer(true); }));
+    rows.push_back(kit::makeButtonRow(width, tx("Caras y accesorios", "Faces & accessories"),
+        tx("Ojos GD, bocas, coronas, cuernos, alas, rayos, calaveras y mas.",
+           "GD eyes, mouths, crowns, horns, wings, lightning, skulls and more."),
+        tx("+ Agregar", "+ Add"), [this] { this->onAddShapeLayer(true); }));
 
     return rows;
 }
@@ -997,8 +1119,9 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
     auto* piece = selectedPiece();
 
     if (!piece) {
-        rows.push_back(mkui::makeEmptyState(width, "Ninguna capa elegida",
-            "Toca una capa en el icono, o abre la pestaña Capas y elige una."));
+        rows.push_back(mkui::makeEmptyState(width, tx("Ninguna capa elegida", "No layer selected"),
+            tx("Toca una capa en el icono, o abre la pestaña Capas y elige una.",
+               "Tap a layer on the icon, or open the Layers tab and pick one.")));
         return rows;
     }
 
@@ -1007,11 +1130,13 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
     std::vector<std::string> fillLabels;
     std::vector<FillType> fillOrder;
     if (showOriginalTab) {
-        fillLabels = {"Orig.", "Color", "Degrad.", "Patron", "Img"};
+        fillLabels = {tx("Orig.", "Orig."), "Color", tx("Degrad.", "Grad."),
+                      tx("Patron", "Pattern"), "Img"};
         fillOrder  = {FillType::Original, FillType::Flat, FillType::Gradient,
                       FillType::Pattern, FillType::Image};
     } else {
-        fillLabels = {"Color", "Degrad.", "Patron", "Imagen"};
+        fillLabels = {"Color", tx("Degrad.", "Grad."), tx("Patron", "Pattern"),
+                      tx("Imagen", "Image")};
         fillOrder  = {FillType::Flat, FillType::Gradient, FillType::Pattern, FillType::Image};
     }
 
@@ -1033,18 +1158,21 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
     switch (piece->fill.type) {
         case FillType::Original: {
             rows.push_back(kit::makeHint(width,
-                "Conserva los colores originales de tu imagen sin convertirla a gris. "
-                "Puedes afinar matiz, brillo o efectos abajo."));
+                tx("Conserva los colores originales de tu imagen sin convertirla a gris. "
+                   "Puedes afinar matiz, brillo o efectos abajo.",
+                   "Keeps your image's original colors without converting it to grayscale. "
+                   "You can tweak hue, brightness or effects below.")));
             break;
         }
 
         case FillType::Pattern: {
             std::vector<std::string> patNames{
-                "Rayas", "Tablero", "Puntos", "Cuadricula",
-                "Chevron", "Carbono", "Anillos", "Diagonal"
+                tx("Rayas", "Stripes"), tx("Tablero", "Checker"), tx("Puntos", "Dots"), tx("Cuadricula", "Grid"),
+                "Chevron", tx("Carbono", "Carbon"), tx("Anillos", "Rings"), "Diagonal"
             };
-            rows.push_back(kit::makeSelectRow(width, "Tipo de patron",
-                "Estampado vectorial nitido dentro de la capa.",
+            rows.push_back(kit::makeSelectRow(width, tx("Tipo de patron", "Pattern type"),
+                tx("Estampado vectorial nitido dentro de la capa.",
+                   "Crisp vector pattern inside the layer."),
                 patNames, static_cast<int>(piece->fill.pattern.kind),
                 [this](int idx) {
                     editPiece({}, [&](IconPiece* p) {
@@ -1052,7 +1180,7 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                     });
                 }));
 
-            rows.push_back(mkui::makeColorRow(width, "Color principal", nullptr,
+            rows.push_back(mkui::makeColorRow(width, tx("Color principal", "Primary color"), nullptr,
                 piece->fill.pattern.primary,
                 [this] {
                     auto* p = selectedPiece();
@@ -1071,7 +1199,7 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                     picker->show();
                 }));
 
-            rows.push_back(mkui::makeColorRow(width, "Color secundario", nullptr,
+            rows.push_back(mkui::makeColorRow(width, tx("Color secundario", "Secondary color"), nullptr,
                 piece->fill.pattern.secondary,
                 [this] {
                     auto* p = selectedPiece();
@@ -1090,21 +1218,21 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                     picker->show();
                 }));
 
-            rows.push_back(kit::makeNumberRow(width, "Escala del patron", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Escala del patron", "Pattern scale"), nullptr,
                 piece->fill.pattern.scale, 0.25, 3.5, 0.1, 2,
                 [this](double v) {
                     editPiece("pat-scale", [&](IconPiece* p) {
                         p->fill.pattern.scale = static_cast<float>(v);
                     });
                 }));
-            rows.push_back(kit::makeNumberRow(width, "Angulo (grados)", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Angulo (grados)", "Angle (deg)"), nullptr,
                 piece->fill.pattern.angleDeg, -180.0, 180.0, 15.0, 0,
                 [this](double v) {
                     editPiece("pat-angle", [&](IconPiece* p) {
                         p->fill.pattern.angleDeg = static_cast<float>(v);
                     });
                 }));
-            rows.push_back(kit::makeNumberRow(width, "Grosor del patron", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Grosor del patron", "Pattern thickness"), nullptr,
                 piece->fill.pattern.thickness, 0.10, 0.90, 0.05, 2,
                 [this](double v) {
                     editPiece("pat-thick", [&](IconPiece* p) {
@@ -1143,15 +1271,18 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                 }));
 
             if (auto const& recent = recentColors(); !recent.empty()) {
-                rows.push_back(kit::makeHint(width, "Los ultimos colores que usaste."));
+                rows.push_back(kit::makeHint(width,
+                    tx("Los ultimos colores que usaste.", "Your most recently used colors.")));
                 rows.push_back(mkui::makeSwatchGrid(width, recent, piece->fill.flat,
                     [this](ccColor3B color) { this->pickColor(color); }, nullptr));
             }
 
             if (auto mine = playerColors(); !mine.empty()) {
                 rows.push_back(kit::makeHint(width,
-                    "Y estos son tus colores de jugador, por si quieres que el "
-                    "icono combine con tu kit."));
+                    tx("Y estos son tus colores de jugador, por si quieres que el "
+                       "icono combine con tu kit.",
+                       "And these are your player colors, in case you want the "
+                       "icon to match your kit.")));
                 rows.push_back(mkui::makeSwatchGrid(width, mine, piece->fill.flat,
                     [this](ccColor3B color) { this->pickColor(color); }, nullptr));
             }
@@ -1159,7 +1290,7 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
         }
 
         case FillType::Gradient: {
-            rows.push_back(mkui::makeGradientRow(width, piece->fill.gradient, "Editar",
+            rows.push_back(mkui::makeGradientRow(width, piece->fill.gradient, tx("Editar", "Edit"),
                 [this] {
                     auto* p = selectedPiece();
                     if (!p) return;
@@ -1174,9 +1305,10 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                     if (popup) popup->show();
                 }));
 
-            rows.push_back(kit::makeButtonRow(width, "Combinaciones listas",
-                "Fuego, hielo, arcoiris... una y ya esta.",
-                "Elegir", [this] {
+            rows.push_back(kit::makeButtonRow(width, tx("Combinaciones listas", "Gradient presets"),
+                tx("Fuego, hielo, arcoiris... una y ya esta.",
+                   "Fire, ice, rainbow... one tap and done."),
+                tx("Elegir", "Choose"), [this] {
                     Ref<IconEditorLayer> self = this;
                     std::vector<IconActionSheet::Action> actions;
                     for (auto const& preset : gradientPresets()) {
@@ -1191,7 +1323,7 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                             }, false});
                     }
                     if (auto* sheet = IconActionSheet::create(
-                            "Degradados listos", std::move(actions))) {
+                            tx("Degradados listos", "Gradient Presets"), std::move(actions))) {
                         sheet->show();
                     }
                 }));
@@ -1200,11 +1332,11 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
 
         case FillType::Image: {
             std::string current = piece->fill.image.file.empty()
-                ? std::string("Sin imagen todavia")
+                ? std::string(tx("Sin imagen todavia", "No image yet"))
                 : piece->fill.image.file;
-            rows.push_back(kit::makeButtonRow(width, "Imagen de relleno",
+            rows.push_back(kit::makeButtonRow(width, tx("Imagen de relleno", "Fill image"),
                 current.c_str(),
-                piece->fill.image.file.empty() ? "Elegir" : "Cambiar",
+                piece->fill.image.file.empty() ? tx("Elegir", "Choose") : tx("Cambiar", "Change"),
                 [this] {
                     Ref<IconEditorLayer> self = this;
                     pt::pickImage([self](geode::Result<std::optional<std::filesystem::path>> res) {
@@ -1229,9 +1361,13 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                     });
                 }));
 
-            std::vector<std::string> fits{"Entera", "Cubrir", "Estirar", "Mosaico"};
-            rows.push_back(kit::makeSelectRow(width, "Encaje",
-                "Como se acomoda la imagen dentro de la forma.",
+            std::vector<std::string> fits{
+                tx("Entera", "Fit"), tx("Cubrir", "Fill"),
+                tx("Estirar", "Stretch"), tx("Mosaico", "Tile")
+            };
+            rows.push_back(kit::makeSelectRow(width, tx("Encaje", "Fit mode"),
+                tx("Como se acomoda la imagen dentro de la forma.",
+                   "How the image fits inside the shape."),
                 fits, static_cast<int>(piece->fill.image.fit),
                 [this](int index) {
                     editPiece({}, [&](IconPiece* p) {
@@ -1239,21 +1375,21 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
                     });
                 }));
 
-            rows.push_back(kit::makeNumberRow(width, "Zoom de la imagen", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Zoom de la imagen", "Image zoom"), nullptr,
                 piece->fill.image.scale, 0.05, 6.0, 0.05, 2,
                 [this](double v) {
                     editPiece("fill-scale", [&](IconPiece* p) {
                     p->fill.image.scale = static_cast<float>(v);
                     });
                 }));
-            rows.push_back(kit::makeNumberRow(width, "Giro de la imagen (grados)", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Giro de la imagen (grados)", "Image rotation (deg)"), nullptr,
                 piece->fill.image.rotationDeg, -180.0, 180.0, 5.0, 0,
                 [this](double v) {
                     editPiece("fill-rot", [&](IconPiece* p) {
                         p->fill.image.rotationDeg = static_cast<float>(v);
                     });
                 }));
-            rows.push_back(kit::makeNumberRow(width, "Opacidad de la imagen (%)", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Opacidad de la imagen (%)", "Image opacity (%)"), nullptr,
                 piece->fill.image.opacity / 2.55, 0.0, 100.0, 5.0, 0,
                 [this](double v) {
                     editPiece("fill-opacity", [&](IconPiece* p) {
@@ -1265,8 +1401,9 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
     }
 
     if (piece->fill.type != FillType::Original) {
-        rows.push_back(kit::makeToggleRow(width, "Sombreado 3D",
-            "Conserva las sombras del dibujo original bajo el color.",
+        rows.push_back(kit::makeToggleRow(width, tx("Sombreado 3D", "3D Shading"),
+            tx("Conserva las sombras del dibujo original bajo el color.",
+               "Keeps the original shape's shading under the color."),
             piece->fill.keepLuminance,
             [this](bool value) {
                 editPiece({}, [&](IconPiece* p) {
@@ -1275,8 +1412,9 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
             }));
     }
 
-    rows.push_back(kit::makeToggleRow(width, "Brillo / Bisel GD",
-        "Añade un reflejo brillante estilo Geometry Dash en la parte superior.",
+    rows.push_back(kit::makeToggleRow(width, tx("Brillo / Bisel GD", "GD Gloss / Bevel"),
+        tx("Añade un reflejo brillante estilo Geometry Dash en la parte superior.",
+           "Adds a Geometry Dash style glossy highlight at the top."),
         piece->fill.gloss,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
@@ -1286,7 +1424,7 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
         }));
 
     if (piece->fill.gloss) {
-        rows.push_back(kit::makeNumberRow(width, "Intensidad del brillo", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Intensidad del brillo", "Gloss strength"), nullptr,
             piece->fill.glossStrength * 100.0, 5.0, 100.0, 5.0, 0,
             [this](double v) {
                 editPiece("gloss-str", [&](IconPiece* p) {
@@ -1295,9 +1433,10 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
             }));
     }
 
-    rows.push_back(kit::makeToggleRow(width, "Borde",
-        "Un contorno alrededor de la capa. Ayuda a que el icono se vea "
-        "nitido en el juego.",
+    rows.push_back(kit::makeToggleRow(width, tx("Borde", "Outline"),
+        tx("Un contorno alrededor de la capa. Ayuda a que el icono se vea "
+           "nitido en el juego.",
+           "An outline around the layer. Helps the icon look sharp in-game."),
         piece->fill.outline.enabled,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
@@ -1307,14 +1446,14 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
         }));
 
     if (piece->fill.outline.enabled) {
-        rows.push_back(kit::makeNumberRow(width, "Grosor del borde", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Grosor del borde", "Outline width"), nullptr,
             piece->fill.outline.width, 1.0, 24.0, 1.0, 0,
             [this](double v) {
                 editPiece("outline-width", [&](IconPiece* p) {
                 p->fill.outline.width = static_cast<float>(v);
                 });
             }));
-        rows.push_back(mkui::makeColorRow(width, "Color del borde", nullptr,
+        rows.push_back(mkui::makeColorRow(width, tx("Color del borde", "Outline color"), nullptr,
             piece->fill.outline.color,
             [this] {
                 auto* p = selectedPiece();
@@ -1334,8 +1473,9 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
             }));
     }
 
-    rows.push_back(kit::makeToggleRow(width, "Resplandor / Sombra",
-        "Aura luminosa o sombra suave detras de la capa.",
+    rows.push_back(kit::makeToggleRow(width, tx("Resplandor / Sombra", "Glow / Shadow"),
+        tx("Aura luminosa o sombra suave detras de la capa.",
+           "Luminous aura or soft drop shadow behind the layer."),
         piece->fill.shadow.enabled,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
@@ -1345,28 +1485,28 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
         }));
 
     if (piece->fill.shadow.enabled) {
-        rows.push_back(kit::makeNumberRow(width, "Difuminado", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Difuminado", "Blur"), nullptr,
             piece->fill.shadow.blur, 1.0, 32.0, 1.0, 0,
             [this](double v) {
                 editPiece("shadow-blur", [&](IconPiece* p) {
                     p->fill.shadow.blur = static_cast<float>(v);
                 });
             }));
-        rows.push_back(kit::makeNumberRow(width, "Sombra X", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Sombra X", "Shadow X"), nullptr,
             piece->fill.shadow.offsetX, -30.0, 30.0, 1.0, 0,
             [this](double v) {
                 editPiece("shadow-ox", [&](IconPiece* p) {
                     p->fill.shadow.offsetX = static_cast<float>(v);
                 });
             }));
-        rows.push_back(kit::makeNumberRow(width, "Sombra Y", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Sombra Y", "Shadow Y"), nullptr,
             piece->fill.shadow.offsetY, -30.0, 30.0, 1.0, 0,
             [this](double v) {
                 editPiece("shadow-oy", [&](IconPiece* p) {
                     p->fill.shadow.offsetY = static_cast<float>(v);
                 });
             }));
-        rows.push_back(mkui::makeColorRow(width, "Color del resplandor", nullptr,
+        rows.push_back(mkui::makeColorRow(width, tx("Color del resplandor", "Glow color"), nullptr,
             piece->fill.shadow.color,
             [this] {
                 auto* p = selectedPiece();
@@ -1386,9 +1526,11 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
             }));
     }
 
-    rows.push_back(kit::makeSelectRow(width, "Modo de fusion",
-        "Como se mezcla esta capa con las capas de abajo.",
-        {"Normal", "Aditivo (brillo)", "Multiplicar", "Pantalla"},
+    rows.push_back(kit::makeSelectRow(width, tx("Modo de fusion", "Blend mode"),
+        tx("Como se mezcla esta capa con las capas de abajo.",
+           "How this layer blends with the layers below."),
+        {"Normal", tx("Aditivo (brillo)", "Additive (glow)"),
+         tx("Multiplicar", "Multiply"), tx("Pantalla", "Screen")},
         static_cast<int>(piece->fill.blendMode),
         [this](int idx) {
             editPiece({}, [&](IconPiece* p) {
@@ -1396,8 +1538,9 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeToggleRow(width, "Ajustes de color",
-        "Matiz, saturacion, brillo y contraste para esta capa.",
+    rows.push_back(kit::makeToggleRow(width, tx("Ajustes de color", "Color adjustments"),
+        tx("Matiz, saturacion, brillo y contraste para esta capa.",
+           "Hue, saturation, brightness and contrast for this layer."),
         m_showColorAdjust,
         [this](bool value) {
             m_showColorAdjust = value;
@@ -1405,43 +1548,44 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
         }));
 
     if (m_showColorAdjust) {
-        rows.push_back(kit::makeNumberRow(width, "Matiz (Hue)", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Matiz (Hue)", "Hue"), nullptr,
             piece->fill.adjust.hueDeg, -180.0, 180.0, 5.0, 0,
             [this](double v) {
                 editPiece("adj-hue", [&](IconPiece* p) {
                     p->fill.adjust.hueDeg = static_cast<float>(v);
                 });
             }));
-        rows.push_back(kit::makeNumberRow(width, "Saturacion", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Saturacion", "Saturation"), nullptr,
             piece->fill.adjust.saturation, 0.0, 2.0, 0.05, 2,
             [this](double v) {
                 editPiece("adj-sat", [&](IconPiece* p) {
                     p->fill.adjust.saturation = static_cast<float>(v);
                 });
             }));
-        rows.push_back(kit::makeNumberRow(width, "Brillo", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Brillo", "Brightness"), nullptr,
             piece->fill.adjust.brightness, -1.0, 1.0, 0.05, 2,
             [this](double v) {
                 editPiece("adj-bri", [&](IconPiece* p) {
                     p->fill.adjust.brightness = static_cast<float>(v);
                 });
             }));
-        rows.push_back(kit::makeNumberRow(width, "Contraste", nullptr,
+        rows.push_back(kit::makeNumberRow(width, tx("Contraste", "Contrast"), nullptr,
             piece->fill.adjust.contrast, 0.2, 2.5, 0.05, 2,
             [this](double v) {
                 editPiece("adj-con", [&](IconPiece* p) {
                     p->fill.adjust.contrast = static_cast<float>(v);
                 });
             }));
-        rows.push_back(kit::makeButtonRow(width, "Restablecer ajustes",
-            nullptr, "Reiniciar", [this] {
+        rows.push_back(kit::makeButtonRow(width, tx("Restablecer ajustes", "Reset adjustments"),
+            nullptr, tx("Reiniciar", "Reset"), [this] {
                 editPiece({}, [&](IconPiece* p) { p->fill.adjust = ColorAdjustSpec{}; });
                 scheduleInspectorRebuild();
             }));
     }
 
-    rows.push_back(kit::makeToggleRow(width, "Arcoiris animado",
-        "La capa cambia de color sola. Solo se anima en el garaje.",
+    rows.push_back(kit::makeToggleRow(width, tx("Arcoiris animado", "Animated rainbow"),
+        tx("La capa cambia de color sola. Solo se anima en el garaje.",
+           "The layer cycles colors automatically. Only animates in the garage."),
         piece->fill.chroma,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
@@ -1451,17 +1595,18 @@ std::vector<CCNode*> IconEditorLayer::buildPaintTab(float width) {
         }));
 
     rows.push_back(mkui::makeDualButtonRow(width,
-        "Guardar pintura", [this] { this->onSaveStyle(); },
-        "Usar guardada", [this] { this->onApplyStyle(); }));
+        tx("Guardar pintura", "Save paint"), [this] { this->onSaveStyle(); },
+        tx("Usar guardada", "Load saved"), [this] { this->onApplyStyle(); }));
 
-    rows.push_back(kit::makeButtonRow(width, "Pintar toda la zona",
-        "Deja el resto de capas de esta zona con la misma pintura.",
-        "Pintar", [this] {
+    rows.push_back(kit::makeButtonRow(width, tx("Pintar toda la zona", "Paint whole zone"),
+        tx("Deja el resto de capas de esta zona con la misma pintura.",
+           "Applies the same paint to all other layers in this zone."),
+        tx("Pintar", "Paint"), [this] {
             auto* p = selectedPiece();
             if (!p) return;
             auto fill = p->fill;
             applyFillToZone(fill, currentSlotKey());
-            setStatus("Zona pintada igual.");
+            setStatus(tx("Zona pintada igual.", "Zone painted alike."));
         }));
 
     return rows;
@@ -1473,26 +1618,30 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
     auto* piece = selectedPiece();
 
     if (!piece) {
-        rows.push_back(mkui::makeEmptyState(width, "Ninguna capa elegida",
-            "Toca una capa en el icono para moverla, estirarla o girarla."));
+        rows.push_back(mkui::makeEmptyState(width, tx("Ninguna capa elegida", "No layer selected"),
+            tx("Toca una capa en el icono para moverla, estirarla o girarla.",
+               "Tap a layer on the icon to move, resize, or rotate it.")));
         return rows;
     }
 
     rows.push_back(kit::makeHint(width,
-        "En el icono puedes arrastrar la capa, estirarla por las esquinas y "
-        "girarla con el tirador de arriba. Aqui pones los numeros exactos."));
+        tx("En el icono puedes arrastrar la capa, estirarla por las esquinas y "
+           "girarla con el tirador de arriba. Aqui pones los numeros exactos.",
+           "On the icon you can drag the layer, stretch it from the corners, and "
+           "rotate it with the top handle. Here you can set exact numbers.")));
 
     if (piece->shape.kind == PieceShape::Kind::Primitive) {
         auto const* pInfo = ShapeGenerator::infoFor(piece->shape.primitive);
-        rows.push_back(kit::makeToggleRow(width, "Marco hueco",
-            "Convierte la forma en un marco/anillo hueco.",
+        rows.push_back(kit::makeToggleRow(width, tx("Marco hueco", "Hollow frame"),
+            tx("Convierte la forma en un marco/anillo hueco.",
+               "Turns the shape into a hollow frame/ring."),
             piece->shape.hollow,
             [this](bool value) {
                 editPiece({}, [&](IconPiece* p) { p->shape.hollow = value; });
                 scheduleInspectorRebuild();
             }));
         if (piece->shape.hollow) {
-            rows.push_back(kit::makeNumberRow(width, "Grosor del marco", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Grosor del marco", "Frame thickness"), nullptr,
                 piece->shape.strokeWidth, 0.04, 0.45, 0.02, 2,
                 [this](double v) {
                     editPiece("prim-stroke", [&](IconPiece* p) {
@@ -1501,7 +1650,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
                 }));
         }
         if (pInfo && pInfo->hasCornerRadius) {
-            rows.push_back(kit::makeNumberRow(width, "Redondeo", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Redondeo", "Corner radius"), nullptr,
                 piece->shape.cornerRadius, 0.0, 0.48, 0.02, 2,
                 [this](double v) {
                     editPiece("prim-corner", [&](IconPiece* p) {
@@ -1510,7 +1659,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
                 }));
         }
         if (pInfo && pInfo->hasPoints) {
-            rows.push_back(kit::makeNumberRow(width, "Puntas", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Puntas", "Points"), nullptr,
                 static_cast<double>(piece->shape.points), 3.0, 12.0, 1.0, 0,
                 [this](double v) {
                     editPiece("prim-points", [&](IconPiece* p) {
@@ -1519,7 +1668,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
                 }));
         }
         if (pInfo && pInfo->hasInnerRatio) {
-            rows.push_back(kit::makeNumberRow(width, "Proporcion interior", nullptr,
+            rows.push_back(kit::makeNumberRow(width, tx("Proporcion interior", "Inner ratio"), nullptr,
                 piece->shape.innerRatio, 0.15, 0.85, 0.05, 2,
                 [this](double v) {
                     editPiece("prim-inner", [&](IconPiece* p) {
@@ -1529,7 +1678,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
         }
     }
 
-    rows.push_back(kit::makeNumberRow(width, "Tamaño", nullptr,
+    rows.push_back(kit::makeNumberRow(width, tx("Tamaño", "Size"), nullptr,
         piece->transform.scale, 0.05, 3.0, 0.05, 2,
         [this](double v) {
             editPiece("scale", [&](IconPiece* p) {
@@ -1537,7 +1686,8 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeNumberRow(width, "Ancho", "Estira solo a lo ancho.",
+    rows.push_back(kit::makeNumberRow(width, tx("Ancho", "Width"),
+        tx("Estira solo a lo ancho.", "Stretch horizontally only."),
         piece->scaleX, 0.25, 4.0, 0.05, 2,
         [this](double v) {
             editPiece("scale-x", [&](IconPiece* p) {
@@ -1545,7 +1695,8 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeNumberRow(width, "Alto", "Estira solo a lo alto.",
+    rows.push_back(kit::makeNumberRow(width, tx("Alto", "Height"),
+        tx("Estira solo a lo alto.", "Stretch vertically only."),
         piece->scaleY, 0.25, 4.0, 0.05, 2,
         [this](double v) {
             editPiece("scale-y", [&](IconPiece* p) {
@@ -1553,7 +1704,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeNumberRow(width, "Giro (grados)", nullptr,
+    rows.push_back(kit::makeNumberRow(width, tx("Giro (grados)", "Rotation (deg)"), nullptr,
         piece->transform.rotationDeg, -180.0, 180.0, 5.0, 0,
         [this](double v) {
             editPiece("rotation", [&](IconPiece* p) {
@@ -1561,7 +1712,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeNumberRow(width, "Opacidad (%)", nullptr,
+    rows.push_back(kit::makeNumberRow(width, tx("Opacidad (%)", "Opacity (%)"), nullptr,
         piece->transform.opacity / 2.55, 0.0, 100.0, 5.0, 0,
         [this](double v) {
             editPiece("opacity", [&](IconPiece* p) {
@@ -1569,7 +1720,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeNumberRow(width, "Posicion horizontal", nullptr,
+    rows.push_back(kit::makeNumberRow(width, tx("Posicion horizontal", "Horizontal pos"), nullptr,
         piece->transform.offsetX, -1.0, 1.0, 0.02, 2,
         [this](double v) {
             editPiece("offset-x", [&](IconPiece* p) {
@@ -1577,7 +1728,7 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeNumberRow(width, "Posicion vertical", nullptr,
+    rows.push_back(kit::makeNumberRow(width, tx("Posicion vertical", "Vertical pos"), nullptr,
         piece->transform.offsetY, -1.0, 1.0, 0.02, 2,
         [this](double v) {
             editPiece("offset-y", [&](IconPiece* p) {
@@ -1585,8 +1736,9 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(mkui::makeNudgePad(width, "Ajuste fino",
-        "Mueve la capa pixel a pixel o centrala de un toque.",
+    rows.push_back(mkui::makeNudgePad(width, tx("Ajuste fino", "Fine nudge"),
+        tx("Mueve la capa pixel a pixel o centrala de un toque.",
+           "Move the layer pixel by pixel or center it in one tap."),
         [this](float dx, float dy) {
             editPiece("nudge", [&](IconPiece* p) {
                 p->transform.offsetX = std::clamp(p->transform.offsetX + dx, -1.f, 1.f);
@@ -1602,24 +1754,26 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             scheduleInspectorRebuild();
         }));
 
-    rows.push_back(mkui::makeAlignRow(width, "Alinear",
-        "Pega la capa a un lado del cuadro recomendado, o la centra.",
+    rows.push_back(mkui::makeAlignRow(width, tx("Alinear", "Align"),
+        tx("Pega la capa a un lado del cuadro recomendado, o la centra.",
+           "Snap the layer to an edge of the guide box, or center it."),
         [this](mkui::AlignMode mode) { this->alignSelected(mode); }));
 
-    rows.push_back(kit::makeButtonRow(width, "Duplicar en espejo",
-        "Crea una copia simetrica al lado opuesto (ideal para ojos, cuernos o alas).",
-        "Duplicar", [this] {
+    rows.push_back(kit::makeButtonRow(width, tx("Duplicar en espejo", "Mirror duplicate"),
+        tx("Crea una copia simetrica al lado opuesto (ideal para ojos, cuernos o alas).",
+           "Creates a mirrored copy on the opposite side (great for eyes, horns or wings)."),
+        tx("Duplicar", "Duplicate"), [this] {
             if (m_selectedPiece >= 0) this->onDuplicateMirrored(m_selectedPiece);
         }));
 
-    rows.push_back(kit::makeToggleRow(width, "Espejo horizontal", nullptr,
+    rows.push_back(kit::makeToggleRow(width, tx("Espejo horizontal", "Flip horizontal"), nullptr,
         piece->transform.flipX,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
             p->transform.flipX = value;
             });
         }));
-    rows.push_back(kit::makeToggleRow(width, "Espejo vertical", nullptr,
+    rows.push_back(kit::makeToggleRow(width, tx("Espejo vertical", "Flip vertical"), nullptr,
         piece->transform.flipY,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
@@ -1627,8 +1781,9 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             });
         }));
 
-    rows.push_back(kit::makeToggleRow(width, "Bloquear",
-        "Una capa bloqueada no se mueve ni se estira desde el icono.",
+    rows.push_back(kit::makeToggleRow(width, tx("Bloquear", "Lock"),
+        tx("Una capa bloqueada no se mueve ni se estira desde el icono.",
+           "A locked layer cannot be moved or stretched on the canvas."),
         piece->locked,
         [this](bool value) {
             editPiece({}, [&](IconPiece* p) {
@@ -1638,20 +1793,22 @@ std::vector<CCNode*> IconEditorLayer::buildShapeTab(float width) {
             scheduleInspectorRebuild();
         }));
 
-    rows.push_back(kit::makeButtonRow(width, "Cambiar el dibujo",
-        "Sustituye la forma de esta capa sin perder como esta pintada.",
-        "Cambiar", [this] { this->onReplaceShape(); }));
+    rows.push_back(kit::makeButtonRow(width, tx("Cambiar el dibujo", "Replace shape"),
+        tx("Sustituye la forma de esta capa sin perder como esta pintada.",
+           "Replaces this layer's shape while keeping its paint."),
+        tx("Cambiar", "Change"), [this] { this->onReplaceShape(); }));
 
-    rows.push_back(kit::makeButtonRow(width, "Restablecer",
-        "Devuelve tamaño, giro y posicion a como estaban al empezar.",
-        "Reiniciar", [this] {
+    rows.push_back(kit::makeButtonRow(width, tx("Restablecer", "Reset"),
+        tx("Devuelve tamaño, giro y posicion a como estaban al empezar.",
+           "Restores size, rotation and position to default."),
+        tx("Reiniciar", "Reset"), [this] {
             editPiece({}, [&](IconPiece* p) {
                 p->transform = ts::ImageTransform{};
                 p->scaleX = 1.f;
                 p->scaleY = 1.f;
             });
             scheduleInspectorRebuild();
-            setStatus("Forma restablecida.");
+            setStatus(tx("Forma restablecida.", "Transform reset."));
         }));
 
     return rows;
@@ -1663,8 +1820,10 @@ std::vector<CCNode*> IconEditorLayer::buildIconTab(float width) {
     auto const* def = anatomyFor(m_project.type);
 
     rows.push_back(kit::makeHint(width,
-        "Un tema pinta el icono entero de una vez: cuerpo, detalle, cupula y "
-        "brillo. El blanco se queda como esta."));
+        tx("Un tema pinta el icono entero de una vez: cuerpo, detalle, cupula y "
+           "brillo. El blanco se queda como esta.",
+           "A theme paints the whole icon at once: body, detail, dome and glow. "
+           "White stays as-is.")));
 
     std::vector<IconTheme> themes;
     if (IconTheme mine; currentKitTheme(mine)) themes.push_back(std::move(mine));
@@ -1674,56 +1833,66 @@ std::vector<CCNode*> IconEditorLayer::buildIconTab(float width) {
         this->applyTheme(theme, true);
     }));
 
-    rows.push_back(kit::makeToggleRow(width, "Colores reales",
-        "Muestra los colores que pintaste en vez de dejar que el juego los "
-        "cambie por tus colores de jugador.",
+    rows.push_back(kit::makeToggleRow(width, tx("Colores reales", "Real colors"),
+        tx("Muestra los colores que pintaste en vez de dejar que el juego los "
+           "cambie por tus colores de jugador.",
+           "Shows the colors you painted instead of letting the game tint them "
+           "with your player colors."),
         m_project.exactColors,
         [this](bool value) {
             edit({}, [&] { m_project.exactColors = value; });
         }));
 
-    rows.push_back(kit::makeButtonRow(width, "Partir de un icono oficial",
-        "Rellena todas las zonas con el dibujo de un icono del juego.",
-        "Cargar", [this] { this->onLoadWholeIcon(); }));
+    rows.push_back(kit::makeButtonRow(width, tx("Partir de un icono oficial", "Start from official icon"),
+        tx("Rellena todas las zonas con el dibujo de un icono del juego.",
+           "Fills all zones with an in-game icon's artwork."),
+        tx("Cargar", "Load"), [this] { this->onLoadWholeIcon(); }));
 
     if (def && def->partCount > 1) {
-        rows.push_back(kit::makeButtonRow(width, "Copiar esta parte",
-            "Deja las otras tres partes iguales a la que estas editando.",
-            "Copiar", [this] { this->onCopyPartToOthers(); }));
+        rows.push_back(kit::makeButtonRow(width, tx("Copiar esta parte", "Copy this part"),
+            tx("Deja las otras tres partes iguales a la que estas editando.",
+               "Makes the other three parts match the one you are editing."),
+            tx("Copiar", "Copy"), [this] { this->onCopyPartToOthers(); }));
     }
 
-    rows.push_back(kit::makeButtonRow(width, "Probar el icono",
-        "Lo ves como se vera en el juego, con tus colores.",
-        "Probar", [this] { this->onTry(); }));
+    rows.push_back(kit::makeButtonRow(width, tx("Probar el icono", "Preview icon"),
+        tx("Lo ves como se vera en el juego, con tus colores.",
+           "See how it looks in-game, with your colors."),
+        tx("Probar", "Preview"), [this] { this->onTry(); }));
 
-    rows.push_back(kit::makeButtonRow(width, "Exportar",
-        "Genera los archivos del icono o instalalo en More Icons.",
-        "Exportar", [this] { this->onExport(); }));
+    rows.push_back(kit::makeButtonRow(width, tx("Exportar", "Export"),
+        tx("Genera los archivos del icono o instalalo en More Icons.",
+           "Generate the icon files or install it to More Icons."),
+        tx("Exportar", "Export"), [this] { this->onExport(); }));
 
-    rows.push_back(kit::makeButtonRow(width, "Compartir",
-        "Empaqueta el icono en un archivo para pasarselo a alguien.",
-        "Compartir", [this] {
+    rows.push_back(kit::makeButtonRow(width, tx("Compartir", "Share"),
+        tx("Empaqueta el icono en un archivo para pasarselo a alguien.",
+           "Packages the icon into a file to share with someone."),
+        tx("Compartir", "Share"), [this] {
+            if (m_dirty && !saveProject(false)) return;
             auto exported = IconShare::exportProject(m_project.id);
             if (!exported) {
-                setStatus("No se pudo compartir: " + exported.unwrapErr(), false);
+                setStatus(std::string(tx("No se pudo compartir: ", "Could not share: ")) + exported.unwrapErr(), false);
                 return;
             }
 #if defined(GEODE_IS_MOBILE)
             geode::utils::clipboard::write(paimon::paths::toUtf8(exported.unwrap()));
-            setStatus("Guardado (ruta copiada): " + paimon::paths::toUtf8(exported.unwrap().filename()));
+            setStatus(std::string(tx("Guardado (ruta copiada): ", "Saved (path copied): ")) + paimon::paths::toUtf8(exported.unwrap().filename()));
 #else
             geode::utils::file::openFolder(paimon::paths::toSdkPath(exported.unwrap().parent_path()));
-            setStatus("Archivo listo para compartir.");
+            setStatus(tx("Archivo listo para compartir.", "File ready to share."));
 #endif
         }));
 
-    rows.push_back(kit::makeButtonRow(width, "Como funciona",
-        "Que es una zona, que es una capa y que hace cada ajuste.",
-        "Ayuda", [] { if (auto* p = IconHelpPopup::create()) p->show(); }));
+    rows.push_back(kit::makeButtonRow(width, tx("Como funciona", "How it works"),
+        tx("Que es una zona, que es una capa y que hace cada ajuste.",
+           "What a zone is, what a layer is, and what each setting does."),
+        tx("Ayuda", "Help"), [] { if (auto* p = IconHelpPopup::create()) p->show(); }));
 
-    rows.push_back(mkui::makeDangerButtonRow(width, "Borrar este icono",
-        "Elimina el icono de tu galeria y lo quita del garaje para siempre.",
-        "Borrar", [this] { this->onDeleteProject(); }));
+    rows.push_back(mkui::makeDangerButtonRow(width, tx("Borrar este icono", "Delete this icon"),
+        tx("Elimina el icono de tu galeria y lo quita del garaje para siempre.",
+           "Deletes the icon from your gallery and removes it from the garage forever."),
+        tx("Borrar", "Delete"), [this] { this->onDeleteProject(); }));
 
     return rows;
 }
@@ -1796,7 +1965,8 @@ void IconEditorLayer::selectZone(int zoneIndex) {
     rebuildInspector();
     if (m_canvas) m_canvas->setActiveZone(currentSlotKey());
     pushCanvasSelection();
-    setStatus(fmt::format("Editando: {}", zones[static_cast<std::size_t>(zoneIndex)].label));
+    setStatus(fmt::format(fmt::runtime(tx("Editando: {}", "Editing: {}")),
+        zones[static_cast<std::size_t>(zoneIndex)].label));
 }
 
 void IconEditorLayer::selectPiece(int index) {
@@ -1829,7 +1999,7 @@ void IconEditorLayer::selectFromCanvas(std::string const& zoneKey, int pieceInde
     pushCanvasSelection();
 
     if (auto* piece = selectedPiece()) {
-        setStatus(fmt::format("Elegida: {}", piece->name));
+        setStatus(fmt::format(fmt::runtime(tx("Elegida: {}", "Selected: {}")), piece->name));
     }
     scheduleInspectorRebuild();
 
@@ -1883,29 +2053,29 @@ void IconEditorLayer::applyRestoredProject() {
 void IconEditorLayer::onUndo() {
     auto const* restored = m_history.undo();
     if (!restored) {
-        setStatus("No hay nada que deshacer.");
+        setStatus(tx("No hay nada que deshacer.", "Nothing to undo."));
         return;
     }
     m_project = *restored;
     applyRestoredProject();
-    setStatus("Deshecho.");
+    setStatus(tx("Deshecho.", "Undone."));
 }
 
 void IconEditorLayer::onRedo() {
     auto const* restored = m_history.redo();
     if (!restored) {
-        setStatus("No hay nada que rehacer.");
+        setStatus(tx("No hay nada que rehacer.", "Nothing to redo."));
         return;
     }
     m_project = *restored;
     applyRestoredProject();
-    setStatus("Rehecho.");
+    setStatus(tx("Rehecho.", "Redone."));
 }
 
 void IconEditorLayer::pickColor(ccColor3B color) {
     auto* piece = selectedPiece();
     if (!piece) {
-        setStatus("Elige una capa para pintarla.", false);
+        setStatus(tx("Elige una capa para pintarla.", "Pick a layer to paint it."), false);
         return;
     }
     editPiece({}, [&](IconPiece* p) {
@@ -1919,7 +2089,7 @@ void IconEditorLayer::pickColor(ccColor3B color) {
 
 void IconEditorLayer::alignSelected(mkui::AlignMode mode) {
     if (!selectedPiece()) {
-        setStatus("Elige una capa primero.", false);
+        setStatus(tx("Elige una capa primero.", "Pick a layer first."), false);
         return;
     }
 
@@ -1932,7 +2102,7 @@ void IconEditorLayer::alignSelected(mkui::AlignMode mode) {
         if (entry.index == m_selectedPiece) { render = &entry; break; }
     }
     if (!render || !render->hasBounds) {
-        setStatus("Esa capa todavia no dibuja nada.", false);
+        setStatus(tx("Esa capa todavia no dibuja nada.", "That layer does not draw anything yet."), false);
         return;
     }
 
@@ -2014,14 +2184,14 @@ void IconEditorLayer::applyTheme(IconTheme const& theme, bool wholeIcon) {
     refreshZoneChips();
     scheduleInspectorRebuild();
     setStatus(touched > 0
-        ? fmt::format("Icono pintado con \"{}\".", theme.name)
-        : std::string("Todavia no hay capas que pintar."), touched > 0);
+        ? fmt::format(fmt::runtime(tx("Icono pintado con \"{}\".", "Icon painted with \"{}\".")), theme.name)
+        : std::string(tx("Todavia no hay capas que pintar.", "No layers to paint yet.")), touched > 0);
 }
 
 
 void IconEditorLayer::onRename() {
     Ref<IconEditorLayer> self = this;
-    auto* popup = IconNamePopup::create("Nombre del icono", "Mi icono",
+    auto* popup = IconNamePopup::create(tx("Nombre del icono", "Icon name"), tx("Mi icono", "My icon"),
         m_project.name, [self](std::string const& name) {
             if (paimon::isRuntimeShuttingDown() || !self) return;
             self->edit({}, [&] { self->m_project.name = name; });
@@ -2085,7 +2255,7 @@ void IconEditorLayer::onAddShapeLayer(bool startOnDecals) {
             self->refreshZoneChips();
             self->pushCanvasSelection();
             self->scheduleInspectorRebuild();
-            self->setStatus(fmt::format("Agregado: {}", defaultName));
+            self->setStatus(fmt::format(fmt::runtime(tx("Agregado: {}", "Added: {}")), defaultName));
         }, startOnDecals);
     if (popup) popup->show();
 }
@@ -2095,7 +2265,7 @@ void IconEditorLayer::onAddImportLayer() {
     pt::pickImage([self](geode::Result<std::optional<std::filesystem::path>> res) {
         if (paimon::isRuntimeShuttingDown() || !self) return;
         if (!res) {
-            Notification::create("No se pudo abrir el selector de archivos.",
+            Notification::create(tx("No se pudo abrir el selector de archivos.", "Could not open file picker."),
                 NotificationIcon::Error, 2.5f)->show();
             return;
         }
@@ -2104,7 +2274,7 @@ void IconEditorLayer::onAddImportLayer() {
 
         IconPiece piece;
         piece.id = self->m_project.makePieceId();
-        piece.name = fmt::format("Imagen {}", self->currentSlot().pieces.size() + 1);
+        piece.name = fmt::format(fmt::runtime(tx("Imagen {}", "Image {}")), self->currentSlot().pieces.size() + 1);
 
         auto imported = importImageFile(self->m_project.id, piece.id, *pathOpt, "imp");
         if (!imported) {
@@ -2125,7 +2295,7 @@ void IconEditorLayer::onAddImportLayer() {
         self->refreshZoneChips();
         self->pushCanvasSelection();
         self->scheduleInspectorRebuild();
-        self->setStatus("Imagen agregada con colores originales.");
+        self->setStatus(tx("Imagen agregada con colores originales.", "Image added with original colors."));
     });
 }
 
@@ -2141,24 +2311,34 @@ void IconEditorLayer::onAddTemplateLayer() {
 
         IconPiece piece;
         piece.id = self->m_project.makePieceId();
-        piece.name = fmt::format("Icono {}", iconId);
-
-        if (auto r = fillPieceFromTemplate(self->m_project, piece, iconId,
-                                           self->m_currentPart, zoneKey); !r) {
-            Notification::create(("Forma oficial: " + r.unwrapErr()).c_str(),
-                NotificationIcon::Error, 3.f)->show();
-            return;
-        }
-
-        self->edit({}, [&] {
-            auto& pieces = self->currentSlot().pieces;
-            pieces.push_back(std::move(piece));
-            self->m_selectedPiece = static_cast<int>(pieces.size()) - 1;
-        });
-        self->refreshZoneChips();
-        self->pushCanvasSelection();
-        self->scheduleInspectorRebuild();
-        self->setStatus("Forma agregada.");
+        piece.name = fmt::format(fmt::runtime(tx("Icono {}", "Icon {}")), iconId);
+        auto const* def = anatomyFor(self->m_project.type);
+        if (!def) return;
+        int const part = self->m_currentPart;
+        std::string const storageKey = slotStorageKey(part, zoneKey);
+        TemplateRequest request{storageKey, zoneKey, part, std::move(piece)};
+        runTemplateRequestsAsync(self->m_project.type, self->m_project.id, iconId, def->canvasUhd,
+            {std::move(request)},
+            [self, part, storageKey](std::vector<TemplateOutcome> outcomes) {
+                if (paimon::isRuntimeShuttingDown() || !self || outcomes.empty()) return;
+                auto& outcome = outcomes.front();
+                if (!outcome.piece) {
+                    Notification::create((std::string(tx("Forma oficial: ", "Official shape: ")) + outcome.error).c_str(),
+                        NotificationIcon::Error, 3.f)->show();
+                    return;
+                }
+                if (self->m_currentPart != part) return;
+                auto piece = std::move(*outcome.piece);
+                self->edit({}, [&] {
+                    auto& pieces = self->m_project.slots[storageKey].pieces;
+                    pieces.push_back(std::move(piece));
+                    self->m_selectedPiece = static_cast<int>(pieces.size()) - 1;
+                });
+                self->refreshZoneChips();
+                self->pushCanvasSelection();
+                self->scheduleInspectorRebuild();
+                self->setStatus(tx("Forma agregada.", "Shape added."));
+            });
     });
     if (popup) popup->show();
 }
@@ -2170,34 +2350,42 @@ void IconEditorLayer::onLoadWholeIcon() {
         auto const* def = anatomyFor(self->m_project.type);
         if (!def) return;
 
-        int loaded = 0;
-        self->edit({}, [&] {
-            for (auto const& slot : def->slots) {
-                if (def->partCount > 1 && self->m_currentPart > 1 && slot.key == "extra") {
-                    continue;
-                }
-                IconPiece piece;
-                piece.id = self->m_project.makePieceId();
-                piece.name = std::string(slot.label);
-                if (auto r = fillPieceFromTemplate(self->m_project, piece, iconId,
-                        self->m_currentPart, std::string(slot.key)); !r) {
-                    continue;
-                }
-                auto key = slotStorageKey(self->m_currentPart, slot.key);
-                // starting from an official icon resets that zone.
-                self->m_project.slots[key].pieces.clear();
-                self->m_project.slots[key].pieces.push_back(std::move(piece));
-                ++loaded;
+        int const part = self->m_currentPart;
+        std::vector<TemplateRequest> requests;
+        requests.reserve(def->slots.size());
+        for (auto const& slot : def->slots) {
+            if (def->partCount > 1 && part > 1 && slot.key == "extra") {
+                continue;
             }
-            self->m_selectedPiece = 0;
-        });
-
-        self->refreshZoneChips();
-        self->pushCanvasSelection();
-        self->scheduleInspectorRebuild();
-        self->setStatus(loaded > 0
-            ? fmt::format("Cargado el icono {}.", iconId)
-            : std::string("No se pudo sacar ese icono."), loaded > 0);
+            IconPiece piece;
+            piece.id = self->m_project.makePieceId();
+            piece.name = std::string(slot.label);
+            requests.push_back(TemplateRequest{
+                slotStorageKey(part, slot.key), std::string(slot.key), part, std::move(piece)});
+        }
+        runTemplateRequestsAsync(self->m_project.type, self->m_project.id, iconId, def->canvasUhd,
+            std::move(requests),
+            [self, part, iconId](std::vector<TemplateOutcome> outcomes) {
+                if (paimon::isRuntimeShuttingDown() || !self) return;
+                if (self->m_currentPart != part) return;
+                int loaded = 0;
+                self->edit({}, [&] {
+                    for (auto& outcome : outcomes) {
+                        if (!outcome.piece) continue;
+                        auto& pieces = self->m_project.slots[outcome.storageKey].pieces;
+                        pieces.clear();
+                        pieces.push_back(std::move(*outcome.piece));
+                        ++loaded;
+                    }
+                    self->m_selectedPiece = 0;
+                });
+                self->refreshZoneChips();
+                self->pushCanvasSelection();
+                self->scheduleInspectorRebuild();
+                self->setStatus(loaded > 0
+                    ? fmt::format(fmt::runtime(tx("Cargado el icono {}.", "Loaded icon {}.")), iconId)
+                    : std::string(tx("No se pudo sacar ese icono.", "Could not extract that icon.")), loaded > 0);
+            });
     });
     if (picker) picker->show();
 }
@@ -2207,7 +2395,9 @@ void IconEditorLayer::onReplaceShape() {
 
     Ref<IconEditorLayer> self = this;
     std::vector<IconActionSheet::Action> actions{
-        {"Forma o accesorio", "Elige una forma geometrica, ojos, corona, cuernos...",
+        {tx("Forma o accesorio", "Shape or accessory"),
+         tx("Elige una forma geometrica, ojos, corona, cuernos...",
+            "Choose a geometric shape, eyes, crown, horns..."),
          [self] {
              if (!self) return;
              auto* picker = ShapePickerPopup::create(
@@ -2223,7 +2413,8 @@ void IconEditorLayer::onReplaceShape() {
                  });
              if (picker) picker->show();
          }, false},
-        {"Usar una imagen mia", "Elige un PNG de tu computadora.",
+        {tx("Usar una imagen mia", "Use my own image"),
+         tx("Elige un PNG de tu computadora.", "Pick a PNG from your device."),
          [self] {
              if (!self) return;
              pt::pickImage([self](geode::Result<std::optional<std::filesystem::path>> res) {
@@ -2249,7 +2440,9 @@ void IconEditorLayer::onReplaceShape() {
                  self->scheduleInspectorRebuild();
              });
          }, false},
-        {"Elegir una forma", "Un icono oficial del juego, o uno de los tuyos.",
+        {tx("Elegir una forma", "Pick a shape"),
+         tx("Un icono oficial del juego, o uno de los tuyos.",
+            "An official in-game icon, or one of yours."),
          [self] {
              if (!self) return;
              auto* picker = TemplatePickerPopup::create(self->m_project.type,
@@ -2262,17 +2455,29 @@ void IconEditorLayer::onReplaceShape() {
                      auto zoneKey = std::string(
                          zones[static_cast<std::size_t>(self->m_zoneIndex)].key);
 
+                     auto const* def = anatomyFor(self->m_project.type);
+                     if (!def) return;
+                     int const part = self->m_currentPart;
                      IconPiece updated = *piece;
-                     if (auto r = fillPieceFromTemplate(self->m_project, updated, iconId,
-                                                        self->m_currentPart, zoneKey); !r) {
-                         Notification::create(("Forma oficial: " + r.unwrapErr()).c_str(),
-                             NotificationIcon::Error, 3.f)->show();
-                         return;
-                     }
-                     self->editPiece({}, [&](IconPiece* p) {
-                     p->shape = updated.shape;
-                     });
-                     self->scheduleInspectorRebuild();
+                     TemplateRequest request{
+                         slotStorageKey(part, zoneKey), zoneKey, part, std::move(updated)};
+                     runTemplateRequestsAsync(self->m_project.type, self->m_project.id, iconId, def->canvasUhd,
+                         {std::move(request)},
+                         [self, part](std::vector<TemplateOutcome> outcomes) {
+                             if (paimon::isRuntimeShuttingDown() || !self || outcomes.empty()) return;
+                             auto& outcome = outcomes.front();
+                             if (!outcome.piece) {
+                                 Notification::create((std::string(tx("Forma oficial: ", "Official shape: ")) + outcome.error).c_str(),
+                                     NotificationIcon::Error, 3.f)->show();
+                                 return;
+                             }
+                             if (self->m_currentPart != part) return;
+                             auto updated = std::move(*outcome.piece);
+                             self->editPiece({}, [&](IconPiece* p) {
+                                 p->shape = updated.shape;
+                             });
+                             self->scheduleInspectorRebuild();
+                         });
                  },
                  [self](std::string const& projectId) {
                      if (paimon::isRuntimeShuttingDown() || !self) return;
@@ -2282,7 +2487,7 @@ void IconEditorLayer::onReplaceShape() {
          }, false},
     };
 
-    if (auto* sheet = IconActionSheet::create("Cambiar el dibujo", std::move(actions))) {
+    if (auto* sheet = IconActionSheet::create(tx("Cambiar el dibujo", "Replace shape"), std::move(actions))) {
         sheet->show();
     }
 }
@@ -2292,7 +2497,7 @@ void IconEditorLayer::adoptShapeFromProject(std::string const& projectId) {
 
     auto loaded = IconProjectStore::get().loadProject(projectId);
     if (!loaded) {
-        setStatus("No se pudo abrir ese icono: " + loaded.unwrapErr(), false);
+        setStatus(std::string(tx("No se pudo abrir ese icono: ", "Could not open that icon: ")) + loaded.unwrapErr(), false);
         return;
     }
     auto const source = loaded.unwrap();
@@ -2304,13 +2509,13 @@ void IconEditorLayer::adoptShapeFromProject(std::string const& projectId) {
 
     auto it = source.slots.find(slotStorageKey(m_currentPart, zoneKey));
     if (it == source.slots.end() || it->second.pieces.empty()) {
-        setStatus("Ese icono no tiene nada en esta zona.", false);
+        setStatus(tx("Ese icono no tiene nada en esta zona.", "That icon has nothing in this zone."), false);
         return;
     }
 
     auto const& sourcePiece = it->second.pieces.back();
     if (sourcePiece.shape.file.empty()) {
-        setStatus("Esa capa no tiene dibujo que copiar.", false);
+        setStatus(tx("Esa capa no tiene dibujo que copiar.", "That layer has no shape to copy."), false);
         return;
     }
 
@@ -2324,7 +2529,7 @@ void IconEditorLayer::adoptShapeFromProject(std::string const& projectId) {
         IconPaths::imageFile(m_project.id, name),
         std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        setStatus("No se pudo copiar el dibujo: " + ec.message(), false);
+        setStatus(std::string(tx("No se pudo copiar el dibujo: ", "Could not copy shape: ")) + ec.message(), false);
         return;
     }
 
@@ -2334,7 +2539,7 @@ void IconEditorLayer::adoptShapeFromProject(std::string const& projectId) {
     p->shape = shape;
     });
     scheduleInspectorRebuild();
-    setStatus(fmt::format("Forma copiada de \"{}\".", source.name));
+    setStatus(fmt::format(fmt::runtime(tx("Forma copiada de \"{}\".", "Shape copied from \"{}\".")), source.name));
 }
 
 void IconEditorLayer::onDeleteLayer(int pieceIndex) {
@@ -2348,7 +2553,7 @@ void IconEditorLayer::onDeleteLayer(int pieceIndex) {
     refreshZoneChips();
     pushCanvasSelection();
     scheduleInspectorRebuild();
-    setStatus("Capa borrada.");
+    setStatus(tx("Capa borrada.", "Layer deleted."));
 }
 
 void IconEditorLayer::onDuplicateMirrored(int pieceIndex) {
@@ -2357,7 +2562,7 @@ void IconEditorLayer::onDuplicateMirrored(int pieceIndex) {
         if (pieceIndex < 0 || pieceIndex >= static_cast<int>(list.size())) return;
         IconPiece copy = list[static_cast<std::size_t>(pieceIndex)];
         copy.id = m_project.makePieceId();
-        copy.name += " (espejo)";
+        copy.name += tx(" (espejo)", " (mirror)");
         copy.transform.offsetX = -copy.transform.offsetX;
         copy.transform.rotationDeg = -copy.transform.rotationDeg;
         copy.transform.flipX = !copy.transform.flipX;
@@ -2367,7 +2572,7 @@ void IconEditorLayer::onDuplicateMirrored(int pieceIndex) {
     refreshZoneChips();
     pushCanvasSelection();
     scheduleInspectorRebuild();
-    setStatus("Copia simetrica creada.");
+    setStatus(tx("Copia simetrica creada.", "Mirrored copy created."));
 }
 
 void IconEditorLayer::onDeleteProject() {
@@ -2377,22 +2582,24 @@ void IconEditorLayer::onDeleteProject() {
 
     Ref<IconEditorLayer> self = this;
     PopupManager::get().quickPopup(
-        "Borrar icono",
-        fmt::format("Seguro que quieres borrar <cy>{}</c>?\n"
-                    "Se eliminara para siempre y se quitara del garaje.", projectName),
-        "Cancelar", "Borrar",
+        tx("Borrar icono", "Delete Icon"),
+        fmt::format(fmt::runtime(tx("Seguro que quieres borrar <cy>{}</c>?\n"
+                                    "Se eliminara para siempre y se quitara del garaje.",
+                                    "Are you sure you want to delete <cy>{}</c>?\n"
+                                    "It will be permanently deleted and removed from the garage.")), projectName),
+        tx("Cancelar", "Cancel"), tx("Borrar", "Delete"),
         [self, projectId, projectType](FLAlertLayer*, bool confirmed) {
             if (!confirmed || paimon::isRuntimeShuttingDown() || !self) return;
             IconApplier::get().onDeleteProject(projectId, projectType);
             if (auto r = IconProjectStore::get().deleteProject(projectId); !r) {
-                Notification::create(("No se pudo borrar: " + r.unwrapErr()).c_str(),
+                Notification::create((std::string(tx("No se pudo borrar: ", "Could not delete: ")) + r.unwrapErr()).c_str(),
                     NotificationIcon::Error, 3.f)->show();
                 return;
             }
             IconThumbs::get().invalidate(projectId);
             self->m_dirty = false;
             self->m_autosaveCountdown = -1.f;
-            Notification::create("Icono borrado.", NotificationIcon::Success, 1.8f)->show();
+            Notification::create(tx("Icono borrado.", "Icon deleted."), NotificationIcon::Success, 1.8f)->show();
             CCDirector::get()->popSceneWithTransition(0.35f, PopTransition::kPopTransitionFade);
         }).showInstant();
 }
@@ -2404,11 +2611,11 @@ void IconEditorLayer::onLayerMenu(int pieceIndex) {
 
     Ref<IconEditorLayer> self = this;
     std::vector<IconActionSheet::Action> actions{
-        {"Renombrar", "", [self, pieceIndex] {
+        {tx("Renombrar", "Rename"), "", [self, pieceIndex] {
             if (!self) return;
             auto& list = self->currentSlot().pieces;
             if (pieceIndex >= static_cast<int>(list.size())) return;
-            auto* popup = IconNamePopup::create("Nombre de la capa", "Capa",
+            auto* popup = IconNamePopup::create(tx("Nombre de la capa", "Layer name"), tx("Capa", "Layer"),
                 list[static_cast<std::size_t>(pieceIndex)].name,
                 [self, pieceIndex](std::string const& value) {
                     if (paimon::isRuntimeShuttingDown() || !self) return;
@@ -2422,14 +2629,14 @@ void IconEditorLayer::onLayerMenu(int pieceIndex) {
                 });
             if (popup) popup->show();
         }, false},
-        {"Duplicar", "Una copia identica encima de esta.", [self, pieceIndex] {
+        {tx("Duplicar", "Duplicate"), tx("Una copia identica encima de esta.", "An identical copy on top of this one."), [self, pieceIndex] {
             if (!self) return;
             self->edit({}, [&] {
                 auto& list = self->currentSlot().pieces;
                 if (pieceIndex >= static_cast<int>(list.size())) return;
                 IconPiece copy = list[static_cast<std::size_t>(pieceIndex)];
                 copy.id = self->m_project.makePieceId();
-                copy.name += " (copia)";
+                copy.name += tx(" (copia)", " (copy)");
                 list.insert(list.begin() + pieceIndex + 1, std::move(copy));
                 self->m_selectedPiece = pieceIndex + 1;
             });
@@ -2437,11 +2644,11 @@ void IconEditorLayer::onLayerMenu(int pieceIndex) {
             self->pushCanvasSelection();
             self->scheduleInspectorRebuild();
         }, false},
-        {"Duplicar en espejo", "Copia simetrica al lado opuesto.",
+        {tx("Duplicar en espejo", "Mirror duplicate"), tx("Copia simetrica al lado opuesto.", "Mirrored copy on the opposite side."),
          [self, pieceIndex] { if (self) self->onDuplicateMirrored(pieceIndex); }, false},
-        {"Copiar a otras zonas", "Repite esta capa en el resto de las zonas.",
+        {tx("Copiar a otras zonas", "Copy to other zones"), tx("Repite esta capa en el resto de las zonas.", "Repeats this layer in all other zones."),
          [self, pieceIndex] { if (self) self->onCopyLayerToZones(pieceIndex); }, false},
-        {"Borrar capa", "Se puede recuperar con Deshacer.",
+        {tx("Borrar capa", "Delete layer"), tx("Se puede recuperar con Deshacer.", "Can be recovered with Undo."),
          [self, pieceIndex] { if (self) self->onDeleteLayer(pieceIndex); }, true},
     };
 
@@ -2464,7 +2671,7 @@ void IconEditorLayer::onCopyLayerToZones(int pieceIndex) {
     });
     refreshZoneChips();
     scheduleInspectorRebuild();
-    setStatus("Capa copiada a las demas zonas.");
+    setStatus(tx("Capa copiada a las demas zonas.", "Layer copied to other zones."));
 }
 
 void IconEditorLayer::onCopyPartToOthers() {
@@ -2473,10 +2680,12 @@ void IconEditorLayer::onCopyPartToOthers() {
 
     Ref<IconEditorLayer> self = this;
     PopupManager::get().quickPopup(
-        "Copiar parte",
-        fmt::format("Dejar las otras partes iguales a la <cy>parte {}</c>?\n"
-                    "Se reemplaza lo que tengan ahora.", m_currentPart),
-        "Cancelar", "Copiar",
+        tx("Copiar parte", "Copy Part"),
+        fmt::format(fmt::runtime(tx("Dejar las otras partes iguales a la <cy>parte {}</c>?\n"
+                                    "Se reemplaza lo que tengan ahora.",
+                                    "Make the other parts match <cy>part {}</c>?\n"
+                                    "Their current contents will be replaced.")), m_currentPart),
+        tx("Cancelar", "Cancel"), tx("Copiar", "Copy"),
         [self](FLAlertLayer*, bool confirmed) {
             if (!confirmed || paimon::isRuntimeShuttingDown() || !self) return;
             auto const* anatomy = anatomyFor(self->m_project.type);
@@ -2502,27 +2711,27 @@ void IconEditorLayer::onCopyPartToOthers() {
                     }
                 }
             });
-            self->setStatus("Partes copiadas.");
+            self->setStatus(tx("Partes copiadas.", "Parts copied."));
         }).showInstant();
 }
 
 void IconEditorLayer::onSaveStyle() {
     auto* piece = selectedPiece();
     if (!piece) {
-        setStatus("Elige una capa para guardar su pintura.", false);
+        setStatus(tx("Elige una capa para guardar su pintura.", "Select a layer to save its paint."), false);
         return;
     }
 
     auto fill = piece->fill;
     Ref<IconEditorLayer> self = this;
-    auto* popup = IconNamePopup::create("Nombre de la pintura", "Mi pintura",
+    auto* popup = IconNamePopup::create(tx("Nombre de la pintura", "Paint name"), tx("Mi pintura", "My paint"),
         fillTypeName(fill), [self, fill](std::string const& name) {
             if (paimon::isRuntimeShuttingDown() || !self) return;
             if (auto r = StyleStore::get().add(name, fill); !r) {
                 self->setStatus(r.unwrapErr(), false);
                 return;
             }
-            self->setStatus("Pintura guardada.");
+            self->setStatus(tx("Pintura guardada.", "Paint saved."));
         });
     if (popup) popup->show();
 }
@@ -2530,11 +2739,11 @@ void IconEditorLayer::onSaveStyle() {
 void IconEditorLayer::onApplyStyle() {
     auto const& styles = StyleStore::get().list();
     if (styles.empty()) {
-        setStatus("Todavia no has guardado ninguna pintura.", false);
+        setStatus(tx("Todavia no has guardado ninguna pintura.", "You haven't saved any paints yet."), false);
         return;
     }
     if (!selectedPiece()) {
-        setStatus("Elige una capa primero.", false);
+        setStatus(tx("Elige una capa primero.", "Select a layer first."), false);
         return;
     }
 
@@ -2550,11 +2759,11 @@ void IconEditorLayer::onApplyStyle() {
                 p->fill.outline = outline;
             });
             self->scheduleInspectorRebuild();
-            self->setStatus("Pintura aplicada.");
+            self->setStatus(tx("Pintura aplicada.", "Paint applied."));
         }, false});
     }
 
-    actions.push_back({"Borrar una guardada", "", [self] {
+    actions.push_back({tx("Borrar una guardada", "Delete saved"), "", [self] {
         if (!self) return;
         std::vector<IconActionSheet::Action> removals;
         for (auto const& style : StyleStore::get().list()) {
@@ -2565,17 +2774,17 @@ void IconEditorLayer::onApplyStyle() {
                     self->setStatus(r.unwrapErr(), false);
                     return;
                 }
-                self->setStatus("Pintura borrada.");
+                self->setStatus(tx("Pintura borrada.", "Paint deleted."));
             }, true});
         }
         if (auto* sheet = IconActionSheet::create(
-                "Borrar pintura guardada", std::move(removals))) {
+                tx("Borrar pintura guardada", "Delete Saved Paint"), std::move(removals))) {
             sheet->show();
         }
     }, true});
 
     if (auto* sheet = IconActionSheet::create(
-            "Pinturas guardadas", std::move(actions))) {
+            tx("Pinturas guardadas", "Saved Paints"), std::move(actions))) {
         sheet->show();
     }
 }
@@ -2583,23 +2792,23 @@ void IconEditorLayer::onApplyStyle() {
 void IconEditorLayer::onProjectMenu() {
     Ref<IconEditorLayer> self = this;
     std::vector<IconActionSheet::Action> actions{
-        {"Guardar ahora", "El icono se guarda solo, esto es por si acaso.",
+        {tx("Guardar ahora", "Save now"), tx("El icono se guarda solo, esto es por si acaso.", "The icon auto-saves; this is just in case."),
          [self] { if (self) self->saveProject(true); }, false},
-        {"Renombrar icono", "", [self] { if (self) self->onRename(); }, false},
-        {"Ajustar la vista", "Devuelve el zoom y el encuadre a como estaban.",
+        {tx("Renombrar icono", "Rename icon"), "", [self] { if (self) self->onRename(); }, false},
+        {tx("Ajustar la vista", "Reset view"), tx("Devuelve el zoom y el encuadre a como estaban.", "Resets zoom and pan."),
          [self] {
              if (!self || !self->m_canvas) return;
              self->m_canvas->resetView();
-             self->setStatus("Vista ajustada.");
+             self->setStatus(tx("Vista ajustada.", "View reset."));
          }, false},
-        {"Exportar o instalar", "Archivos del icono y copia a More Icons.",
+        {tx("Exportar o instalar", "Export or install"), tx("Archivos del icono y copia a More Icons.", "Icon files and More Icons copy."),
          [self] { if (self) self->onExport(); }, false},
-        {"Como funciona", "Guia rapida del creador.",
+        {tx("Como funciona", "How it works"), tx("Guia rapida del creador.", "Quick editor guide."),
          [] { if (auto* p = IconHelpPopup::create()) p->show(); }, false},
-        {"Borrar icono", "Elimina este icono para siempre.",
+        {tx("Borrar icono", "Delete icon"), tx("Elimina este icono para siempre.", "Permanently deletes this icon."),
          [self] { if (self) self->onDeleteProject(); }, true},
     };
-    if (auto* sheet = IconActionSheet::create("Opciones", std::move(actions))) {
+    if (auto* sheet = IconActionSheet::create(tx("Opciones", "Options"), std::move(actions))) {
         sheet->show();
     }
 }
@@ -2649,16 +2858,19 @@ void IconEditorLayer::maybeShowTour() {
     highlight({layout.workspaceCX - layout.canvasSide / 2.f,
                layout.canvasCY - layout.canvasSide / 2.f,
                layout.canvasSide, layout.canvasSide},
-              "Toca una capa para elegirla. Arrastra para moverla, las esquinas "
-              "la estiran y el tirador de arriba la gira.", true);
+              tx("Toca una capa para elegirla. Arrastra para moverla, las esquinas "
+                 "la estiran y el tirador de arriba la gira.",
+                 "Tap a layer to select it. Drag to move, use the corners "
+                 "to stretch and the top handle to rotate."), true);
 
     highlight({layout.scrollX, layout.chipsY, layout.scrollW,
                mkui::zoneChipsHeight(layout.scrollW,
                    static_cast<int>(visibleZones().size()))},
-              "Las zonas del icono.", true);
+              tx("Las zonas del icono.", "Icon zones."), true);
 
     highlight({layout.scrollX, layout.tabsY, layout.scrollW, kit::kTabBarHeight},
-              "Capas, pintura, forma y ajustes del icono.", true);
+              tx("Capas, pintura, forma y ajustes del icono.",
+                 "Layers, paint, shape and icon settings."), true);
 
     auto* menu = CCMenu::create();
     menu->setPosition({0.f, 0.f});
@@ -2676,7 +2888,7 @@ void IconEditorLayer::maybeShowTour() {
         menu->addChild(btn);
     }
 
-    if (auto* spr = ButtonSprite::create("Entendido", "goldFont.fnt",
+    if (auto* spr = ButtonSprite::create(tx("Entendido", "Got it"), "goldFont.fnt",
                                          "GJ_button_01.png", 0.8f)) {
         spr->setScale(0.6f);
         if (auto* btn = CCMenuItemExt::createSpriteExtra(spr,
@@ -2692,13 +2904,13 @@ void IconEditorLayer::maybeShowTour() {
 bool IconEditorLayer::saveProject(bool notify) {
     m_project.modifiedAt = nowUnixMs();
     if (auto r = IconProjectStore::get().saveProject(m_project); !r) {
-        setStatus("No se pudo guardar: " + r.unwrapErr(), false);
+        setStatus(std::string(tx("No se pudo guardar: ", "Could not save: ")) + r.unwrapErr(), false);
         return false;
     }
     m_dirty = false;
     m_autosaveCountdown = -1.f;
     IconThumbs::get().invalidate(m_project.id);
-    if (notify) setStatus("Guardado.");
+    if (notify) setStatus(tx("Guardado.", "Saved."));
     return true;
 }
 
@@ -2888,11 +3100,11 @@ void IconEditorLayer::onTry() {
 
 void IconEditorLayer::onApply() {
     if (m_compileBusy) {
-        setStatus("Un momento, todavia esta dibujando...");
+        setStatus(tx("Un momento, todavia esta dibujando...", "One moment, still rendering..."));
         return;
     }
     if (!saveProject(false)) return;
-    setStatus("Preparando el icono...");
+    setStatus(tx("Preparando el icono...", "Preparing icon..."));
     m_compileBusy = true;
 
     Ref<IconEditorLayer> self = this;
@@ -2901,7 +3113,7 @@ void IconEditorLayer::onApply() {
             if (paimon::isRuntimeShuttingDown() || !self) return;
             self->m_compileBusy = false;
             if (!result) {
-                self->setStatus("Error: " + result.unwrapErr(), false);
+                self->setStatus(std::string(tx("Error: ", "Error: ")) + result.unwrapErr(), false);
                 return;
             }
             self->m_project.hasBuiltOnce = true;
@@ -2912,11 +3124,11 @@ void IconEditorLayer::onApply() {
 
 void IconEditorLayer::onExport() {
     if (m_compileBusy) {
-        setStatus("Un momento, todavia esta dibujando...");
+        setStatus(tx("Un momento, todavia esta dibujando...", "One moment, still rendering..."));
         return;
     }
     if (!saveProject(false)) return;
-    setStatus("Generando los archivos...");
+    setStatus(tx("Generando los archivos...", "Generating files..."));
     m_compileBusy = true;
 
     Ref<IconEditorLayer> self = this;
@@ -2924,31 +3136,36 @@ void IconEditorLayer::onExport() {
         if (paimon::isRuntimeShuttingDown() || !self) return;
         self->m_compileBusy = false;
         if (!result) {
-            self->setStatus("Error: " + result.unwrapErr(), false);
+            self->setStatus(std::string(tx("Error: ", "Error: ")) + result.unwrapErr(), false);
             return;
         }
         self->m_project.hasBuiltOnce = true;
         self->m_project.lastBuiltAt = nowUnixMs();
-        self->setStatus("Archivos generados.");
+        self->setStatus(tx("Archivos generados.", "Files generated."));
 
         auto const* def = anatomyFor(self->m_project.type);
         std::string folder = def ? std::string(def->folderName) : "icon";
         std::string projectId = self->m_project.id;
 
         PopupManager::get().quickPopup(
-            "Exportar icono",
-            "Ya estan los archivos en SD, HD y UHD.\n"
-            "<cy>Carpeta</c>: abrelos para usarlos donde quieras.\n"
-            "<cg>More Icons</c>: los instala ahi para que el icono\n"
-            "siga funcionando aunque quites Paimbnails.",
-            "Carpeta", "More Icons",
+            tx("Exportar icono", "Export Icon"),
+            tx("Ya estan los archivos en SD, HD y UHD.\n"
+               "<cy>Carpeta</c>: abrelos para usarlos donde quieras.\n"
+               "<cg>More Icons</c>: los instala ahi para que el icono\n"
+               "siga funcionando aunque quites Paimbnails.",
+               "SD, HD and UHD files are ready.\n"
+               "<cy>Folder</c>: open them to use wherever you want.\n"
+               "<cg>More Icons</c>: installs them there so the icon\n"
+               "keeps working even if you remove Paimbnails."),
+            tx("Carpeta", "Folder"), "More Icons",
             [projectId, folder](FLAlertLayer*, bool toMoreIcons) {
                 auto outputDir = IconPaths::outputDir(projectId);
                 if (!toMoreIcons) {
 #if defined(GEODE_IS_MOBILE)
                     geode::utils::clipboard::write(paimon::paths::toUtf8(outputDir));
                     Notification::create(
-                        fmt::format("Exportado (ruta copiada): {}", paimon::paths::toUtf8(outputDir)),
+                        fmt::format(fmt::runtime(tx("Exportado (ruta copiada): {}", "Exported (path copied): {}")),
+                                    paimon::paths::toUtf8(outputDir)),
                         NotificationIcon::Success, 3.f)->show();
 #else
                     geode::utils::file::openFolder(paimon::paths::toSdkPath(outputDir));
@@ -2960,7 +3177,8 @@ void IconEditorLayer::onExport() {
                 std::error_code ec;
                 std::filesystem::create_directories(targetDir, ec);
                 if (ec) {
-                    Notification::create("No se pudo crear la carpeta de More Icons.",
+                    Notification::create(tx("No se pudo crear la carpeta de More Icons.",
+                                            "Could not create More Icons folder."),
                         NotificationIcon::Error, 3.f)->show();
                     return;
                 }
@@ -2976,10 +3194,12 @@ void IconEditorLayer::onExport() {
                 }
                 if (copied > 0) {
                     Notification::create(
-                        "Copiado a More Icons. Reinicia el juego para verlo alli.",
+                        tx("Copiado a More Icons. Reinicia el juego para verlo alli.",
+                           "Copied to More Icons. Restart the game to see it there."),
                         NotificationIcon::Success, 3.f)->show();
                 } else {
-                    Notification::create("No se pudo copiar a More Icons.",
+                    Notification::create(tx("No se pudo copiar a More Icons.",
+                                            "Could not copy to More Icons."),
                         NotificationIcon::Error, 3.f)->show();
                 }
             }).showInstant();

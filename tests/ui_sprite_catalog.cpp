@@ -56,30 +56,33 @@ bool test_classify_gameplay_sheet_wins() {
 }
 
 bool test_classify_curated_buttons() {
-    // botones curados de gj_gamesheet03 (hoja ui), con mayusculas reales.
+    // los curados son glifos (flechas, checks, tabs, select): iconos de boton,
+    // conservan su color original y nunca se pintan.
     CHECK(UiSpriteCatalog::classify("GJ_arrow_01_001.png", "GJ_GameSheet03")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("backarrowplain_01_001.png", "GJ_GameSheet03")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("GJ_checkon_001.png", "GJ_GameSheet03")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("GJ_tabon_001.png", "GJ_GameSheet03")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("GJ_chrsel_001.png", "GJ_GameSheet03")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("GJ_select_001.png", "GJ_GameSheet03")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     return true;
 }
 
 bool test_classify_button_tokens() {
-    // botones sueltos (pngs standalone, sin hoja): el token "button" manda.
+    // botones sueltos (pngs standalone, sin hoja): el token "button" manda,
+    // salvo las skins semanticas (01/02/05/06): su color ES el significado.
     CHECK(UiSpriteCatalog::classify("GJ_button_01-uhd.png", "")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("GJ_button_04-uhd.png", "")
         == SpriteKind::Button);
+    // un frame *Btn lleva el icono horneado en la base: no se pinta.
     CHECK(UiSpriteCatalog::classify("someBtnThing.png", "")
-        == SpriteKind::Button);
+        == SpriteKind::Other);
     return true;
 }
 
@@ -197,24 +200,28 @@ bool test_classify_content_baked_buttons_stay_vanilla() {
     CHECK(UiSpriteCatalog::classify("GJ_shardsBtn_001.png", "GJ_GameSheet03") == other);
     CHECK(UiSpriteCatalog::classify("gj_videoRewardBtn_001.png", "GJ_ShopSheet") == other);
 
-    // los botones de chrome con glifos (garage, daily, ach, etc.) ahora se clasifican como Button
-    // para tintar el marco mientras el glifo interior se protege via ClusterRole::Detail
-    CHECK(UiSpriteCatalog::classify("GJ_rateDiffBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_starBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_garageBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_checkpointBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_practiceBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_levelLeaderboardBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_achBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_adChestBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_dailyBtn_001.png", "GJ_GameSheet04") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_weeklyBtn_001.png", "GJ_GameSheet04") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_eventBtn_001.png", "GJ_GameSheet04") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_featuredBtn_001.png", "GJ_GameSheet04") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_mapPacksBtn_001.png", "GJ_GameSheet04") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_pathsBtn_001.png", "GJ_GameSheet04") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_highscoreBtn_001.png", "GJ_GameSheet04") == btn);
-    CHECK(UiSpriteCatalog::classify("worldLevelBtn_001.png", "WorldSheet") == btn);
+    // botones con el icono horneado en el frame (garage, daily, ach, etc.):
+    // pintar el marco recoloreaba el glifo, asi que el frame entero queda
+    // vainilla. solo las skins GJ_button_* sin glifo se pintan como Button.
+    CHECK(UiSpriteCatalog::classify("GJ_rateDiffBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_starBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_garageBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_checkpointBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_practiceBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_levelLeaderboardBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_achBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_adChestBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_dailyBtn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_weeklyBtn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_eventBtn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_featuredBtn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_mapPacksBtn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_pathsBtn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_highscoreBtn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("worldLevelBtn_001.png", "WorldSheet") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_creatorBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_playBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_optionsBtn_001.png", "GJ_GameSheet03") == other);
 
     // logos de marcas pegados (permanecen vainilla)
     CHECK(UiSpriteCatalog::classify("GJ_ngBtn_001.png", "GJ_GameSheet03") == other);
@@ -223,29 +230,27 @@ bool test_classify_content_baked_buttons_stay_vanilla() {
     CHECK(UiSpriteCatalog::classify("GJ_ncsLibraryBtn_001.png", "GJ_GameSheet03") == other);
     CHECK(UiSpriteCatalog::classify("GJ_everyplayBtn_001.png", "GJ_GameSheet03") == other);
 
-    // los botones estandar siguen siendo botones.
-    CHECK(UiSpriteCatalog::classify("GJ_unlockBtn_001.png", "GJ_GameSheet03") == btn);
-    // pestanas de garage: glifo blanco sobre cromo monocromo (verificado
-    // pixel a pixel). no son arte de jugador coloreado como garagebtn.
-    CHECK(UiSpriteCatalog::classify("gj_iconBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_iconBtn_off_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_shipBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_shipBtn_off_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_ballBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_birdBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_dartBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_robotBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_spiderBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_swingBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_swingBtn_off_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_jetpackBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_streakBtn_on_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("gj_streakBtn_off_001.png", "GJ_GameSheet03") == btn);
-    // colisiones de substring que deben seguir siendo botones: longbtn,
-    // songbtn y swingbtn contienen "ngbtn" pero no son el logo newgrounds.
+    // pestanas de garage y botones estandar con glifo: el icono es el frame.
+    CHECK(UiSpriteCatalog::classify("GJ_unlockBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_iconBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_iconBtn_off_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_shipBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_shipBtn_off_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_ballBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_birdBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_dartBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_robotBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_spiderBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_swingBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_swingBtn_off_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_jetpackBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_streakBtn_on_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_streakBtn_off_001.png", "GJ_GameSheet03") == other);
+    // longbtn es una base larga sin glifo (lleva la etiqueta encima): se pinta.
+    // el token ngbtn no debe confundirlo con el logo newgrounds (gj_ngbtn).
     CHECK(UiSpriteCatalog::classify("GJ_longBtn01_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_changeSongBtn_001.png", "GJ_GameSheet03") == btn);
-    CHECK(UiSpriteCatalog::classify("GJ_deleteSongBtn_001.png", "GJ_GameSheet03") == btn);
+    CHECK(UiSpriteCatalog::classify("GJ_changeSongBtn_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_deleteSongBtn_001.png", "GJ_GameSheet03") == other);
     return true;
 }
 
@@ -257,7 +262,8 @@ bool test_classify_menu_furniture() {
     CHECK(UiSpriteCatalog::classify("GJ_deleteIcon_001.png", "GJ_GameSheet03") == ui);
     CHECK(UiSpriteCatalog::classify("GJ_deleteAllIcon_001.png", "GJ_GameSheet03") == ui);
     CHECK(UiSpriteCatalog::classify("GJ_filterIcon_001.png", "GJ_GameSheet03") == ui);
-    CHECK(UiSpriteCatalog::classify("GJ_infoIcon_001.png", "GJ_GameSheet03") == ui);
+    // el glifo info lleva el azul como senal: icono de boton, sin pintar.
+    CHECK(UiSpriteCatalog::classify("GJ_infoIcon_001.png", "GJ_GameSheet03") == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("GJ_sortIcon_001.png", "GJ_GameSheet03") == ui);
     CHECK(UiSpriteCatalog::classify("GJ_sLikeIcon_001.png", "GJ_GameSheet03") == ui);
     CHECK(UiSpriteCatalog::classify("GJ_sRecentIcon_001.png", "GJ_GameSheet03") == ui);
@@ -282,13 +288,15 @@ bool test_classify_menu_furniture() {
     CHECK(UiSpriteCatalog::classify("secretDoor_open_001.png", "SecretSheet") == ui);
     CHECK(UiSpriteCatalog::classify("difficultySelected_001.png", "GJ_GameSheet03") == ui);
     // chrome standalone (.bro: slider::create, loading ui, page dots).
-    CHECK(UiSpriteCatalog::classify("sliderBar.png", "") == ui);
+    // los rellenos (sliderBar/progressBar) llevan color propio por metrica:
+    // el shader los dejaria sin su color, asi que quedan vainilla.
+    CHECK(UiSpriteCatalog::classify("sliderBar.png", "") == SpriteKind::Other);
     CHECK(UiSpriteCatalog::classify("slidergroove.png", "") == ui);
     CHECK(UiSpriteCatalog::classify("sliderthumb.png", "") == ui);
     CHECK(UiSpriteCatalog::classify("sliderthumbsel.png", "") == ui);
     CHECK(UiSpriteCatalog::classify("loadingCircle.png", "") == ui);
     CHECK(UiSpriteCatalog::classify("smallDot.png", "") == ui);
-    CHECK(UiSpriteCatalog::classify("GJ_progressBar_001.png", "") == ui);
+    CHECK(UiSpriteCatalog::classify("GJ_progressBar_001.png", "") == SpriteKind::Other);
     // lienzo de recolor en runtime (.bro: customsongwidget::addextravisuals
     // le aplica setcolor amarillo): pre-tintarlo seria doble tinte.
     CHECK(UiSpriteCatalog::classify("GJ_square07.png", "")
@@ -328,13 +336,13 @@ bool test_should_tint_legacy_everything_is_ui_only() {
     return true;
 }
 
-bool test_ui_sheet_unknown_frames_paint_as_menu_ui() {
-    // motor en vivo: en una hoja UI, lo no excluido es chrome y se pinta
-    // con la paleta; fuera de hoja UI lo desconocido sigue sin pintarse.
+bool test_ui_sheet_unknown_frames_stay_vanilla() {
+    // fail-closed: en una hoja UI, lo no listado no se pinta. el fallback
+    // generico a MenuUi arrastraba arte con significado no catalogado.
     auto ui = SpriteKind::MenuUi;
-    CHECK(UiSpriteCatalog::classify("someChromeThing_001.png", "GJ_GameSheet03") == ui);
-    CHECK(UiSpriteCatalog::classify("shopThing_001.png", "GJ_ShopSheet") == ui);
-    CHECK(UiSpriteCatalog::shouldTint(ui, TintScope::ButtonsAndMenuUi));
+    CHECK(UiSpriteCatalog::classify("someChromeThing_001.png", "GJ_GameSheet03") == SpriteKind::Other);
+    CHECK(UiSpriteCatalog::classify("shopThing_001.png", "GJ_ShopSheet") == SpriteKind::Other);
+    CHECK(!UiSpriteCatalog::shouldTint(SpriteKind::Other, TintScope::ButtonsAndMenuUi));
     CHECK(UiSpriteCatalog::classify("someChromeThing_001.png", "") == SpriteKind::Other);
     // el arte con significado dentro de la hoja UI sigue vainilla.
     auto other = SpriteKind::Other;
@@ -346,11 +354,35 @@ bool test_ui_sheet_unknown_frames_paint_as_menu_ui() {
     return true;
 }
 
+bool test_classify_semantic_identity_stays_vanilla() {
+    // identidad por color: skins semanticas, corazon de favorito, dorados
+    // de marco, rellenos y marcas nunca se remapean.
+    auto other = SpriteKind::Other;
+    CHECK(UiSpriteCatalog::classify("GJ_button_02_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_button_05-uhd.png", "") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_button_06-uhd.png", "") == other);
+    CHECK(UiSpriteCatalog::classify("gj_heartOn_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("gj_heartOff_001.png", "GJ_GameSheet04") == SpriteKind::MenuUi);
+    CHECK(UiSpriteCatalog::classify("GJ_commentTop_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_table_top_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("dailyLevelCorner_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("gj_eventCrown_001.png", "GJ_GameSheet04") == other);
+    CHECK(UiSpriteCatalog::classify("GJ_collectible_goldKey_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("exMark_001.png", "GJ_GameSheet03") == other);
+    CHECK(UiSpriteCatalog::classify("sliderBar2.png", "") == other);
+    return true;
+}
+
 bool test_standalone_button_gate() {
     // la puerta del exportador para pngs sueltos: el boton de menu pasa con
     // el alcance por defecto (buttonsonly), el arte de gameplay no.
-    auto btn = UiSpriteCatalog::classify("GJ_button_01-uhd.png", "");
+    auto btn = UiSpriteCatalog::classify("GJ_button_04-uhd.png", "");
     CHECK(btn == SpriteKind::Button);
+    // la skin semantica verde queda fuera de todo alcance.
+    auto semantic = UiSpriteCatalog::classify("GJ_button_01-uhd.png", "");
+    CHECK(semantic == SpriteKind::Other);
+    CHECK(!UiSpriteCatalog::shouldTint(semantic, TintScope::ButtonsOnly));
+    CHECK(!UiSpriteCatalog::shouldTint(semantic, TintScope::ButtonsAndMenuUi));
     CHECK(UiSpriteCatalog::shouldTint(btn, TintScope::ButtonsOnly));
 
     auto bg = UiSpriteCatalog::classify("gameBG_01_001-uhd.png", "");
@@ -381,7 +413,8 @@ int main() {
     RUN(test_classify_menu_furniture);
     RUN(test_should_tint_scopes);
     RUN(test_should_tint_legacy_everything_is_ui_only);
-    RUN(test_ui_sheet_unknown_frames_paint_as_menu_ui);
+    RUN(test_ui_sheet_unknown_frames_stay_vanilla);
+    RUN(test_classify_semantic_identity_stays_vanilla);
     RUN(test_standalone_button_gate);
 
     std::cout << ok << "/" << total << " OK\n";

@@ -20,6 +20,7 @@
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
@@ -51,6 +52,8 @@ namespace paimon::twitch {
 namespace ui = widgets;
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr float kMargin = 10.f;
 constexpr float kSideWidth = 198.f;
@@ -87,13 +90,13 @@ struct PrimaryAction {
 PrimaryAction primaryAction(
     bool web, bool webEnabled, bool inputsDirty, size_t connected, ConnectionState state) {
     if (web) {
-        return webEnabled ? PrimaryAction{"Apagar pagina", PrimaryTone::Red}
-                          : PrimaryAction{"Activar pagina", PrimaryTone::Green};
+        return webEnabled ? PrimaryAction{tx("Apagar pagina", "Disable page"), PrimaryTone::Red}
+                          : PrimaryAction{tx("Activar pagina", "Enable page"), PrimaryTone::Green};
     }
-    if (inputsDirty) return {"Guardar y conectar", PrimaryTone::Green};
-    if (connected > 0) return {"Pausar", PrimaryTone::Amber};
-    if (state == ConnectionState::Connecting) return {"Conectando...", PrimaryTone::Cyan};
-    return {"Conectar", PrimaryTone::Green};
+    if (inputsDirty) return {tx("Guardar y conectar", "Save & connect"), PrimaryTone::Green};
+    if (connected > 0) return {tx("Pausar", "Pause"), PrimaryTone::Amber};
+    if (state == ConnectionState::Connecting) return {tx("Conectando...", "Connecting..."), PrimaryTone::Cyan};
+    return {tx("Conectar", "Connect"), PrimaryTone::Green};
 }
 
 ui::Tone primaryTone(PrimaryTone tone) {
@@ -332,12 +335,12 @@ std::string timeAgo(int64_t receivedAt) {
     if (receivedAt <= 0) return {};
     int64_t secs = nowSeconds() - receivedAt;
     if (secs < 0) secs = 0;
-    if (secs < 60) return "hace " + std::to_string(secs) + "s";
+    if (secs < 60) return fmt::format(fmt::runtime(tx("hace {}s", "{}s ago")), secs);
     int64_t mins = secs / 60;
-    if (mins < 60) return "hace " + std::to_string(mins) + "m";
+    if (mins < 60) return fmt::format(fmt::runtime(tx("hace {}m", "{}m ago")), mins);
     int64_t hours = mins / 60;
-    if (hours < 24) return "hace " + std::to_string(hours) + "h";
-    return "hace " + std::to_string(hours / 24) + "d";
+    if (hours < 24) return fmt::format(fmt::runtime(tx("hace {}h", "{}h ago")), hours);
+    return fmt::format(fmt::runtime(tx("hace {}d", "{}d ago")), hours / 24);
 }
 
 std::string waitLabel(double seconds) {
@@ -483,7 +486,7 @@ void TwitchRequestsLayer::buildHeader() {
     }
 
     ui::ButtonSpec alerts;
-    alerts.label = "Avisos";
+    alerts.label = tx("Avisos", "Alerts");
     alerts.icon = "GJ_chatBtn_02_001.png";
     alerts.width = 62.f;
     alerts.fontScale = 0.34f;
@@ -497,7 +500,7 @@ void TwitchRequestsLayer::buildHeader() {
 
 #if defined(GEODE_IS_DESKTOP)
     ui::ButtonSpec overlay;
-    overlay.label = "Overlay OBS";
+    overlay.label = tx("Overlay OBS", "OBS Overlay");
     overlay.width = 74.f;
     overlay.fontScale = 0.32f;
     overlay.tone = ui::tone::violet;
@@ -518,11 +521,16 @@ void TwitchRequestsLayer::buildHeader() {
 
     if (auto* info = paimon::ui::makeInfoButton(
             "Level Requests",
-            "<cg>Como usar Level Requests:</c>\n"
-            "1. Elige plataforma arriba (Twitch, YouTube, Kick, TikTok o tu pagina Web) y escribe tu canal.\n"
-            "2. Pulsa <cg>Conectar</c>. Los pedidos llegan a la cola de la derecha.\n"
-            "3. Pulsa <cj>Jugar</c> o <cg>Enter</c> para abrir el siguiente nivel.\n"
-            "4. En <cy>Filtros</c> configuras dificultad, video obligatorio y bloqueos.",
+            tx("<cg>Como usar Level Requests:</c>\n"
+               "1. Elige plataforma arriba (Twitch, YouTube, Kick, TikTok o tu pagina Web) y escribe tu canal.\n"
+               "2. Pulsa <cg>Conectar</c>. Los pedidos llegan a la cola de la derecha.\n"
+               "3. Pulsa <cj>Jugar</c> o <cg>Enter</c> para abrir el siguiente nivel.\n"
+               "4. En <cy>Filtros</c> configuras dificultad, video obligatorio y bloqueos.",
+               "<cg>How to use Level Requests:</c>\n"
+               "1. Pick a platform above (Twitch, YouTube, Kick, TikTok, or Web page) and enter your channel.\n"
+               "2. Press <cg>Connect</c>. Requests arrive in the queue on the right.\n"
+               "3. Press <cj>Play</c> or <cg>Enter</c> to open the next level.\n"
+               "4. In <cy>Filters</c> you can set difficulty, required video, and blocks."),
             0.55f)) {
         info->setPosition({rightEdge - 10.f, titleY});
         menu->addChild(info);
@@ -530,7 +538,7 @@ void TwitchRequestsLayer::buildHeader() {
     }
 
     ui::ButtonSpec reconnect;
-    reconnect.label = "Reconectar";
+    reconnect.label = tx("Reconectar", "Reconnect");
     reconnect.icon = "GJ_updateBtn_001.png";
     reconnect.width = 82.f;
     reconnect.fontScale = 0.32f;
@@ -678,12 +686,12 @@ void TwitchRequestsLayer::buildSidePanel() {
     m_webUrlPlate->addChild(m_webUrlLabel, 1);
     m_restSlots.emplace_back(m_webUrlPlate, m_webUrlPlate->getPosition());
 
-    m_commandCaption = makeCaption("Comandos de esta plataforma");
+    m_commandCaption = makeCaption(tx("Comandos de esta plataforma", "Commands for this platform"));
     m_commandCaption->setPosition({kSidePad, commandCaptionY});
     panel->addChild(m_commandCaption, 2);
     m_restSlots.emplace_back(m_commandCaption, m_commandCaption->getPosition());
 
-    m_commandInput = TextInput::create(inner, "Vacio: !req (general)", "chatFont.fnt");
+    m_commandInput = TextInput::create(inner, tx("Vacio: !req (general)", "Empty: !req (global)"), "chatFont.fnt");
     if (m_commandInput) {
         m_commandInput->setMaxCharCount(400);
         m_commandInput->setString(manager.commandsSetting(platform));
@@ -704,7 +712,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     panel->addChild(m_webMenu, 5);
 
     ui::ButtonSpec copy;
-    copy.label = "Copiar link";
+    copy.label = tx("Copiar link", "Copy link");
     copy.width = halfW;
     copy.height = 22.f;
     copy.fontScale = 0.35f;
@@ -713,7 +721,7 @@ void TwitchRequestsLayer::buildSidePanel() {
         m_webMenu->addChild(button);
     }
     ui::ButtonSpec open;
-    open.label = "Abrir";
+    open.label = tx("Abrir", "Open");
     open.width = halfW;
     open.height = 22.f;
     open.fontScale = 0.35f;
@@ -734,7 +742,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     m_webVerificationMenu->setVisible(false);
     panel->addChild(m_webVerificationMenu, 5);
     ui::ButtonSpec verify;
-    verify.label = "Verificar cuenta";
+    verify.label = tx("Verificar cuenta", "Verify account");
     verify.width = inner - 26.f;
     verify.height = 20.f;
     verify.fontScale = 0.35f;
@@ -744,9 +752,11 @@ void TwitchRequestsLayer::buildSidePanel() {
         m_webVerificationMenu->addChild(button);
     }
     if (auto* info = paimon::ui::makeInfoButton(
-            "Verificacion de cuenta Paimbnails",
-            "Vincula tu cuenta de Geometry Dash con Paimbnails para autenticar tu pagina "
-            "publica (<cy>flozwer.org/request/...</c>) y habilitar el envio de feedback a los usuarios.",
+            tx("Verificacion de cuenta Paimbnails", "Paimbnails Account Verification"),
+            tx("Vincula tu cuenta de Geometry Dash con Paimbnails para autenticar tu pagina "
+               "publica (<cy>flozwer.org/request/...</c>) y habilitar el envio de feedback a los usuarios.",
+               "Link your Geometry Dash account with Paimbnails to authenticate your public "
+               "page (<cy>flozwer.org/request/...</c>) and enable sending feedback to users."),
             0.5f)) {
         info->setID("web-account-verification-info"_spr);
         m_webVerificationMenu->addChild(info);
@@ -756,7 +766,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     m_restSlots.emplace_back(m_webVerificationMenu, m_webVerificationMenu->getPosition());
 
     ui::ButtonSpec primary;
-    primary.label = "Conectar";
+    primary.label = tx("Conectar", "Connect");
     primary.width = inner;
     primary.height = 22.f;
     primary.fontScale = 0.4f;
@@ -769,7 +779,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     }
 
     ui::ButtonSpec queueToggle;
-    queueToggle.label = manager.isAccepting() ? "Abiertos" : "Cerrados";
+    queueToggle.label = manager.isAccepting() ? tx("Abiertos", "Open") : tx("Cerrados", "Closed");
     queueToggle.icon = manager.isAccepting() ? "GJ_completesIcon_001.png" : "GJ_lock_001.png";
     queueToggle.width = halfW;
     queueToggle.height = 20.f;
@@ -783,7 +793,7 @@ void TwitchRequestsLayer::buildSidePanel() {
     }
 
     ui::ButtonSpec order;
-    order.label = manager.isRandomOrder() ? "Orden: azar" : "Orden: llegada";
+    order.label = manager.isRandomOrder() ? tx("Orden: azar", "Order: random") : tx("Orden: llegada", "Order: FIFO");
     order.icon = "GJ_sortIcon_001.png";
     order.width = halfW;
     order.height = 20.f;
@@ -834,10 +844,10 @@ void TwitchRequestsLayer::buildStatsCard(CCNode* panel, float width) {
         return value;
     };
 
-    m_statReceived = makeStat("Recib.", 0, {210, 215, 230});
-    m_statPlayed = makeStat("Jugad.", 1, {120, 245, 150});
-    m_statSkipped = makeStat("Quit.", 2, {255, 150, 150});
-    m_statWait = makeStat("Espera", 3, kGold);
+    m_statReceived = makeStat(tx("Recib.", "Recv."), 0, {210, 215, 230});
+    m_statPlayed = makeStat(tx("Jugad.", "Played"), 1, {120, 245, 150});
+    m_statSkipped = makeStat(tx("Quit.", "Skip."), 2, {255, 150, 150});
+    m_statWait = makeStat(tx("Espera", "Wait"), 3, kGold);
 }
 
 void TwitchRequestsLayer::refreshStats() {
@@ -894,7 +904,7 @@ void TwitchRequestsLayer::buildQueuePanel() {
     float const tabsWidth = std::max(90.f, width - selectorW - addW - 26.f);
 
     m_viewTabs = ui::SegmentBar::create(
-        {{"Todos"}, {"Pend."}, {"Rev."}}, {tabsWidth, 20.f}, childTouchPrio(),
+        {{tx("Todos", "All")}, {tx("Pend.", "Pend.")}, {tx("Rev.", "Rev.")}}, {tabsWidth, 20.f}, childTouchPrio(),
         [this](int index) { this->onSelectView(index); }, ui::tone::cyan);
     if (m_viewTabs) {
         m_viewTabs->setPosition({8.f, height - 25.f});
@@ -915,7 +925,7 @@ void TwitchRequestsLayer::buildQueuePanel() {
     }
 
     ui::ButtonSpec selector;
-    selector.label = "Cola: Todas";
+    selector.label = tx("Cola: Todas", "Queue: All");
     selector.width = selectorW;
     selector.height = 20.f;
     selector.fontScale = 0.32f;
@@ -938,7 +948,7 @@ void TwitchRequestsLayer::buildQueuePanel() {
     }
     constexpr float kSearchScale = 0.78f;
     float const searchW = std::max(60.f, searchRight - searchLeft);
-    m_searchInput = TextInput::create(searchW / kSearchScale, "Buscar nombre, ID o usuario", "chatFont.fnt");
+    m_searchInput = TextInput::create(searchW / kSearchScale, tx("Buscar nombre, ID o usuario", "Search name, ID, or user"), "chatFont.fnt");
     if (m_searchInput) {
         paimon::ui::enableUnicodeTextInput(m_searchInput, CommonFilter::Text);
         m_searchInput->setMaxCharCount(60);
@@ -958,7 +968,7 @@ void TwitchRequestsLayer::buildQueuePanel() {
     }
 
     ui::ButtonSpec sweep;
-    sweep.label = "Limpiar";
+    sweep.label = tx("Limpiar", "Clear");
     sweep.width = sweepWidth;
     sweep.height = 19.f;
     sweep.fontScale = 0.32f;
@@ -1053,7 +1063,7 @@ void TwitchRequestsLayer::refreshNowPlaying() {
     m_nowPlaying->setVisible(true);
     m_lastQueueText.clear();
 
-    auto const text = fmt::format("Ultimo: {}  @{}",
+    auto const text = fmt::format(fmt::runtime(tx("Ultimo: {}  @{}", "Last: {}  @{}")),
         name.empty() ? fmt::format("ID {}", level) : shorten(name, 20),
         shorten(requester, 11));
     m_nowPlayingLabel->setString(text.c_str());
@@ -1110,7 +1120,7 @@ void TwitchRequestsLayer::buildFooter() {
     std::vector<Entry> entries;
 
     ui::ButtonSpec next;
-    next.label = "Jugar siguiente";
+    next.label = tx("Jugar siguiente", "Play next");
     next.icon = "edit_upBtn_001.png";
     next.iconRotation = 90.f;
     next.badge = "Enter";
@@ -1121,7 +1131,7 @@ void TwitchRequestsLayer::buildFooter() {
     entries.push_back({next, [this] { this->onPlayNext(); }, "request-play-next"});
 
     ui::ButtonSpec openGD;
-    openGD.label = "Abrir en GD";
+    openGD.label = tx("Abrir en GD", "Open in GD");
     openGD.icon = "GJ_playBtn2_001.png";
     openGD.width = 96.f;
     openGD.height = 24.f;
@@ -1130,7 +1140,7 @@ void TwitchRequestsLayer::buildFooter() {
     entries.push_back({openGD, [this] { this->onOpenAllPendingInGD(); }, "request-open-gd", true});
 
     ui::ButtonSpec manage;
-    manage.label = "Herramientas";
+    manage.label = tx("Herramientas", "Tools");
     manage.icon = "GJ_hammerIcon_001.png";
     manage.width = 96.f;
     manage.height = 24.f;
@@ -1139,7 +1149,7 @@ void TwitchRequestsLayer::buildFooter() {
     entries.push_back({manage, [this] { this->onQueueTools(true); }, "request-queue-tools"});
 
     ui::ButtonSpec filters;
-    filters.label = "Filtros";
+    filters.label = tx("Filtros", "Filters");
     filters.icon = "GJ_filterIcon_001.png";
     filters.width = 80.f;
     filters.height = 24.f;
@@ -1148,7 +1158,7 @@ void TwitchRequestsLayer::buildFooter() {
     entries.push_back({filters, [this] { this->onFilters(); }, "request-filters"});
 
     ui::ButtonSpec sources;
-    sources.label = "Origenes";
+    sources.label = tx("Origenes", "Sources");
     sources.icon = "GJ_menuBtn_001.png";
     sources.width = 86.f;
     sources.height = 24.f;
@@ -1231,7 +1241,7 @@ void TwitchRequestsLayer::refreshStatus() {
 
     if (m_webUrlLabel && web) {
         auto const url = manager.webUrl();
-        m_webUrlLabel->setString(url.empty() ? "flozwer.org/request/<tu usuario>" : url.c_str());
+        m_webUrlLabel->setString(url.empty() ? tx("flozwer.org/request/<tu usuario>", "flozwer.org/request/<your user>") : url.c_str());
         m_webUrlLabel->limitLabelWidth(kSideWidth - 2.f * kSidePad - 10.f, 0.4f, 0.22f);
         m_webUrlLabel->setColor(url.empty() ? kDesc : kGold);
     }
@@ -1240,14 +1250,14 @@ void TwitchRequestsLayer::refreshStatus() {
         std::string hint;
         if (web) {
             hint = manager.webEnabled()
-                ? "Comparte tu link: entra en tu cola web"
-                : "Activa la pagina para recibir desde web";
+                ? tx("Comparte tu link: entra en tu cola web", "Share your link: feeds your web queue")
+                : tx("Activa la pagina para recibir desde web", "Enable page to receive web requests");
         } else if (manager.isActive(platform)) {
             auto const& config = manager.routing().platforms[static_cast<size_t>(platform)];
-            hint = config.commandsEnabled ? fmt::format("{} <ID> <nota>", firstCommand())
-                : "Comandos apagados; usa canjes en Origenes";
+            hint = config.commandsEnabled ? fmt::format(fmt::runtime(tx("{} <ID> <nota>", "{} <ID> <note>")), firstCommand())
+                : tx("Comandos apagados; usa canjes en Origenes", "Commands off; use redeems in Sources");
         } else {
-            hint = fmt::format("Vacio: {} no se escucha", platformName(platform));
+            hint = fmt::format(fmt::runtime(tx("Vacio: {} no se escucha", "Empty: {} not listening")), platformName(platform));
         }
         m_hintLabel->setString(hint.c_str());
         m_hintLabel->limitLabelWidth(kSideWidth - 2.f * kSidePad, kHintScale, 0.22f);
@@ -1262,9 +1272,9 @@ void TwitchRequestsLayer::refreshQueueHeader() {
 
     if (m_viewTabs) {
         std::array<std::string, 3> const labels{
-            fmt::format("Todos {}", total),
-            fmt::format("Pend. {}", pending),
-            fmt::format("Rev. {}", reviewed),
+            fmt::format(fmt::runtime(tx("Todos {}", "All {}")), total),
+            fmt::format(fmt::runtime(tx("Pend. {}", "Pend. {}")), pending),
+            fmt::format(fmt::runtime(tx("Rev. {}", "Rev. {}")), reviewed),
         };
         for (int index = 0; index < 3; ++index) {
             auto& last = m_lastViewLabels[static_cast<size_t>(index)];
@@ -1275,12 +1285,12 @@ void TwitchRequestsLayer::refreshQueueHeader() {
     }
 
     if (m_queueLabel) {
-        auto text = fmt::format("{} pend.  |  {}/{}",
+        auto text = fmt::format(fmt::runtime(tx("{} pend.  |  {}/{}", "{} pend.  |  {}/{}")),
             pending, manager.requestCount(), manager.maxQueueSize());
         if (auto summary = filterSummary(manager.filters()); !summary.empty()) {
             text += "  |  " + summary;
             if (manager.filters().hasLevelFilters()) {
-                text += fmt::format(" ({} oc.)", manager.filteredCount());
+                text += fmt::format(fmt::runtime(tx(" ({} oc.)", " ({} hid.)")), manager.filteredCount());
             }
         }
         bool const sharing = m_nowPlaying && m_nowPlaying->isVisible();
@@ -1295,13 +1305,15 @@ void TwitchRequestsLayer::refreshQueueHeader() {
     }
 
     if (m_queueSelectBtn) {
-        auto name = manager.selectedQueue().empty() ? "Todas" : manager.selectedQueue();
-        ui::setLabel(m_queueSelectBtn, "Cola: " + shorten(name, 12));
+        auto name = manager.selectedQueue().empty() ? std::string(tx("Todas", "All")) : manager.selectedQueue();
+        ui::setLabel(m_queueSelectBtn, std::string(tx("Cola: ", "Queue: ")) + shorten(name, 12));
     }
 
     if (m_sweepBtn && m_lastReviewed != reviewed) {
         m_lastReviewed = reviewed;
-        ui::setLabel(m_sweepBtn, reviewed > 0 ? fmt::format("Limpiar ({})", reviewed) : "Limpiar");
+        ui::setLabel(m_sweepBtn, reviewed > 0
+            ? fmt::format(fmt::runtime(tx("Limpiar ({})", "Clear ({})")), reviewed)
+            : std::string(tx("Limpiar", "Clear")));
         ui::setMuted(m_sweepBtn, reviewed == 0);
         ui::setTone(m_sweepBtn, reviewed > 0 ? ui::tone::red : ui::tone::slate);
     }
@@ -1319,7 +1331,7 @@ void TwitchRequestsLayer::refreshSideButtons() {
         bool const accepting = manager.isAccepting();
         bool const first = !m_lastAccepting.has_value();
         m_lastAccepting = accepting;
-        ui::setLabel(m_queueBtn, accepting ? "Abiertos" : "Cerrados");
+        ui::setLabel(m_queueBtn, accepting ? tx("Abiertos", "Open") : tx("Cerrados", "Closed"));
         ui::setIcon(m_queueBtn, accepting ? "GJ_completesIcon_001.png" : "GJ_lock_001.png");
         ui::setTone(m_queueBtn, accepting ? ui::tone::green : ui::tone::red);
         if (!first) ui::bounce(m_queueBtn);
@@ -1328,7 +1340,7 @@ void TwitchRequestsLayer::refreshSideButtons() {
     if (m_orderBtn && m_lastRandomOrder != manager.isRandomOrder()) {
         bool const first = !m_lastRandomOrder.has_value();
         m_lastRandomOrder = manager.isRandomOrder();
-        ui::setLabel(m_orderBtn, *m_lastRandomOrder ? "Orden: azar" : "Orden: llegada");
+        ui::setLabel(m_orderBtn, *m_lastRandomOrder ? tx("Orden: azar", "Order: random") : tx("Orden: llegada", "Order: FIFO"));
         ui::setTone(m_orderBtn, *m_lastRandomOrder ? ui::tone::violet : ui::tone::cyan);
         if (!first) ui::bounce(m_orderBtn);
     }
@@ -1369,10 +1381,10 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
         breathe(deco, 0.64f, 0.72f, 1.3f);
     }
 
-    char const* emptyText = searching ? "Sin coincidencias"
-        : (allFiltered ? "Nada pasa el filtro"
-            : (emptyView ? (m_requestView == RequestView::Pending ? "Sin pendientes" : "Sin revisados")
-                : "Todavia no hay requests"));
+    char const* emptyText = searching ? tx("Sin coincidencias", "No matches")
+        : (allFiltered ? tx("Nada pasa el filtro", "Nothing passes filters")
+            : (emptyView ? (m_requestView == RequestView::Pending ? tx("Sin pendientes", "No pending requests") : tx("Sin revisados", "No reviewed requests"))
+                : tx("Todavia no hay requests", "No requests yet")));
     auto* empty = CCLabelBMFont::create(emptyText, "bigFont.fnt");
     empty->setScale(0.42f);
     empty->setColor({220, 225, 240});
@@ -1383,13 +1395,13 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
     auto& manager = TwitchRequestManager::get();
     std::string hintText;
     if (searching) {
-        hintText = fmt::format("Nada coincide con \"{}\"", shorten(m_searchQuery, 18));
+        hintText = fmt::format(fmt::runtime(tx("Nada coincide con \"{}\"", "Nothing matches \"{}\"")), shorten(m_searchQuery, 18));
     } else if (allFiltered) {
-        hintText = fmt::format("{} pedidos ocultos por los filtros", manager.filteredCount());
+        hintText = fmt::format(fmt::runtime(tx("{} pedidos ocultos por los filtros", "{} requests hidden by filters")), manager.filteredCount());
     } else if (emptyView) {
-        hintText = "Cambia de pestaña para ver el resto";
+        hintText = tx("Cambia de pestaña para ver el resto", "Switch tabs to see the rest");
     } else {
-        hintText = fmt::format("Escribe {} y una ID en tu chat o agrega uno", firstCommand());
+        hintText = fmt::format(fmt::runtime(tx("Escribe {} y una ID en tu chat o agrega uno", "Type {} and an ID in chat or add one")), firstCommand());
     }
     auto* hint = CCLabelBMFont::create(hintText.c_str(), "chatFont.fnt");
     hint->setScale(0.42f);
@@ -1404,19 +1416,19 @@ void TwitchRequestsLayer::buildEmptyState(bool searching, bool allFiltered, bool
     spec.fontScale = 0.36f;
     std::function<void()> action;
     if (searching) {
-        spec.label = "Limpiar busqueda";
+        spec.label = tx("Limpiar busqueda", "Clear search");
         spec.tone = ui::tone::slate;
         action = [this] { this->onClearSearch(); };
     } else if (allFiltered) {
-        spec.label = "Ver filtros";
+        spec.label = tx("Ver filtros", "View filters");
         spec.tone = ui::tone::blue;
         action = [this] { this->onFilters(); };
     } else if (emptyView) {
-        spec.label = "Ver todos";
+        spec.label = tx("Ver todos", "View all");
         spec.tone = ui::tone::cyan;
         action = [this] { this->onSelectView(0); };
     } else {
-        spec.label = "Agregar nivel";
+        spec.label = tx("Agregar nivel", "Add level");
         spec.icon = "GJ_plusBtn_001.png";
         spec.tone = ui::tone::green;
         action = [this] { this->onQueueTools(false); };
@@ -1611,17 +1623,17 @@ CCNode* TwitchRequestsLayer::buildRow(
 
     std::string name = brief && brief->found
         ? brief->name
-        : (brief ? "Nivel no encontrado" : "Cargando...");
+        : (brief ? std::string(tx("Nivel no encontrado", "Level not found")) : std::string(tx("Cargando...", "Loading...")));
     float const nameY = kRowHeight - 13.f;
 
     // Reserve small room at right edge of line 1 for status tags (SIGUIENTE / FIJADO / VIDEO).
     std::string badgeText;
     ccColor3B badgeColor = kGold;
     if (isNext) {
-        badgeText = "[SIGUIENTE]";
+        badgeText = tx("[SIGUIENTE]", "[NEXT]");
         badgeColor = kNextBar;
     } else if (request.pinned && !request.played) {
-        badgeText = "[FIJADO]";
+        badgeText = tx("[FIJADO]", "[PINNED]");
         badgeColor = kGold;
     } else if (!request.videoUrl.empty()) {
         badgeText = "[VIDEO]";
@@ -1659,7 +1671,7 @@ CCNode* TwitchRequestsLayer::buildRow(
     if (brief && !brief->author.empty()) {
         auto* authorLabel = CCLabelBMFont::create("", "goldFont.fnt");
         authorLabel->setAnchorPoint({0.f, 0.5f});
-        if (fitLabel(authorLabel, "por " + brief->author, textRight - authorX, 0.31f)) {
+        if (fitLabel(authorLabel, std::string(tx("por ", "by ")) + brief->author, textRight - authorX, 0.31f)) {
             authorLabel->setPosition({authorX, metaY});
             row->addChild(authorLabel, 2);
         }
@@ -1669,7 +1681,7 @@ CCNode* TwitchRequestsLayer::buildRow(
     auto requesterText = "@" + shorten(
         request.requester, request.platform == Platform::Web ? 11 : 14);
     if (request.platform == Platform::Web) {
-        requesterText += request.requesterVerified ? " [V]" : " [NV]";
+        requesterText += request.requesterVerified ? " [V]" : tx(" [NV]", " [UV]");
     }
     auto* requesterLabel = CCLabelBMFont::create(requesterText.c_str(), "bigFont.fnt");
     requesterLabel->setAnchorPoint({0.f, 0.5f});
@@ -1754,7 +1766,7 @@ void TwitchRequestsLayer::onPrimary() {
     }
 
     bool const dirty = inputsDiffer();
-    auto const missing = fmt::format("Escribe tu canal de {}", platformName(platform));
+    auto const missing = fmt::format(fmt::runtime(tx("Escribe tu canal de {}", "Enter your {} channel")), platformName(platform));
 
     if (dirty) {
         applyInputs();
@@ -1766,7 +1778,7 @@ void TwitchRequestsLayer::onPrimary() {
         manager.setLive(true);
         manager.restart();
         PaimonNotify::show(
-            fmt::format("Conectando {} chat(s)...", manager.activeCount()),
+            fmt::format(fmt::runtime(tx("Conectando {} chat(s)...", "Connecting {} chat(s)...")), manager.activeCount()),
             NotificationIcon::Info);
         refreshStatus();
         return;
@@ -1774,7 +1786,7 @@ void TwitchRequestsLayer::onPrimary() {
 
     if (manager.connectedCount() > 0 || manager.state(platform) == ConnectionState::Connecting) {
         manager.setLive(false);
-        PaimonNotify::show("Chats pausados", NotificationIcon::Info);
+        PaimonNotify::show(tx("Chats pausados", "Chats paused"), NotificationIcon::Info);
         refreshStatus();
         return;
     }
@@ -1806,7 +1818,7 @@ void TwitchRequestsLayer::applyPlatformSkin(bool animate) {
     if (m_titleIcon) tintTo(m_titleIcon, platformAccent(platform));
     if (m_platformTabs) m_platformTabs->select(static_cast<int>(platform), animate);
     if (m_channelCaption) {
-        m_channelCaption->setString(web ? "Tu pagina publica" : platformFieldName(platform));
+        m_channelCaption->setString(web ? tx("Tu pagina publica", "Your public page") : platformFieldName(platform));
     }
 
     if (m_channelInput) {
@@ -1848,7 +1860,7 @@ void TwitchRequestsLayer::onToggleQueue() {
     auto& manager = TwitchRequestManager::get();
     manager.setAccepting(!manager.isAccepting());
     PaimonNotify::show(
-        manager.isAccepting() ? "Requests abiertos: se reciben niveles" : "Requests cerrados: no entran niveles nuevos",
+        manager.isAccepting() ? tx("Requests abiertos: se reciben niveles", "Requests open: accepting levels") : tx("Requests cerrados: no entran niveles nuevos", "Requests closed: not accepting new levels"),
         manager.isAccepting() ? NotificationIcon::Success : NotificationIcon::Warning);
     refreshStatus();
 }
@@ -1857,7 +1869,7 @@ void TwitchRequestsLayer::onToggleOrder() {
     auto& manager = TwitchRequestManager::get();
     manager.setRandomOrder(!manager.isRandomOrder());
     PaimonNotify::show(
-        manager.isRandomOrder() ? "Siguiente nivel: al azar" : "Siguiente nivel: por orden de llegada",
+        manager.isRandomOrder() ? tx("Siguiente nivel: al azar", "Next level: random") : tx("Siguiente nivel: por orden de llegada", "Next level: first come, first served"),
         NotificationIcon::Info);
     scheduleRebuild();
     refreshStatus();
@@ -1869,7 +1881,7 @@ void TwitchRequestsLayer::onToggleWebPage() {
     if (enable) manager.setLive(true);
     manager.setWebEnabled(enable);
     PaimonNotify::show(
-        enable ? "Abriendo tu pagina de requests..." : "Pagina de requests apagada",
+        enable ? tx("Abriendo tu pagina de requests...", "Opening your requests page...") : tx("Pagina de requests apagada", "Requests page disabled"),
         enable ? NotificationIcon::Info : NotificationIcon::Warning);
     refreshStatus();
 }
@@ -1878,18 +1890,18 @@ void TwitchRequestsLayer::onCopyWebUrl() {
     auto const url = TwitchRequestManager::get().webUrl();
     if (url.empty()) {
         PaimonNotify::show(
-            "Enciende la pagina para tener tu link", NotificationIcon::Warning);
+            tx("Enciende la pagina para tener tu link", "Enable the page to get your link"), NotificationIcon::Warning);
         return;
     }
     geode::utils::clipboard::write("https://" + url);
-    PaimonNotify::show("Link copiado: " + url, NotificationIcon::Success);
+    PaimonNotify::show(std::string(tx("Link copiado: ", "Link copied: ")) + url, NotificationIcon::Success);
 }
 
 void TwitchRequestsLayer::onOpenWebUrl() {
     auto const url = TwitchRequestManager::get().webUrl();
     if (url.empty()) {
         PaimonNotify::show(
-            "Enciende la pagina para tener tu link", NotificationIcon::Warning);
+            tx("Enciende la pagina para tener tu link", "Enable the page to get your link"), NotificationIcon::Warning);
         return;
     }
     web::openLinkInBrowser("https://" + url);
@@ -1932,11 +1944,11 @@ void TwitchRequestsLayer::onPlayNext() {
     auto& manager = TwitchRequestManager::get();
     auto index = manager.nextPendingIndex();
     if (!index) {
-        char const* reason = "No quedan pedidos sin revisar";
+        char const* reason = tx("No quedan pedidos sin revisar", "No unreviewed requests left");
         if (manager.selectedRequestCount() == 0) {
-            reason = "No hay requests";
+            reason = tx("No hay requests", "No requests");
         } else if (manager.filteredCount() > 0) {
-            reason = "Lo que queda esta fuera del filtro";
+            reason = tx("Lo que queda esta fuera del filtro", "Remaining requests are filtered out");
         }
         PaimonNotify::show(reason, NotificationIcon::Info);
         return;
@@ -1947,7 +1959,7 @@ void TwitchRequestsLayer::onPlayNext() {
 void TwitchRequestsLayer::onOpenAllPendingInGD() {
     auto const ids = TwitchRequestManager::get().pendingLevelIDs();
     if (ids.empty()) {
-        PaimonNotify::show("No hay niveles pendientes para abrir", NotificationIcon::Info);
+        PaimonNotify::show(tx("No hay niveles pendientes para abrir", "No pending levels to open"), NotificationIcon::Info);
         return;
     }
     std::string idList;
@@ -1993,17 +2005,17 @@ void TwitchRequestsLayer::onSweepReviewed() {
     auto& manager = TwitchRequestManager::get();
     auto const count = manager.reviewedCount();
     if (count == 0) {
-        PaimonNotify::show("No hay requests revisados para limpiar", NotificationIcon::Info);
+        PaimonNotify::show(tx("No hay requests revisados para limpiar", "No reviewed requests to clear"), NotificationIcon::Info);
         return;
     }
     Ref<TwitchRequestsLayer> self = this;
-    geode::createQuickPopup("Limpiar revisados",
-        fmt::format("Eliminar <cy>{}</c> requests revisados?\nLos pendientes se conservan.", count),
-        "Cancelar", "Limpiar", [self](auto, bool confirmed) {
+    geode::createQuickPopup(tx("Limpiar revisados", "Clear reviewed"),
+        fmt::format(fmt::runtime(tx("Eliminar <cy>{}</c> requests revisados?\nLos pendientes se conservan.", "Delete <cy>{}</c> reviewed requests?\nPending ones are kept.")), count),
+        tx("Cancelar", "Cancel"), tx("Limpiar", "Clear"), [self](auto, bool confirmed) {
             if (!confirmed || !self->getParent()) return;
             auto const removed = TwitchRequestManager::get().removeReviewed();
             PaimonNotify::show(
-                fmt::format("{} requests revisados eliminados", removed), NotificationIcon::Success);
+                fmt::format(fmt::runtime(tx("{} requests revisados eliminados", "Removed {} reviewed requests")), removed), NotificationIcon::Success);
             self->scheduleRebuild();
         });
 }
@@ -2042,11 +2054,16 @@ bool TwitchRequestsLayer::scrollWheel(float x, float y) {
 TwitchRequestsLayer::~TwitchRequestsLayer() = default;
 
 void TwitchRequestsLayer::onExit() {
+    paimon::ui::unfocusGeodeTextInputsRecursive(this);
+    CCLayer::onExit();
+}
+
+void TwitchRequestsLayer::cleanup() {
     paimon::ui::detachGeodeTextInputsRecursive(this);
     m_channelInput = nullptr;
     m_commandInput = nullptr;
     m_searchInput = nullptr;
-    CCLayer::onExit();
+    CCLayer::cleanup();
 }
 
 void TwitchRequestsLayer::keyBackClicked() {
@@ -2082,7 +2099,7 @@ void TwitchRequestsLayer::toggleReviewed(int64_t entryID) {
     bool const next = !requests[*index].played;
     manager.setReviewed(*index, next);
     PaimonNotify::show(
-        next ? "Marcado como revisado" : "Marcado como pendiente",
+        next ? tx("Marcado como revisado", "Marked as reviewed") : tx("Marcado como pendiente", "Marked as pending"),
         NotificationIcon::Info);
     scheduleRebuild();
 }
@@ -2129,7 +2146,7 @@ void TwitchRequestsLayer::showUndo(LevelRequest request, size_t index, std::stri
     }
 
     auto* label = CCLabelBMFont::create(
-        fmt::format("Eliminado: {}", shorten(name, 22)).c_str(), "bigFont.fnt");
+        fmt::format(fmt::runtime(tx("Eliminado: {}", "Removed: {}")), shorten(name, 22)).c_str(), "bigFont.fnt");
     label->setAnchorPoint({0.f, 0.5f});
     label->limitLabelWidth(width - 104.f, 0.32f, 0.2f);
     label->setPosition({10.f, height / 2.f + 0.5f});
@@ -2142,7 +2159,7 @@ void TwitchRequestsLayer::showUndo(LevelRequest request, size_t index, std::stri
     toast->addChild(menu, 3);
 
     ui::ButtonSpec undo;
-    undo.label = "Deshacer";
+    undo.label = tx("Deshacer", "Undo");
     undo.icon = "GJ_undoBtn_001.png";
     undo.width = 80.f;
     undo.height = 20.f;
@@ -2186,11 +2203,11 @@ void TwitchRequestsLayer::onUndo() {
     auto entry = std::move(*m_undo);
     hideUndo();
     if (TwitchRequestManager::get().restore(std::move(entry.request), entry.index)) {
-        PaimonNotify::show("Request restaurado", NotificationIcon::Success);
+        PaimonNotify::show(tx("Request restaurado", "Request restored"), NotificationIcon::Success);
         scheduleRebuild();
         return;
     }
-    PaimonNotify::show("No se pudo restaurar: cola llena o nivel repetido", NotificationIcon::Warning);
+    PaimonNotify::show(tx("No se pudo restaurar: cola llena o nivel repetido", "Could not restore: queue full or duplicate level"), NotificationIcon::Warning);
 }
 
 } // namespace paimon::twitch

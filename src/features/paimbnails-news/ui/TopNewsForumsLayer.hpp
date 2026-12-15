@@ -31,6 +31,7 @@ private:
     bool init(SelectChannelCallback onSelectChannel);
     ~TopNewsForumsLayer() override;
     void onExit() override;
+    void cleanup() override;
     void onEnterTransitionDidFinish() override;
     void keyBackClicked() override;
 

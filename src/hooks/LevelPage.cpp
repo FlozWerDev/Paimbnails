@@ -43,6 +43,7 @@ class $modify(PaimonLevelPage, LevelPage) {
         return true;
     }
 
+#if !defined(GEODE_IS_IOS)
     $override
     void playStep2() {
         // officials and custom pages release the preview before loadMusic;
@@ -50,6 +51,7 @@ class $modify(PaimonLevelPage, LevelPage) {
         AudioContextCoordinator::get().prepareGameplayAudio(m_level);
         LevelPage::playStep2();
     }
+#endif
 
     $override
     void updateDynamicPage(GJGameLevel* level) {
@@ -98,10 +100,11 @@ class $modify(PaimonLevelPage, LevelPage) {
 
             int capturedLevelID = thumbnailId;
             int token = ++m_fields->m_cycleToken;
-            Ref<LevelPage> safeRef = this;
+            WeakRef<PaimonLevelPage> safeRef = this;
             ThumbnailAPI::get().getThumbnails(capturedLevelID, [safeRef, capturedLevelID, token](bool success, std::vector<ThumbnailAPI::ThumbnailInfo> const& thumbs) {
-                auto* self = static_cast<PaimonLevelPage*>(safeRef.data());
-                if (!self->getParent() || self->m_fields->m_cycleToken != token || self->m_fields->m_levelID != capturedLevelID) return;
+                auto ref = safeRef.lock();
+                auto* self = static_cast<PaimonLevelPage*>(ref.data());
+                if (!self || !self->getParent() || self->m_fields->m_cycleToken != token || self->m_fields->m_levelID != capturedLevelID) return;
 
                 if (success && !thumbs.empty()) {
                     self->m_fields->m_thumbnails = thumbs;
@@ -115,8 +118,9 @@ class $modify(PaimonLevelPage, LevelPage) {
 
                 std::string fileName = fmt::format("{}.png", capturedLevelID);
                 ThumbnailLoader::get().requestLoad(capturedLevelID, fileName, [safeRef, capturedLevelID](CCTexture2D* tex, bool loadSuccess) {
-                    auto* self = static_cast<PaimonLevelPage*>(safeRef.data());
-                    if (!self->getParent() || self->m_fields->m_levelID != capturedLevelID) return;
+                    auto ref = safeRef.lock();
+                    auto* self = static_cast<PaimonLevelPage*>(ref.data());
+                    if (!self || !self->getParent() || self->m_fields->m_levelID != capturedLevelID) return;
                     if (loadSuccess && tex) self->applyThumbnail(tex);
                 }, ThumbnailLoader::PriorityHero, false, ThumbnailLoader::Quality::High);
             });
@@ -152,10 +156,11 @@ class $modify(PaimonLevelPage, LevelPage) {
             url += fmt::format("{}_pv={}", sep, m_fields->m_thumbnails[index].id);
         }
         int attemptIndex = index;
-        Ref<LevelPage> safeRef = this;
+        WeakRef<PaimonLevelPage> safeRef = this;
         ThumbnailLoader::get().requestUrlLoad(url, [safeRef, capturedLevelID, token, attemptIndex](CCTexture2D* tex, bool success) {
-            auto* self = static_cast<PaimonLevelPage*>(safeRef.data());
-            if (!self->getParent() || self->m_fields->m_cycleToken != token || self->m_fields->m_levelID != capturedLevelID) return;
+            auto ref = safeRef.lock();
+            auto* self = static_cast<PaimonLevelPage*>(ref.data());
+            if (!self || !self->getParent() || self->m_fields->m_cycleToken != token || self->m_fields->m_levelID != capturedLevelID) return;
             if (success && tex) {
                 self->m_fields->m_galleryMisses = 0;
                 self->applyThumbnail(tex);

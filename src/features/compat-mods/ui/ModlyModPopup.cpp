@@ -7,6 +7,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../utils/PaimonNotification.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
@@ -27,18 +28,24 @@ namespace {
     constexpr float kPreviewH = 44.f;
 }
 
-bool ModlyModPopup::init(ModlyMod const& mod) {
+bool ModlyModPopup::init(ModlyMod const& mod, bool reviewMode, geode::CopyableFunction<void()> onReviewed) {
     if (!PaimonPopup::init(kWidth, kHeight)) return false;
     paimon::markDynamicPopup(this);
 
     m_mod = mod;
+    m_reviewMode = reviewMode;
+    m_onReviewed = std::move(onReviewed);
     this->setTitle(m_mod.name.c_str());
 
-    addInfoButton("Detalles del mod",
-        "Informacion del mod y su autor. Toca el nombre del autor para ver su "
-        "perfil y las miniaturas para ampliarlas. Abajo: <cg>Descargar</c> abre "
-        "el enlace, y los botones de GitHub, Discord o Ko-fi llevan a sus "
-        "paginas. <cy>Comentarios</c> muestra lo que opina la comunidad.");
+    addInfoButton(paimon::loc::tx("Detalles del mod", "Mod Details"),
+        paimon::loc::tx(
+            "Informacion del mod, plataformas detectadas y su autor. Toca el nombre del autor para ver su "
+            "perfil y las miniaturas para ampliarlas. Abajo: <cg>Descargar</c> abre "
+            "el enlace del .geode, y GitHub/Discord/Ko-fi llevan a sus paginas.",
+            "Mod details, detected platforms, and author. Tap the author's name to view their "
+            "profile and thumbnails to enlarge them. Below: <cg>Download</c> opens "
+            "the .geode link, and GitHub/Discord/Ko-fi open their pages."
+        ));
 
     buildHeader();
     buildBody();
@@ -74,8 +81,15 @@ void ModlyModPopup::buildHeader() {
 
     if (m_mod.state == "alpha") addPill("ALPHA", {235, 120, 60});
     else if (m_mod.state == "beta") addPill("BETA", {120, 110, 235});
+    if (!m_mod.geodeVersion.empty()) addPill(fmt::format("Geode {}", m_mod.geodeVersion), {65, 125, 165});
     if (!m_mod.gdps.empty()) addPill(fmt::format("GDPS: {}", m_mod.gdps), {60, 160, 180});
     if (m_mod.isPack()) addPill(loc.getString("modly.type_pack"), {180, 110, 190});
+    if (m_mod.isPrivateRepo) addPill("PRIV", {220, 145, 50});
+    for (auto const& plat : m_mod.platforms) {
+        if (pillX > kWidth - 46.f) break;
+        auto [lbl, col] = platformBadgeStyle(plat, true);
+        addPill(lbl, col);
+    }
 
     auto const* author = repo.user(m_mod.authorUid);
     std::string authorName = author && !author->name.empty() ? author->name : m_mod.authorName;
@@ -121,11 +135,19 @@ void ModlyModPopup::buildHeader() {
     authorBtn->setEnabled(author != nullptr);
     authorMenu->addChild(authorBtn);
 
+    std::string sizePart;
+    if (m_mod.fileSize > 0) {
+        double mb = static_cast<double>(m_mod.fileSize) / (1024.0 * 1024.0);
+        sizePart = mb >= 0.1
+            ? fmt::format(" - {:.1f} MB", mb)
+            : fmt::format(" - {} KB", std::max<int64_t>(1, m_mod.fileSize / 1024));
+    }
     auto meta = CCLabelBMFont::create(
-        fmt::format("{} - {} {}",
+        fmt::format("{} - {} {}{}",
             formatModlyDate(m_mod.date),
             m_mod.downloads,
-            loc.getString("modly.downloads")).c_str(),
+            loc.getString("modly.downloads"),
+            sizePart).c_str(),
         "chatFont.fnt");
     meta->setScale(0.5f);
     meta->setAnchorPoint({1.f, 0.5f});
@@ -156,12 +178,33 @@ void ModlyModPopup::buildBody() {
         y += previews->getContentSize().height + 10.f;
     }
 
-    std::string description = m_mod.description.empty()
-        ? loc.getString("modly.no_description")
-        : m_mod.description;
-    auto text = SimpleTextArea::create(description, "chatFont.fnt", 0.52f, innerW);
+    std::string bodyText;
+    if (!m_mod.supportsCurrentPlatform()) {
+        bodyText += "[!] " + loc.getString("compat.platform.unsupported") + "\n\n";
+    }
+    if (m_reviewMode) {
+        if (m_mod.isPrivateRepo) bodyText += "[PRIVATE REPO] Contact author / FlozWer on Discord.\n";
+        if (!m_mod.fileSha256.empty()) bodyText += "SHA-256: " + m_mod.fileSha256 + "\n";
+        if (!m_mod.binaryEntries.empty()) {
+            bodyText += "Binaries: ";
+            for (size_t i = 0; i < m_mod.binaryEntries.size(); ++i) {
+                if (i > 0) bodyText += ", ";
+                bodyText += m_mod.binaryEntries[i];
+            }
+            bodyText += "\n";
+        }
+        for (auto const& w : m_mod.platformWarnings) {
+            bodyText += "Warning: " + w + "\n";
+        }
+        if (!bodyText.empty()) bodyText += "\n";
+    }
+    std::string mainDesc = !m_mod.aboutMd.empty() ? m_mod.aboutMd : m_mod.description;
+    if (mainDesc.empty()) mainDesc = loc.getString("modly.no_description");
+    bodyText += mainDesc;
+
+    auto text = SimpleTextArea::create(bodyText, "chatFont.fnt", 0.52f, innerW);
     text->setAnchorPoint({0.f, 0.f});
-    text->setColor({255, 255, 255, m_mod.description.empty() ? GLubyte{150} : GLubyte{225}});
+    text->setColor({255, 255, 255, mainDesc.empty() ? GLubyte{150} : GLubyte{225}});
 
     float textH = text->getContentSize().height;
     float totalH = std::max(y + textH + 12.f, kScrollH);
@@ -252,9 +295,24 @@ void ModlyModPopup::buildButtons() {
         buttons.push_back(CCMenuItemSpriteExtra::create(spr, this, menu_selector(ModlyModPopup::onKofi)));
     }
 
-    auto commentsSpr = ButtonSprite::create(
-        loc.getString("modly.comments").c_str(), "bigFont.fnt", "GJ_button_02.png", 0.6f);
-    buttons.push_back(CCMenuItemSpriteExtra::create(commentsSpr, this, menu_selector(ModlyModPopup::onComments)));
+    if (m_reviewMode) {
+        auto* acceptBtn = paimon::ui::makeButton(
+            loc.getString("compat.pending.accept").c_str(),
+            [this]() { submitReview("approve"); },
+            paimon::ui::Btn::Green, 0.f, 0.65f, "goldFont.fnt");
+        auto* rejectBtn = paimon::ui::makeButton(
+            loc.getString("compat.pending.reject").c_str(),
+            [this]() { submitReview("reject"); },
+            paimon::ui::Btn::Red, 0.f, 0.65f, "goldFont.fnt");
+        buttons.push_back(acceptBtn);
+        buttons.push_back(rejectBtn);
+    } else {
+        auto* commentsBtn = paimon::ui::makeButton(
+            loc.getString("modly.comments").c_str(),
+            [this]() { onComments(nullptr); },
+            paimon::ui::Btn::Blue, 0.f, 0.6f, "bigFont.fnt");
+        buttons.push_back(commentsBtn);
+    }
 
     float gap = 8.f;
     float total = 0.f;
@@ -289,7 +347,28 @@ void ModlyModPopup::onComments(CCObject*) {
 }
 
 void ModlyModPopup::onDownload(CCObject*) {
-    if (!m_mod.link.empty()) web::openLinkInBrowser(m_mod.link);
+    auto url = ModlyRepo::get().downloadUrl(m_mod);
+    if (!url.empty()) web::openLinkInBrowser(url);
+}
+
+void ModlyModPopup::submitReview(std::string const& action) {
+    WeakRef<ModlyModPopup> self = this;
+    ModlyRepo::get().reviewMod(m_mod.id, action, "", [self, action](bool ok, std::string const& msg) {
+        auto popup = self.lock();
+        if (!popup) return;
+        auto& loc = Localization::get();
+        if (!ok) {
+            PaimonNotify::show(
+                (msg.empty() ? loc.getString("compat.pending.action_error") : msg).c_str(),
+                NotificationIcon::Error);
+            return;
+        }
+        PaimonNotify::show(
+            loc.getString(action == "approve" ? "compat.pending.accepted_ok" : "compat.pending.rejected_ok").c_str(),
+            NotificationIcon::Success);
+        if (popup->m_onReviewed) popup->m_onReviewed();
+        popup->onClose(nullptr);
+    });
 }
 
 void ModlyModPopup::onRepo(CCObject*) {
@@ -306,7 +385,17 @@ void ModlyModPopup::onKofi(CCObject*) {
 
 ModlyModPopup* ModlyModPopup::create(ModlyMod const& mod) {
     auto ret = new ModlyModPopup();
-    if (ret->init(mod)) {
+    if (ret->init(mod, false, {})) {
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+ModlyModPopup* ModlyModPopup::createForReview(ModlyMod const& mod, geode::CopyableFunction<void()> onReviewed) {
+    auto ret = new ModlyModPopup();
+    if (ret->init(mod, true, std::move(onReviewed))) {
         ret->autorelease();
         return ret;
     }

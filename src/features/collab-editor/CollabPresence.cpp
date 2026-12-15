@@ -2,6 +2,8 @@
 
 #include "../../utils/WebHelper.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
+#include "../onboarding/WelcomeFlow.hpp"
+#include "../user-status/services/UserStatusService.hpp"
 #include "CollabInviteBanner.hpp"
 #include "CollabManager.hpp"
 #include "CollabPopups.hpp"
@@ -18,7 +20,15 @@ namespace paimon::collab {
 namespace {
 
 bool invitesEnabled() {
-    return Mod::get()->getSettingValue<bool>("collab-invites");
+    auto* mod = Mod::get();
+    return !mod || mod->getSettingValue<bool>("collab-invites");
+}
+
+bool presenceEnabled() {
+    auto* mod = Mod::get();
+    if (!mod) return true;
+    return mod->getSettingValue<bool>("user-status-enabled") ||
+           mod->getSettingValue<bool>("collab-invites");
 }
 
 std::string baseUrl() {
@@ -33,7 +43,8 @@ CollabPresence& CollabPresence::get() {
 }
 
 void CollabPresence::start() {
-    if (m_started || !invitesEnabled()) return;
+    if (m_started || !presenceEnabled()) return;
+    if (!paimon::onboarding::isAccepted()) return;
     auto* acc = GJAccountManager::sharedState();
     if (!acc || acc->m_accountID <= 0) return; // not signed in: nothing to reach
 
@@ -42,6 +53,30 @@ void CollabPresence::start() {
         m_lifetime = std::make_shared<std::atomic<bool>>(true);
     }
     m_started = true;
+    m_registerInFlight = false;
+    ++m_gen;
+    registerSelf();
+}
+
+void CollabPresence::reregister() {
+    if (!m_started) {
+        start();
+        return;
+    }
+    m_token.clear();
+    m_registerInFlight = false;
+    m_retryAttempts = 0;
+    ++m_gen;
+    registerSelf();
+}
+
+void CollabPresence::nudgeRegister() {
+    if (!m_started) {
+        start();
+        return;
+    }
+    if (isRegistered() || m_registerInFlight) return;
+    m_retryAttempts = 0;
     ++m_gen;
     registerSelf();
 }
@@ -51,11 +86,12 @@ void CollabPresence::stop() {
     int account = m_accountId;
     std::string token = m_token;
     m_started = false;
+    m_registerInFlight = false;
     m_token.clear();
     ++m_gen; // invalidate in-flight polls
     m_lifetime->store(false, std::memory_order_release);
 
-    if (account > 0) {
+    if (account > 0 && !token.empty()) {
         auto body = matjson::makeObject({{"accountID", static_cast<int64_t>(account)}});
         auto req = web::WebRequest();
         req.header("Content-Type", "application/json");
@@ -69,12 +105,11 @@ void CollabPresence::stop() {
 void CollabPresence::registerSelf() {
     if (!m_started || m_accountId <= 0) return;
     uint64_t gen = m_gen;
+    m_registerInFlight = true;
+    auto lifetime = std::weak_ptr<std::atomic<bool>>(m_lifetime);
 
     std::string name = defaultDisplayName();
-    auto body = matjson::makeObject({
-        {"accountID", static_cast<int64_t>(m_accountId)},
-        {"username", name},
-    });
+    auto body = paimon::status::UserStatusService::get().buildRegisterPayload(m_accountId, name);
 
     auto req = web::WebRequest();
     req.timeout(asp::Duration::fromSecs(15));
@@ -83,14 +118,18 @@ void CollabPresence::registerSelf() {
     req.bodyString(body.dump(matjson::NO_INDENTATION));
 
     WebHelper::dispatch(std::move(req), "POST", baseUrl() + "/api/presence/register",
-        [this, gen](web::WebResponse res) {
+        [this, lifetime, gen](web::WebResponse res) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            if (auto alive = lifetime.lock(); !alive || !alive->load(std::memory_order_acquire)) return;
             if (!m_started || gen != m_gen) return;
+            m_registerInFlight = false;
             if (res.ok()) {
                 m_retryAttempts = 0;
                 if (auto parsed = matjson::parse(res.string().unwrapOr(""))) {
                     std::string token = parsed.unwrap()["presenceToken"].asString().unwrapOr("");
                     if (!token.empty()) m_token = std::move(token);
                 }
+                paimon::status::UserStatusService::get().onPresenceRegistered();
                 poll();
             } else if (res.code() == 409) {
                 // previous presence slot expires after 45s on server after a fast restart.
@@ -98,7 +137,7 @@ void CollabPresence::registerSelf() {
                 scheduleRetry(gen, 5000);
             } else {
                 int shift = std::min(m_retryAttempts++, 4);
-                int delay = std::min(5000 * (1 << shift), 60000);
+                int delay = std::min(2000 * (1 << shift), 30000);
                 scheduleRetry(gen, delay);
             }
         });
@@ -107,6 +146,7 @@ void CollabPresence::registerSelf() {
 void CollabPresence::poll() {
     if (!m_started || m_accountId <= 0) return;
     uint64_t gen = m_gen;
+    auto lifetime = std::weak_ptr<std::atomic<bool>>(m_lifetime);
 
     auto req = web::WebRequest();
     req.timeout(asp::Duration::fromSecs(35));
@@ -114,19 +154,30 @@ void CollabPresence::poll() {
     std::string url = baseUrl() + fmt::format("/api/presence/poll?account={}", m_accountId);
 
     WebHelper::dispatch(std::move(req), "GET", url,
-        [this, gen](web::WebResponse res) {
+        [this, lifetime, gen](web::WebResponse res) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            if (auto alive = lifetime.lock(); !alive || !alive->load(std::memory_order_acquire)) return;
             if (!m_started || gen != m_gen) return;
 
             if (!res.ok()) {
-                scheduleRetry(gen, 3000);
+                if (res.code() == 401) {
+                    reregister();
+                    return;
+                }
+                int const shift = std::min(m_pollRetryAttempts++, 4);
+                int const delay = std::min(2000 * (1 << shift), 30000);
+                schedulePollRetry(gen, delay);
                 return;
             }
 
             auto parsed = matjson::parse(res.string().unwrapOr(""));
             if (!parsed) {
-                poll();
+                int const shift = std::min(m_pollRetryAttempts++, 4);
+                int const delay = std::min(2000 * (1 << shift), 30000);
+                schedulePollRetry(gen, delay);
                 return;
             }
+            m_pollRetryAttempts = 0;
 
             bool needsReregister = false;
             auto value = parsed.unwrap();
@@ -163,8 +214,21 @@ void CollabPresence::scheduleRetry(uint64_t gen, int ms) {
     });
 }
 
+void CollabPresence::schedulePollRetry(uint64_t gen, int ms) {
+    auto lifetime = std::weak_ptr<std::atomic<bool>>(m_lifetime);
+    paimon::scheduleMainThreadDelay(static_cast<float>(ms) / 1000.f, [this, lifetime, gen]() {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (auto alive = lifetime.lock(); !alive || !alive->load(std::memory_order_acquire)) return;
+        if (!m_started || gen != m_gen) return;
+        poll();
+    });
+}
+
 void CollabPresence::handleInvite(std::string const& room, std::string const& fromName) {
     if (room.empty()) return;
+    if (!invitesEnabled() || paimon::status::UserStatusService::get().suppressesIncomingInvites()) {
+        return;
+    }
 
     std::string normRoom;
     normRoom.reserve(room.size());
@@ -183,5 +247,5 @@ void CollabPresence::handleInvite(std::string const& room, std::string const& fr
 } // namespace paimon::collab
 
 $on_game(Loaded) {
-    paimon::collab::CollabPresence::get().start();
+    paimon::status::UserStatusService::get().start();
 }

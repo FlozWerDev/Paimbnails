@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include "../../../utils/Localization.hpp"
 #include <deque>
 #include <vector>
 
@@ -75,7 +76,9 @@ bool colorModeUsesColor2(TrailColorMode m);
 
 struct TrailPreset {
     char const*   name;
+    char const*   nameEn;
     TrailSettings settings;
+    char const* displayName() const { return paimon::loc::tx(name, nameEn); }
 };
 
 int presetCount();

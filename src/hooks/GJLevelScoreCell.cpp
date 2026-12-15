@@ -274,11 +274,13 @@ class $modify(PaimonGJLevelScoreCell, GJLevelScoreCell) {
         ));
     }
 
+#if !defined(GEODE_IS_IOS)
     $override
     void onViewProfile(CCObject* sender) {
         triggerClickFlash();
         GJLevelScoreCell::onViewProfile(sender);
     }
+#endif
 
     // sorts the cell's labels and sprites into rank column and sliding text
     void collectHoverNodes(CCNode* root, CCNode* icon, CCSize const& cs,

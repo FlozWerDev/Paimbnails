@@ -25,7 +25,7 @@
 #include <Geode/modify/LevelBadgePopup.hpp>
 #include <Geode/modify/MessageThreadsPage.hpp>
 #include <Geode/modify/NewThreadPopup.hpp>
-#ifdef GEODE_IS_MACOS
+#if defined(GEODE_IS_MACOS) || defined(GEODE_IS_ANDROID)
 #include <Geode/modify/SlideInLayer.hpp>
 #endif
 
@@ -125,11 +125,11 @@ class $modify(PaimonDynamicPagedList, PagedListPopup) {
     void show() { dynamic::PanelShowGuard guard(this); PagedListPopup::show(); }
 };
 
-#ifdef GEODE_IS_WINDOWS
-// On ARM64, EditorWindowPopup::show (12B) and EmotePickerPopup::show (8B) are tail-call
-// stubs whose 16-byte TulipHook trampolines overwrite EditorWindowPopup::onExit and
-// EmotePickerPopup::onClose, causing SIGILL. FLAlertLayer::show and PaimonDynamicPanelNodes::addChild
-// already handle their open animations on non-Windows platforms.
+#if defined(GEODE_IS_WINDOWS)
+// Android64/ARM64: EditorWindowPopup::show (12B) and EmotePickerPopup::show (8B)
+// are tail-call stubs whose 16-byte TulipHook trampolines can overwrite the
+// adjacent onExit/onClose, so only hook them on Windows x64. FLAlertLayer::show
+// and PaimonDynamicPanelNodes::addChild handle their open animation elsewhere.
 class $modify(PaimonDynamicEditorWindow, EditorWindowPopup) {
     void show() { dynamic::PanelShowGuard guard(this); EditorWindowPopup::show(); }
 };
@@ -165,7 +165,7 @@ class $modify(PaimonDynamicDialog, DialogLayer) {
     }
 };
 
-#ifdef GEODE_IS_MACOS
+#if defined(GEODE_IS_MACOS) || defined(GEODE_IS_ANDROID)
 class $modify(PaimonDynamicSlideIn, SlideInLayer) {
     void showLayer(bool instant) {
         dynamic::PanelOpenScope scope(this, getParent());

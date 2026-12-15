@@ -24,6 +24,7 @@
 #include "../../menu-loop/ui/NowPlayingCard.hpp"
 
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/TextureBudget.hpp"
@@ -930,7 +931,7 @@ MenuMusicPopup::DetectedSong MenuMusicPopup::detectActiveSong(bool logResult) co
     }
 
     std::string resolvedName = loop.getCurrentSongDisplayName();
-    auto p = std::filesystem::path(current);
+    auto p = paimon::paths::fromUtf8(current);
 
     if (out.songID <= 0) {
         if (auto songId = resolveGDSongId(current)) {
@@ -1174,8 +1175,8 @@ void MenuMusicPopup::updateCoverCaption() {
     }
 
     std::string label = m_coverLevelName.empty()
-        ? fmt::format("Miniatura de nivel #{}", m_coverLevelID)
-        : fmt::format("Miniatura de: {}", m_coverLevelName);
+        ? fmt::format(fmt::runtime(paimon::loc::tx("Miniatura de nivel #{}", "Level #{} thumbnail")), m_coverLevelID)
+        : fmt::format(fmt::runtime(paimon::loc::tx("Miniatura de: {}", "Thumbnail: {}")), m_coverLevelName);
     m_coverCaption->setString(label.c_str());
     m_coverCaption->limitLabelWidth(kHeroW - 14.f, 0.40f, 0.26f);
 

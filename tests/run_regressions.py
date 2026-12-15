@@ -119,6 +119,9 @@ CPP_TESTS = {
         "src/features/editor-mcp/EditorMcpSchemas.cpp",
         "src/features/editor-mcp/EditorMcpProtocol.cpp",
     ],
+    "obs_system_regression": [
+        "src/features/obs/encode/ObsReplayRing.cpp",
+    ],
 }
 CPP_TEST_FILES = {
     "guide_matcher_regression": "guide/harness.cpp",
@@ -209,7 +212,7 @@ def main():
             inputs = [str(test_source), *[str(ROOT / path) for path in sources]]
             stub_dir = CPP_TEST_STUBS.get(name, "stubs")
             if cl_style:
-                command = [compiler, "/nologo", "/std:c++20", "/EHsc", "/W4",
+                command = [compiler, "/nologo", "/std:c++latest", "/EHsc", "/W4",
                            "/I" + str(TESTS / stub_dir)]
                 if name == "lazy_texture_regression":
                     command.append("/I" + str(TESTS / "lazy_texture_stubs"))
@@ -239,7 +242,7 @@ def main():
                         command += ["/clang:-fsanitize=undefined"]
                 command += inputs + ["/Fo:" + str(output) + os.sep, "/Fe:" + str(executable)]
             else:
-                command = [compiler, "-std=c++20", "-Wall", "-Wextra", "-Wpedantic", "-pthread",
+                command = [compiler, "-std=c++23", "-Wall", "-Wextra", "-Wpedantic", "-pthread",
                            "-I" + str(TESTS / stub_dir)]
                 if name == "lazy_texture_regression":
                     command.append("-I" + str(TESTS / "lazy_texture_stubs"))
@@ -361,7 +364,7 @@ def main():
                        str(ROOT / "src/features/backgrounds/services/WebWallpaperRenderer.cpp")]
             loader = str(webview_sdk / "build/native/x64/WebView2LoaderStatic.lib")
             if cl_style:
-                command = [compiler, "/nologo", "/std:c++20", "/EHsc", "/W4", *sources,
+                command = [compiler, "/nologo", "/std:c++latest", "/EHsc", "/W4", *sources,
                            "/I" + str(webview_sdk / "build/native/include"),
                            "/Fo:" + str(output) + os.sep, "/Fe:" + str(live_test)]
                 if args.sanitize:
@@ -370,7 +373,7 @@ def main():
                         command += ["/clang:-fsanitize=undefined"]
                 command += ["/link", loader, "d3d11.lib", "dxgi.lib", "windowsapp.lib", "ole32.lib", "user32.lib", "version.lib"]
             else:
-                command = [compiler, "-std=c++20", "-Wall", "-Wextra", "-Wpedantic", *sources,
+                command = [compiler, "-std=c++23", "-Wall", "-Wextra", "-Wpedantic", *sources,
                            "-isystem", str(webview_sdk / "build/native/include"), loader,
                            "-o", str(live_test), "-ld3d11", "-ldxgi", "-lwindowsapp", "-lole32", "-luser32", "-lversion"]
                 if args.sanitize:
@@ -390,10 +393,10 @@ def main():
             cl_style = Path(compiler).stem.lower() in ("cl", "clang-cl")
             executable = output / ("packgen_official_assets.exe" if os.name == "nt"
                                    else "packgen_official_assets")
-            command = ([compiler, "/nologo", "/std:c++20", "/EHsc",
+            command = ([compiler, "/nologo", "/std:c++latest", "/EHsc",
                         "/I" + str(TESTS / "packgen_stubs")]
                        if cl_style else
-                       [compiler, "-std=c++20", "-pthread",
+                       [compiler, "-std=c++23", "-pthread",
                         "-I" + str(TESTS / "packgen_stubs")])
             if cl_style:
                 command += [str(TESTS / "packgen_official_assets.cpp"),
@@ -408,8 +411,8 @@ def main():
                                                  str(asset_output)], timeout=300)
             audit_executable = output / ("ui_sprite_audit.exe" if os.name == "nt"
                                          else "ui_sprite_audit")
-            audit_command = ([compiler, "/nologo", "/std:c++20", "/EHsc"]
-                             if cl_style else [compiler, "-std=c++20"])
+            audit_command = ([compiler, "/nologo", "/std:c++latest", "/EHsc"]
+                             if cl_style else [compiler, "-std=c++23"])
             audit_command += [str(TESTS / "ui_sprite_audit.cpp"),
                               "/Fe:" + str(audit_executable) if cl_style else "-o"]
             if not cl_style:

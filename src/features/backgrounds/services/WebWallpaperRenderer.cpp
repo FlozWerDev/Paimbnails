@@ -32,7 +32,21 @@
 #include <windows.graphics.directx.direct3d11.interop.h>
 #endif
 
+#ifdef PAIM_USE_GEODE
+#include "../../../utils/Localization.hpp"
+#endif
+
 namespace paimon::wallpaper {
+namespace {
+inline char const* tx(char const* es, char const* en) {
+#ifdef PAIM_USE_GEODE
+    return paimon::loc::tx(es, en);
+#else
+    (void)es;
+    return en;
+#endif
+}
+} // namespace
 
 struct WebWallpaperRenderer::Impl {
     mutable std::mutex mutex;
@@ -142,7 +156,8 @@ struct WebWallpaperRenderer::Impl {
                 auto browser = weakBrowser.lock();
                 if (!browser) return S_OK;
                 if (FAILED(status) || !environment) {
-                    fail("No se pudo iniciar WebView2. Instala Microsoft Edge WebView2 Runtime.");
+                    fail(tx("No se pudo iniciar WebView2. Instala Microsoft Edge WebView2 Runtime.",
+                            "Could not initialize WebView2. Install Microsoft Edge WebView2 Runtime."));
                     return S_OK;
                 }
                 ComPtr<ICoreWebView2Environment> envPtr = environment;
@@ -151,12 +166,13 @@ struct WebWallpaperRenderer::Impl {
                         auto browser = weakBrowser.lock();
                         if (!browser) return S_OK;
                         if (FAILED(status) || !controller) {
-                            fail("No se pudo crear el navegador del fondo.");
+                            fail(tx("No se pudo crear el navegador del fondo.",
+                                    "Could not create wallpaper browser."));
                             return S_OK;
                         }
                         browser->controller = controller;
                         controller->get_CoreWebView2(&browser->view);
-                        if (!browser->view) { fail("WebView2 no creo una pagina."); return S_OK; }
+                        if (!browser->view) { fail(tx("WebView2 no creo una pagina.", "WebView2 did not create a page.")); return S_OK; }
                         controller->put_Bounds({0, 0, options.width, options.height});
                         ComPtr<ICoreWebView2Controller3> pixels;
                         if (SUCCEEDED(controller->QueryInterface(IID_PPV_ARGS(pixels.GetAddressOf())))) {
@@ -179,13 +195,13 @@ struct WebWallpaperRenderer::Impl {
                             settings->put_AreHostObjectsAllowed(FALSE);
                         }
                         if (FAILED(browser->view.As(&browser->view3))) {
-                            fail("Actualiza Microsoft Edge WebView2 Runtime.");
+                            fail(tx("Actualiza Microsoft Edge WebView2 Runtime.", "Update Microsoft Edge WebView2 Runtime."));
                             return S_OK;
                         }
                         auto const root = options.root.wstring();
                         if (FAILED(browser->view3->SetVirtualHostNameToFolderMapping(L"paimon-wallpaper.local", root.c_str(),
                             COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS))) {
-                            fail("No se pudo abrir la carpeta del fondo Web."); return S_OK;
+                            fail(tx("No se pudo abrir la carpeta del fondo Web.", "Could not open the Web wallpaper folder.")); return S_OK;
                         }
                         EventRegistrationToken token{};
                         browser->view->add_NewWindowRequested(Microsoft::WRL::Callback<ICoreWebView2NewWindowRequestedEventHandler>(
@@ -224,7 +240,8 @@ struct WebWallpaperRenderer::Impl {
                             std::fprintf(stderr,
                                 "[WebWallpaperRenderer] ICoreWebView2_22 unavailable or failed to install worker network filter; refusing to load web wallpaper\n");
 #endif
-                            fail("Actualiza Microsoft Edge WebView2 Runtime para bloquear peticiones de red en fondos Web.");
+                            fail(tx("Actualiza Microsoft Edge WebView2 Runtime para bloquear peticiones de red en fondos Web.",
+                                    "Update Microsoft Edge WebView2 Runtime to block network requests in Web wallpapers."));
                             wake();
                             return S_OK;
                         }
@@ -261,7 +278,8 @@ struct WebWallpaperRenderer::Impl {
                                     COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
                                     arguments->get_WebErrorStatus(&status);
                                     if (status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) return S_OK;
-                                    fail("No se pudo cargar el archivo HTML del fondo.");
+                                    fail(tx("No se pudo cargar el archivo HTML del fondo.",
+                                            "Could not load the wallpaper HTML file."));
                                 } else {
                                     browser->ready = true;
                                 }
@@ -275,14 +293,14 @@ struct WebWallpaperRenderer::Impl {
                                 [this, weakBrowser, url](HRESULT status, LPCWSTR) -> HRESULT {
                                     auto browser = weakBrowser.lock();
                                     if (!browser) return S_OK;
-                                    if (FAILED(status)) { fail("No se pudo conectar el audio al fondo Web."); return S_OK; }
-                                    if (FAILED(browser->view->Navigate(url.c_str()))) fail("No se pudo navegar al fondo Web.");
+                                    if (FAILED(status)) { fail(tx("No se pudo conectar el audio al fondo Web.", "Could not connect audio to the Web wallpaper.")); return S_OK; }
+                                    if (FAILED(browser->view->Navigate(url.c_str()))) fail(tx("No se pudo navegar al fondo Web.", "Could not navigate to the Web wallpaper."));
                                     return S_OK;
                                 }).Get());
                         return S_OK;
                     });
                 if (FAILED(environment->CreateCoreWebView2Controller(browser->window, controllerDone.Get()))) {
-                    fail("No se pudo crear el controlador WebView2.");
+                    fail(tx("No se pudo crear el controlador WebView2.", "Could not create the WebView2 controller."));
                 }
                 return S_OK;
             });
@@ -291,7 +309,7 @@ struct WebWallpaperRenderer::Impl {
         environmentOptions->put_AdditionalBrowserArguments(
             L"--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion");
         if (FAILED(CreateCoreWebView2EnvironmentWithOptions(nullptr, storage.c_str(), environmentOptions.Get(), environmentDone.Get()))) {
-            fail("No se encontro Microsoft Edge WebView2 Runtime.");
+            fail(tx("No se encontro Microsoft Edge WebView2 Runtime.", "Microsoft Edge WebView2 Runtime was not found."));
         }
     }
 
@@ -343,7 +361,7 @@ struct WebWallpaperRenderer::Impl {
         std::stop_callback wakeOnStop(stop, [this] { wake(); });
 
         auto support = winrt::try_get_activation_factory<GraphicsCaptureSession, IGraphicsCaptureSessionStatics>();
-        if (!support || !support.IsSupported()) { fail("El motor Web requiere Windows 10 1903 o posterior."); return; }
+        if (!support || !support.IsSupported()) { fail(tx("El motor Web requiere Windows 10 1903 o posterior.", "The Web engine requires Windows 10 1903 or later.")); return; }
         auto browser = std::make_shared<Browser>();
         initializeBrowser(options, browser);
 
@@ -368,7 +386,7 @@ struct WebWallpaperRenderer::Impl {
             pumpMessages();
             if (failureFlag.load(std::memory_order_acquire)) return;
             auto const now = Clock::now();
-            if (now >= deadline) { fail("El fondo Web no termino de cargar."); return; }
+            if (now >= deadline) { fail(tx("El fondo Web no termino de cargar.", "The Web wallpaper did not finish loading.")); return; }
             waitFor(static_cast<DWORD>(std::min<long long>(250,
                 std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count())));
         }
@@ -628,7 +646,7 @@ struct WebWallpaperRenderer::Impl {
                     pool.Recreate(captureDevice, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
                 }
             } else if (gpuSequence.load(std::memory_order_relaxed) == 0 && tick - activeSince > std::chrono::seconds(25)) {
-                fail("WebView2 no entrega imagenes del fondo.");
+                fail(tx("WebView2 no entrega imagenes del fondo.", "WebView2 is not delivering wallpaper frames."));
                 break;
             }
 
@@ -696,12 +714,12 @@ WebWallpaperRenderer::WebWallpaperRenderer(WebWallpaperOptions options) : m_impl
             }
         } exitMark{impl};
         try { impl->run(stop, options); }
-        catch (winrt::hresult_error const& error) { impl->fail("Error del motor Web: " + winrt::to_string(error.message())); }
-        catch (std::exception const& error) { impl->fail("Error del fondo Web: " + std::string(error.what())); }
+        catch (winrt::hresult_error const& error) { impl->fail(std::string(tx("Error del motor Web: ", "Web engine error: ")) + winrt::to_string(error.message())); }
+        catch (std::exception const& error) { impl->fail(std::string(tx("Error del fondo Web: ", "Web wallpaper error: ")) + std::string(error.what())); }
     });
 #else
     (void)options;
-    m_impl->fail("El motor Web integrado aun requiere Windows.");
+    m_impl->fail(tx("El motor Web integrado aun requiere Windows.", "The built-in Web engine still requires Windows."));
 #endif
 }
 

@@ -275,21 +275,31 @@ void execute() {
 
     log::info("[FactoryReset] Completed");
     PaimonNotify::show(
-        "Ajustes reiniciados. El menu se ha recargado con valores por defecto.",
+        paimon::loc::tx(
+            "Ajustes reiniciados. El menu se ha recargado con valores por defecto.",
+            "Settings reset. The menu has been reloaded with default values."
+        ),
         NotificationIcon::Success
     );
 }
 
 void requestWithConfirmation() {
     auto popup = PopupManager::get().quickPopup(
-        "Reiniciar ajustes",
-        "Esto <cr>borrara TODA la configuracion</c> del mod:\n"
-        "fondos, layout del menu, shaders, sliders,\n"
-        "Discord, miniaturas guardadas y mas.\n\n"
-        "<cy>No se puede deshacer.</c>\n"
-        "Usalo para comprobar si un bug viene de ajustes guardados.",
-        "Cancelar",
-        "Reiniciar todo",
+        paimon::loc::tx("Reiniciar ajustes", "Reset settings"),
+        paimon::loc::tx(
+            "Esto <cr>borrara TODA la configuracion</c> del mod:\n"
+            "fondos, layout del menu, shaders, sliders,\n"
+            "Discord, miniaturas guardadas y mas.\n\n"
+            "<cy>No se puede deshacer.</c>\n"
+            "Usalo para comprobar si un bug viene de ajustes guardados.",
+            "This will <cr>erase ALL mod settings</c>:\n"
+            "backgrounds, menu layout, shaders, sliders,\n"
+            "Discord, saved thumbnails and more.\n\n"
+            "<cy>This cannot be undone.</c>\n"
+            "Use it to check if a bug comes from saved settings."
+        ),
+        paimon::loc::tx("Cancelar", "Cancel"),
+        paimon::loc::tx("Reiniciar todo", "Reset all"),
         [](FLAlertLayer*, bool confirmed) {
             if (!confirmed) return;
             execute();

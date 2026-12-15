@@ -3,6 +3,7 @@
 #include "AchievementCrypto.hpp"
 #include "../ui/AchievementToast.hpp"
 #include "../../community-base/services/CommunityClient.hpp"
+#include "../../pet/services/PetManager.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/HttpClient.hpp"
 #include "../../../utils/Localization.hpp"
@@ -10,6 +11,7 @@
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 
+#include <Geode/binding/GameLevelManager.hpp>
 #include <matjson.hpp>
 #include <algorithm>
 #include <charconv>
@@ -124,6 +126,59 @@ std::string currentModVersion() {
     return "";
 }
 
+bool isSeasonalAchievementId(std::string_view id) {
+    return id == "snow_snow" || id == "spooky_paimon" ||
+           id == "happy_new_year" || id == "paimbnails_anniversary" ||
+           id == "april_fools";
+}
+
+struct AchievementMetaFallback {
+    char const* id;
+    char const* titleEs;
+    char const* titleEn;
+    int points;
+};
+
+constexpr AchievementMetaFallback kMetaFallbacks[] = {
+    {"snow_snow", "Snow Snow", "Snow Snow", 25},
+    {"join_discord", "Comunidad Paimbnails", "Paimbnails Community", 10},
+    {"follow_flozwer", "Seguidor de FlozWer", "FlozWer Follower", 15},
+    {"visit_github", "Codigo Abierto", "Open Source", 10},
+    {"visit_website", "Explorador Web", "Web Explorer", 10},
+    {"hidden_paimon", "Te Encontre!", "Found You!", 30},
+    {"pet_best_friend", "Mejor Amigo", "Best Friend", 25},
+    {"paidraw_artist", "Picasso de GD", "GD Picasso", 20},
+    {"collab_editor_session", "Editor en Equipo", "Team Editor", 25},
+    {"golden_best_run", "Golden Best", "Golden Best", 20},
+    {"paimon_shopper", "Comprador de Paimon", "Paimon Shopper", 15},
+    {"first_forum_post", "Voz de la Comunidad", "Community Voice", 15},
+    {"spooky_paimon", "Noche de Brujas", "Spooky Paimon", 25},
+    {"happy_new_year", "Feliz Ano Nuevo!", "Happy New Year!", 25},
+    {"paimbnails_anniversary", "Aniversario Paimbnails", "Paimbnails Anniversary", 30},
+    {"april_fools", "Dia de los Inocentes", "April Fools", 25},
+};
+
+std::pair<std::string, int> resolveTitleAndPoints(
+    std::vector<AchievementEntry> const* items,
+    std::string const& id
+) {
+    bool const es = Localization::get().getLanguage() == Localization::Language::SPANISH;
+    if (items) {
+        for (auto const& item : *items) {
+            if (item.id == id) {
+                std::string const& t = es ? item.titleEs : item.titleEn;
+                if (!t.empty()) return {t, item.points > 0 ? item.points : 15};
+            }
+        }
+    }
+    for (auto const& fb : kMetaFallbacks) {
+        if (id == fb.id) {
+            return {es ? fb.titleEs : fb.titleEn, fb.points};
+        }
+    }
+    return {id, 15};
+}
+
 } // namespace
 
 AchievementService& AchievementService::get() {
@@ -135,11 +190,19 @@ void AchievementService::preloadCatalog() {
     if (paimon::isRuntimeShuttingDown()) return;
     fetchCatalog([](bool ok, std::vector<AchievementEntry> const& items, int64_t, std::string const&) {
         if (!ok || paimon::isRuntimeShuttingDown()) return;
+        auto& svc = AchievementService::get();
         for (auto const& item : items) {
             if (item.id == "snow_snow" && item.window.isOpen) {
-                AchievementService::get().ensureSnowmanLease();
+                svc.ensureSnowmanLease();
                 break;
             }
+        }
+        svc.checkSeasonalVisits();
+        svc.checkExistingCreatorFollow();
+        svc.syncServerAchievements(false);
+        int const petLvl = ::PetManager::get().affectionLevel();
+        if (petLvl >= 2) {
+            svc.claimEventAchievement("pet_best_friend", "affection_level", std::to_string(petLvl), false);
         }
     }, false);
 }
@@ -228,10 +291,12 @@ void AchievementService::fetchUserAchievements(int accountID, UserAchievementsCa
         };
         if (auto own = paimon::community::currentIdentity(); own && own->accountID == accountID) {
             for (auto const& a : data.achievements) {
+                if (a.unlocked) {
+                    m_unlockedKnown.insert(a.id);
+                }
                 if (a.id == "snow_snow") {
                     m_snowUnlockedKnown = a.unlocked;
                     m_snowWindowKnownClosed = !a.window.isOpen;
-                    break;
                 }
             }
         }
@@ -305,6 +370,9 @@ void AchievementService::invalidateAll() {
     m_summaryCache.clear();
     m_snowLease.reset();
     m_snowWindowKnownClosed = false;
+    m_unlockedKnown.clear();
+    m_revokedKnown.clear();
+    m_syncedOnce = false;
 }
 
 void AchievementService::trimUserCaches() {
@@ -662,13 +730,530 @@ void AchievementService::submitClaimWithProof(
             bool const alreadyUnlocked = (*obj)["alreadyUnlocked"].asBool().unwrapOr(false);
             if (unlocked) {
                 m_snowUnlockedKnown = true;
+                m_unlockedKnown.insert("snow_snow");
                 m_snowLease.reset();
                 invalidateUser(accountID);
                 m_catalogCache.reset();
                 if (!alreadyUnlocked) {
-                    AchievementToast::present("Snow Snow", 25, true);
+                    AchievementToast::present("Snow Snow", 25, true, "snow_snow");
                 }
             }
+        });
+}
+
+bool AchievementService::isFollowingCreatorLocally() const {
+    auto* glm = GameLevelManager::sharedState();
+    return glm && glm->isFollowingUser(kCreatorAccountID);
+}
+
+void AchievementService::claimJoinDiscord(std::string const& source, ClaimCallback cb) {
+    std::string const cleanSource =
+        (source == "paimon_hub" || source == "mod_link") ? source : std::string("achievements_popup");
+    matjson::Value telemetry = matjson::makeObject({
+        {"inviteCode", std::string(kDiscordInviteCode)},
+        {"source", cleanSource}
+    });
+    std::string title = tx("Comunidad Paimbnails", "Paimbnails Community");
+    int points = 10;
+    if (m_catalogCache) {
+        for (auto const& item : m_catalogCache->items) {
+            if (item.id == "join_discord") {
+                std::string const& catTitle =
+                    Localization::get().getLanguage() == Localization::Language::SPANISH
+                        ? item.titleEs
+                        : item.titleEn;
+                if (!catTitle.empty()) title = catTitle;
+                if (item.points > 0) points = item.points;
+                break;
+            }
+        }
+    }
+    runActionChallengeClaim(
+        "join_discord",
+        std::move(telemetry),
+        [cleanSource](AchievementChallengeLease const& lease) {
+            return buildJoinDiscordProofCanonical(
+                lease.challengeId,
+                lease.nonce,
+                lease.accountID,
+                lease.serverSeed,
+                kDiscordInviteCode,
+                cleanSource
+            );
+        },
+        std::move(title),
+        points,
+        true,
+        std::move(cb)
+    );
+}
+
+void AchievementService::onCreatorFollowed(
+    std::string const& trigger,
+    int targetUserID,
+    ClaimCallback cb
+) {
+    std::string const cleanTrigger =
+        (trigger == "existing_follow") ? std::string("existing_follow") : std::string("profile_follow");
+    int const safeUserID = (targetUserID == kCreatorUserID) ? kCreatorUserID : 0;
+    matjson::Value telemetry = matjson::makeObject({
+        {"targetAccountID", kCreatorAccountID},
+        {"targetUserID", safeUserID},
+        {"trigger", cleanTrigger}
+    });
+    std::string title = tx("Seguidor de FlozWer", "FlozWer Follower");
+    int points = 15;
+    if (m_catalogCache) {
+        for (auto const& item : m_catalogCache->items) {
+            if (item.id == "follow_flozwer") {
+                std::string const& catTitle =
+                    Localization::get().getLanguage() == Localization::Language::SPANISH
+                        ? item.titleEs
+                        : item.titleEn;
+                if (!catTitle.empty()) title = catTitle;
+                if (item.points > 0) points = item.points;
+                break;
+            }
+        }
+    }
+    bool const notifyGuest = (cleanTrigger == "profile_follow");
+    runActionChallengeClaim(
+        "follow_flozwer",
+        std::move(telemetry),
+        [safeUserID, cleanTrigger](AchievementChallengeLease const& lease) {
+            return buildFollowCreatorProofCanonical(
+                lease.challengeId,
+                lease.nonce,
+                lease.accountID,
+                lease.serverSeed,
+                kCreatorAccountID,
+                safeUserID,
+                cleanTrigger
+            );
+        },
+        std::move(title),
+        points,
+        notifyGuest,
+        std::move(cb)
+    );
+}
+
+void AchievementService::checkExistingCreatorFollow(ClaimCallback cb) {
+    if (!isFollowingCreatorLocally()) {
+        if (cb) cb(false, false, "");
+        return;
+    }
+    onCreatorFollowed("existing_follow", kCreatorUserID, std::move(cb));
+}
+
+void AchievementService::runActionChallengeClaim(
+    std::string achievementId,
+    matjson::Value telemetryJson,
+    geode::CopyableFunction<std::string(AchievementChallengeLease const&)> canonicalBuilder,
+    std::string toastTitle,
+    int toastPoints,
+    bool notifyGuest,
+    ClaimCallback cb
+) {
+    if (paimon::isRuntimeShuttingDown()) {
+        if (cb) cb(false, false, "");
+        return;
+    }
+    if (m_unlockedKnown.count(achievementId) > 0) {
+        if (cb) cb(true, true, "");
+        return;
+    }
+    if (m_revokedKnown.count(achievementId) > 0 || m_actionClaimInFlight.count(achievementId) > 0) {
+        if (cb) cb(false, false, "");
+        return;
+    }
+
+    auto identity = paimon::community::currentIdentity();
+    if (!identity || !paimon::community::hasAccountProof()) {
+        if (notifyGuest) {
+            PaimonNotify::show(
+                tx(
+                    "Inicia sesion en Mi Cuenta (Paimon Hub) para desbloquear este logro.",
+                    "Sign in via My Account (Paimon Hub) to unlock this achievement."
+                ),
+                NotificationIcon::Info,
+                3.5f
+            );
+        }
+        if (cb) cb(false, false, tx("Cuenta no verificada.", "Account not verified."));
+        return;
+    }
+
+    int const expectedAccountID = identity->accountID;
+    m_actionClaimInFlight.insert(achievementId);
+
+    matjson::Value body = matjson::makeObject({
+        {"achievementId", achievementId},
+        {"username", identity->username},
+        {"accountID", expectedAccountID}
+    });
+
+    HttpClient::get().post("/api/achievements/challenge", body.dump(matjson::NO_INDENTATION),
+        [this, expectedAccountID, achievementId, telemetryJson = std::move(telemetryJson),
+         canonicalBuilder = std::move(canonicalBuilder), toastTitle = std::move(toastTitle),
+         toastPoints, cb = std::move(cb)](bool ok, std::string const& resp) mutable {
+            if (paimon::isRuntimeShuttingDown()) {
+                m_actionClaimInFlight.erase(achievementId);
+                return;
+            }
+            auto curId = paimon::community::currentIdentity();
+            if (!curId || curId->accountID != expectedAccountID) {
+                m_actionClaimInFlight.erase(achievementId);
+                if (cb) cb(false, false, tx("Sesion cambiada.", "Session changed."));
+                return;
+            }
+            if (!ok) {
+                m_actionClaimInFlight.erase(achievementId);
+                std::string msg;
+                auto code = extractErrorCode(resp, msg);
+                if (code == "ACHIEVEMENT_REVOKED") {
+                    m_revokedKnown.insert(achievementId);
+                }
+                if (cb) cb(false, false, msg.empty() ? tx("Error al iniciar desafio.", "Failed to start challenge.") : msg);
+                return;
+            }
+
+            auto obj = parseJsonObject(resp);
+            if (!obj || !(*obj)["success"].asBool().unwrapOr(false)) {
+                m_actionClaimInFlight.erase(achievementId);
+                if (cb) cb(false, false, tx("Respuesta invalida del servidor.", "Invalid server response."));
+                return;
+            }
+
+            if ((*obj)["alreadyUnlocked"].asBool().unwrapOr(false)) {
+                m_unlockedKnown.insert(achievementId);
+                m_actionClaimInFlight.erase(achievementId);
+                invalidateUser(expectedAccountID);
+                if (cb) cb(true, true, "");
+                return;
+            }
+
+            AchievementChallengeLease lease;
+            lease.achievementId = achievementId;
+            lease.accountID = expectedAccountID;
+            lease.challengeId = (*obj)["challengeId"].asString().unwrapOr("");
+            lease.challengeToken = (*obj)["challengeToken"].asString().unwrapOr("");
+            lease.nonce = (*obj)["nonce"].asString().unwrapOr("");
+            lease.serverSeed = static_cast<uint32_t>((*obj)["serverSeed"].asInt().unwrapOr(0));
+            lease.powBits = std::clamp(static_cast<int>((*obj)["powBits"].asInt().unwrapOr(12)), 0, 22);
+            lease.minDwellMs = std::max(0, static_cast<int>((*obj)["minDwellMs"].asInt().unwrapOr(1500)));
+            lease.serverIssuedAt = (*obj)["issuedAt"].asInt().unwrapOr(0);
+            lease.serverExpiresAt = (*obj)["expiresAt"].asInt().unwrapOr(0);
+            auto const issuedLocal = std::chrono::steady_clock::now();
+            lease.localIssuedAt = issuedLocal;
+            int64_t const ttlMs = std::max<int64_t>(10000, lease.serverExpiresAt - lease.serverIssuedAt);
+            lease.localExpiresAt = issuedLocal + std::chrono::milliseconds(ttlMs);
+
+            if (lease.challengeId.empty() || lease.challengeToken.empty() || lease.nonce.empty()) {
+                m_actionClaimInFlight.erase(achievementId);
+                if (cb) cb(false, false, tx("Desafio incompleto.", "Incomplete challenge."));
+                return;
+            }
+
+            std::string const canonical = canonicalBuilder(lease);
+            std::string const apiKey = HttpClient::get().getApiKey();
+
+            paimon::ThreadTracker::get().spawn(
+                [this, lease, telemetryJson = std::move(telemetryJson), canonical, apiKey,
+                 toastTitle = std::move(toastTitle), toastPoints, cb = std::move(cb)]() mutable {
+                    geode::utils::thread::setName("PaimonAchProof");
+                    if (paimon::isRuntimeShuttingDown()) return;
+
+                    std::string const proofDigest = computeProofDigestHex(canonical);
+                    auto powOpt = solveProofOfWork(lease.challengeId, lease.nonce, proofDigest, lease.powBits);
+                    if (!powOpt) {
+                        Loader::get()->queueInMainThread([this, id = lease.achievementId, cb = std::move(cb)]() mutable {
+                            m_actionClaimInFlight.erase(id);
+                            if (cb) cb(false, false, tx("No se pudo resolver la prueba.", "Failed to solve proof."));
+                        });
+                        return;
+                    }
+                    uint32_t const powNonce = *powOpt;
+                    std::string const clientMac = computeClientAttestationMacHex(
+                        apiKey,
+                        lease.challengeId,
+                        lease.nonce,
+                        lease.accountID,
+                        lease.achievementId,
+                        proofDigest,
+                        powNonce
+                    );
+
+                    Loader::get()->queueInMainThread(
+                        [this, lease, telemetryJson = std::move(telemetryJson), proofDigest, powNonce, clientMac,
+                         toastTitle = std::move(toastTitle), toastPoints, cb = std::move(cb)]() mutable {
+                            if (paimon::isRuntimeShuttingDown()) {
+                                m_actionClaimInFlight.erase(lease.achievementId);
+                                return;
+                            }
+                            auto const elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - lease.localIssuedAt
+                            ).count();
+                            int64_t const minWaitMs = static_cast<int64_t>(lease.minDwellMs) + 150;
+                            if (elapsedMs < minWaitMs) {
+                                float const waitSec = static_cast<float>(minWaitMs - elapsedMs) / 1000.f;
+                                paimon::scheduleMainThreadDelay(
+                                    waitSec,
+                                    [this, lease, telemetryJson = std::move(telemetryJson), proofDigest, powNonce,
+                                     clientMac, toastTitle = std::move(toastTitle), toastPoints, cb = std::move(cb)]() mutable {
+                                        submitActionClaimWithProof(
+                                            std::move(lease),
+                                            std::move(telemetryJson),
+                                            std::move(proofDigest),
+                                            powNonce,
+                                            std::move(clientMac),
+                                            std::move(toastTitle),
+                                            toastPoints,
+                                            std::move(cb)
+                                        );
+                                    }
+                                );
+                            } else {
+                                submitActionClaimWithProof(
+                                    std::move(lease),
+                                    std::move(telemetryJson),
+                                    std::move(proofDigest),
+                                    powNonce,
+                                    std::move(clientMac),
+                                    std::move(toastTitle),
+                                    toastPoints,
+                                    std::move(cb)
+                                );
+                            }
+                        }
+                    );
+                }
+            );
+        });
+}
+
+void AchievementService::submitActionClaimWithProof(
+    AchievementChallengeLease lease,
+    matjson::Value telemetryJson,
+    std::string proofDigest,
+    uint32_t powNonce,
+    std::string clientMac,
+    std::string toastTitle,
+    int toastPoints,
+    ClaimCallback cb
+) {
+    if (paimon::isRuntimeShuttingDown()) {
+        m_actionClaimInFlight.erase(lease.achievementId);
+        return;
+    }
+
+    auto identity = paimon::community::currentIdentity();
+    if (!identity || identity->accountID != lease.accountID) {
+        m_actionClaimInFlight.erase(lease.achievementId);
+        if (cb) cb(false, false, tx("Sesion cambiada.", "Session changed."));
+        return;
+    }
+
+    matjson::Value body = matjson::makeObject({
+        {"achievementId", lease.achievementId},
+        {"username", identity->username},
+        {"accountID", identity->accountID},
+        {"challengeId", lease.challengeId},
+        {"challengeToken", lease.challengeToken},
+        {"telemetry", std::move(telemetryJson)},
+        {"proofDigest", proofDigest},
+        {"powNonce", static_cast<int64_t>(powNonce)},
+        {"clientMac", clientMac},
+        {"modVersion", currentModVersion()}
+    });
+
+    int const accountID = lease.accountID;
+    std::string const achId = lease.achievementId;
+    HttpClient::get().post("/api/achievements/claim", body.dump(matjson::NO_INDENTATION),
+        [this, accountID, achId, toastTitle = std::move(toastTitle), toastPoints, cb = std::move(cb)]
+        (bool ok, std::string const& resp) mutable {
+            m_actionClaimInFlight.erase(achId);
+            if (paimon::isRuntimeShuttingDown()) return;
+
+            if (!ok) {
+                std::string msg;
+                auto code = extractErrorCode(resp, msg);
+                log::warn("[Achievements] Claim for '{}' rejected (code={}): {}", achId, code, msg);
+                if (code == "ACHIEVEMENT_REVOKED") {
+                    m_revokedKnown.insert(achId);
+                }
+                if (cb) cb(false, false, msg.empty() ? tx("No se pudo reclamar el logro.", "Could not claim achievement.") : msg);
+                return;
+            }
+
+            auto obj = parseJsonObject(resp);
+            if (!obj || !(*obj)["success"].asBool().unwrapOr(false)) {
+                if (cb) cb(false, false, tx("Respuesta invalida del servidor.", "Invalid server response."));
+                return;
+            }
+
+            bool const unlocked = (*obj)["unlocked"].asBool().unwrapOr(false);
+            bool const alreadyUnlocked = (*obj)["alreadyUnlocked"].asBool().unwrapOr(false);
+            if (unlocked) {
+                m_unlockedKnown.insert(achId);
+                invalidateUser(accountID);
+                m_catalogCache.reset();
+                if (!alreadyUnlocked) {
+                    AchievementToast::present(toastTitle, toastPoints, isSeasonalAchievementId(achId), achId);
+                }
+                if (cb) cb(true, alreadyUnlocked, "");
+            } else if (cb) {
+                cb(false, false, tx("Logro no desbloqueado.", "Achievement not unlocked."));
+            }
+        });
+}
+
+void AchievementService::claimEventAchievement(
+    std::string const& achievementId,
+    std::string const& action,
+    std::string const& detail,
+    bool notifyGuest,
+    ClaimCallback cb
+) {
+    if (achievementId.empty() || action.empty() || detail.empty()) {
+        if (cb) cb(false, false, "");
+        return;
+    }
+    matjson::Value telemetry = matjson::makeObject({
+        {"action", action},
+        {"detail", detail}
+    });
+    auto [title, points] = resolveTitleAndPoints(
+        m_catalogCache ? &m_catalogCache->items : nullptr,
+        achievementId
+    );
+    runActionChallengeClaim(
+        achievementId,
+        std::move(telemetry),
+        [achievementId, action, detail](AchievementChallengeLease const& lease) {
+            return buildEventProofCanonical(
+                lease.challengeId,
+                lease.nonce,
+                lease.accountID,
+                achievementId,
+                lease.serverSeed,
+                action,
+                detail
+            );
+        },
+        std::move(title),
+        points,
+        notifyGuest,
+        std::move(cb)
+    );
+}
+
+void AchievementService::checkSeasonalVisits() {
+    if (paimon::isRuntimeShuttingDown() || !m_catalogCache) return;
+    if (!paimon::community::currentIdentity() || !paimon::community::hasAccountProof()) return;
+
+    struct SeasonalPair {
+        char const* id;
+        char const* detail;
+    };
+    static constexpr SeasonalPair kSeasonals[] = {
+        {"spooky_paimon", "halloween"},
+        {"happy_new_year", "new_year"},
+        {"paimbnails_anniversary", "anniversary"},
+        {"april_fools", "april_fools"},
+    };
+    for (auto const& sp : kSeasonals) {
+        if (m_unlockedKnown.count(sp.id) > 0 || m_revokedKnown.count(sp.id) > 0) continue;
+        for (auto const& item : m_catalogCache->items) {
+            if (item.id == sp.id && item.window.isOpen && !item.unlocked) {
+                claimEventAchievement(sp.id, "seasonal_visit", sp.detail, false);
+                break;
+            }
+        }
+    }
+}
+
+void AchievementService::syncServerAchievements(bool force, SyncCallback cb) {
+    if (paimon::isRuntimeShuttingDown()) {
+        if (cb) cb(false, 0, "");
+        return;
+    }
+    if (!force && m_syncedOnce) {
+        if (cb) cb(true, 0, "");
+        return;
+    }
+    if (m_syncInFlight) {
+        if (cb) cb(false, 0, "");
+        return;
+    }
+    auto identity = paimon::community::currentIdentity();
+    if (!identity || !paimon::community::hasAccountProof()) {
+        if (cb) cb(false, 0, tx("Cuenta no verificada.", "Account not verified."));
+        return;
+    }
+
+    int const expectedAccountID = identity->accountID;
+    m_syncInFlight = true;
+
+    matjson::Value body = matjson::makeObject({
+        {"username", identity->username},
+        {"accountID", expectedAccountID},
+        {"modVersion", currentModVersion()}
+    });
+
+    HttpClient::get().post("/api/achievements/sync", body.dump(matjson::NO_INDENTATION),
+        [this, expectedAccountID, cb = std::move(cb)](bool ok, std::string const& resp) mutable {
+            m_syncInFlight = false;
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto curId = paimon::community::currentIdentity();
+            if (!curId || curId->accountID != expectedAccountID) {
+                if (cb) cb(false, 0, tx("Sesion cambiada.", "Session changed."));
+                return;
+            }
+            if (!ok) {
+                std::string msg;
+                extractErrorCode(resp, msg);
+                if (cb) cb(false, 0, msg.empty() ? tx("Error al sincronizar logros.", "Failed to sync achievements.") : msg);
+                return;
+            }
+            auto obj = parseJsonObject(resp);
+            if (!obj || !(*obj)["success"].asBool().unwrapOr(false)) {
+                if (cb) cb(false, 0, tx("Respuesta invalida del servidor.", "Invalid server response."));
+                return;
+            }
+            m_syncedOnce = true;
+
+            int unlockedCount = 0;
+            bool const es = Localization::get().getLanguage() == Localization::Language::SPANISH;
+            if ((*obj)["newlyUnlocked"].isArray()) {
+                if (auto arr = (*obj)["newlyUnlocked"].asArray()) {
+                    for (auto const& item : *arr) {
+                        std::string const id = item["id"].asString().unwrapOr("");
+                        if (id.empty()) continue;
+                        m_unlockedKnown.insert(id);
+                        std::string title = es
+                            ? item["titleEs"].asString().unwrapOr("")
+                            : item["titleEn"].asString().unwrapOr("");
+                        if (title.empty()) title = id;
+                        int const pts = static_cast<int>(item["points"].asInt().unwrapOr(0));
+                        bool const seasonal = isSeasonalAchievementId(id);
+                        if (unlockedCount == 0) {
+                            AchievementToast::present(title, pts, seasonal, id);
+                        } else {
+                            float const delay = 3.6f * static_cast<float>(unlockedCount);
+                            paimon::scheduleMainThreadDelay(delay, [title, pts, seasonal, id]() {
+                                AchievementToast::present(title, pts, seasonal, id);
+                            });
+                        }
+                        unlockedCount += 1;
+                    }
+                }
+            }
+            if (unlockedCount > 0) {
+                invalidateUser(expectedAccountID);
+                m_catalogCache.reset();
+            }
+            if (cb) cb(true, unlockedCount, "");
         });
 }
 

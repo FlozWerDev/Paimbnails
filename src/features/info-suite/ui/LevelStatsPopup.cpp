@@ -9,6 +9,7 @@
 #include "../../../framework/ModEvents.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/Shaders.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
@@ -20,6 +21,8 @@ using namespace geode::prelude;
 using namespace paimon::info::blocks;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -140,16 +143,16 @@ void LevelStatsPopup::buildTiles() {
     };
 
     std::vector<TileDef> const tiles = {
-        {{"GJ_replayBtn_001.png"}, formatThousands(attempts), "intentos totales", attempts},
+        {{"GJ_replayBtn_001.png"}, formatThousands(attempts), tx("intentos totales", "total attempts"), attempts},
         {{"GJ_completesIcon_001.png"}, fmt::format("{}%", bestNormal), "best run", bestNormal},
         {{"PBtn_Jump_001.png", "GJ_arrow_02_001.png"}, formatThousands(jumpsNormal),
-         "saltos normal", jumpsNormal},
+         tx("saltos normal", "normal jumps"), jumpsNormal},
         {{"GJ_practiceBtn_001.png"}, formatThousands(m_progress.practiceAttempts),
-         "intentos practica", m_progress.practiceAttempts},
-        {{"GJ_practiceBtn_001.png"}, fmt::format("{}%", bestPractice), "best practica",
+         tx("intentos practica", "practice attempts"), m_progress.practiceAttempts},
+        {{"GJ_practiceBtn_001.png"}, fmt::format("{}%", bestPractice), tx("best practica", "best practice"),
          bestPractice},
         {{"PBtn_Jump_001.png", "GJ_arrow_02_001.png"},
-         formatThousands(m_progress.jumpsPractice), "saltos practica", m_progress.jumpsPractice},
+         formatThousands(m_progress.jumpsPractice), tx("saltos practica", "practice jumps"), m_progress.jumpsPractice},
     };
 
     float tileW = (kInnerW - kTileGap * 2.f) / 3.f;
@@ -190,8 +193,8 @@ void LevelStatsPopup::buildCharts() {
     };
 
     std::string noData = moduleEnabled("info-mod-progress")
-        ? "Sin datos todavia: juega el nivel"
-        : "Activa Progress Tracking para verlo";
+        ? tx("Sin datos todavia: juega el nivel", "No data yet: play the level")
+        : tx("Activa Progress Tracking para verlo", "Enable Progress Tracking to view");
 
     int deaths = m_progress.totalDeaths(m_practice);
     auto worst = m_progress.worstDeath(m_practice);
@@ -209,11 +212,11 @@ void LevelStatsPopup::buildCharts() {
     if (best > 0 && best < 100) deathOpts.marker = static_cast<float>(best) / 100.f;
 
     addChart(kDeathHeaderY, kDeathChartY,
-             m_practice ? "Donde mueres (practica)" : "Donde mueres",
+             m_practice ? tx("Donde mueres (practica)", "Where you die (practice)") : tx("Donde mueres", "Where you die"),
              deaths > 0
-                 ? fmt::format("{} muertes - peor {}% ({})", formatThousands(deaths),
+                 ? fmt::format(fmt::runtime(tx("{} muertes - peor {}% ({})", "{} deaths - worst {}% ({})")), formatThousands(deaths),
                                worst.percent, formatThousands(worst.count))
-                 : "Sin muertes",
+                 : tx("Sin muertes", "No deaths"),
              binDeaths(m_practice ? m_progress.deathsPractice : m_progress.deathsNormal),
              deathOpts);
 
@@ -224,7 +227,7 @@ void LevelStatsPopup::buildCharts() {
     jumpOpts.stretch = false;
     jumpOpts.average = true;
     jumpOpts.showScale = true;
-    jumpOpts.axisNote = "mas recientes ->";
+    jumpOpts.axisNote = tx("mas recientes ->", "most recent ->");
     jumpOpts.emptyText = noData;
 
     std::vector<float> runValues;
@@ -240,19 +243,19 @@ void LevelStatsPopup::buildCharts() {
     }
 
     std::string runsRight = runs.empty()
-        ? "Sin intentos"
-        : fmt::format("{} intentos - media {:.1f}", runs.size(),
+        ? tx("Sin intentos", "No attempts")
+        : fmt::format(fmt::runtime(tx("{} intentos - media {:.1f}", "{} attempts - avg {:.1f}")), runs.size(),
                       static_cast<double>(totalJumps) / static_cast<double>(runs.size()));
 
     addChart(kJumpHeaderY, kJumpChartY,
-             m_practice ? "Saltos por intento (practica)" : "Saltos por intento",
+             m_practice ? tx("Saltos por intento (practica)", "Jumps per attempt (practice)") : tx("Saltos por intento", "Jumps per attempt"),
              runsRight, runValues, jumpOpts);
 
     auto menu = CCMenu::create();
     menu->setPosition({0.f, 0.f});
     m_chartLayer->addChild(menu);
 
-    auto spr = paimon::ui::makeButtonSprite(m_practice ? "Ver normal" : "Ver practica",
+    auto spr = paimon::ui::makeButtonSprite(m_practice ? tx("Ver normal", "View normal") : tx("Ver practica", "View practice"),
         paimon::ui::Btn::Blue, 100.f, 0.5f, "bigFont.fnt");
     auto toggle = CCMenuItemSpriteExtra::create(
         spr, this, menu_selector(LevelStatsPopup::onPracticeToggle));
@@ -330,6 +333,11 @@ void LevelStatsPopup::installThumbnail(CCSprite* thumbnail, CCSize const& area, 
 
 void LevelStatsPopup::onPracticeToggle(CCObject*) {
     m_practice = !m_practice;
+    this->unschedule(schedule_selector(LevelStatsPopup::onPracticeTick));
+    this->scheduleOnce(schedule_selector(LevelStatsPopup::onPracticeTick), 0.f);
+}
+
+void LevelStatsPopup::onPracticeTick(float) {
     buildCharts();
 
     if (m_chartLayer) {

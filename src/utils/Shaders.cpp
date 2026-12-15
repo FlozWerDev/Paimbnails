@@ -1204,14 +1204,6 @@ void ShaderBgSprite::draw() {
         float bass = 0.f, mid = 0.f, treble = 0.f, beat = 0.f, energy = 0.f;
         if (audioGate) {
             auto& audio = PaimonAudio::get();
-            static uint64_t s_lastDrawAudioFrame = 0;
-            auto* dir = CCDirector::get();
-            if (!dir) return;
-            auto frame = static_cast<uint64_t>(dir->getTotalFrames());
-            if (frame != s_lastDrawAudioFrame) {
-                s_lastDrawAudioFrame = frame;
-                audio.update(dir->getDeltaTime());
-            }
             bass   = audio.bass()      * m_bassMult;
             mid    = audio.mid()       * m_midMult;
             treble = audio.treble()    * m_trebleMult;
@@ -1247,7 +1239,7 @@ void ShaderBgSprite::updateShaderTime(float dt) {
     m_shaderTime += dt;
 
     // cocos does not expose mouse coordinates consistently on mobile.
-#if defined(GEODE_IS_WINDOWS)
+#if defined(GEODE_IS_DESKTOP)
     auto* director = CCDirector::get();
     auto* glView = director ? director->getOpenGLView() : nullptr;
     if (glView) {

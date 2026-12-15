@@ -3,6 +3,7 @@
 #include "TextureStudioLayer.hpp"
 
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../services/LiveSlotRuntime.hpp"
 #include "../persist/ProjectShare.hpp"
 #include "../persist/SlotPaths.hpp"
@@ -232,7 +233,10 @@ void TextureStudioLayer::onOpenFolder(CCObject*) {
 #if defined(GEODE_IS_MOBILE)
     geode::utils::clipboard::write(paimon::paths::toUtf8(path));
     Notification::create(
-        fmt::format("Slots (ruta copiada): {}", paimon::paths::toUtf8(path)),
+        fmt::format(
+            fmt::runtime(paimon::loc::tx("Slots (ruta copiada): {}", "Slots (path copied): {}")),
+            paimon::paths::toUtf8(path)
+        ),
         NotificationIcon::Info, 3.0f)->show();
 #else
     geode::utils::file::openFolder(paimon::paths::toSdkPath(path));

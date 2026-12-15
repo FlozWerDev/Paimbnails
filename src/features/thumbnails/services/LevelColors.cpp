@@ -43,40 +43,48 @@ std::filesystem::path LevelColors::path() const {
 }
 
 void LevelColors::load() const {
-    if (m_loaded) return; 
+    if (m_loaded.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> loadLock(m_loadMutex);
+    if (m_loaded.load(std::memory_order_acquire)) return;
+
     log::info("[LevelColors] load: loading color data");
-    m_loaded = true; 
-    m_items.clear();
-    
+    std::unordered_map<int32_t, LevelColorPair> parsed;
+
     auto p = path();
     std::error_code ec;
-    if (!std::filesystem::exists(p, ec)) return;
-    
-    auto data = PaimonFormat::load(p);
-    if (data.empty()) return;
-    
-    std::string content(data.begin(), data.end());
-    std::stringstream ss(content); 
-    std::string line;
-    
-    log::debug("[LevelColors] load: parsing {} bytes", content.size());
-    while (std::getline(ss, line)) {
-        if (line.empty()) continue;
-        std::stringstream ls(line);
-        std::string id,r1,g1,b1,r2,g2,b2;
-        if (!std::getline(ls, id, ',')) continue;
-        if (!std::getline(ls, r1, ',')) continue;
-        if (!std::getline(ls, g1, ',')) continue;
-        if (!std::getline(ls, b1, ',')) continue;
-        if (!std::getline(ls, r2, ',')) continue;
-        if (!std::getline(ls, g2, ',')) continue;
-        if (!std::getline(ls, b2, ',')) continue;
-        LevelColorPair pair{ 
-            ccColor3B{(GLubyte)geode::utils::numFromString<int>(r1).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(g1).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(b1).unwrapOr(0)},
-            ccColor3B{(GLubyte)geode::utils::numFromString<int>(r2).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(g2).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(b2).unwrapOr(0)} 
-        };
-        m_items[geode::utils::numFromString<int32_t>(id).unwrapOr(0)] = pair;
+    if (std::filesystem::exists(p, ec)) {
+        auto data = PaimonFormat::load(p);
+        if (!data.empty()) {
+            std::string content(data.begin(), data.end());
+            std::stringstream ss(content);
+            std::string line;
+
+            log::debug("[LevelColors] load: parsing {} bytes", content.size());
+            while (std::getline(ss, line)) {
+                if (line.empty()) continue;
+                std::stringstream ls(line);
+                std::string id,r1,g1,b1,r2,g2,b2;
+                if (!std::getline(ls, id, ',')) continue;
+                if (!std::getline(ls, r1, ',')) continue;
+                if (!std::getline(ls, g1, ',')) continue;
+                if (!std::getline(ls, b1, ',')) continue;
+                if (!std::getline(ls, r2, ',')) continue;
+                if (!std::getline(ls, g2, ',')) continue;
+                if (!std::getline(ls, b2, ',')) continue;
+                LevelColorPair pair{
+                    ccColor3B{(GLubyte)geode::utils::numFromString<int>(r1).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(g1).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(b1).unwrapOr(0)},
+                    ccColor3B{(GLubyte)geode::utils::numFromString<int>(r2).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(g2).unwrapOr(0), (GLubyte)geode::utils::numFromString<int>(b2).unwrapOr(0)}
+                };
+                parsed[geode::utils::numFromString<int32_t>(id).unwrapOr(0)] = pair;
+            }
+        }
     }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto& [id, pair] : parsed) m_items.try_emplace(id, pair);
+    }
+    m_loaded.store(true, std::memory_order_release);
 }
 
 bool LevelColors::saveItems(std::vector<std::pair<int32_t, LevelColorPair>> const& items) const {
@@ -103,14 +111,14 @@ void LevelColors::set(int32_t levelID, ccColor3B a, ccColor3B b) {
     std::vector<std::pair<int32_t, LevelColorPair>> snapshot;
     uint64_t generation = 0;
     bool shouldSave = false;
+    if (!m_loaded.load(std::memory_order_acquire) && !paimon::isMainThread()) load();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        load();
         m_items[levelID] = LevelColorPair{a, b};
         m_dirty = true;
         ++m_generation;
         m_pendingWrites++;
-        if (m_pendingWrites >= BATCH_SAVE_THRESHOLD) {
+        if (m_pendingWrites >= BATCH_SAVE_THRESHOLD && m_loaded.load(std::memory_order_acquire)) {
             m_pendingWrites = 0;
             snapshot.assign(m_items.begin(), m_items.end());
             generation = m_generation;
@@ -132,27 +140,25 @@ void LevelColors::preloadIndexFromDisk() {
     paimon::ThreadTracker::get().spawn([this]() {
         geode::utils::thread::setName("PaimonLevelColorsLoad");
         if (paimon::isRuntimeShuttingDown()) return;
-        std::lock_guard<std::mutex> lock(m_mutex);
         load();
+        std::lock_guard<std::mutex> lock(m_mutex);
         log::info("[LevelColors] index preloaded ({} entries)", m_items.size());
     });
 }
 
 std::optional<LevelColorPair> LevelColors::getPair(int32_t levelID) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    // never parse on the main thread during scroll or cell init.
-    if (!m_loaded) {
-        if (paimon::isMainThread()) {
-            return std::nullopt;
-        }
+    if (!m_loaded.load(std::memory_order_acquire)) {
+        if (paimon::isMainThread()) return std::nullopt;
         load();
     }
+    std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_items.find(levelID);
     if (it != m_items.end()) return it->second;
     return std::nullopt;
 }
 
 void LevelColors::flushIfDirty() {
+    if (!m_loaded.load(std::memory_order_acquire)) return;
     std::vector<std::pair<int32_t, LevelColorPair>> snapshot;
     uint64_t generation = 0;
     {

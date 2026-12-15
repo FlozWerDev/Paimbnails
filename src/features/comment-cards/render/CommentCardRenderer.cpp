@@ -139,7 +139,7 @@ std::optional<Source> cachedSource(std::string const& key) {
 
 void finishSource(std::string const& key, Source const& source) {
     // banners are read from ProfileThumbs every time, so a new banner shows at once.
-    if (!source.empty() && key[0] != 'b') {
+    if (!source.empty() && !key.empty() && key[0] != 'b') {
         auto& lru = sourceLru();
         lru.remove_if([&](auto const& entry) { return entry.first == key; });
         lru.emplace_front(key, SourceEntry{source, std::chrono::steady_clock::now()});

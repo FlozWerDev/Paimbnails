@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../ReferenceTypes.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/GameObject.hpp>
@@ -76,9 +77,9 @@ public:
 private:
     struct RuntimeItem {
         ReferenceEntry entry;
-        geode::WeakRef<GameObject> anchor;
-        geode::WeakRef<cocos2d::CCSprite> sprite;
-        geode::WeakRef<cocos2d::CCDrawNode> border;
+        paimon::SafeNodeHandle<GameObject> anchor;
+        paimon::SafeNodeHandle<cocos2d::CCSprite> sprite;
+        paimon::SafeNodeHandle<cocos2d::CCDrawNode> border;
         int texWidth = 1;
         int texHeight = 1;
         bool deletedInEditor = false;

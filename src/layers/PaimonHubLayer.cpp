@@ -36,6 +36,7 @@
 #include "../features/discord-presence/services/DiscordPresenceManager.hpp"
 #include "../features/beat-shaders/ui/BeatShaderConfigLayer.hpp"
 #include "../features/rtx/ui/RTXConfigLayer.hpp"
+#include "../features/obs/ui/ObsStudioPopup.hpp"
 #include "../features/snow/ui/SnowConfigPopup.hpp"
 #include "../features/paimon-shop/ui/PaimonShopLayer.hpp"
 #include "../features/dynamic-songs/ui/DynamicSongPopup.hpp"
@@ -90,6 +91,7 @@ using namespace geode::prelude;
 
 namespace {
 using paimon::loc::tr;
+using paimon::loc::tx;
 
 
 
@@ -205,8 +207,8 @@ bool discordSupported() {
 }
 
 std::vector<HubCategoryMeta> const& getHubCategories() {
-    // membership only depends on load-time setting registration; build once.
-    static std::vector<HubCategoryMeta> const cats = [] {
+    // membership only depends on load-time setting registration; build once per language.
+    static std::vector<HubCategoryMeta> const esCats = [] {
         std::vector<HubCategoryMeta> result = {
             {"General", "Idioma, updates y mantenimiento.", {130, 240, 170}, paimon::ui::getGeneralInfo, "GJ_optionsBtn02_001.png"},
             {"Miniaturas", "Layout, galeria, efectos y captura.", {120, 210, 255}, paimon::ui::getThumbnailsInfo, "GJ_extendedIcon_001.png"},
@@ -214,6 +216,7 @@ std::vector<HubCategoryMeta> const& getHubCategories() {
             {"Audio", "Profile music, menu music y capas.", {255, 165, 210}, paimon::ui::getAudioInfo, "GJ_musicIcon_001.png"},
             {"Fondos", "Fondos por capa, video y transiciones.", {140, 245, 200}, paimon::ui::getBackgroundsInfo, "GJ_sMagicIcon_001.png"},
             {"Extras", "Mascota, cursor, popups y rendimiento.", {255, 140, 140}, paimon::ui::getExtrasInfo, "GJ_diamondsIcon_001.png"},
+            {"OBS", "Grabar, transmitir, clips y quitar UI.", {255, 96, 112}, paimon::ui::getObsInfo, "GJ_playBtn2_001.png"},
         };
         if (discordSupported()) {
             result.push_back({"Discord", "Rich Presence completa.", {140, 160, 255}, paimon::ui::getDiscordInfo, "gj_discordIcon_001.png"});
@@ -227,24 +230,46 @@ std::vector<HubCategoryMeta> const& getHubCategories() {
         }, "GJ_paintBtn_001.png"});
         return result;
     }();
-    return cats;
+    static std::vector<HubCategoryMeta> const enCats = [] {
+        std::vector<HubCategoryMeta> result = {
+            {"General", "Language, updates and maintenance.", {130, 240, 170}, paimon::ui::getGeneralInfo, "GJ_optionsBtn02_001.png"},
+            {"Thumbnails", "Layout, gallery, effects and capture.", {120, 210, 255}, paimon::ui::getThumbnailsInfo, "GJ_extendedIcon_001.png"},
+            {"Level", "Info screen, background and transitions.", {170, 190, 255}, paimon::ui::getLevelInfoScreenInfo, "GJ_starsIcon_001.png"},
+            {"Audio", "Profile music, menu music and layers.", {255, 165, 210}, paimon::ui::getAudioInfo, "GJ_musicIcon_001.png"},
+            {"Backgrounds", "Per-layer backgrounds, video and transitions.", {140, 245, 200}, paimon::ui::getBackgroundsInfo, "GJ_sMagicIcon_001.png"},
+            {"Extras", "Pet, cursor, popups and performance.", {255, 140, 140}, paimon::ui::getExtrasInfo, "GJ_diamondsIcon_001.png"},
+            {"OBS", "Record, stream, clips and hide UI.", {255, 96, 112}, paimon::ui::getObsInfo, "GJ_playBtn2_001.png"},
+        };
+        if (discordSupported()) {
+            result.push_back({"Discord", "Full Rich Presence.", {140, 160, 255}, paimon::ui::getDiscordInfo, "gj_discordIcon_001.png"});
+        }
+        result.push_back({"Create", "Icons, textures and custom assets.", {182, 161, 255}, [] {
+            return std::vector<paimon::ui::InfoSection>{
+                {"Icons", "Create, import and organize your icons. The gallery keeps projects and favorites.", {182, 161, 255}},
+                {"Textures", "Organize packs and edit their colors with an in-game preview.", {116, 204, 255}},
+                {"GIF to Sheet", "Convert an animation into a spritesheet for your assets.", {255, 208, 128}}
+            };
+        }, "GJ_paintBtn_001.png"});
+        return result;
+    }();
+    return paimon::loc::isSpanish() ? esCats : enCats;
 }
 
 std::vector<HubActionMeta> getHubActions(int categoryIndex) {
-    // the creation category follows the optional Discord category.
+    // OBS is always index 6. Discord, when present, sits between OBS and Crear/Create.
     const bool discord = discordSupported();
-    const int devIndex = discord ? 7 : 6;
+    const int devIndex = discord ? 8 : 7;
     if (categoryIndex == devIndex) {
         return {
-            {"Mis iconos", "GJ_button_05.png", [](PaimonHubLayer*) {
+            {tx("Mis iconos", "My Icons"), "GJ_button_05.png", [](PaimonHubLayer*) {
                 paimon::icon_maker::IconGalleryLayer::open();
-            }, devIndex, "Crea, importa y organiza tus iconos", "paim_hub_myIcons.png"_spr},
+            }, devIndex, tx("Crea, importa y organiza tus iconos", "Create, import and organize your icons"), "paim_hub_myIcons.png"_spr},
             {"Texture Studio", "GJ_button_02.png", [](PaimonHubLayer*) {
                 paimon::texture_studio::TextureStudioLayer::open();
-            }, devIndex, "Edita paquetes y colores en vivo", "paim_hub_textureStudio.png"_spr},
-            {"GIF a Sheet", "GJ_button_04.png", [](PaimonHubLayer*) {
+            }, devIndex, tx("Edita paquetes y colores en vivo", "Edit packs and colors live"), "paim_hub_textureStudio.png"_spr},
+            {tx("GIF a Sheet", "GIF to Sheet"), "GJ_button_04.png", [](PaimonHubLayer*) {
                 if (auto popup = paimon::dev::GifToSheetPopup::create()) popup->show();
-            }, devIndex, "Convierte GIF en spritesheet", "paim_hub_gifSheet.png"_spr},
+            }, devIndex, tx("Convierte GIF en spritesheet", "Convert GIF to spritesheet"), "paim_hub_gifSheet.png"_spr},
             {"PaiForge (Mods)", "GJ_button_01.png", [](PaimonHubLayer*) {
                 std::string author = "Local";
                 int accId = 0;
@@ -252,146 +277,165 @@ std::vector<HubActionMeta> getHubActions(int categoryIndex) {
                     if (!acc->m_username.empty()) author = acc->m_username;
                     accId = acc->m_accountID;
                 }
-                paimon::mods::PaiForgeLayer::open(paimon::mods::makeEmptyModTemplate("Mi Mod en Bloques", author, accId));
-            }, devIndex, "Crea mods en bloques cargables en caliente", "paim_hub_shop.png"_spr},
+                paimon::mods::PaiForgeLayer::open(paimon::mods::makeEmptyModTemplate(
+                    tx("Mi Mod en Bloques", "My Block Mod"), author, accId));
+            }, devIndex, tx("Crea mods en bloques cargables en caliente", "Create hot-reloadable block mods"), "paim_hub_shop.png"_spr},
         };
     }
     switch (categoryIndex) {
         case 0:
             return {
-                {"Mi Cuenta", "GJ_button_01.png", [](PaimonHubLayer*) {
+                {tx("Mi Cuenta", "My Account"), "GJ_button_01.png", [](PaimonHubLayer*) {
                     paimon::modauth::showPanel();
-                }, 0, "Inicia sesion unificada y consulta tus permisos", "paim_hub_account.png"_spr},
-                {"Modulos", "GJ_button_03.png", [](PaimonHubLayer*) {
+                }, 0, tx("Inicia sesion unificada y consulta tus permisos", "Unified login and check your permissions"), "paim_hub_account.png"_spr},
+                {tx("Modulos", "Modules"), "GJ_button_03.png", [](PaimonHubLayer*) {
                     auto scene = PaimonModulesLayer::scene();
                     if (scene) CCDirector::get()->pushScene(scene);
-                }, 0, "Activa o desactiva funciones", "paim_hub_modules.png"_spr},
-                {"Configurar", "GJ_button_01.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(0); }, 0, "Idioma, updates y basicos", "paim_hub_settings.png"_spr},
+                }, 0, tx("Activa o desactiva funciones", "Enable or disable features"), "paim_hub_modules.png"_spr},
+                {tx("Configurar", "Configure"), "GJ_button_01.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(0); }, 0, tx("Idioma, updates y basicos", "Language, updates and basics"), "paim_hub_settings.png"_spr},
                 {"Manager Cut", "GJ_button_04.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::keybinds::ManagerCutPopup::create()) popup->show();
-                }, 0, "Teclas, atajos y gestos", "paim_hub_managerCut.png"_spr},
-                {"Actualizaciones", "GJ_button_02.png", [](PaimonHubLayer*) {
+                }, 0, tx("Teclas, atajos y gestos", "Keybinds, shortcuts and gestures"), "paim_hub_managerCut.png"_spr},
+                {tx("Actualizaciones", "Updates"), "GJ_button_02.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::updates::UpdateCenterPopup::create()) popup->show();
-                }, 0, "Nueva version y versiones antiguas", "paim_hub_updates.png"_spr},
-                {"Comunidad", "GJ_button_02.png", [](PaimonHubLayer*) {
+                }, 0, tx("Nueva version y versiones antiguas", "New version and older releases"), "paim_hub_updates.png"_spr},
+                {tx("Comunidad", "Community"), "GJ_button_02.png", [](PaimonHubLayer*) {
                     if (auto* scene = CommunityHubLayer::scene()) CCDirector::get()->pushScene(scene);
-                }, 0, "Creadores, miniaturas y mods compatibles", "paim_hub_community.png"_spr},
-                {"Logros", "GJ_button_05.png", [](PaimonHubLayer*) {
+                }, 0, tx("Creadores, miniaturas y mods compatibles", "Creators, thumbnails and compatible mods"), "paim_hub_community.png"_spr},
+                {tx("Logros", "Achievements"), "GJ_button_05.png", [](PaimonHubLayer*) {
                     paimon::achievements::AchievementsPopup::openOwn();
-                }, 0, "Logros de Paimbnails y eventos de temporada", "paim_hub_community.png"_spr},
-                {"Top Noticias", "GJ_button_05.png", [](PaimonHubLayer*) {
+                }, 0, tx("Logros de Paimbnails y eventos de temporada", "Paimbnails achievements and seasonal events"), "paim_hub_achievements.png"_spr},
+                {tx("Top Noticias", "Top News"), "GJ_button_05.png", [](PaimonHubLayer*) {
                     paimon::news::TopNewsForumsLayer::open();
-                }, 0, "Ranking de foros de noticias y votos Fav", "paim_hub_topNews.png"_spr},
+                }, 0, tx("Ranking de foros de noticias y votos Fav", "News forum rankings and Fav votes"), "paim_hub_topNews.png"_spr},
                 {"Paimon Base", "GJ_button_01.png", [](PaimonHubLayer*) {
                     paimon::community::CommunityBasePopup::open();
-                }, 0, "Ajustes en la nube y sugerencias", "paim_hub_paimonBase.png"_spr},
+                }, 0, tx("Ajustes en la nube y sugerencias", "Cloud settings and suggestions"), "paim_hub_paimonBase.png"_spr},
                 {"Paimon Shop", "GJ_button_05.png", [](PaimonHubLayer*) {
                     paimon::shop::PaimonShopLayer::open();
-                }, 0, "Presets de layout, RTX y shaders con preview", "paim_hub_shop.png"_spr},
+                }, 0, tx("Presets de layout, RTX y shaders con preview", "Layout presets, RTX and shaders with preview"), "paim_hub_shop.png"_spr},
                 {"Paimon Mods", "GJ_button_01.png", [](PaimonHubLayer* self) {
                     if (self) self->switchTab(3);
-                }, 0, "Tienda de mods en bloques, .pmod locales y PaiForge", "paim_hub_modules.png"_spr},
-                {"Peticiones en directo", "GJ_button_02.png", [](PaimonHubLayer*) {
+                }, 0, tx("Tienda de mods en bloques, .pmod locales y PaiForge", "Block mod store, local .pmod and PaiForge"), "paim_hub_modules.png"_spr},
+                {tx("Peticiones en directo", "Live Requests"), "GJ_button_02.png", [](PaimonHubLayer*) {
                     paimon::twitch::TwitchRequestsLayer::open();
-                }, 0, "Colas y fuentes de streaming", "paim_hub_liveRequests.png"_spr},
-                {"PaiDraw", "GJ_button_05.png", [](PaimonHubLayer* self) { self->onOpenPaiDraw(nullptr); }, 0, "Dibuja con la comunidad", "paim_hub_paiDraw.png"_spr},
-                {"Soporte", "GJ_button_04.png", [](PaimonHubLayer* self) { self->onOpenSupport(nullptr); }, 0, "Ayuda y contacto", "paim_hub_support.png"_spr},
-                {"Reiniciar ajustes", "GJ_button_03.png", [](PaimonHubLayer*) {
+                }, 0, tx("Colas y fuentes de streaming", "Queues and stream sources"), "paim_hub_liveRequests.png"_spr},
+                {"PaiDraw", "GJ_button_05.png", [](PaimonHubLayer* self) { self->onOpenPaiDraw(nullptr); }, 0, tx("Dibuja con la comunidad", "Draw with the community"), "paim_hub_paiDraw.png"_spr},
+                {tx("Soporte", "Support"), "GJ_button_04.png", [](PaimonHubLayer* self) { self->onOpenSupport(nullptr); }, 0, tx("Ayuda y contacto", "Help and contact"), "paim_hub_support.png"_spr},
+                {tx("Reiniciar ajustes", "Reset settings"), "GJ_button_03.png", [](PaimonHubLayer*) {
                     paimon::factory_reset::requestWithConfirmation();
-                }, 0, "Restaura todo por defecto", "paim_hub_reset.png"_spr},
+                }, 0, tx("Restaura todo por defecto", "Restore everything to defaults"), "paim_hub_reset.png"_spr},
             };
         case 1: {
             std::vector<HubActionMeta> actions = {
-                {"Configurar", "GJ_button_02.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(1); }, 1, "Tamaño y estilo de celdas", "paim_hub_thumbSettings.png"_spr},
-                {"Efectos", "GJ_button_03.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(2); }, 1, "Animaciones y transiciones", "paim_hub_thumbEffects.png"_spr},
+                {tx("Configurar", "Configure"), "GJ_button_02.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(1); }, 1, tx("Tamaño y estilo de celdas", "Cell size and background style"), "paim_hub_thumbSettings.png"_spr},
+                {tx("Efectos", "Effects"), "GJ_button_03.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(2); }, 1, tx("Animaciones y transiciones", "Animations and transitions"), "paim_hub_thumbEffects.png"_spr},
             };
             if (paimon::modules::isEnabled(paimon::thumbreq::kModuleId)) {
-                actions.push_back({"Peticiones", "GJ_button_04.png", [](PaimonHubLayer*) {
+                actions.push_back({tx("Peticiones", "Requests"), "GJ_button_04.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::thumbreq::ThumbRequestsPopup::create()) popup->show();
-                }, 1, "Lo que se pide por Discord", "paim_hub_thumbRequests.png"_spr});
+                }, 1, tx("Lo que se pide por Discord", "Requested via Discord"), "paim_hub_thumbRequests.png"_spr});
             }
             return actions;
         }
         case 2:
             return {
-                {"Configurar", "GJ_button_01.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(3); }, 2, "Fondo y efectos del nivel", "paim_hub_levelSettings.png"_spr},
-                {"Barra Progreso", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = ProgressBarConfigPopup::create()) popup->show(); }, 2, "Personaliza la barra", "paim_hub_progressBar.png"_spr},
+                {tx("Configurar", "Configure"), "GJ_button_01.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(3); }, 2, tx("Fondo y efectos del nivel", "Level background and effects"), "paim_hub_levelSettings.png"_spr},
+                {tx("Barra Progreso", "Progress Bar"), "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = ProgressBarConfigPopup::create()) popup->show(); }, 2, tx("Personaliza la barra", "Customize the bar"), "paim_hub_progressBar.png"_spr},
             };
         case 3:
             return {
-                {"Configurar", "GJ_button_04.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(4); }, 3, "Musica de menu y capas", "paim_hub_audioSettings.png"_spr},
-                {"Musica Perfil", "GJ_button_02.png", [](PaimonHubLayer*) {
+                {tx("Configurar", "Configure"), "GJ_button_04.png", [](PaimonHubLayer*) { SettingsPanelManager::get().open(4); }, 3, tx("Musica de menu y capas", "Menu music and layers"), "paim_hub_audioSettings.png"_spr},
+                {tx("Musica Perfil", "Profile Music"), "GJ_button_02.png", [](PaimonHubLayer*) {
                     auto* acc = GJAccountManager::sharedState();
                     int accountID = acc ? acc->m_accountID : 0;
                     if (accountID > 0) {
                         if (auto popup = ProfileMusicPopup::create(accountID)) popup->show();
                     } else {
-                        PaimonNotify::show("Necesitas iniciar sesion.", NotificationIcon::Warning);
+                        PaimonNotify::show(tx("Necesitas iniciar sesion.", "You need to log in."), NotificationIcon::Warning);
                     }
-                }, 3, "Tu cancion en tu perfil", "paim_hub_profileMusic.png"_spr},
-                {"Volumen Dinamico", "GJ_button_05.png", [](PaimonHubLayer*) {
+                }, 3, tx("Tu cancion en tu perfil", "Your song on your profile"), "paim_hub_profileMusic.png"_spr},
+                {tx("Volumen Dinamico", "Dynamic Volume"), "GJ_button_05.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::dynvol::DynamicVolumePopup::create()) {
                         popup->show();
                     }
-                }, 3, "Iguala el salto entre canciones", "paim_hub_dynamicVolume.png"_spr},
-                {"Cancion Dinamica", "GJ_button_01.png", [](PaimonHubLayer*) {
+                }, 3, tx("Iguala el salto entre canciones", "Smooth volume transitions"), "paim_hub_dynamicVolume.png"_spr},
+                {tx("Cancion Dinamica", "Dynamic Song"), "GJ_button_01.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::dynsong::DynamicSongPopup::create()) {
                         popup->show();
                     }
-                }, 3, "La cancion del nivel y su buceo", "paim_hub_dynamicSong.png"_spr},
+                }, 3, tx("La cancion del nivel y su buceo", "Level song and submerge effect"), "paim_hub_dynamicSong.png"_spr},
             };
         case 4:
             return {
-                {"Editor Fondos", "GJ_button_01.png", [](PaimonHubLayer* self) { self->onOpenConfig(nullptr); }, 4, "Fondo por pantalla, en vivo", "paim_hub_bgEditor.png"_spr},
-                {"Liquid Glass", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = paimon::glass::GlassConfigPopup::create()) popup->show(); }, 4, "Popups y botones de cristal", "paim_hub_liquidGlass.png"_spr},
-                {"Dynamic Ambient", "GJ_button_03.png", [](PaimonHubLayer*) { if (auto popup = paimon::ambient::AmbientConfigPopup::create()) popup->show(); }, 4, "Luz dinamica segun el fondo", "paim_hub_dynamicAmbient.png"_spr},
-                {"Transiciones", "GJ_button_04.png", [](PaimonHubLayer*) { if (auto popup = TransitionConfigPopup::create()) popup->show(); }, 4, "Animaciones entre escenas", "paim_hub_bgTransitions.png"_spr},
+                {tx("Editor Fondos", "BG Editor"), "GJ_button_01.png", [](PaimonHubLayer* self) { self->onOpenConfig(nullptr); }, 4, tx("Fondo por pantalla, en vivo", "Live per-screen background"), "paim_hub_bgEditor.png"_spr},
+                {"Liquid Glass", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = paimon::glass::GlassConfigPopup::create()) popup->show(); }, 4, tx("Popups y botones de cristal", "Glass popups and buttons"), "paim_hub_liquidGlass.png"_spr},
+                {"Dynamic Ambient", "GJ_button_03.png", [](PaimonHubLayer*) { if (auto popup = paimon::ambient::AmbientConfigPopup::create()) popup->show(); }, 4, tx("Luz dinamica segun el fondo", "Dynamic lighting from background"), "paim_hub_dynamicAmbient.png"_spr},
+                {tx("Transiciones", "Transitions"), "GJ_button_04.png", [](PaimonHubLayer*) { if (auto popup = TransitionConfigPopup::create()) popup->show(); }, 4, tx("Animaciones entre escenas", "Scene transitions"), "paim_hub_bgTransitions.png"_spr},
             };
         case 5:
             return {
-                {"Guia de Paimon", "GJ_button_05.png", [](PaimonHubLayer*) {
+                {tx("Guia de Paimon", "Paimon Guide"), "GJ_button_05.png", [](PaimonHubLayer*) {
                     if (auto* popup = paimon::guide::PaimonGuideChatPopup::create()) popup->show();
-                }, 5, "Ayuda para encontrar y usar las funciones", "paim_hub_guide.png"_spr},
+                }, 5, tx("Ayuda para encontrar y usar las funciones", "Help finding and using features"), "paim_hub_guide.png"_spr},
                 {"Quick Hub", "GJ_button_02.png", [](PaimonHubLayer*) {
                     if (auto* popup = paimon::quickhub::RadialConfigPopup::create()) popup->show();
-                }, 5, "Tus accesos rapidos en un menu radial", "paim_hub_quickHub.png"_spr},
+                }, 5, tx("Tus accesos rapidos en un menu radial", "Your shortcuts in a radial menu"), "paim_hub_quickHub.png"_spr},
                 {"Smooth UI", "GJ_button_05.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::ui::SmoothUIConfigPopup::create()) popup->show();
-                }, 5, "Animaciones suaves", "paim_hub_smoothUI.png"_spr},
+                }, 5, tx("Animaciones suaves", "Smooth animations"), "paim_hub_smoothUI.png"_spr},
                 {"Dynamic Transition", "GJ_button_04.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::transitions::dynamic::DynamicTransitionConfigPopup::create()) popup->show();
-                }, 5, "Los layers se abren desde su boton", "paim_hub_dynamicTransition.png"_spr},
-                {"Mascota", "GJ_button_03.png", [](PaimonHubLayer*) { if (auto popup = PetConfigPopup::create()) popup->show(); }, 5, "Compañero en pantalla", "paim_hub_pet.png"_spr},
+                }, 5, tx("Los layers se abren desde su boton", "Layers open from their button"), "paim_hub_dynamicTransition.png"_spr},
+                {tx("Mascota", "Pet"), "GJ_button_03.png", [](PaimonHubLayer*) { if (auto popup = PetConfigPopup::create()) popup->show(); }, 5, tx("Compañero en pantalla", "On-screen companion"), "paim_hub_pet.png"_spr},
 #if defined(GEODE_IS_DESKTOP)
-                {"Cursor", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = CursorConfigPopup::create()) popup->show(); }, 5, "Cursor personalizado", "paim_hub_cursor.png"_spr},
+                {"Cursor", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = CursorConfigPopup::create()) popup->show(); }, 5, tx("Cursor personalizado", "Custom cursor"), "paim_hub_cursor.png"_spr},
 #endif
-                {"Hover", "GJ_button_01.png", [](PaimonHubLayer*) { paimon::hover::open(); }, 5, "Animaciones al pasar cursor o touch", "paim_hub_hover.png"_spr},
-                {"Slider", "GJ_button_01.png", [](PaimonHubLayer*) { if (auto popup = paimon::slider::CustomSliderPopup::create()) popup->show(); }, 5, "Barra de scroll custom", "paim_hub_slider.png"_spr},
+                {"Hover", "GJ_button_01.png", [](PaimonHubLayer*) { paimon::hover::open(); }, 5, tx("Animaciones al pasar cursor o touch", "Hover and touch animations"), "paim_hub_hover.png"_spr},
+                {"Slider", "GJ_button_01.png", [](PaimonHubLayer*) { if (auto popup = paimon::slider::CustomSliderPopup::create()) popup->show(); }, 5, tx("Barra de scroll custom", "Custom scrollbar"), "paim_hub_slider.png"_spr},
 #if defined(GEODE_IS_DESKTOP)
-                {"Scroll", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = paimon::smoothscroll::SmoothScrollConfigPopup::create()) popup->show(); }, 5, "Desplazamiento suave", "paim_hub_scroll.png"_spr},
+                {"Scroll", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = paimon::smoothscroll::SmoothScrollConfigPopup::create()) popup->show(); }, 5, tx("Desplazamiento suave", "Smooth scrolling"), "paim_hub_scroll.png"_spr},
 #endif
                 {"Beat Shaders", "GJ_button_04.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::beat_shaders::BeatShaderConfigLayer::create()) {
                         popup->show();
                     }
-                }, 5, "Fondos al ritmo", "paim_hub_beatShaders.png"_spr},
+                }, 5, tx("Fondos al ritmo", "Beat-synced shaders"), "paim_hub_beatShaders.png"_spr},
                 {"Paimon RTX", "GJ_button_01.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::rtx::RTXConfigLayer::create()) {
                         popup->show();
                     }
-                }, 5, "Luz trazada en todo el juego", "paim_hub_rtx.png"_spr},
-                {"Nieve", "GJ_button_02.png", [](PaimonHubLayer*) {
+                }, 5, tx("Luz trazada en todo el juego", "Ray-traced lighting game-wide"), "paim_hub_rtx.png"_spr},
+                {tx("Nieve", "Snow"), "GJ_button_02.png", [](PaimonHubLayer*) {
                     if (auto popup = paimon::snow::SnowConfigPopup::create()) {
                         popup->show();
                     }
-                }, 5, "Nieve suave en botones, limpiable al tocar", "paim_hub_liquidGlass.png"_spr},
-                {"Perfil", "GJ_button_05.png", [](PaimonHubLayer* self) { self->onOpenProfiles(nullptr); }, 5, "Editor de foto de perfil", "paim_hub_profile.png"_spr},
+                }, 5, tx("Nieve suave en botones, limpiable al tocar", "Soft snow on buttons, wipeable on touch"), "paim_hub_liquidGlass.png"_spr},
+                {tx("Perfil", "Profile"), "GJ_button_05.png", [](PaimonHubLayer* self) { self->onOpenProfiles(nullptr); }, 5, tx("Editor de foto de perfil", "Profile picture editor"), "paim_hub_profile.png"_spr},
             };
-        case 6: // unreachable without discord.
+        case 6:
+            return {
+                {tx("Estudio", "Studio"), "GJ_button_01.png", [](PaimonHubLayer*) {
+                    paimon::obs::ObsStudioPopup::open(paimon::obs::ObsStudioPopup::Tab::Control, true);
+                }, 6, tx("Grabar, pausar, micro y previa", "Record, pause, mic and preview"), "paim_hub_liveRequests.png"_spr},
+                {tx("Quitar UI", "Hide UI"), "GJ_button_03.png", [](PaimonHubLayer*) {
+                    paimon::obs::ObsStudioPopup::open(paimon::obs::ObsStudioPopup::Tab::UiFilter, true);
+                }, 6, tx("Oculta elementos solo en la grabacion", "Hide elements in recording only"), "paim_hub_progressBar.png"_spr},
+                {tx("Escenas", "Scenes"), "GJ_button_02.png", [](PaimonHubLayer*) {
+                    paimon::obs::ObsStudioPopup::open(paimon::obs::ObsStudioPopup::Tab::Scenes, true);
+                }, 6, tx("Juego, webcam, imagen, texto y croma", "Game, webcam, image, text and chroma"), "paim_hub_bgEditor.png"_spr},
+                {"Clips", "GJ_button_04.png", [](PaimonHubLayer*) {
+                    paimon::obs::ObsStudioPopup::open(paimon::obs::ObsStudioPopup::Tab::Clips, true);
+                }, 6, tx("Replay y clips automaticos", "Replay and automatic clips"), "paim_hub_thumbEffects.png"_spr},
+                {tx("Salida", "Output"), "GJ_button_05.png", [](PaimonHubLayer*) {
+                    paimon::obs::ObsStudioPopup::open(paimon::obs::ObsStudioPopup::Tab::Output, true);
+                }, 6, tx("Encoder, carpeta, RTMP y SRT", "Encoder, folder, RTMP and SRT"), "paim_hub_settings.png"_spr},
+            };
+        case 7: // unreachable without discord; Crear is handled above.
             if (!discord) return {};
             return {
-                {"Configurar", "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = paimon::discord::DiscordConfigPopup::create()) popup->show(); }, 6, "Rich Presence a tu gusto", "paim_hub_discordSettings.png"_spr},
-                {"Refrescar", "GJ_button_05.png", [](PaimonHubLayer*) { paimon::discord::DiscordPresenceManager::get().refreshNow(true); PaimonNotify::show("Actualizacion de Rich Presence solicitada.", NotificationIcon::Info); }, 6, "Solicita una actualizacion", "paim_hub_discordRefresh.png"_spr},
+                {tx("Configurar", "Configure"), "GJ_button_02.png", [](PaimonHubLayer*) { if (auto popup = paimon::discord::DiscordConfigPopup::create()) popup->show(); }, 7, tx("Rich Presence a tu gusto", "Customize Rich Presence"), "paim_hub_discordSettings.png"_spr},
+                {tx("Refrescar", "Refresh"), "GJ_button_05.png", [](PaimonHubLayer*) { paimon::discord::DiscordPresenceManager::get().refreshNow(true); PaimonNotify::show(tx("Actualizacion de Rich Presence solicitada.", "Rich Presence update requested."), NotificationIcon::Info); }, 7, tx("Solicita una actualizacion", "Request an update"), "paim_hub_discordRefresh.png"_spr},
             };
         default:
             return {};
@@ -452,9 +496,9 @@ std::vector<GranularSettingMeta> const& getGranularSettings() {
         {"Randomize on Editor Exit", "Aleatorio al Salir del Editor", 3},
         {"Restore Position on Editor Exit", "Restaurar Posicion al Salir del Editor", 3},
 
-        {"Editor Fondos", "Editor de Fondos", 4},
-        {"Transiciones de Fondos", "Transiciones de Fondos", 4},
-        {"Configuracion Completa", "Configuracion Completa", 4},
+        {"Background Editor", "Editor de Fondos", 4},
+        {"Background Transitions", "Transiciones de Fondos", 4},
+        {"Full Configuration", "Configuracion Completa", 4},
 
         {"Smooth UI", "Smooth UI", 5},
         {"Smooth Popups", "Popups Suaves", 5},
@@ -485,9 +529,9 @@ std::vector<GranularSettingMeta> const& getGranularSettings() {
         };
         // hide discord rows on mobile to keep indices stable.
         if (discordSupported()) {
-            result.push_back({"Enable Discord Rich Presence", "Activar Discord Rich Presence", 6});
-            result.push_back({"Configure Discord RPC", "Configurar Discord RPC", 6});
-            result.push_back({"Refresh Discord Status", "Refrescar Estado de Discord", 6});
+            result.push_back({"Enable Discord Rich Presence", "Activar Discord Rich Presence", 7});
+            result.push_back({"Configure Discord RPC", "Configurar Discord RPC", 7});
+            result.push_back({"Refresh Discord Status", "Refrescar Estado de Discord", 7});
         }
         return result;
     }();
@@ -514,10 +558,16 @@ CCScene* PaimonHubLayer::scene() {
 PaimonHubLayer::~PaimonHubLayer() = default;
 
 void PaimonHubLayer::onExit() {
+    paimon::ui::unfocusGeodeTextInputsRecursive(this);
+    CCLayer::onExit();
+}
+
+void PaimonHubLayer::cleanup() {
     this->unscheduleUpdate();
     paimon::ui::detachGeodeTextInputsRecursive(this);
     m_searchInput = nullptr;
-    CCLayer::onExit();
+    paimon::obs::markHubObsNoticeAcknowledged(false);
+    CCLayer::cleanup();
 }
 
 bool PaimonHubLayer::init() {
@@ -746,7 +796,15 @@ void PaimonHubLayer::buildHomeTab() {
     m_homeCategoryBtns.clear();
     for (size_t i = 0; i < categories.size(); ++i) {
         auto* button = paimon::ui::makeButton(categories[i].title.c_str(),
-            [this, idx = static_cast<int>(i)] { switchHomeCategory(idx); },
+            [this, idx = static_cast<int>(i)] {
+                switchHomeCategory(idx);
+                if (idx == 6) {
+                    paimon::obs::markHubObsNoticeAcknowledged(true);
+                    paimon::obs::showExperimentalNoticeIfNeeded();
+                } else {
+                    paimon::obs::markHubObsNoticeAcknowledged(false);
+                }
+            },
             paimon::ui::Btn::Gray, kHomeSidebarW - 16.f, buttonScale, "bigFont.fnt");
         button->setPosition({sideCx, firstY - static_cast<float>(i) * spacing});
         button->setTag(100 + static_cast<int>(i));
@@ -800,16 +858,18 @@ void PaimonHubLayer::buildHomeTab() {
     float const searchY = top - kHomeSearchDrop;
     m_searchInput = TextInput::create(searchW / kSearchScale,
         es ? "Buscar funciones y ajustes..." : "Find features and settings...", "chatFont.fnt");
-    m_searchInput->setCommonFilter(CommonFilter::Text);
-    m_searchInput->setMaxCharCount(64);
-    m_searchInput->setScale(kSearchScale);
-    m_searchInput->setPosition({kHomeContentX + searchW / 2.f, searchY});
-    m_searchInput->setCallback([self = WeakRef<PaimonHubLayer>(this)](std::string const&) {
-        if (auto hub = self.lock(); hub && hub->getParent()) hub->rebuildHomeCategoryCards();
-    });
-    m_homeTab->addChild(m_searchInput, 10);
+    if (m_searchInput) {
+        m_searchInput->setCommonFilter(CommonFilter::Text);
+        m_searchInput->setMaxCharCount(64);
+        m_searchInput->setScale(kSearchScale);
+        m_searchInput->setPosition({kHomeContentX + searchW / 2.f, searchY});
+        m_searchInput->setCallback([self = WeakRef<PaimonHubLayer>(this)](std::string const&) {
+            if (auto hub = self.lock(); hub && hub->getParent()) hub->rebuildHomeCategoryCards();
+        });
+        m_homeTab->addChild(m_searchInput, 10);
+    }
     auto* clear = paimon::ui::makeFrameButton("GJ_deleteIcon_001.png", 0.45f, [this] {
-        m_searchInput->setString("");
+        if (m_searchInput) m_searchInput->setString("");
         rebuildHomeCategoryCards();
     });
     clear->setPosition({rightX - 8.f, searchY});

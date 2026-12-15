@@ -3,6 +3,7 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/AccountVerifier.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/WebHelper.hpp"
 
@@ -19,6 +20,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 // one session per account: switching gd accounts must not reuse the old
 // token, and the legacy key (one for all) reads as fallback.
@@ -77,19 +80,19 @@ void WebRequestSource::start() {
     if (m_stopped) return;
     auto account = AccountVerifier::get().verify();
     if (!account.loggedIn()) {
-        fail("Inicia sesion en Geometry Dash para tener tu pagina");
+        fail(tx("Inicia sesion en Geometry Dash para tener tu pagina", "Log in to Geometry Dash to get your page"));
         return;
     }
     m_accountID = account.accountID;
     m_username = std::move(account.username);
     m_slug = slugify(m_username);
     if (m_slug.empty()) {
-        fail("Tu nombre de GD no sirve para una direccion web");
+        fail(tx("Tu nombre de GD no sirve para una direccion web", "Your GD username cannot be used for a web URL"));
         return;
     }
     m_serverBase = HttpClient::get().getServerURL();
     while (!m_serverBase.empty() && m_serverBase.back() == '/') m_serverBase.pop_back();
-    if (m_callbacks.onStatus) m_callbacks.onStatus("Registrando tu pagina de requests...");
+    if (m_callbacks.onStatus) m_callbacks.onStatus(tx("Registrando tu pagina de requests...", "Registering your requests page..."));
     registerHost();
 }
 
@@ -132,7 +135,7 @@ bool WebRequestSource::sendFeedback(std::string const& requestID, int levelID,
             std::string error = parsed ? parsed.unwrap()["error"].asString().unwrapOr("") : "";
             if (callback) {
                 callback(response.ok(),
-                    response.ok() ? std::string{} : (error.empty() ? "No se pudo enviar el feedback" : error));
+                    response.ok() ? std::string{} : (error.empty() ? std::string(tx("No se pudo enviar el feedback", "Could not send feedback")) : error));
             }
         });
     return true;
@@ -147,7 +150,7 @@ std::string WebRequestSource::savedToken() const {
 
 void WebRequestSource::registerHost() {
     if (!parseServer(m_serverBase)) {
-        fail("La direccion del servidor de requests no es valida");
+        fail(tx("La direccion del servidor de requests no es valida", "The requests server URL is invalid"));
         return;
     }
     // the server checks the account against robtop's servers, so send the
@@ -185,7 +188,7 @@ void WebRequestSource::registerHost() {
             }
             auto newToken = parsed.unwrap()["token"].asString().unwrapOr("");
             if (newToken.size() < 32) {
-                fail("El servidor no entrego una sesion segura para requests");
+                fail(tx("El servidor no entrego una sesion segura para requests", "The server did not provide a secure session for requests"));
                 return;
             }
             // the server sends the url-ready user already cleaned.
@@ -197,7 +200,7 @@ void WebRequestSource::registerHost() {
             if (parsed.unwrap()["rotated"].asBool().unwrapOr(false)) {
                 log::info("[WebRequests] el servidor creo un acceso nuevo para la pagina");
                 if (m_callbacks.onStatus)
-                    m_callbacks.onStatus("Se creo un acceso nuevo para tu pagina; conectando...");
+                    m_callbacks.onStatus(tx("Se creo un acceso nuevo para tu pagina; conectando...", "Created a new access token for your page; connecting..."));
             }
             connectSocket(std::move(newToken));
         });
@@ -215,31 +218,31 @@ void WebRequestSource::handleRegisterError(int status, std::string code) {
         return;
     }
 
-    std::string error = "No pudimos registrar tu pagina de requests";
+    std::string error = tx("No pudimos registrar tu pagina de requests", "Could not register your requests page");
     bool permanent = false;
     if (code == "TOKEN_REQUIRED") {
-        error = "Pulsa Verificar cuenta para recuperar el acceso a tu pagina";
+        error = tx("Pulsa Verificar cuenta para recuperar el acceso a tu pagina", "Press Verify Account to restore access to your page");
         permanent = true;
     } else if (code == "USERNAME_TAKEN") {
-        error = "Otra cuenta de GD ya registro esa direccion";
+        error = tx("Otra cuenta de GD ya registro esa direccion", "Another GD account already registered that URL");
         Mod::get()->setSavedValue<std::string>(kLegacyTokenKey, std::string{});
         paimon::requestDeferredModSave();
         permanent = true;
     } else if (code == "ACCOUNT_MISMATCH" || code == "USERNAME_MISMATCH"
         || code == "ACCOUNT_NOT_FOUND") {
-        error = "El servidor no pudo verificar tu cuenta de Geometry Dash";
+        error = tx("El servidor no pudo verificar tu cuenta de Geometry Dash", "The server could not verify your Geometry Dash account");
         Mod::get()->setSavedValue<std::string>(kLegacyTokenKey, std::string{});
         paimon::requestDeferredModSave();
         permanent = true;
     } else if (code == "VERIFY_FAILED") {
-        error = "No se pudo comprobar tu cuenta; reintentando...";
+        error = tx("No se pudo comprobar tu cuenta; reintentando...", "Could not verify your account; retrying...");
     } else if (code == "RATE_LIMITED") {
-        error = "Demasiados intentos seguidos; espera un momento";
+        error = tx("Demasiados intentos seguidos; espera un momento", "Too many attempts; please wait a moment");
     } else if (code == "AUTH_FAILED" || status == 401) {
-        error = "El servidor rechazo la clave del mod";
+        error = tx("El servidor rechazo la clave del mod", "The server rejected the mod key");
         permanent = true;
     } else if (status == 404) {
-        error = "El servidor todavia no tiene la pagina de requests";
+        error = tx("El servidor todavia no tiene la pagina de requests", "The server does not have the requests page yet");
         permanent = true;
     }
     fail(std::move(error), permanent);
@@ -248,7 +251,7 @@ void WebRequestSource::handleRegisterError(int status, std::string code) {
 void WebRequestSource::connectSocket(std::string token) {
     auto target = parseServer(m_serverBase);
     if (!target) {
-        fail("La direccion del servidor de requests no es valida");
+        fail(tx("La direccion del servidor de requests no es valida", "The requests server URL is invalid"));
         return;
     }
     m_socket = std::make_unique<paimon::net::WebSocketClient>();
@@ -283,15 +286,15 @@ void WebRequestSource::connectSocket(std::string token) {
             if (life.expired()) return;
             m_open = false;
             onMain([this, error = std::move(error)]() mutable {
-                fail(error.empty() ? "La pagina de requests se desconecto" : std::move(error));
+                fail(error.empty() ? std::string(tx("La pagina de requests se desconecto", "The requests page disconnected")) : std::move(error));
             });
         }
     );
     if (!started) {
 #ifdef GEODE_IS_WINDOWS
-        fail("No se pudo conectar a tu pagina de requests");
+        fail(tx("No se pudo conectar a tu pagina de requests", "Could not connect to your requests page"));
 #else
-        fail("Web requests no esta disponible en esta plataforma");
+        fail(tx("Web requests no esta disponible en esta plataforma", "Web requests is not available on this platform"));
 #endif
     }
 }

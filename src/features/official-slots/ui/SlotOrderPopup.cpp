@@ -44,8 +44,12 @@ bool SlotOrderPopup::init(std::function<void()> onChanged) {
     auto& loc = Localization::get();
     this->setTitle(loc.getString("slot.order.title"));
     this->addInfoButton(loc.getString("slot.order.title"),
-        "Selecciona una pagina y usa los botones de abajo para moverla: "
-        "<cy>|^</c> al inicio, <cy>^</c>/<cy>v</c> un paso, <cy>v|</c> al final.");
+        paimon::loc::tx(
+            "Selecciona una pagina y usa los botones de abajo para moverla: "
+            "<cy>|^</c> al inicio, <cy>^</c>/<cy>v</c> un paso, <cy>v|</c> al final.",
+            "Select a page and use the buttons below to move it: "
+            "<cy>|^</c> to top, <cy>^</c>/<cy>v</c> one step, <cy>v|</c> to bottom."
+        ));
     this->buildList();
     this->buildControls();
     auto const& order = SlotStore::get().pageOrder();

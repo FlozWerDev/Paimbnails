@@ -56,6 +56,8 @@ protected:
     cocos2d::CCLabelBMFont* m_decoOpacityLabel = nullptr;
 
     geode::Ref<cocos2d::CCTexture2D> m_previewTexture;
+    std::string m_previewStaticPath;
+    geode::Ref<cocos2d::CCTexture2D> m_previewStaticTexture;
 
     bool init();
 

@@ -2,8 +2,10 @@
 // kept separate from menu-loop override so the features can be disabled independently.
 
 #include <Geode/modify/MenuLayer.hpp>
+#include <memory>
 #include <Geode/modify/MusicDownloadManager.hpp>
 #include <Geode/ui/NodeEvent.hpp>
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../framework/HookConventions.hpp"
 #include <Geode/utils/cocos.hpp>
@@ -41,29 +43,9 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
 
         if (!paimon::modules::isEnabled("paimbnails.menumusic.menu")) return true;
 
-
-        auto& lib = MenuMusicLibrary::get();
-        lib.load();
-        auto& player = MenuMusicPlayer::get();
-        if (!s_restoredSessionPlayback) {
-            s_restoredSessionPlayback = true;
-            const bool remember = Mod::get()->getSettingValue<bool>(
-                "menuLoopSaveSongOnGameClose");
-            const bool autoplay = Mod::get()->getSavedValue<bool>(
-                "menuMusicAutoplayOnBoot", false);
-            if (lib.mode() != paimon::menumusic::PlaybackMode::Disabled
-                && (remember || autoplay)) {
-                // sync only when startup playback needs candidates. opening
-                // menu music also syncs; an unused player needs no disk scan.
-                lib.syncDownloadedSongs(/*force=*/false);
-                if (!remember || lib.lastTrackId().empty()
-                    || !player.playSpecific(lib.lastTrackId(), /*userInitiated=*/false)) {
-                    player.playNext();
-                }
-            }
-        }
-        MenuMusicEffects::get().update();
-        SpotifyService::get().onEnterMenu();
+        // playback used to stat every downloaded song and open the file
+        // before this init could return, which holds the loading screen.
+        this->scheduleOnce(schedule_selector(PaimonMenuMusicMenuLayer::startSavedPlayback), 0.05f);
 
         auto* rightMenu = typeinfo_cast<CCMenu*>(this->getChildByID("right-side-menu"));
         if (rightMenu) {
@@ -87,14 +69,6 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
             }
         }
 
-        auto* current = player.currentTrack();
-        if (current && current->id != s_lastToastTrackId) {
-            s_lastToastTrackId = current->id;
-// defer one frame until menulayer finishes building.
-            this->scheduleOnce(
-                schedule_selector(PaimonMenuMusicMenuLayer::showToastNextFrame), 0.f);
-        }
-
         this->schedule(schedule_selector(PaimonMenuMusicMenuLayer::tickAutoNext), 1.0f);
         this->addOnExitCallback([this] {
             this->handleExit();
@@ -105,8 +79,57 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
     }
 
     void handleExit() {
+        this->unschedule(schedule_selector(PaimonMenuMusicMenuLayer::startSavedPlayback));
         this->unschedule(schedule_selector(PaimonMenuMusicMenuLayer::tickAutoNext));
         this->unschedule(schedule_selector(PaimonMenuMusicMenuLayer::showToastNextFrame));
+    }
+
+    void startSavedPlayback(float) {
+        auto& lib = MenuMusicLibrary::get();
+        lib.load();
+        auto& player = MenuMusicPlayer::get();
+        if (!s_restoredSessionPlayback) {
+            s_restoredSessionPlayback = true;
+            const bool remember = Mod::get()->getSettingValue<bool>(
+                "menuLoopSaveSongOnGameClose");
+            const bool autoplay = Mod::get()->getSavedValue<bool>(
+                "menuMusicAutoplayOnBoot", false);
+            if (lib.mode() != paimon::menumusic::PlaybackMode::Disabled
+                && (remember || autoplay)) {
+                bool played = remember && !lib.lastTrackId().empty()
+                    && player.playSpecific(lib.lastTrackId(), /*userInitiated=*/false);
+                // the catalog refresh stats each file off the main thread.
+                lib.syncDownloadedSongsAsync();
+                if (!played) {
+                    if (!lib.isSyncingDownloadedSongs()) {
+                        player.playNext();
+                    } else {
+                        Ref<MenuLayer> self = this;
+                        auto token = std::make_shared<std::size_t>(0);
+                        *token = lib.addListener([token, self]() {
+                            auto& library = MenuMusicLibrary::get();
+                            if (library.isSyncingDownloadedSongs()) return;
+                            library.removeListener(*token);
+                            auto& playback = MenuMusicPlayer::get();
+                            if (playback.currentTrack()) return;
+                            if (!playback.playNext()) return;
+                            if (auto* menu = self.data(); menu && menu->getParent()) {
+                                NowPlayingToast::showForCurrent(menu);
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        MenuMusicEffects::get().update();
+        SpotifyService::get().onEnterMenu();
+
+        auto* current = player.currentTrack();
+        if (current && current->id != s_lastToastTrackId) {
+            s_lastToastTrackId = current->id;
+            this->scheduleOnce(
+                schedule_selector(PaimonMenuMusicMenuLayer::showToastNextFrame), 0.f);
+        }
     }
 
     void onOpenMenuMusicPopup(CCObject*) {
@@ -186,6 +209,19 @@ class $modify(PaimonMusicDownloadState, MusicDownloadManager) {
     $override
     void songStateChanged() {
         MusicDownloadManager::songStateChanged();
+        if (paimon::isRuntimeShuttingDown()) return;
         MenuMusicLibrary::get().invalidateDownloadedSongs();
+        Loader::get()->queueInMainThread([] {
+            if (paimon::isRuntimeShuttingDown()) return;
+            MenuMusicLibrary::get().syncDownloadedSongsAsync();
+        });
+    }
+
+    $override
+    bool isSongDownloaded(int id) {
+        if (auto cached = MenuMusicLibrary::get().cachedDownloadedPresence(id)) {
+            return *cached;
+        }
+        return MusicDownloadManager::isSongDownloaded(id);
     }
 };

@@ -17,6 +17,10 @@ bool captureAndApply(cocos2d::CCNode* popup);
 
 bool captureAndApplyWithConfig(cocos2d::CCNode* popup, Config cfg);
 
+// Place the blur just under the popup. show() records the popup's z-order at
+// that instant; a later reorder (showAbove) otherwise leaves the blur on top.
+void keepBehindPopup(cocos2d::CCNode* popup);
+
 void cleanup(cocos2d::CCNode* popup);
 
 void cleanupWithFade(cocos2d::CCNode* popup, float duration);

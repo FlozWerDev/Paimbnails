@@ -8,6 +8,7 @@
 #include "../../../utils/JsonHelper.hpp"
 #include "../../../utils/BoundedFileRead.hpp"
 #include "../../../utils/JoinWithWarning.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/stb_image.h"
 #include <Geode/utils/file.hpp>
@@ -25,6 +26,7 @@
 using namespace geode::prelude;
 namespace paimon::transitions {
 namespace {
+using paimon::loc::tx;
 constexpr std::size_t kBudget = 96 * 1024 * 1024;
 constexpr int kPage = 2048;
 struct Page { int width = 0, height = 0; std::vector<std::uint8_t> rgba; };
@@ -92,14 +94,14 @@ Decoded importMedia(std::string const& source, std::filesystem::path const& root
     Decoded out;
     auto path = paimon::assets::pathFromUtf8(source);
     if (utils::string::toLower(paimon::paths::toUtf8(path.extension())) == ".pttransition") {
-        if (!loadManifest(path, out)) { out = {}; out.error = "Sheet invalido o incompleto. Importa el original de nuevo."; }
+        if (!loadManifest(path, out)) { out = {}; out.error = tx("Sheet invalido o incompleto. Importa el original de nuevo.", "Invalid or incomplete sheet. Import the original media again."); }
         return out;
     }
     std::error_code ec;
     auto size = std::filesystem::file_size(path, ec);
-    if (ec || size > kBudget) { out.error = "Archivo ausente o mayor de 96 MB."; return out; }
+    if (ec || size > kBudget) { out.error = tx("Archivo ausente o mayor de 96 MB.", "File missing or larger than 96 MB."); return out; }
     auto stamp = std::filesystem::last_write_time(path, ec);
-    if (ec) { out.error = "No se pudo leer el archivo."; return out; }
+    if (ec) { out.error = tx("No se pudo leer el archivo.", "Could not read file."); return out; }
     auto identity = fmt::format("{}|{}|{}|sheet-export-v2", source, size, stamp.time_since_epoch().count());
     std::uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : identity) { hash ^= c; hash *= 1099511628211ull; }
@@ -116,14 +118,14 @@ Decoded importMedia(std::string const& source, std::filesystem::path const& root
         if (GIFDecoder::isGIF(bytes.data(), bytes.size())) {
             int w = 0, h = 0;
             if (!GIFDecoder::getDimensions(bytes.data(), bytes.size(), w, h) || w < 1 || h < 1 || w > 4096 || h > 4096) {
-                out.error = "Dimensiones GIF invalidas (maximo 4096)."; return out;
+                out.error = tx("Dimensiones GIF invalidas (maximo 4096).", "Invalid GIF dimensions (max 4096)."); return out;
             }
             auto frameBytes = static_cast<std::size_t>(w) * h * 4;
             int limit = static_cast<int>(std::min<std::size_t>(241, kBudget / frameBytes));
-            if (limit < 2) { out.error = "GIF demasiado grande para convertir."; return out; }
+            if (limit < 2) { out.error = tx("GIF demasiado grande para convertir.", "GIF too large to convert."); return out; }
             auto gif = GIFDecoder::decode(bytes.data(), bytes.size(), limit);
             if (static_cast<int>(gif.frames.size()) >= limit) {
-                out.error = "GIF supera el limite de memoria/240 frames. Reduce resolucion o duracion."; return out;
+                out.error = tx("GIF supera el limite de memoria/240 frames. Reduce resolucion o duracion.", "GIF exceeds memory/240-frame limit. Reduce resolution or duration."); return out;
             }
             animation->width = w; animation->height = h;
             for (auto& frame : gif.frames) animation->frames.push_back({std::max(10, frame.delayMs), std::move(frame.pixels)});
@@ -133,7 +135,7 @@ Decoded importMedia(std::string const& source, std::filesystem::path const& root
             if (!page.rgba.empty()) animation->frames.push_back({1000, std::move(page.rgba)});
         }
     }
-    if (animation->frames.empty() || animation->width < 1 || animation->height < 1) { out.error = "No se pudo decodificar el medio."; return out; }
+    if (animation->frames.empty() || animation->width < 1 || animation->height < 1) { out.error = tx("No se pudo decodificar el medio.", "Could not decode media."); return out; }
     int sourceW = animation->width, sourceH = animation->height;
     float scale = std::min(1.f, 1024.f / std::max(sourceW, sourceH));
     out.width = std::max(1, static_cast<int>(sourceW * scale));
@@ -146,14 +148,14 @@ Decoded importMedia(std::string const& source, std::filesystem::path const& root
     int total = 0;
     for (auto const& frame : animation->frames) {
         if (frame.rgba.size() != static_cast<std::size_t>(sourceW) * sourceH * 4 || frame.delayMs < 1 || frame.delayMs > 30000) {
-            out.error = "Fotograma invalido."; return out;
+            out.error = tx("Fotograma invalido.", "Invalid frame."); return out;
         }
         total += frame.delayMs;
-        if (total > 30000) { out.error = "La transicion no puede superar 30 segundos."; return out; }
+        if (total > 30000) { out.error = tx("La transicion no puede superar 30 segundos.", "Transition cannot exceed 30 seconds."); return out; }
         delays.push(frame.delayMs); out.ends.push_back(total);
     }
     std::filesystem::create_directories(dir, ec);
-    if (ec) { out.error = "No se pudo crear el cache de transiciones."; return out; }
+    if (ec) { out.error = tx("No se pudo crear el cache de transiciones.", "Could not create transition cache."); return out; }
     std::size_t budget = 0;
     for (std::size_t first = 0; first < animation->frames.size(); first += out.perPage) {
         int count = static_cast<int>(std::min<std::size_t>(out.perPage, animation->frames.size() - first));
@@ -161,7 +163,7 @@ Decoded importMedia(std::string const& source, std::filesystem::path const& root
         page.width = std::min(count, out.columns) * (out.width + 2);
         page.height = ((count + out.columns - 1) / out.columns) * (out.height + 2);
         budget += static_cast<std::size_t>(page.width) * page.height * 4;
-        if (budget > kBudget) { out.error = "Las hojas superan 96 MB. Reduce el medio."; return out; }
+        if (budget > kBudget) { out.error = tx("Las hojas superan 96 MB. Reduce el medio.", "Sheets exceed 96 MB. Reduce media size."); return out; }
         page.rgba.resize(static_cast<std::size_t>(page.width) * page.height * 4);
         for (int i = 0; i < count; ++i) {
             auto& frame = animation->frames[first + i];
@@ -175,7 +177,7 @@ Decoded importMedia(std::string const& source, std::filesystem::path const& root
                 resized.resize(static_cast<std::size_t>(out.width) * out.height * 4);
                 if (libyuv::ARGBScale(pixels, sourceW * 4, sourceW, sourceH,
                     resized.data(), out.width * 4, out.width, out.height, libyuv::kFilterBox) != 0) {
-                    out.error = "No se pudo redimensionar el medio."; return out;
+                    out.error = tx("No se pudo redimensionar el medio.", "Could not resize media."); return out;
                 }
                 pixels = resized.data();
             }
@@ -192,17 +194,17 @@ Decoded importMedia(std::string const& source, std::filesystem::path const& root
         }
         auto filename = dir / ("page-" + std::to_string(out.pages.size()) + ".png");
         if (!ImageConverter::saveRGBAToPNG(page.rgba.data(), page.width, page.height, filename)) {
-            out.error = "No se pudo guardar la hoja."; return out;
+            out.error = tx("No se pudo guardar la hoja.", "Could not save sheet."); return out;
         }
         out.pages.push_back(std::move(page));
     }
     json["delays"] = delays;
     auto temp = dir / "animation.tmp";
-    if (!utils::file::writeString(paimon::paths::toSdkPath(temp), json.dump())) { out.error = "No se pudo guardar el indice."; return out; }
+    if (!utils::file::writeString(paimon::paths::toSdkPath(temp), json.dump())) { out.error = tx("No se pudo guardar el indice.", "Could not save index."); return out; }
     // publish only after every page is complete; a missing manifest rebuilds.
     std::filesystem::remove(manifest, ec);
     std::filesystem::rename(temp, manifest, ec);
-    if (ec) { out.error = "No se pudo publicar el indice."; return out; }
+    if (ec) { out.error = tx("No se pudo publicar el indice.", "Could not publish index."); return out; }
     out.manifest = paimon::paths::toUtf8(manifest);
     return out;
 }
@@ -222,7 +224,7 @@ std::shared_ptr<TransitionMedia> uploadMedia(Decoded& decoded) {
         }
     }
     if (total + incoming > 2 * kBudget) {
-        decoded.error = "Demasiadas transiciones en uso.";
+        decoded.error = tx("Demasiadas transiciones en uso.", "Too many transitions in use.");
         return nullptr;
     }
 
@@ -237,7 +239,7 @@ std::shared_ptr<TransitionMedia> uploadMedia(Decoded& decoded) {
         auto texture = Ref<CCTexture2D>::adopt(new CCTexture2D());
         if (!texture->initWithData(page.rgba.data(), kCCTexture2DPixelFormat_RGBA8888,
             page.width, page.height, CCSize(page.width, page.height))) {
-            decoded.error = "La GPU no pudo cargar las hojas.";
+            decoded.error = tx("La GPU no pudo cargar las hojas.", "GPU failed to load sheets.");
             return nullptr;
         }
         texture->setAntiAliasTexParameters();
@@ -256,7 +258,7 @@ void deliverMedia(std::string const& path, Decoded& decoded) {
     } catch (std::exception const& error) {
         decoded.error = error.what();
     } catch (...) {
-        decoded.error = "No se pudo cargar el medio.";
+        decoded.error = tx("No se pudo cargar el medio.", "Could not load media.");
     }
     auto it = pending.find(path);
     if (it == pending.end()) return;
@@ -304,7 +306,7 @@ public:
             auto decoded = std::make_shared<Decoded>();
             try { *decoded = importMedia(job.path, job.root); }
             catch (std::exception const& e) { decoded->error = e.what(); }
-            catch (...) { decoded->error = "No se pudo importar el medio."; }
+            catch (...) { decoded->error = tx("No se pudo importar el medio.", "Could not import media."); }
             if (state->stopping.load() || paimon::isRuntimeShuttingDown()) return;
             auto delivered = std::make_shared<std::atomic<bool>>(false);
             Loader::get()->queueInMainThread([path = job.path, decoded, delivered] {
@@ -364,7 +366,7 @@ std::shared_ptr<TransitionMedia> findTransitionMedia(std::string const& path) {
 }
 void prepareTransitionMedia(std::string const& path, MediaCallback callback) {
     if (mediaStopped || paimon::isRuntimeShuttingDown()) return;
-    if (path.empty()) { if (callback) callback(nullptr, "Elige un medio primero."); return; }
+    if (path.empty()) { if (callback) callback(nullptr, tx("Elige un medio primero.", "Pick media first.")); return; }
     if (auto media = findTransitionMedia(path)) { if (callback) callback(media, {}); return; }
     auto [it, inserted] = pending.try_emplace(path);
     it->second.push_back([path, callback = std::move(callback)](auto media, auto error) {
@@ -399,6 +401,13 @@ void finishShutdownTransitionMedia(std::chrono::steady_clock::time_point deadlin
 
 void shutdownTransitionMedia() {
     finishShutdownTransitionMedia(std::chrono::steady_clock::now() + std::chrono::milliseconds(1500));
+}
+void onGLContextReload() {
+    for (auto& [key, media] : cache) {
+        if (media) media->pages.clear();
+    }
+    cache.clear();
+    aliases.clear();
 }
 void TransitionMedia::apply(CCSprite* sprite, double seconds) const {
     if (!sprite || pages.empty() || endsMs.empty() || perPage <= 0 || columns <= 0) return;

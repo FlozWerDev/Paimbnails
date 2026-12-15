@@ -1,6 +1,7 @@
 #include "PhysicsWorkspace.hpp"
 
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/GameObject.hpp>
@@ -111,27 +112,28 @@ void PhysicsWorkspace::bind(EditorUI* ui) {
 }
 
 Result<CaptureReport> PhysicsWorkspace::capture(EditorUI* ui, CaptureRole role) {
+    using paimon::loc::tx;
     if (!paimon::modules::isEnabled("paimbnails.physics.editor")) {
-        return Err("El Simulador de Fisicas esta desactivado.");
+        return Err(tx("El Simulador de Fisicas esta desactivado.", "The Physics Simulator is disabled."));
     }
-    if (!ui || !ui->m_editorLayer) return Err("El editor ya no esta disponible.");
+    if (!ui || !ui->m_editorLayer) return Err(tx("El editor ya no esta disponible.", "The editor is no longer available."));
     bind(ui);
     if (role == CaptureRole::ReplaceB && m_bodies.empty()) {
-        return Err("Captura el cuerpo A antes de elegir B.");
+        return Err(tx("Captura el cuerpo A antes de elegir B.", "Capture body A before choosing B."));
     }
 
     auto objects = selectionOf(ui);
     if (objects.empty()) {
-        return Err("Selecciona uno o varios objetos visibles; los triggers no cuentan como cuerpo.");
+        return Err(tx("Selecciona uno o varios objetos visibles; los triggers no cuentan como cuerpo.", "Select one or more visible objects; triggers do not count as a body."));
     }
-    if (objects.size() > 1000) return Err("Un cuerpo puede contener como maximo 1000 objetos.");
+    if (objects.size() > 1000) return Err(tx("Un cuerpo puede contener como maximo 1000 objetos.", "A body can contain at most 1000 objects."));
 
     std::size_t const target = replaceIndex(role, m_bodies.size());
     for (std::size_t i = 0; i < m_bodies.size(); ++i) {
         if (i == target) continue;
         for (auto* object : objects) {
             if (containsObject(m_bodies[i], object)) {
-                return Err("Un objeto no puede pertenecer a dos cuerpos de la misma simulacion.");
+                return Err(tx("Un objeto no puede pertenecer a dos cuerpos de la misma simulacion.", "An object cannot belong to two bodies in the same simulation."));
             }
         }
     }
@@ -147,7 +149,7 @@ Result<CaptureReport> PhysicsWorkspace::capture(EditorUI* ui, CaptureRole role) 
     if (target < m_bodies.size()) {
         m_bodies[target] = std::move(body);
     } else {
-        if (m_bodies.size() >= 16) return Err("La simulacion admite hasta 16 cuerpos.");
+        if (m_bodies.size() >= 16) return Err(tx("La simulacion admite hasta 16 cuerpos.", "The simulation supports up to 16 bodies."));
         m_bodies.push_back(std::move(body));
     }
 
@@ -155,7 +157,7 @@ Result<CaptureReport> PhysicsWorkspace::capture(EditorUI* ui, CaptureRole role) 
 }
 
 Result<CaptureReport> PhysicsWorkspace::consumePending(EditorUI* ui) {
-    if (!m_pending) return Err("No hay una captura pendiente.");
+    if (!m_pending) return Err(paimon::loc::tx("No hay una captura pendiente.", "There is no pending capture."));
     auto const role = *m_pending;
     m_pending.reset();
     return capture(ui, role);
@@ -165,12 +167,13 @@ Result<std::vector<ResolvedBody>> PhysicsWorkspace::resolve(
     EditorUI* ui,
     LabConfig const& config
 ) const {
+    using paimon::loc::tx;
     if (!paimon::modules::isEnabled("paimbnails.physics.editor")) {
-        return Err("El Simulador de Fisicas esta desactivado.");
+        return Err(tx("El Simulador de Fisicas esta desactivado.", "The Physics Simulator is disabled."));
     }
-    if (!ui || !ui->m_editorLayer) return Err("El editor ya no esta disponible.");
-    if (m_ui.get() != ui) return Err("La seleccion pertenece a otro editor.");
-    if (m_bodies.empty()) return Err("Primero captura el cuerpo A.");
+    if (!ui || !ui->m_editorLayer) return Err(tx("El editor ya no esta disponible.", "The editor is no longer available."));
+    if (m_ui.get() != ui) return Err(tx("La seleccion pertenece a otro editor.", "The selection belongs to another editor."));
+    if (m_bodies.empty()) return Err(tx("Primero captura el cuerpo A.", "Capture body A first."));
 
     std::vector<ResolvedBody> resolved;
     resolved.reserve(m_bodies.size());
@@ -205,7 +208,7 @@ Result<std::vector<ResolvedBody>> PhysicsWorkspace::resolve(
         for (auto const& weak : captured.objects) {
             auto object = weak.lock();
             if (!object || !object->getParent()) {
-                return Err("Uno de los objetos capturados ya no existe en el nivel.");
+                return Err(tx("Uno de los objetos capturados ya no existe en el nivel.", "One of the captured objects no longer exists in the level."));
             }
             auto const shape = shapeOf(ui->m_editorLayer, object.data());
             minX = std::min(minX, shape.center.x - shape.halfSize.x);
@@ -217,7 +220,7 @@ Result<std::vector<ResolvedBody>> PhysicsWorkspace::resolve(
         }
         if (body.objects.empty() || !std::isfinite(minX) || !std::isfinite(minY) ||
             !std::isfinite(maxX) || !std::isfinite(maxY)) {
-            return Err("No se pudo medir uno de los cuerpos.");
+            return Err(tx("No se pudo medir uno de los cuerpos.", "Could not measure one of the bodies."));
         }
 
         // the origin is the area weighted centroid: the box middle put the pivot
@@ -287,15 +290,16 @@ Result<std::vector<ResolvedBody>> PhysicsWorkspace::resolve(
         hasDynamic |= captured.motion == Motion::Dynamic;
     }
 
-    if (!hasDynamic) return Err("La simulacion necesita al menos un cuerpo dinamico.");
+    if (!hasDynamic) return Err(tx("La simulacion necesita al menos un cuerpo dinamico.", "The simulation needs at least one dynamic body."));
     return Ok(std::move(resolved));
 }
 
 Result<Motion> PhysicsWorkspace::toggleMotion(std::size_t index) {
+    using paimon::loc::tx;
     if (!paimon::modules::isEnabled("paimbnails.physics.editor")) {
-        return Err("El Simulador de Fisicas esta desactivado.");
+        return Err(tx("El Simulador de Fisicas esta desactivado.", "The Physics Simulator is disabled."));
     }
-    if (index >= m_bodies.size()) return Err("Ese cuerpo aun no fue capturado.");
+    if (index >= m_bodies.size()) return Err(tx("Ese cuerpo aun no fue capturado.", "That body has not been captured yet."));
     auto& motion = m_bodies[index].motion;
     motion = motion == Motion::Dynamic ? Motion::Static : Motion::Dynamic;
     if (motion == Motion::Dynamic && index == 1) m_bodies[index].material.gravityScale = 0.f;

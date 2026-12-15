@@ -3,6 +3,7 @@
 #include "IconMakerKit.hpp"
 #include "../engine/GradientRasterizer.hpp"
 #include "../../texture-studio/engine/SpritePreviewRenderer.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -451,13 +452,15 @@ CCNode* makeGradientRow(float width, GradientSpec const& spec, char const* butto
         }
     }
 
+    using paimon::loc::tx;
     auto* kindLbl = CCLabelBMFont::create(
         spec.kind == GradientKind::Radial
-            ? fmt::format("Radial  -  {} colores", spec.stops.size()).c_str()
+            ? fmt::format(fmt::runtime(tx("Radial  -  {} colores", "Radial  -  {} colors")),
+                          spec.stops.size()).c_str()
             : spec.kind == GradientKind::Conic
-                ? fmt::format("Conico {}deg  -  {} colores",
+                ? fmt::format(fmt::runtime(tx("Conico {}deg  -  {} colores", "Conic {}deg  -  {} colors")),
                               static_cast<int>(spec.angleDeg), spec.stops.size()).c_str()
-                : fmt::format("Lineal {}deg  -  {} colores",
+                : fmt::format(fmt::runtime(tx("Lineal {}deg  -  {} colores", "Linear {}deg  -  {} colors")),
                               static_cast<int>(spec.angleDeg), spec.stops.size()).c_str(),
         "chatFont.fnt");
     kindLbl->setAnchorPoint({0.f, 0.5f});
@@ -645,7 +648,8 @@ CCNode* makeNudgePad(float width, char const* title, char const* desc,
         menu->addChild(btn);
     }
 
-    auto* centerSpr = ButtonSprite::create("Centrar", "goldFont.fnt", "GJ_button_04.png", 0.7f);
+    auto* centerSpr = ButtonSprite::create(
+        paimon::loc::tx("Centrar", "Center"), "goldFont.fnt", "GJ_button_04.png", 0.7f);
     if (centerSpr) {
         centerSpr->setScale(0.42f);
         auto* btn = CCMenuItemExt::createSpriteExtra(centerSpr,
@@ -691,7 +695,7 @@ CCNode* makeHexRow(float width, ccColor4B current,
 
     auto* row = plateRow(width, kRowH);
 
-    auto* label = CCLabelBMFont::create("Codigo", "bigFont.fnt");
+    auto* label = CCLabelBMFont::create(paimon::loc::tx("Codigo", "Hex"), "bigFont.fnt");
     label->setAnchorPoint({0.f, 0.5f});
     label->setColor(kit::kTitleColor);
     label->limitLabelWidth(std::max(20.f, width - inputW - kSwatch - 40.f), 0.4f, 0.14f);
@@ -775,12 +779,13 @@ CCNode* makeAlignRow(float width, char const* title, char const* desc,
         menu->addChild(btn);
     };
 
-    addButton("Izquierda", AlignMode::Left, 0, 0);
-    addButton("Centro", AlignMode::CenterH, 1, 0);
-    addButton("Derecha", AlignMode::Right, 2, 0);
-    addButton("Arriba", AlignMode::Top, 0, 1);
-    addButton("Medio", AlignMode::CenterV, 1, 1);
-    addButton("Abajo", AlignMode::Bottom, 2, 1);
+    using paimon::loc::tx;
+    addButton(tx("Izquierda", "Left"), AlignMode::Left, 0, 0);
+    addButton(tx("Centro", "Center"), AlignMode::CenterH, 1, 0);
+    addButton(tx("Derecha", "Right"), AlignMode::Right, 2, 0);
+    addButton(tx("Arriba", "Top"), AlignMode::Top, 0, 1);
+    addButton(tx("Medio", "Middle"), AlignMode::CenterV, 1, 1);
+    addButton(tx("Abajo", "Bottom"), AlignMode::Bottom, 2, 1);
 
     return row;
 }

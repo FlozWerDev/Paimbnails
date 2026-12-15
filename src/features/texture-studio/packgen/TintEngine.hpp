@@ -55,18 +55,30 @@ struct PrecomputedTint {
     }
 };
 
-// same op order as tintmath::tintbyluminance.
+// same op order as tintmath::tintbyluminance, including the white rolloff
+// above the brightness pivot (live-slot lightFactors).
 inline void tintPixelFast(std::uint8_t srcR, std::uint8_t srcG, std::uint8_t srcB,
                           PrecomputedTint const& t,
                           std::uint8_t& outR, std::uint8_t& outG, std::uint8_t& outB) {
     float lum = luminance601f(static_cast<float>(srcR),
                               static_cast<float>(srcG),
                               static_cast<float>(srcB));
-    float factor = lum / t.brightness;
-
-    float fR = std::clamp(t.tintR * factor, 0.0f, 255.0f);
-    float fG = std::clamp(t.tintG * factor, 0.0f, 255.0f);
-    float fB = std::clamp(t.tintB * factor, 0.0f, 255.0f);
+    float fR, fG, fB;
+    if (lum <= t.brightness) {
+        float factor = lum / t.brightness;
+        fR = t.tintR * factor;
+        fG = t.tintG * factor;
+        fB = t.tintB * factor;
+    } else {
+        float u = std::clamp((lum - t.brightness) / std::max(255.0f - t.brightness, 1.0f), 0.0f, 1.0f);
+        u = u * u * (3.0f - 2.0f * u);
+        fR = t.tintR + (255.0f - t.tintR) * u;
+        fG = t.tintG + (255.0f - t.tintG) * u;
+        fB = t.tintB + (255.0f - t.tintB) * u;
+    }
+    fR = std::clamp(fR, 0.0f, 255.0f);
+    fG = std::clamp(fG, 0.0f, 255.0f);
+    fB = std::clamp(fB, 0.0f, 255.0f);
 
     if (t.applySat) {
         float luma = 0.30f * fR + 0.59f * fG + 0.11f * fB;
@@ -85,17 +97,18 @@ inline void tintPixelFast(std::uint8_t srcR, std::uint8_t srcG, std::uint8_t src
     outB = clampByteFast(static_cast<int>(std::lround(fB)));
 }
 
-// same op order as tintmath::overlaypixel / replacepixel.
+// same op order as tintmath::overlaypixel / replacepixel. destination alpha
+// is preserved (live shader contract): a mask never makes a texel opaque.
 inline void blendPixelFast(std::uint8_t& baseR, std::uint8_t& baseG,
                            std::uint8_t& baseB, std::uint8_t& baseA,
                            std::uint8_t ovR, std::uint8_t ovG, std::uint8_t ovB,
                            std::uint8_t ovA, AlphaLut const& lut, bool replace) {
+    (void)baseA;
     if (ovA == 0) return;
     if (replace || ovA == 255) {
         baseR = ovR;
         baseG = ovG;
         baseB = ovB;
-        baseA = std::max(baseA, ovA);
         return;
     }
     float alpha = lut.v[ovA];
@@ -103,7 +116,6 @@ inline void blendPixelFast(std::uint8_t& baseR, std::uint8_t& baseG,
     baseR = clampByteFast(static_cast<int>(std::lround(ovR * alpha + baseR * invA)));
     baseG = clampByteFast(static_cast<int>(std::lround(ovG * alpha + baseG * invA)));
     baseB = clampByteFast(static_cast<int>(std::lround(ovB * alpha + baseB * invA)));
-    baseA = std::max(baseA, ovA);
 }
 
 // fused multi-role kernel mirroring luminancetinter::apply. dst starts as a src copy; null rows mean role absent.
@@ -142,37 +154,37 @@ inline std::size_t tintStackImage(std::uint8_t const* src, std::uint8_t* dst,
             continue;
         }
 
-        std::uint8_t baseR = srcR, baseG = srcG, baseB = srcB, baseA = srcA;
-        bool touched = false;
+        // weighted partition like the live shader: role tints are averaged by
+        // their mask weights and mixed over the source by total coverage.
+        // (sequential blending let overlapping roles double-darken and raised
+        // the alpha to the mask weight.)
+        float sumR = 0.f, sumG = 0.f, sumB = 0.f, total = 0.f;
+        auto addRole = [&](std::uint8_t w, PrecomputedTint const& spec, bool replace) {
+            if (w == 0) return;
+            std::uint8_t tR, tG, tB;
+            tintPixelFast(srcR, srcG, srcB, spec, tR, tG, tB);
+            float weight = replace ? 1.0f : lut.v[w];
+            sumR += static_cast<float>(tR) * weight;
+            sumG += static_cast<float>(tG) * weight;
+            sumB += static_cast<float>(tB) * weight;
+            total += weight;
+        };
+        if (hasC1) addRole(maskC1[i], c1, false);
+        if (hasC2) addRole(maskC2[i], c2, false);
+        if (hasDet) addRole(maskDetail[i], detail, false);
+        if (hasGlow) addRole(maskGlow[i], glow, glowReplace);
 
-        if (hasC1 && maskC1[i] > 0) {
-            std::uint8_t tR, tG, tB;
-            tintPixelFast(srcR, srcG, srcB, c1, tR, tG, tB);
-            blendPixelFast(baseR, baseG, baseB, baseA, tR, tG, tB, maskC1[i], lut, false);
-            touched = true;
-        }
-        if (hasC2 && maskC2[i] > 0) {
-            std::uint8_t tR, tG, tB;
-            tintPixelFast(srcR, srcG, srcB, c2, tR, tG, tB);
-            blendPixelFast(baseR, baseG, baseB, baseA, tR, tG, tB, maskC2[i], lut, false);
-            touched = true;
-        }
-        if (hasDet && maskDetail[i] > 0) {
-            std::uint8_t tR, tG, tB;
-            tintPixelFast(srcR, srcG, srcB, detail, tR, tG, tB);
-            blendPixelFast(baseR, baseG, baseB, baseA, tR, tG, tB, maskDetail[i], lut, false);
-            touched = true;
-        }
-        if (hasGlow && maskGlow[i] > 0) {
-            std::uint8_t tR, tG, tB;
-            tintPixelFast(srcR, srcG, srcB, glow, tR, tG, tB);
-            blendPixelFast(baseR, baseG, baseB, baseA, tR, tG, tB, maskGlow[i], lut, glowReplace);
-            touched = true;
-        }
-
-        if (touched) {
-            dst[o] = baseR; dst[o + 1] = baseG;
-            dst[o + 2] = baseB; dst[o + 3] = baseA;
+        if (total > 0.f) {
+            float const inv = 1.0f / std::max(total, 1.0f / 255.0f);
+            float const cov = std::clamp(total, 0.0f, 1.0f);
+            float const keep = 1.0f - cov;
+            dst[o]     = clampByteFast(static_cast<int>(std::lround(
+                srcR * keep + sumR * inv * cov)));
+            dst[o + 1] = clampByteFast(static_cast<int>(std::lround(
+                srcG * keep + sumG * inv * cov)));
+            dst[o + 2] = clampByteFast(static_cast<int>(std::lround(
+                srcB * keep + sumB * inv * cov)));
+            dst[o + 3] = srcA;
             ++tinted;
         }
     }

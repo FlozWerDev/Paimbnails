@@ -10,6 +10,7 @@
 #include <string>
 #include <mutex>
 #include <atomic>
+#include <cstdint>
 #include <vector>
 
 #include <unordered_set>
@@ -129,11 +130,18 @@ private:
     std::list<int> m_lruOrder;
     std::unordered_map<int, std::list<int>::iterator> m_lruMap;
     mutable std::mutex m_cacheMutex;
+    std::atomic<std::uint64_t> m_pendingGeneration{0};
     std::unordered_map<int, std::chrono::steady_clock::time_point> m_visibilityMap;
     std::unordered_map<int, std::chrono::steady_clock::time_point> m_noProfileCache;
     std::unordered_map<int, std::string> m_usernameMap;
     static constexpr auto CACHE_DURATION = std::chrono::hours(24 * 14);
     static constexpr size_t MAX_PROFILE_CACHE_SIZE = 100;
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+    static constexpr size_t MAX_PROFILE_CACHE_BYTES = 32ull * 1024ull * 1024ull;
+#else
+    static constexpr size_t MAX_PROFILE_CACHE_BYTES = 64ull * 1024ull * 1024ull;
+#endif
+    size_t m_cacheBytes = 0;
     static constexpr size_t MAX_NO_PROFILE_CACHE_SIZE = 1024;
     static constexpr auto NO_PROFILE_CACHE_DURATION = std::chrono::minutes(5);
     static constexpr auto VISIBILITY_DURATION = std::chrono::seconds(30);

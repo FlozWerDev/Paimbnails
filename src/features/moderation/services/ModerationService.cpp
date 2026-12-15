@@ -1,5 +1,6 @@
 #include "ModerationService.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 #include <Geode/loader/Log.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
 #include <Geode/binding/GameManager.hpp>
@@ -127,12 +128,12 @@ void ModerationService::postQueueAction(std::string const& endpoint, matjson::Va
 
 void ModerationService::addModerator(std::string const& username, std::string const& adminUser, ActionCallback callback) {
     postModeratorChange("/api/admin/add-moderator", username, adminUser,
-                        "moderador añadido con exito", std::move(callback));
+                        paimon::loc::tx("moderador añadido con exito", "moderator added successfully"), std::move(callback));
 }
 
 void ModerationService::removeModerator(std::string const& username, std::string const& adminUser, ActionCallback callback) {
     postModeratorChange("/api/admin/remove-moderator", username, adminUser,
-                        "moderador eliminado con exito", std::move(callback));
+                        paimon::loc::tx("moderador eliminado con exito", "moderator removed successfully"), std::move(callback));
 }
 
 void ModerationService::syncVerificationQueue(PendingCategory category, QueueCallback callback) {
@@ -297,7 +298,7 @@ matjson::Value makeQueueJson(int levelId, PendingCategory category,
 void ModerationService::claimQueueItem(int levelId, PendingCategory category,
                                        std::string const& username, ActionCallback callback,
                                        std::string const& type) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
+    if (!m_serverEnabled) { callback(false, paimon::loc::tx("servidor desactivado", "server disabled")); return; }
 
     int accountID = 0;
     if (auto* am = GJAccountManager::get()) accountID = am->m_accountID;
@@ -312,7 +313,7 @@ void ModerationService::claimQueueItem(int levelId, PendingCategory category,
 void ModerationService::unclaimQueueItem(int levelId, PendingCategory category,
                                          std::string const& username, ActionCallback callback,
                                          std::string const& type, bool force) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
+    if (!m_serverEnabled) { callback(false, paimon::loc::tx("servidor desactivado", "server disabled")); return; }
 
     int accountID = 0;
     if (auto* am = GJAccountManager::get()) accountID = am->m_accountID;
@@ -329,7 +330,7 @@ void ModerationService::unclaimQueueItem(int levelId, PendingCategory category,
 void ModerationService::takeoverQueueItem(int levelId, PendingCategory category,
                                           std::string const& username, ActionCallback callback,
                                           std::string const& type) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
+    if (!m_serverEnabled) { callback(false, paimon::loc::tx("servidor desactivado", "server disabled")); return; }
 
     int accountID = 0;
     if (auto* am = GJAccountManager::get()) accountID = am->m_accountID;
@@ -349,7 +350,7 @@ void ModerationService::acceptQueueItem(int levelId, PendingCategory category,
                                         std::string const& type,
                                         bool acceptAll) {
     if (!m_serverEnabled) {
-        callback(false, "servidor desactivado");
+        callback(false, paimon::loc::tx("servidor desactivado", "server disabled"));
         return;
     }
 
@@ -376,7 +377,7 @@ void ModerationService::rejectQueueItem(int levelId, PendingCategory category,
                                         std::string const& type,
                                         std::string const& targetFilename) {
     if (!m_serverEnabled) {
-        callback(false, "servidor desactivado");
+        callback(false, paimon::loc::tx("servidor desactivado", "server disabled"));
         return;
     }
 
@@ -401,7 +402,7 @@ void ModerationService::submitReport(int levelId, std::string const& username,
                                      std::string const& note, ActionCallback callback) {
     if (!m_serverEnabled) {
         PendingQueue::get().addOrBump(levelId, PendingCategory::Report, username, note);
-        callback(true, "reportado localmente");
+        callback(true, paimon::loc::tx("reportado localmente", "reported locally"));
         return;
     }
 

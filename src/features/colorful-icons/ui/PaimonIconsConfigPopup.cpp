@@ -3,6 +3,7 @@
 #include "../../../core/Settings.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../icon-maker/ui/IconGalleryLayer.hpp"
 #include "../services/IconColorService.hpp"
 #include "../services/IconConfigStore.hpp"
@@ -24,6 +25,8 @@ namespace paimon::icons::ui {
 
 namespace {
 
+using paimon::loc::tx;
+
 constexpr float kPopupW = 460.f;
 constexpr float kPopupH = 290.f;
 constexpr float kRowW   = 420.f;
@@ -40,31 +43,48 @@ constexpr ccColor3B kVanilla2{255, 255, 255};
 
 struct ModeInfo {
     ColorMode mode;
-    const char* name;
-    const char* desc;
+    const char* nameEs;
+    const char* nameEn;
+    const char* descEs;
+    const char* descEn;
 };
 constexpr std::array<ModeInfo, 8> kModes{{
-    {ColorMode::Player,       "Tus Colores", "Todos los iconos usan los colores de tu jugador."},
-    {ColorMode::CustomRGB,    "Color Fijo",  "Todos los iconos con los 3 colores que elijas."},
-    {ColorMode::Gradient,     "Degradado",   "La lista se pinta de un color a otro."},
-    {ColorMode::Rainbow,      "Arcoiris",    "Colores animados que cambian solos."},
-    {ColorMode::RandomStable, "Aleatorio",   "Cada icono con su propio color, siempre el mismo."},
-    {ColorMode::HueShift,     "Tono Girado", "Tus colores con el tono rotado los grados que marques."},
-    {ColorMode::Inverted,     "Invertido",   "Los colores opuestos a los de tu jugador."},
-    {ColorMode::Monochrome,   "Monocromo",   "Todo en tonos de un solo color base."},
+    {ColorMode::Player,       "Tus Colores", "Your Colors",
+        "Todos los iconos usan los colores de tu jugador.", "All icons use your player colors."},
+    {ColorMode::CustomRGB,    "Color Fijo", "Fixed Color",
+        "Todos los iconos con los 3 colores que elijas.", "All icons use the 3 colors you choose."},
+    {ColorMode::Gradient,     "Degradado", "Gradient",
+        "La lista se pinta de un color a otro.", "The list fades from one color to another."},
+    {ColorMode::Rainbow,      "Arcoiris", "Rainbow",
+        "Colores animados que cambian solos.", "Animated colors that cycle automatically."},
+    {ColorMode::RandomStable, "Aleatorio", "Random",
+        "Cada icono con su propio color, siempre el mismo.", "Each icon keeps its own consistent color."},
+    {ColorMode::HueShift,     "Tono Girado", "Hue Shift",
+        "Tus colores con el tono rotado los grados que marques.", "Your colors rotated by the degrees you set."},
+    {ColorMode::Inverted,     "Invertido", "Inverted",
+        "Los colores opuestos a los de tu jugador.", "The opposite of your player colors."},
+    {ColorMode::Monochrome,   "Monocromo", "Monochrome",
+        "Todo en tonos de un solo color base.", "Everything in shades of one base color."},
 }};
 
 struct LockInfo {
     LockStyle style;
-    const char* name;
-    const char* desc;
+    const char* nameEs;
+    const char* nameEn;
+    const char* descEs;
+    const char* descEn;
 };
 constexpr std::array<LockInfo, 5> kLockStyles{{
-    {LockStyle::Default,    "Normal",        "Los candados se ven como en el juego original."},
-    {LockStyle::ShowDimmed, "Icono Visible", "Se ve el icono bloqueado atenuado, sin candado."},
-    {LockStyle::TintedLock, "Candado Color", "Solo el candado, pintado del color que elijas."},
-    {LockStyle::Silhouette, "Silueta",       "El icono como sombra de un solo color."},
-    {LockStyle::HideBoth,   "Ocultar",       "Los iconos bloqueados no se muestran."},
+    {LockStyle::Default,    "Normal", "Default",
+        "Los candados se ven como en el juego original.", "Locks look just like the vanilla game."},
+    {LockStyle::ShowDimmed, "Icono Visible", "Visible Icon",
+        "Se ve el icono bloqueado atenuado, sin candado.", "Shows the dimmed locked icon without a lock."},
+    {LockStyle::TintedLock, "Candado Color", "Tinted Lock",
+        "Solo el candado, pintado del color que elijas.", "Only the lock, tinted with your chosen color."},
+    {LockStyle::Silhouette, "Silueta", "Silhouette",
+        "El icono como sombra de un solo color.", "The icon shown as a single-color silhouette."},
+    {LockStyle::HideBoth,   "Ocultar", "Hide",
+        "Los iconos bloqueados no se muestran.", "Locked icons are completely hidden."},
 }};
 
 int modeIndexOf(ColorMode m) {
@@ -304,12 +324,18 @@ bool PaimonIconsConfigPopup::init() {
     IconConfigStore::get().load();
     setTitle("Paimon Icons");
     this->addInfoButton("Paimon Icons",
-        "Recolorea tus iconos del juego.\n\n"
-        "<cy>Colores</c>: elige el modo de color con las flechas; cada modo tiene "
-        "sus propias opciones debajo.\n"
-        "<cy>Candados</c>: como se ven los iconos bloqueados.\n"
-        "<cy>Donde</c>: en que pantallas se aplica el recolor.\n\n"
-        "El interruptor de arriba activa la funcion; <cr>Reset</c> vuelve a los valores por defecto.",
+        tx("Recolorea tus iconos del juego.\n\n"
+           "<cy>Colores</c>: elige el modo de color con las flechas; cada modo tiene "
+           "sus propias opciones debajo.\n"
+           "<cy>Candados</c>: como se ven los iconos bloqueados.\n"
+           "<cy>Donde</c>: en que pantallas se aplica el recolor.\n\n"
+           "El interruptor de arriba activa la funcion; <cr>Reset</c> vuelve a los valores por defecto.",
+           "Recolor your in-game icons.\n\n"
+           "<cy>Colors</c>: pick a color mode with the arrows; each mode has "
+           "its own options below.\n"
+           "<cy>Locks</c>: how locked icons appear.\n"
+           "<cy>Where</c>: which screens use the recolor.\n\n"
+           "The top switch toggles the feature; <cr>Reset</c> restores defaults."),
         Anchor::TopLeft, {42.f, -24.f});
 
     buildHeader();
@@ -339,7 +365,7 @@ bool PaimonIconsConfigPopup::init() {
 }
 
 void PaimonIconsConfigPopup::buildHeader() {
-    auto* label = makeLabel("Activado", "goldFont.fnt", 0.45f);
+    auto* label = makeLabel(tx("Activado", "Enabled"), "goldFont.fnt", 0.45f);
     if (label) {
         label->setAnchorPoint({1.f, 0.5f});
         m_mainLayer->addChildAtPosition(label, Anchor::TopRight, {-46.f, -24.f});
@@ -363,8 +389,9 @@ void PaimonIconsConfigPopup::buildHeader() {
     auto* btn = CCMenuItemExt::createSpriteExtra(spr,
         [self = WeakRef<PaimonIconsConfigPopup>(this)](CCMenuItemSpriteExtra*) {
             PopupManager::get().quickPopup("Reset",
-                "Volver <cy>Paimon Icons</c> a sus valores por defecto?",
-                "Cancelar", "Reset",
+                tx("Volver <cy>Paimon Icons</c> a sus valores por defecto?",
+                   "Reset <cy>Paimon Icons</c> to default settings?"),
+                tx("Cancelar", "Cancel"), "Reset",
                 [self](FLAlertLayer*, bool yes) {
                     if (!yes) return;
                     IconConfigStore::get().resetToDefaults();
@@ -391,7 +418,7 @@ void PaimonIconsConfigPopup::buildPreview() {
     m_previewIcons->setPosition({0.f, 0.f});
     bg->addChild(m_previewIcons);
 
-    m_disabledLabel = makeLabel("DESACTIVADO", "bigFont.fnt", 0.45f);
+    m_disabledLabel = makeLabel(tx("DESACTIVADO", "DISABLED"), "bigFont.fnt", 0.45f);
     if (m_disabledLabel) {
         m_disabledLabel->setColor({255, 110, 110});
         m_disabledLabel->setPosition(bg->getContentSize() / 2);
@@ -406,9 +433,14 @@ void PaimonIconsConfigPopup::buildTabs() {
     m_tabMenu->setContentSize({kRowW, 26.f});
     m_tabMenu->ignoreAnchorPointForPosition(false);
 
-    static constexpr std::array<const char*, 3> kNames{"Colores", "Candados", "Donde"};
+    struct TabName { const char* es; const char* en; };
+    static constexpr std::array<TabName, 3> kNames{{
+        {"Colores", "Colors"},
+        {"Candados", "Locks"},
+        {"Donde", "Where"},
+    }};
     for (int i = 0; i < static_cast<int>(kNames.size()); ++i) {
-        auto* btn = paimon::ui::makeButton(kNames[i],
+        auto* btn = paimon::ui::makeButton(tx(kNames[i].es, kNames[i].en),
             [self = WeakRef<PaimonIconsConfigPopup>(this), i] {
                 if (auto p = self.lock()) p->switchTab(static_cast<Tab>(i));
             }, paimon::ui::Btn::Gray, 84.f, 0.55f);
@@ -452,7 +484,7 @@ void PaimonIconsConfigPopup::buildIconMakerSection() {
     band->addChild(menu);
 
     float textMaxW = w - 60.f;
-    auto* spr = ButtonSprite::create("Abrir", "goldFont.fnt", "GJ_button_01.png", 0.8f);
+    auto* spr = ButtonSprite::create(tx("Abrir", "Open"), "goldFont.fnt", "GJ_button_01.png", 0.8f);
     if (spr) {
         spr->setScale(0.48f);
         auto* btn = CCMenuItemExt::createSpriteExtra(spr,
@@ -466,13 +498,13 @@ void PaimonIconsConfigPopup::buildIconMakerSection() {
         textMaxW = w - 60.f - halfW * 2.f - 16.f;
     }
 
-    if (auto* title = makeLabel("Creador de Iconos", "goldFont.fnt", 0.42f)) {
+    if (auto* title = makeLabel(tx("Creador de Iconos", "Icon Maker"), "goldFont.fnt", 0.42f)) {
         title->setAnchorPoint({0.f, 0.5f});
         title->setPosition({44.f, cy + 6.f});
         title->limitLabelWidth(textMaxW, 0.42f, 0.25f);
         band->addChild(title);
     }
-    if (auto* desc = makeLabel("Crea y edita tus propios iconos.", "chatFont.fnt", 0.4f)) {
+    if (auto* desc = makeLabel(tx("Crea y edita tus propios iconos.", "Create and edit your own icons."), "chatFont.fnt", 0.4f)) {
         desc->setAnchorPoint({0.f, 0.5f});
         desc->setColor({170, 180, 205});
         desc->setPosition({44.f, cy - 7.f});
@@ -503,14 +535,14 @@ void PaimonIconsConfigPopup::rebuildPreviewSlots() {
 
     auto size = m_previewIcons->getContentSize();
 
-    struct Def { SlotRole role; const char* caption; };
+    struct Def { SlotRole role; const char* es; const char* en; };
     std::vector<Def> defs;
     if (m_tab == Tab::Locks) {
-        defs = {{SlotRole::Colored,      "Normal"},
-                {SlotRole::Locked,       "Bloqueado"},
-                {SlotRole::Unobtainable, "Imposible"}};
+        defs = {{SlotRole::Colored,      "Normal",    "Normal"},
+                {SlotRole::Locked,       "Bloqueado", "Locked"},
+                {SlotRole::Unobtainable, "Imposible", "Unobtainable"}};
     } else {
-        defs.assign(5, {SlotRole::Colored, nullptr});
+        defs.assign(5, {SlotRole::Colored, nullptr, nullptr});
     }
     bool const withCaptions = m_tab == Tab::Locks;
     float const iconY = withCaptions ? size.height / 2 + 6.f : size.height / 2;
@@ -541,8 +573,8 @@ void PaimonIconsConfigPopup::rebuildPreviewSlots() {
             slot.lock = lock;
         }
 
-        if (defs[i].caption) {
-            if (auto* cap = makeLabel(defs[i].caption, "chatFont.fnt", 0.45f)) {
+        if (defs[i].es) {
+            if (auto* cap = makeLabel(tx(defs[i].es, defs[i].en), "chatFont.fnt", 0.45f)) {
                 cap->setPosition({x, 9.f});
                 cap->setColor({200, 200, 200});
                 m_previewIcons->addChild(cap);
@@ -569,12 +601,13 @@ void PaimonIconsConfigPopup::rebuildSelector() {
     Ref<CCLabelBMFont> descRef = desc;
 
     if (m_tab == Tab::Areas) {
-        if (auto* head = makeLabel("Donde se aplica", "bigFont.fnt", 0.45f)) {
+        if (auto* head = makeLabel(tx("Donde se aplica", "Where it applies"), "bigFont.fnt", 0.45f)) {
             head->setColor({255, 210, 80});
             head->setPosition({w / 2, rowY});
             m_selectorArea->addChild(head);
         }
-        desc->setString("El recolor solo toca los lugares que actives.");
+        desc->setString(tx("El recolor solo toca los lugares que actives.",
+                           "Recolor only affects the places you enable."));
         desc->limitLabelWidth(400.f, 0.5f, 0.3f);
         return;
     }
@@ -601,26 +634,28 @@ void PaimonIconsConfigPopup::rebuildSelector() {
     std::function<void(int)> step;
     if (m_tab == Tab::Colors) {
         auto idx = std::make_shared<int>(modeIndexOf(cfg.mode));
-        setTexts(kModes[*idx].name, kModes[*idx].desc);
+        setTexts(tx(kModes[*idx].nameEs, kModes[*idx].nameEn), tx(kModes[*idx].descEs, kModes[*idx].descEn));
         step = [this, idx, setTexts](int delta) {
             *idx = (*idx + delta + static_cast<int>(kModes.size()))
                  % static_cast<int>(kModes.size());
             IconConfigStore::get().update([&](PaimonIconConfig& c) {
                 c.mode = kModes[*idx].mode;
             });
-            setTexts(kModes[*idx].name, kModes[*idx].desc);
+            setTexts(tx(kModes[*idx].nameEs, kModes[*idx].nameEn), tx(kModes[*idx].descEs, kModes[*idx].descEn));
             rebuildControls();
         };
     } else {
         auto idx = std::make_shared<int>(lockIndexOf(cfg.lockStyle));
-        setTexts(kLockStyles[*idx].name, kLockStyles[*idx].desc);
+        setTexts(tx(kLockStyles[*idx].nameEs, kLockStyles[*idx].nameEn),
+                 tx(kLockStyles[*idx].descEs, kLockStyles[*idx].descEn));
         step = [this, idx, setTexts](int delta) {
             *idx = (*idx + delta + static_cast<int>(kLockStyles.size()))
                  % static_cast<int>(kLockStyles.size());
             IconConfigStore::get().update([&](PaimonIconConfig& c) {
                 c.lockStyle = kLockStyles[*idx].style;
             });
-            setTexts(kLockStyles[*idx].name, kLockStyles[*idx].desc);
+            setTexts(tx(kLockStyles[*idx].nameEs, kLockStyles[*idx].nameEn),
+                     tx(kLockStyles[*idx].descEs, kLockStyles[*idx].descEn));
             rebuildControls();
         };
     }
@@ -677,7 +712,7 @@ void PaimonIconsConfigPopup::rebuildControls() {
             switch (cfg.mode) {
                 case ColorMode::Player:
                 case ColorMode::Inverted:
-                    addHint("Este modo no tiene opciones extra.");
+                    addHint(tx("Este modo no tiene opciones extra.", "This mode has no extra options."));
                     break;
                 case ColorMode::CustomRGB:
                     addRow(makeColorRow("Color 1", cfg.custom1, [set](ccColor3B c) {
@@ -691,31 +726,32 @@ void PaimonIconsConfigPopup::rebuildControls() {
                     }));
                     break;
                 case ColorMode::HueShift:
-                    addRow(makeSliderRow("Giro de tono", 0.f, 360.f, cfg.hueShiftDegrees,
+                    addRow(makeSliderRow(tx("Giro de tono", "Hue Shift"), 0.f, 360.f, cfg.hueShiftDegrees,
                         ValueFmt::Int, [set](float v) {
                             set([&](PaimonIconConfig& g) { g.hueShiftDegrees = v; });
                         }));
                     break;
                 case ColorMode::Rainbow:
-                    addRow(makeSliderRow("Velocidad", 0.1f, 3.f, cfg.rainbowSpeed,
+                    addRow(makeSliderRow(tx("Velocidad", "Speed"), 0.1f, 3.f, cfg.rainbowSpeed,
                         ValueFmt::OneDecimal, [set](float v) {
                             set([&](PaimonIconConfig& g) { g.rainbowSpeed = v; });
                         }));
-                    addRow(makeSliderRow("Variedad", 0.f, 180.f, cfg.rainbowSpread,
+                    addRow(makeSliderRow(tx("Variedad", "Spread"), 0.f, 180.f, cfg.rainbowSpread,
                         ValueFmt::Int, [set](float v) {
                             set([&](PaimonIconConfig& g) { g.rainbowSpread = v; });
                         }));
                     break;
                 case ColorMode::Gradient:
-                    addRow(makeColorRow("Color inicial", cfg.gradientStart, [set](ccColor3B c) {
+                    addRow(makeColorRow(tx("Color inicial", "Start Color"), cfg.gradientStart, [set](ccColor3B c) {
                         set([&](PaimonIconConfig& g) { g.gradientStart = c; });
                     }));
-                    addRow(makeColorRow("Color final", cfg.gradientEnd, [set](ccColor3B c) {
+                    addRow(makeColorRow(tx("Color final", "End Color"), cfg.gradientEnd, [set](ccColor3B c) {
                         set([&](PaimonIconConfig& g) { g.gradientEnd = c; });
                     }));
                     break;
                 case ColorMode::RandomStable:
-                    addRow(makeCycleRow("Paleta", {"Vibrante", "Pastel", "Neon", "Tierra"},
+                    addRow(makeCycleRow(tx("Paleta", "Palette"),
+                        {tx("Vibrante", "Vibrant"), tx("Pastel", "Pastel"), tx("Neon", "Neon"), tx("Tierra", "Earth")},
                         static_cast<int>(cfg.randomPalette), [set](int i) {
                             set([&](PaimonIconConfig& g) {
                                 g.randomPalette = static_cast<RandomPalette>(i);
@@ -723,7 +759,7 @@ void PaimonIconsConfigPopup::rebuildControls() {
                         }));
                     break;
                 case ColorMode::Monochrome:
-                    addRow(makeColorRow("Color base", cfg.monochromeBase, [set](ccColor3B c) {
+                    addRow(makeColorRow(tx("Color base", "Base Color"), cfg.monochromeBase, [set](ccColor3B c) {
                         set([&](PaimonIconConfig& g) { g.monochromeBase = c; });
                     }));
                     break;
@@ -735,31 +771,31 @@ void PaimonIconsConfigPopup::rebuildControls() {
             switch (cfg.lockStyle) {
                 case LockStyle::Default:
                 case LockStyle::HideBoth:
-                    addHint("Este estilo no tiene opciones extra.");
+                    addHint(tx("Este estilo no tiene opciones extra.", "This style has no extra options."));
                     showUnobtainable = false;
                     break;
                 case LockStyle::ShowDimmed:
-                    addRow(makeSliderRow("Opacidad", 0.f, 255.f, static_cast<float>(cfg.dimOpacity),
+                    addRow(makeSliderRow(tx("Opacidad", "Opacity"), 0.f, 255.f, static_cast<float>(cfg.dimOpacity),
                         ValueFmt::Percent255, [set](float v) {
                             set([&](PaimonIconConfig& g) { g.dimOpacity = static_cast<int>(v); });
                         }));
                     break;
                 case LockStyle::TintedLock:
-                    addRow(makeColorRow("Color del candado", cfg.lockTint, [set](ccColor3B c) {
+                    addRow(makeColorRow(tx("Color del candado", "Lock Color"), cfg.lockTint, [set](ccColor3B c) {
                         set([&](PaimonIconConfig& g) { g.lockTint = c; });
                     }));
                     break;
                 case LockStyle::Silhouette:
-                    addRow(makeColorRow("Color de la silueta", cfg.silhouetteColor, [set](ccColor3B c) {
+                    addRow(makeColorRow(tx("Color de la silueta", "Silhouette Color"), cfg.silhouetteColor, [set](ccColor3B c) {
                         set([&](PaimonIconConfig& g) { g.silhouetteColor = c; });
                     }));
                     break;
             }
             if (showUnobtainable) {
-                addRow(makeToggleRow("Oscurecer imposibles", cfg.dimUnobtainable, [set](bool v) {
+                addRow(makeToggleRow(tx("Oscurecer imposibles", "Dim unobtainable"), cfg.dimUnobtainable, [set](bool v) {
                     set([&](PaimonIconConfig& g) { g.dimUnobtainable = v; });
                 }));
-                addRow(makeSliderRow("Opacidad imposibles", 0.f, 255.f,
+                addRow(makeSliderRow(tx("Opacidad imposibles", "Unobtainable opacity"), 0.f, 255.f,
                     static_cast<float>(cfg.unobtainableOpacity),
                     ValueFmt::Percent255, [set](float v) {
                         set([&](PaimonIconConfig& g) { g.unobtainableOpacity = static_cast<int>(v); });
@@ -768,10 +804,10 @@ void PaimonIconsConfigPopup::rebuildControls() {
             break;
         }
         case Tab::Areas: {
-            addRow(makeToggleRow("Garage (kit de iconos)", cfg.apply.kit, [set](bool v) {
+            addRow(makeToggleRow(tx("Garage (kit de iconos)", "Garage (icon kit)"), cfg.apply.kit, [set](bool v) {
                 set([&](PaimonIconConfig& g) { g.apply.kit = v; });
             }));
-            addRow(makeToggleRow("Tiendas", cfg.apply.shops, [set](bool v) {
+            addRow(makeToggleRow(tx("Tiendas", "Shops"), cfg.apply.shops, [set](bool v) {
                 set([&](PaimonIconConfig& g) { g.apply.shops = v; });
             }));
             break;

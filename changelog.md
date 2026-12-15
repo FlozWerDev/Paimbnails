@@ -1,3 +1,46 @@
+# <cy>v1.3.2</c>
+
+![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.2</c> para <cg>Geode 6.1.0</c> y <cg>Geometry Dash 2.2091</c> con soporte ampliado a <cg>Windows</c>, <cg>Android 32/64</c>, <cg>macOS</c> e <cg>iOS</c>. Incorpora <cl>Paimon OBS Studio</c>, <cl>Quick Control (Status Dock)</c>, <cl>Estado y Presencia de Usuario</c>, el nuevo motor <cl>PaiDraw 2.0</c>, rediseno completo con UI 100% nativa de GD para <cl>Paimon Shop</c> y <cl>Comunidad</c>, nueva galeria artistica de <cl>Logros</c>, <cl>Compat Mods</c> y mejoras de estabilidad OpenGL.
+
+---
+
+## ![](frame:GJ_playBtn2_001.png?height=18) <cy>Paimon OBS Studio</c>
+
+- <cl>Grabador GPU y Streaming RTMP/SRT</c>: graba tu partida con aceleracion por hardware o transmite en directo desde Geometry Dash (`Ctrl+Shift+O` para abrir el estudio, `F8` grabar, `F10` transmitir, `F7` silenciar microfono).
+- <cl>Replay Buffer y Smart Clips</c>: guarda clips instantaneos en RAM (`F9`) o deja que <cg>ObsSmartClips</c> capture automaticamente tus mejores momentos (nuevo record, muerte, nivel completado o moneda), ademas de capturas PNG al instante.
+- <cl>Audio DSP, Webcam y Filtro de UI</c>: mezclador con procesamiento de audio y <cg>Push-to-Talk</c>, fuente de webcam, HUD flotante, inspector de nodos y filtro por elemento para ocultar nodos unicamente en la salida grabada o transmitida.
+
+---
+
+## ![](frame:GJ_optionsBtn_001.png?height=18) <cy>Quick Control (Status Dock) y Presencia</c>
+
+- <cl>Quick Control</c>: nuevo dock de acceso rapido en el menu principal, menu de pausa y en cualquier pantalla mediante `Ctrl+Alt+C` (con pausa automatica opcional durante gameplay). Integra volumenes (incluyendo <cg>Game (Wine)/System</c>), bateria, Wi-Fi y respuestas rapidas en <cg>Quick Inbox</c>.
+- <cl>Estado y Presencia de Usuario</c>: nuevo selector de estado (<cg>Online</c>, <cy>Ausente</c>, <cr>No molestar</c>, <cp>Invisible</c>, <cg>Desconectado</c>) y 10 estados de animo (*Jugando*, *Creando*, *En Collab*, *Musica*, *Farmeando*, *De chill*, *En racha*, *Descansando*, *Destacado*) desde `UserStatusPopup`.
+
+---
+
+## ![](frame:GJ_paintBtn_001.png?height=18) <cy>PaiDraw 2.0 y Tienda Nativa de GD</c>
+
+- <cl>Nuevo motor PaiDraw</c>: lienzo de `512x384` con 2 capas y hasta 12 frames de animacion, 11 herramientas (<cg>Lapiz, Pincel, Marcador, Spray, Borrador, Relleno, Linea, Rectangulo, Circulo, Cuentagotas, Sello</c>), simetria (<cg>MirrorX, MirrorY, Quad</c>), sellos tematicos de GD, reacciones, modos *Classic*, *Speed*, *Blind*, *Chain*, *Freedraw* y *Anim*, e iconografia propia (`paim_draw_*`).
+- <cl>Paimon Shop (Boveda Local)</c>: rediseno completo con UI 100% nativa de GD en formato <cg>Split-Rail Storefront</c> (`GJ_square02.png`), rail lateral de categorias con iconos y contadores en vivo, buscador con boton limpiar, ordenacion <cy>Nuevo / A-Z</c>, tarjetas 2x2 `GJ_square05.png` con recorte proporcional nativo y acceso directo a Comunidad y Restaurar respaldo.
+- <cl>Paimon Shop (Comunidad)</c>: rediseno completo con UI 100% nativa de GD en formato <cg>Tabbed Plaza</c> (`GJ_square04.png` morado), pestanas superiores (<cg>Presets, Gradients, Icons, Backgrounds</c>), selector ciclico de ordenacion, cinta de sub-filtros, `LoadingSpinner`, recarga rapida y flechas laterales.
+
+---
+
+## ![](frame:GJ_starsIcon_001.png?height=18) <cy>Logros, Insignias y Compat Mods</c>
+
+- <cl>Logros e insignias renovados</c>: nueva coleccion de iconos y marcos de rareza (`paim_ach_*`, `AchievementArtwork`), nueva insignia `paim_Dev.png` y mejoras visuales en `AchievementsPopup`.
+- <cl>Compat Mods</c>: nuevos popups de envio y cola pendiente (`CompatModSubmitPopup`, `CompatModsPendingPopup`) junto con mejoras en el catalogo `Modly`.
+
+---
+
+## ![](frame:GJ_plainBtn_001.png?height=18) <cy>Multiplataforma (macOS/iOS), OpenGL y Correcciones</c>
+
+- <cl>Soporte macOS e iOS</c>: configuracion de `mod.json`, CMake y CI para compilar y empaquetar las 5 plataformas (<cg>Windows, Android32, Android64, macOS e iOS</c>) con frameworks nativos de Apple (`Metal`, `VideoToolbox`, `AVFoundation`, `CoreAudio`, `IOKit`/`UIKit`) y `NEON` en Android armv7.
+- <cl>Guardias de contexto OpenGL y estabilidad</c>: nuevo `GLContextGuards` y mejoras en `GLContextReload` (limpieza segura de fotos de perfil precargadas, `IconEditorLayer` y `TransitionManager` ante recarga o perdida de contexto), ademas de correcciones en `CommunityItems`, `HoverRuntime`, `CursorManager`, `NowPlayingCard`, `MenuMusicPopup`, `ThreadViewImageHook` y multiples ajustes en editor, perfiles, musica y UI.
+
+---
+
 # <cy>v1.3.1</c>
 
 ![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.1</c> con soporte para <cg>Geode 6.1.0</c> en <cg>Geometry Dash 2.2091</c> (<cg>Windows</c> y <cg>Android</c>), bindings 2.2091 actualizados (sin offsets crudos en `ThreadViewImageHook` ni workarounds manuales en `NativeUI`), adopcion de <cl>ButtonBackgroundSprite</c> en `PaimonUI` y `GlassConfigPopup`, compatibilidad de <cl>Liquid Glass</c>, <cl>Custom Hover</c> y <cl>Button Skins</c> con <cg>ButtonBackgroundSprite</c>, <cg>geode::Button</c> y <cg>geode::Label</c>, y mejoras de estabilidad (migracion de <cl>PaimonKernel</c>, `MenuLayer`, `PopupBlurService`, `GlassNode`, `DynamicPanelTransitions`, `CaptureVisibilityState`, `PlayerToggleHelper`, `AmbientNode` y `BeatShaderManager` a `SafeNodeHandle`, proteccion contra bloqueos en `FramebufferCapture` y cierre de app, eliminacion de guardados repetidos en `BanGate` y carga limpia de sprites `paim_anim_*` y fallbacks).

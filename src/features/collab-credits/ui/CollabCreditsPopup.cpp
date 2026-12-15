@@ -187,7 +187,7 @@ void setNativeButtonEnabled(CCMenuItemSpriteExtra* item, bool enabled, ui::Btn s
     ui::setButtonSkin(item, enabled ? skin : ui::Btn::Gray);
     if (auto* sprite = typeinfo_cast<ButtonSprite*>(item->getNormalImage())) {
         if (sprite->m_label) {
-            sprite->m_label->setColor(enabled ? ccColor3B{255, 255, 255} : ccColor3B{170, 170, 170});
+            sprite->m_label->setColor(enabled ? ccColor3B{255, 255, 255} : ui::palette::dim);
         }
     }
 }

@@ -7,6 +7,7 @@
 
 #include <Geode/binding/LevelEditorLayer.hpp>
 
+#include "../../../../utils/Localization.hpp"
 #include "../../../../utils/PaimonDrawNode.hpp"
 #include "../../../../utils/SpriteHelper.hpp"
 #include "../../../../utils/TextureBudget.hpp"
@@ -61,16 +62,17 @@ const std::string kToastId = "now-playing-toast"_spr;
 
 struct AnimationInfo {
     char const* id;
-    char const* label;
+    char const* labelEs;
+    char const* labelEn;
 };
 
 constexpr AnimationInfo kAnimations[] = {
-    {"expand",  "Expansion"},
-    {"slide",   "Deslizar"},
-    {"bounce",  "Rebote suave"},
-    {"elastic", "Elastico"},
-    {"fade",    "Desvanecer"},
-    {"none",    "Ninguna"},
+    {"expand",  "Expansion",    "Expand"},
+    {"slide",   "Deslizar",     "Slide"},
+    {"bounce",  "Rebote suave", "Soft bounce"},
+    {"elastic", "Elastico",     "Elastic"},
+    {"fade",    "Desvanecer",   "Fade"},
+    {"none",    "Ninguna",      "None"},
 };
 constexpr std::size_t kAnimationCount = sizeof(kAnimations) / sizeof(kAnimations[0]);
 static_assert(kAnimationCount == static_cast<std::size_t>(ToastAnimation::Count),
@@ -264,8 +266,8 @@ std::string prefixSetting() {
 std::string subtitleFor(MusicTrack const& track) {
     std::string source;
     switch (track.source) {
-        case TrackSource::Downloaded:   source = "Downloaded"; break;
-        case TrackSource::Local:        source = "Local"; break;
+        case TrackSource::Downloaded:   source = paimon::loc::tx("Descargada", "Downloaded"); break;
+        case TrackSource::Local:        source = paimon::loc::tx("Local", "Local"); break;
         case TrackSource::GeometryDash: source = "Geometry Dash"; break;
         default: break;
     }
@@ -282,7 +284,8 @@ char const* toastAnimationId(ToastAnimation animation) {
 
 char const* toastAnimationLabel(ToastAnimation animation) {
     auto const index = static_cast<std::size_t>(animation);
-    return index < kAnimationCount ? kAnimations[index].label : kAnimations[0].label;
+    auto const& info = index < kAnimationCount ? kAnimations[index] : kAnimations[0];
+    return paimon::loc::tx(info.labelEs, info.labelEn);
 }
 
 ToastAnimation toastAnimationFromId(std::string const& id) {
@@ -296,7 +299,7 @@ std::vector<std::string> toastAnimationLabels() {
     std::vector<std::string> labels;
     labels.reserve(kAnimationCount);
     for (auto const& animation : kAnimations) {
-        labels.emplace_back(animation.label);
+        labels.emplace_back(paimon::loc::tx(animation.labelEs, animation.labelEn));
     }
     return labels;
 }
@@ -1253,8 +1256,8 @@ void NowPlayingToast::showPreview(CCNode* parent) {
         content.subtitle = subtitleFor(*track);
         content.coverPath = track->coverPath;
     } else {
-        content.title = "Sample Song";
-        content.subtitle = "Animation preview";
+        content.title = paimon::loc::tx("Cancion de muestra", "Sample Song");
+        content.subtitle = paimon::loc::tx("Vista previa de animacion", "Animation preview");
     }
     present(parent, content, kPreviewZOrder, 0.f);
 }

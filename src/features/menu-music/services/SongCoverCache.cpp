@@ -229,22 +229,23 @@ public:
         m_pendingKey = key;
     }
 
-    // takes the global levelmanager delegate slot, remembering whoever owned
-    // it so cleardelegate() hands the slot back instead of dropping theirs.
-    void stealDelegate() {
-        if (auto manager = GameLevelManager::get()) {
-            if (manager->m_levelManagerDelegate != this)
-                m_previous = manager->m_levelManagerDelegate;
-            manager->m_levelManagerDelegate = this;
+    // only claim the global delegate slot when free; never restore a raw
+    // pointer from another mod/layer that may already be gone.
+    bool stealDelegate() {
+        auto manager = GameLevelManager::get();
+        if (!manager) return false;
+        if (manager->m_levelManagerDelegate && manager->m_levelManagerDelegate != this) {
+            return false;
         }
+        manager->m_levelManagerDelegate = this;
+        return true;
     }
 
     void clearDelegate() {
         if (auto manager = GameLevelManager::get()) {
             if (manager->m_levelManagerDelegate == this)
-                manager->m_levelManagerDelegate = m_previous;
+                manager->m_levelManagerDelegate = nullptr;
         }
-        m_previous = nullptr;
     }
 
     bool isActiveDelegate() const {
@@ -277,7 +278,7 @@ private:
 
     void handleLevels(CCArray* levels, char const* key) {
         if (paimon::isRuntimeShuttingDown()) return;
-        if (!isCurrentKey(key) && !isActiveDelegate()) {
+        if (!isCurrentKey(key) || !isActiveDelegate()) {
             coverlog::warn("[SongCoverCache] ignoring stale search result songID={} key={} pendingKey={}",
                 m_songID, key ? key : "(null)", m_pendingKey);
             return;
@@ -292,7 +293,7 @@ private:
 
     void handleFailure(char const* key) {
         if (paimon::isRuntimeShuttingDown()) return;
-        if (!isCurrentKey(key) && !isActiveDelegate()) return;
+        if (!isCurrentKey(key) || !isActiveDelegate()) return;
         clearDelegate();
         coverlog::warn("[SongCoverCache] search failed songID={} key={}",
             m_songID, key ? key : "(null)");
@@ -302,7 +303,6 @@ private:
     int m_songID = 0;
     bool m_customSong = true;
     std::string m_pendingKey;
-    LevelManagerDelegate* m_previous = nullptr;
 };
 
 struct ThumbnailBatchState {
@@ -592,7 +592,7 @@ void SongCoverCache::saveManifest(
     auto fileArr = matjson::Value::array();
     for (auto const& fullPath : coverPaths) {
         fileArr.push(paimon::paths::toUtf8(
-            std::filesystem::path(fullPath).filename()));
+            paimon::assets::pathFromUtf8(fullPath).filename()));
     }
     root["files"] = fileArr;
 
@@ -653,7 +653,7 @@ std::vector<SongCoverCache::CoverEntry> SongCoverCache::getCachedCoverEntries(in
         CoverEntry entry;
         entry.path = path;
         // cover files are "<levelID>.png"/".gif"; recover the id from the stem.
-        auto stem = std::filesystem::path(path).stem().string();
+        auto stem = paimon::paths::toUtf8(paimon::assets::pathFromUtf8(path).stem());
         if (auto id = geode::utils::numFromString<int>(stem); id.isOk()) {
             entry.levelID = id.unwrap();
             auto it = manifest.levelNames.find(entry.levelID);
@@ -1086,10 +1086,14 @@ void SongCoverCache::pumpQueue() {
         coverlog::warn("[SongCoverCache] GLM session cache empty after filter songID={}", batch.songID);
     }
 
+    searchNode->beginSearch(batch.songID, customSong, batch.searchKey);
+    if (!searchNode->stealDelegate()) {
+        coverlog::warn("[SongCoverCache] GameLevelManager delegate busy songID={}", batch.songID);
+        finishRequest(batch.songID, {}, false);
+        return;
+    }
     m_searchInFlight = true;
     m_nextSearchAllowedAt = now + kMinSearchGapSec;
-    searchNode->beginSearch(batch.songID, customSong, batch.searchKey);
-    searchNode->stealDelegate();
     manager->getOnlineLevels(searchObj);
 }
 
@@ -1169,13 +1173,13 @@ void SongCoverCache::loadThumbnailsForLevels(int songID, std::vector<int> const&
                         auto path = paimon::paths::toUtf8(
                             getSongDir(state->songID) / fmt::format("{}.png", levelID));
                         std::error_code ec;
-                        if (!std::filesystem::exists(path, ec) || ec) {
+                        if (!std::filesystem::exists(paimon::assets::pathFromUtf8(path), ec) || ec) {
                             auto gifPath = getSongDir(state->songID) / fmt::format("{}.gif", levelID);
                             if (std::filesystem::exists(gifPath, ec) && !ec) {
                                 path = paimon::paths::toUtf8(gifPath);
                             }
                         }
-                        if (std::filesystem::exists(path, ec) && !ec) {
+                        if (std::filesystem::exists(paimon::assets::pathFromUtf8(path), ec) && !ec) {
                             state->savedLevelIds.push_back(levelID);
                             state->coverPaths.push_back(path);
                             coverlog::info("[SongCoverCache] persisted cover levelID={} songID={}",

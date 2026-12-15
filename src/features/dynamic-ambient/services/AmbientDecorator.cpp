@@ -35,6 +35,7 @@
 #include <Geode/binding/TextArea.hpp>
 #include <Geode/binding/UILayer.hpp>
 #include <Geode/cocos/extensions/GUI/CCControlExtension/CCScale9Sprite.h>
+#include <Geode/cocos/particle_nodes/CCParticleBatchNode.h>
 #include <Geode/ui/BasedButtonSprite.hpp>
 #include <Geode/ui/Button.hpp>
 #include <Geode/ui/General.hpp>
@@ -47,6 +48,7 @@
 #include <Geode/utils/cocos.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <string_view>
@@ -81,6 +83,28 @@ bool hasValidChildren(CCNode* node) {
     return children && children->data && children->data->arr && children->data->num > 0;
 }
 
+std::vector<geode::Ref<CCNode>> snapshotChildren(CCNode* node) {
+    std::vector<geode::Ref<CCNode>> out;
+    if (!hasValidChildren(node)) return out;
+    auto* children = node->m_pChildren;
+    auto const count = children->count();
+    out.reserve(count);
+    for (unsigned int i = 0; i < count; ++i) {
+        if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
+            out.emplace_back(child);
+        }
+    }
+    return out;
+}
+
+bool isBatchOrUnsafeHost(CCNode* node) {
+    return !node ||
+        typeinfo_cast<CCSpriteBatchNode*>(node) != nullptr ||
+        typeinfo_cast<CCLabelBMFont*>(node) != nullptr ||
+        typeinfo_cast<CCParticleBatchNode*>(node) != nullptr;
+}
+
+
 bool isGameplayOrContentNode(CCNode* node) {
     return !node ||
         typeinfo_cast<GJBaseGameLayer*>(node) != nullptr ||
@@ -94,6 +118,16 @@ bool isGameplayOrContentNode(CCNode* node) {
         typeinfo_cast<ColorChannelSprite*>(node) != nullptr ||
         typeinfo_cast<CCAnimatedSprite*>(node) != nullptr ||
         typeinfo_cast<CCPartAnimSprite*>(node) != nullptr;
+}
+
+bool canHostBackdropProbe(CCNode* node) {
+    return node != nullptr &&
+        !isBatchOrUnsafeHost(node) &&
+        !isGameplayOrContentNode(node) &&
+        typeinfo_cast<CCLayer*>(node) != nullptr &&
+        !typeinfo_cast<CCLayerColor*>(node) &&
+        !typeinfo_cast<CCMenu*>(node) &&
+        !typeinfo_cast<CCScrollLayerExt*>(node);
 }
 
 bool isContainerSpriteNode(CCNode* node) {
@@ -149,6 +183,79 @@ bool isListBorderArtSprite(CCSprite* sprite) {
     };
     for (char const* name : kBorderFrames) {
         if (geode::cocos::isSpriteFrameName(sprite, name)) return true;
+    }
+    return false;
+}
+
+// A saturated vertex color on gray/white art is an exact color chosen by code
+// or by the user (swatches, meter fills, per-row tints): repainting its hue
+// would show a different color than the one intended.
+bool hasExactVertexColor(CCSprite* sprite) {
+    if (!sprite) return false;
+    auto const c = sprite->getColor();
+    int const hi = std::max({c.r, c.g, c.b});
+    int const lo = std::min({c.r, c.g, c.b});
+    return hi - lo >= 48;
+}
+
+std::string lowerFrameName(CCSprite* sprite) {
+    auto* frame = sprite ? sprite->displayFrame() : nullptr;
+    if (!frame) return {};
+    std::string name = frame->getFrameName();
+    std::transform(name.begin(), name.end(), name.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return name;
+}
+
+// Identity art living in UI sheets: difficulty faces, semantic button skins,
+// the filled favourite heart, brand icons and gold trim keep their colors.
+bool isSemanticUiSprite(CCSprite* sprite) {
+    auto const name = lowerFrameName(sprite);
+    if (name.empty()) return false;
+    static constexpr std::array<char const*, 17> kSemanticTokens = {
+        "difficon_", "difficulty_",
+        "gj_button_01", "gj_button_02", "gj_button_05", "gj_button_06",
+        "hearton", "gj_heart_01",
+        "eventcrown", "goldkey", "exmark",
+        "yticon", "discordicon",
+        "colorbtn", "infoicon",
+        "sliderbar", "progressbar",
+    };
+    for (char const* token : kSemanticTokens) {
+        if (name.find(token) != std::string::npos) return true;
+    }
+    // button icons: glyph baked into the frame (*Btn) or a *Button image.
+    // the blank GJ_button_* skins and long label bases are not icons.
+    if (name.find("gj_button_") == std::string::npos &&
+        name.find("longbtn") == std::string::npos &&
+        (name.find("btn") != std::string::npos ||
+         name.find("button") != std::string::npos)) {
+        return true;
+    }
+    return false;
+}
+
+// A plain sprite used as a menu item image is only repainted when it is a
+// blank button skin; an icon image keeps its original colors.
+bool looksLikeButtonSkin(CCSprite* sprite) {
+    auto const name = lowerFrameName(sprite);
+    return name.empty() ||
+        name.find("gj_button_") != std::string::npos ||
+        name.find("longbtn") != std::string::npos;
+}
+
+// Only the vanilla slider thumbs may be repainted; a custom thumb (icon,
+// image or gif chosen by the user) keeps its own appearance.
+bool isVanillaSliderThumb(CCSprite* sprite) {
+    if (!sprite || !sprite->getTexture()) return false;
+    if (lowerFrameName(sprite).find("sliderthumb") != std::string::npos) return true;
+    auto* cache = CCTextureCache::get();
+    if (!cache) return false;
+    for (char const* key : {
+        "sliderthumb.png", "sliderthumb-hd.png", "sliderthumb-uhd.png",
+        "sliderthumbsel.png", "sliderthumbsel-hd.png", "sliderthumbsel-uhd.png",
+    }) {
+        if (cache->textureForKey(key) == sprite->getTexture()) return true;
     }
     return false;
 }
@@ -267,7 +374,7 @@ private:
 };
 
 void ensureBackdropProbe(CCNode* layer) {
-    if (!layer || !AmbientRuntime::get().active()) return;
+    if (!canHostBackdropProbe(layer) || !AmbientRuntime::get().active()) return;
     bool foundBg = false;
     int maxBgZ = -100;
     int minUiZ = 0;
@@ -322,9 +429,12 @@ void ensureBackdropProbe(CCNode* layer) {
 }
 
 void seedBackdropFromLayer(CCNode* root, CCScene* ownerScene) {
-    if (!root || !ownerScene || !hasValidChildren(root) || AmbientAnalyzer::get().hasSceneCapture(ownerScene)) return;
-    for (auto* child : CCArrayExt<CCNode*>(root->getChildren())) {
-        if (!child || !child->isVisible()) continue;
+    if (!root || !ownerScene || isBatchOrUnsafeHost(root) || !hasValidChildren(root) || AmbientAnalyzer::get().hasSceneCapture(ownerScene)) return;
+    geode::Ref<CCNode> rootGuard = root;
+    geode::Ref<CCScene> sceneGuard = ownerScene;
+    for (auto const& childRef : snapshotChildren(root)) {
+        CCNode* child = childRef.data();
+        if (!child || child->getParent() != root || !child->isVisible()) continue;
         if (auto* spr = typeinfo_cast<CCSprite*>(child)) {
             if ((child->getZOrder() <= -4 || isFullScreenBackdrop(child)) &&
                 spr->getTexture() && !spr->getBatchNode()) {
@@ -336,8 +446,9 @@ void seedBackdropFromLayer(CCNode* root, CCScene* ownerScene) {
         if (id.find("paimon-bg-container") != std::string_view::npos ||
             id.find("paimon-layerbg-container") != std::string_view::npos) {
             if (!hasValidChildren(child)) continue;
-            for (auto* sub : CCArrayExt<CCNode*>(child->getChildren())) {
-                if (!sub || !sub->isVisible()) continue;
+            for (auto const& subRef : snapshotChildren(child)) {
+                CCNode* sub = subRef.data();
+                if (!sub || sub->getParent() != child || !sub->isVisible()) continue;
                 if (auto* spr = typeinfo_cast<CCSprite*>(sub)) {
                     if (spr->getTexture() && !spr->getBatchNode()) {
                         AmbientAnalyzer::get().seedSceneFromTexture(ownerScene, spr->getTexture(), false);
@@ -368,17 +479,9 @@ void decorateButtonOverlays(CCNode* parent, CCNode* skipA = nullptr, CCNode* ski
             isContainerSpriteNode(child) || isNodeIgnoredForAmbient(child)) {
             continue;
         }
-        if (auto* subSpr = typeinfo_cast<CCSprite*>(child)) {
-            if (isEligibleButtonOverlaySprite(subSpr)) {
-                attachAmbient(subSpr, AmbientKind::ButtonOverlay, AmbientScope::Buttons);
-            }
-            decorateButtonOverlays(subSpr, nullptr, nullptr, depth + 1);
-            continue;
-        }
-        if (isSliceHost(child)) {
-            attachAmbient(child, AmbientKind::ButtonOverlay, AmbientScope::Buttons);
-            continue;
-        }
+        // Button glyphs keep their original colors: nothing inside a button
+        // is repainted as an overlay. kept as a traversal so call sites and
+        // their skip parameters stay unchanged.
         decorateButtonOverlays(child, nullptr, nullptr, depth + 1);
     }
 }
@@ -396,6 +499,9 @@ void decorateButtonLeaf(CCNode* node) {
     }
     if (auto* sprite = typeinfo_cast<CCSprite*>(node)) {
         if (sprite->getBatchNode() || !sprite->getTexture() || isAdditiveBlend(sprite)) return;
+        // an icon used as the item image keeps its original colors; only
+        // blank button skins are repainted as the button base.
+        if (!looksLikeButtonSkin(sprite)) return;
         attachAmbient(sprite, AmbientKind::Button, AmbientScope::Buttons);
         decorateButtonOverlays(sprite);
     }
@@ -404,7 +510,7 @@ void decorateButtonLeaf(CCNode* node) {
 void decorateButtonImage(CCNode* node) {
     if (!node || isNodeIgnoredForAmbient(node)) return;
     if (typeinfo_cast<ButtonSprite*>(node) || isSliceHost(node) || typeinfo_cast<CCSprite*>(node)) {
-        // Primary baseplate casts shadow; child icons/badges receive shadow-free ButtonOverlay lighting.
+        // Primary baseplate casts shadow; child icons/badges keep original colors.
         decorateButtonLeaf(node);
         return;
     }
@@ -431,7 +537,7 @@ void decorateButtonImage(CCNode* node) {
             }
         }
     }
-    if (!decoratedStructured && bestSprite) {
+    if (!decoratedStructured && bestSprite && looksLikeButtonSkin(bestSprite)) {
         attachAmbient(bestSprite, AmbientKind::Button, AmbientScope::Buttons);
         decorateButtonOverlays(node, bestSprite);
     } else if (decoratedStructured) {
@@ -482,7 +588,9 @@ void decorateSlider(Slider* slider) {
         auto* thumb = slider->m_touchLogic->m_thumb;
         for (CCNode* img : {paimon::safeNormalImage(thumb), paimon::safeSelectedImage(thumb)}) {
             if (auto* spr = typeinfo_cast<CCSprite*>(img)) {
-                if (!spr->getBatchNode() && spr->getTexture() && !isAdditiveBlend(spr)) {
+                // custom thumbs (user icon/image/gif) keep their appearance.
+                if (!spr->getBatchNode() && spr->getTexture() && !isAdditiveBlend(spr) &&
+                    isVanillaSliderThumb(spr)) {
                     attachAmbient(spr, AmbientKind::Button, AmbientScope::Buttons);
                 }
             }
@@ -507,15 +615,9 @@ void decorateScrollbar(Scrollbar* scrollbar) {
 
 bool isEligiblePanelSlice(CCNode* slice, bool topLevelLayer) {
     if (!slice || !slice->isVisible() || !isSliceHost(slice)) return false;
-    auto* rgba = static_cast<CCNodeRGBA*>(slice);
-    GLubyte const opacity = rgba->getOpacity();
-    if (opacity < 190) {
-        // Dark translucent boxes (makeInset, list wells, search fields) are recessed containers
-        // sitting inside a parent panel and should stay clean rather than receiving lighting/rim.
-        auto const col = rgba->getColor();
-        if (std::max({col.r, col.g, col.b}) <= 85) return false;
-        if (opacity < 110) return false;
-    }
+    // Recessed wells (makeInset, list wells, search fields) repaint together
+    // with their parent panel: excluding them left vanilla dark holes inside
+    // an adapted popup. Their dark luminance keeps them recessed either way.
     auto const size = slice->getScaledContentSize();
     float const w = std::abs(size.width);
     float const h = std::abs(size.height);
@@ -566,11 +668,8 @@ void decorateListContainer(CCLayerColor* list, bool allowPanels) {
 
 void decorateListBordersNode(ListBorders* borders, bool allowPanels) {
     if (!borders || !allowPanels) return;
-    for (CCNode* edge : {static_cast<CCNode*>(borders->getTop()), static_cast<CCNode*>(borders->getBottom())}) {
-        if (edge && edge->isVisible() && isSliceHost(edge)) {
-            attachAmbient(edge, AmbientKind::Panel, AmbientScope::Panels);
-        }
-    }
+    // top/bottom edges are the gold frame art (GJ_commentTop/GJ_table_top*):
+    // repainting them as panel trim erased the gold, so they stay vanilla.
     for (CCSprite* side : {borders->getLeft(), borders->getRight()}) {
         if (isEligiblePanelBorderSprite(side)) {
             attachAmbient(side, AmbientKind::Panel, AmbientScope::Panels);
@@ -735,9 +834,7 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
         }
         if (auto* sprite = typeinfo_cast<CCSprite*>(node)) {
             if (isPanelFrameArtId(sprite->getID()) || isCornerArtSprite(sprite) || isListBorderArtSprite(sprite)) {
-                if (allowPanels && isEligiblePanelBorderSprite(sprite)) {
-                    attachAmbient(sprite, AmbientKind::Panel, AmbientScope::Panels);
-                }
+                // gold frame art keeps its color; never repaint it as panel trim.
             } else if (allowAssets && isEligibleUiAssetSprite(sprite)) {
                 attachAmbient(sprite, AmbientKind::Asset, AmbientScope::Assets);
             }
@@ -894,6 +991,8 @@ void decorateBannerNode(CCNode* node) {
 
 void watchNode(CCNode* root, unsigned frame, CCScene* ownerScene = nullptr) {
     if (!root || isNodeIgnoredForAmbient(root) || typeinfo_cast<AmbientNode*>(root)) return;
+    geode::Ref<CCNode> rootGuard = root;
+    geode::Ref<CCScene> sceneGuard = ownerScene;
 
     auto* popup = typeinfo_cast<FLAlertLayer*>(root);
     auto* dropdown = popup ? nullptr : typeinfo_cast<GJDropDownLayer*>(root);
@@ -939,9 +1038,13 @@ void watchNode(CCNode* root, unsigned frame, CCScene* ownerScene = nullptr) {
                typeinfo_cast<Notification*>(root)) {
         decorateBannerNode(root);
     } else {
-        ensureBackdropProbe(root);
-        seedBackdropFromLayer(root, ownerScene);
-        decorateUiRoot(root);
+        if (canHostBackdropProbe(root)) {
+            ensureBackdropProbe(root);
+        }
+        if (root->getParent() != nullptr) {
+            seedBackdropFromLayer(root, ownerScene);
+            decorateUiRoot(root);
+        }
     }
     // Re-lookup in case decorate*() caused watches to reallocate.
     auto& updatedWatches = layerWatches();
@@ -957,15 +1060,22 @@ void watchNode(CCNode* root, unsigned frame, CCScene* ownerScene = nullptr) {
 
 void watchScene(CCScene* scene, unsigned frame) {
     if (!scene) return;
+    geode::Ref<CCScene> sceneGuard = scene;
     if (auto* transition = typeinfo_cast<CCTransitionScene*>(scene)) {
-        watchScene(transition->m_pInScene, frame);
-        watchScene(transition->m_pOutScene, frame);
+        if (transition->m_pInScene && transition->m_pInScene != scene) {
+            watchScene(transition->m_pInScene, frame);
+        }
+        if (transition->m_pOutScene && transition->m_pOutScene != scene) {
+            watchScene(transition->m_pOutScene, frame);
+        }
         return;
     }
     AmbientAnalyzer::get().bindSceneSeeds(scene);
     if (!hasValidChildren(scene)) return;
-    for (auto* child : CCArrayExt<CCNode*>(scene->getChildren())) {
-        watchNode(child, frame, scene);
+    for (auto const& childRef : snapshotChildren(scene)) {
+        if (auto* child = childRef.data(); child && child->getParent() == scene) {
+            watchNode(child, frame, scene);
+        }
     }
 }
 
@@ -998,7 +1108,17 @@ bool isNodeIgnoredForAmbient(CCNode* node) {
 }
 
 AmbientNode* attachAmbient(CCNode* host, AmbientKind kind, AmbientScope scope) {
-    if (!host || isNodeIgnoredForAmbient(host)) return nullptr;
+    if (!host || isBatchOrUnsafeHost(host) || isNodeIgnoredForAmbient(host)) return nullptr;
+    // Identity and exact-color sprites keep their appearance in every scope:
+    // gold frame art, semantic sheet frames, and sprites carrying a saturated
+    // vertex color chosen by code or by the user. Slice hosts paint through
+    // their own path and are not subject to the sprite guards.
+    if (auto* sprite = typeinfo_cast<CCSprite*>(host); sprite && !isSliceHost(host)) {
+        if (sprite->getBatchNode() || isCornerArtSprite(sprite) || isListBorderArtSprite(sprite) ||
+            isSemanticUiSprite(sprite) || hasExactVertexColor(sprite)) {
+            return nullptr;
+        }
+    }
     if (auto* existing = typeinfo_cast<AmbientNode*>(host->getChildByID("paimon-ambient-node"_spr))) {
         return existing;
     }
@@ -1166,17 +1286,21 @@ void watchPopups() {
     AmbientAnalyzer::get().onSceneChanged(scene);
     unsigned const frame = director->getTotalFrames();
     watchScene(scene, frame);
-    if (auto* next = director->getNextScene(); next && next != scene) {
+    if (auto* next = director->getNextScene(); next && next != scene && typeinfo_cast<CCTransitionScene*>(next) == nullptr) {
         watchScene(next, frame);
     }
     if (auto* notifNode = director->getNotificationNode(); hasValidChildren(notifNode)) {
-        for (auto* child : CCArrayExt<CCNode*>(notifNode->getChildren())) {
-            watchNode(child, frame);
+        for (auto const& childRef : snapshotChildren(notifNode)) {
+            if (auto* child = childRef.data(); child && child->getParent() == notifNode) {
+                watchNode(child, frame);
+            }
         }
     }
     if (auto* overlay = OverlayManager::get(); hasValidChildren(overlay)) {
-        for (auto* child : CCArrayExt<CCNode*>(overlay->getChildren())) {
-            watchNode(child, frame);
+        for (auto const& childRef : snapshotChildren(overlay)) {
+            if (auto* child = childRef.data(); child && child->getParent() == overlay) {
+                watchNode(child, frame);
+            }
         }
     }
     std::erase_if(watches, [frame](LayerWatch const& watch) { return watch.seenFrame != frame; });

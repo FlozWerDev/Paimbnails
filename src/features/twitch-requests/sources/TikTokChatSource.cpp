@@ -1,6 +1,7 @@
 #include "TikTokChatSource.hpp"
 
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/Geode.hpp>
 
@@ -15,6 +16,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr char const* kRelayFallback = "https://tiktok.eulerstream.com/webcast/fetch";
 constexpr int kLiveStatus = 2;
@@ -145,7 +148,7 @@ void TikTokChatSource::start() {
 
     if (looksLikeRoomId(m_channel)) {
         m_room = m_channel;
-        status("Conectando a la sala de TikTok...");
+        status(tx("Conectando a la sala de TikTok...", "Connecting to TikTok room..."));
         poll();
         return;
     }
@@ -153,20 +156,20 @@ void TikTokChatSource::start() {
 }
 
 void TikTokChatSource::resolveRoom() {
-    status("Buscando el directo de @" + m_channel + "...");
+    status(std::string(tx("Buscando el directo de @", "Looking up @")) + m_channel + tx("...", "'s live stream..."));
     httpGet(
         "https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId="
             + HttpClient::encodeQueryParam(m_channel),
         [this](bool ok, std::string body) {
             if (stopped()) return;
             if (!ok || body.empty()) {
-                fail("TikTok no respondio; reintentando...");
+                fail(tx("TikTok no respondio; reintentando...", "TikTok did not respond; retrying..."));
                 return;
             }
 
             auto parsed = matjson::parse(body);
             if (!parsed) {
-                fail("TikTok devolvio algo que no entendemos");
+                fail(tx("TikTok devolvio algo que no entendemos", "TikTok returned an unexpected response"));
                 return;
             }
             auto user = parsed.unwrap()["data"]["user"];
@@ -179,11 +182,11 @@ void TikTokChatSource::resolveRoom() {
             if (m_room.empty() || m_room == "0"
                 || !std::ranges::all_of(m_room, [](unsigned char ch) { return std::isdigit(ch); })) {
                 m_room.clear();
-                fail("No encontramos a @" + m_channel + " en TikTok");
+                fail(std::string(tx("No encontramos a @", "Could not find @")) + m_channel + tx(" en TikTok", " on TikTok"));
                 return;
             }
             if (auto live = user["status"].asInt(); live && live.unwrap() != kLiveStatus) {
-                fail("@" + m_channel + " no esta en directo");
+                fail("@" + m_channel + tx(" no esta en directo", " is not live"));
                 return;
             }
             poll();
@@ -201,7 +204,7 @@ void TikTokChatSource::poll() {
     httpGetBinary(url, [this](bool ok, std::vector<uint8_t> body) {
         if (stopped()) return;
         if (!ok || body.empty()) {
-            retryPollOrFail(m_failures, "Se corto el chat de TikTok", 3.f,
+            retryPollOrFail(m_failures, tx("Se corto el chat de TikTok", "TikTok chat disconnected"), 3.f,
                             [this] { poll(); });
             return;
         }
@@ -258,7 +261,7 @@ void TikTokChatSource::handleResponse(std::vector<uint8_t> const& body) {
     // no cursor means the relay did not hand us a webcastresponse; polling the
     // same window again would just replay it forever.
     if (cursor.empty()) {
-        retryPollOrFail(m_failures, "El relay de TikTok dejo de responder", 3.f,
+        retryPollOrFail(m_failures, tx("El relay de TikTok dejo de responder", "TikTok relay stopped responding"), 3.f,
                         [this] { poll(); });
         return;
     }
@@ -273,7 +276,7 @@ void TikTokChatSource::handleResponse(std::vector<uint8_t> const& body) {
     } else {
         // the relay replays what happened before we joined; skip that batch.
         m_primed = true;
-        ready("Escuchando el chat de TikTok");
+        ready(tx("Escuchando el chat de TikTok", "Listening to TikTok chat"));
         if (stopped()) return;
     }
 

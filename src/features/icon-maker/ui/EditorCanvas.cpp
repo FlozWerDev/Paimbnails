@@ -1,6 +1,7 @@
 #include "EditorCanvas.hpp"
 
 #include "IconMakerUI.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
@@ -155,7 +156,7 @@ void EditorCanvas::buildZoomControls() {
     x += 37.f;
 
     addButton("+", 16.f, [this] { this->nudgeZoom(1.25f); });
-    addButton("Ajustar", 40.f, [this] { this->resetView(); });
+    addButton(paimon::loc::tx("Ajustar", "Fit"), 40.f, [this] { this->resetView(); });
 }
 
 void EditorCanvas::setZones(std::vector<Zone> zones, std::string const& activeKey) {
@@ -499,7 +500,9 @@ bool EditorCanvas::ccTouchBegan(CCTouch* touch, CCEvent*) {
                 : m_startCanvas;
             m_dragCenter = m_grabCenter;
         } else if (m_cb.onHint) {
-            m_cb.onHint("Esta capa esta bloqueada.");
+            m_cb.onHint(paimon::loc::tx(
+                "Esta capa esta bloqueada.",
+                "This layer is locked."));
         }
         return true;
     }
@@ -598,7 +601,9 @@ void EditorCanvas::ccTouchEnded(CCTouch*, CCEvent*) {
         if (color.a > 24) {
             if (m_cb.onPick) m_cb.onPick({color.r, color.g, color.b});
         } else if (m_cb.onHint) {
-            m_cb.onHint("Ahi no hay nada de que copiar el color.");
+            m_cb.onHint(paimon::loc::tx(
+                "Ahi no hay nada de que copiar el color.",
+                "There is nothing there to pick a color from."));
         }
     }
     endGesture();

@@ -11,10 +11,13 @@ thread_local bool t_inParallel = false;
 } // namespace
 
 unsigned int workerLimit() {
-    // Use all available logical CPUs so heavy SVG and image processing finishes
-    // as fast as possible.
-    auto const available = std::thread::hardware_concurrency();
-    return std::max(1u, available);
+    auto const available = std::max(1u, std::thread::hardware_concurrency());
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+    // Leave headroom for the render/game thread and audio on mobile.
+    return std::min(3u, available);
+#else
+    return available > 2 ? available - 1 : 1;
+#endif
 }
 
 unsigned int parallelThreads(std::size_t count) {

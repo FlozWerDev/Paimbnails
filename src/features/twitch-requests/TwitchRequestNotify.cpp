@@ -4,6 +4,7 @@
 #include "services/TwitchLevelBriefCache.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
 #include "../../core/Settings.hpp"
+#include "../../utils/Localization.hpp"
 #include "../../utils/MainThreadDelay.hpp"
 #include "../../utils/SpriteHelper.hpp"
 #include "../../utils/Utf8Cut.hpp"
@@ -21,6 +22,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr char const* kEnabledKey = "twitch-notify-enabled";
 constexpr char const* kSpotKey = "twitch-notify-spot";
@@ -222,22 +225,31 @@ std::string shorten(std::string text, size_t limit) {
 
 std::vector<std::string> notifySpotNames() {
     return {
-        "Arriba izq.", "Arriba centro", "Arriba der.",
-        "Medio izq.", "Centro", "Medio der.",
-        "Abajo izq.", "Abajo centro", "Abajo der.",
+        tx("Arriba izq.", "Top left"), tx("Arriba centro", "Top center"), tx("Arriba der.", "Top right"),
+        tx("Medio izq.", "Middle left"), tx("Centro", "Center"), tx("Medio der.", "Middle right"),
+        tx("Abajo izq.", "Bottom left"), tx("Abajo centro", "Bottom center"), tx("Abajo der.", "Bottom right"),
     };
 }
 
 std::vector<std::string> notifyEnterNames() {
-    return {"Sin animacion", "Deslizar", "Aparecer", "Estallido", "Caer", "Girar"};
+    return {
+        tx("Sin animacion", "None"), tx("Deslizar", "Slide"), tx("Aparecer", "Fade in"),
+        tx("Estallido", "Pop"), tx("Caer", "Drop"), tx("Girar", "Spin")
+    };
 }
 
 std::vector<std::string> notifyExitNames() {
-    return {"Sin animacion", "Deslizar", "Desvanecer", "Encoger", "Subir", "Girar"};
+    return {
+        tx("Sin animacion", "None"), tx("Deslizar", "Slide"), tx("Desvanecer", "Fade out"),
+        tx("Encoger", "Shrink"), tx("Subir", "Rise"), tx("Girar", "Spin")
+    };
 }
 
 std::vector<std::string> notifySoundNames() {
-    return {"Sin sonido", "Suave", "Moneda", "Cristal", "Logro"};
+    return {
+        tx("Sin sonido", "No sound"), tx("Suave", "Soft"), tx("Moneda", "Coin"),
+        tx("Cristal", "Crystal"), tx("Logro", "Achievement")
+    };
 }
 
 ccColor3B platformAccent(Platform platform) {
@@ -323,8 +335,8 @@ CCNodeRGBA* buildNotifyCard(
 
     // keep the source chat id when multiple chats are active.
     auto const heading = TwitchRequestManager::get().activeCount() > 1
-        ? fmt::format("Nuevo request - {}", platformName(platform))
-        : std::string("Nuevo request");
+        ? fmt::format(fmt::runtime(tx("Nuevo request - {}", "New request - {}")), platformName(platform))
+        : std::string(tx("Nuevo request", "New request"));
     auto* title = CCLabelBMFont::create(heading.c_str(), "goldFont.fnt");
     title->limitLabelWidth(textWidth, 0.44f, 0.24f);
     lines.push_back(title);
@@ -569,7 +581,7 @@ void showNotifyDemo() {
     auto const& config = notifyConfig();
     presentCard(
         buildNotifyCard(config, TwitchRequestManager::get().selected(),
-            "Nivel de ejemplo", 12345, "tu_chat"),
+            tx("Nivel de ejemplo", "Example level"), 12345, tx("tu_chat", "your_chat")),
         config);
 }
 

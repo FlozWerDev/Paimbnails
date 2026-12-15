@@ -1,5 +1,6 @@
 #include "TwitchIrcSource.hpp"
 
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/WebSocketClient.hpp"
 
 #include <random>
@@ -7,6 +8,8 @@
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr char const* kHost = "irc-ws.chat.twitch.tv";
 // twitch drops us silently when the channel does not exist, so the join gets
@@ -70,7 +73,7 @@ void TwitchIrcSource::start() {
     m_nick = anonymousNick();
     m_buffer.clear();
     m_joined = false;
-    status("Conectando al chat de #" + m_channel + "...");
+    status(std::string(tx("Conectando al chat de #", "Connecting to #")) + m_channel + tx("...", " chat..."));
 
     m_socket = std::make_unique<paimon::net::WebSocketClient>();
     paimon::net::WebSocketClient::Options options;
@@ -92,22 +95,22 @@ void TwitchIrcSource::start() {
         [this, life = lifeToken()](std::string error) {
             if (life.expired()) return;
             onMain([this, error = std::move(error)]() mutable {
-                fail(error.empty() ? "Chat desconectado" : std::move(error));
+                fail(error.empty() ? std::string(tx("Chat desconectado", "Chat disconnected")) : std::move(error));
             });
         }
     );
     if (!started) {
 #ifdef GEODE_IS_WINDOWS
-        fail("No se pudo iniciar la conexion al chat de Twitch");
+        fail(tx("No se pudo iniciar la conexion al chat de Twitch", "Could not start Twitch chat connection"));
 #else
-        fail("El chat de Twitch solo funciona en Windows");
+        fail(tx("El chat de Twitch solo funciona en Windows", "Twitch chat only works on Windows"));
 #endif
         return;
     }
 
     later(kJoinTimeout, [this] {
         if (stopped() || m_joined) return;
-        fail("No encontramos el canal #" + m_channel + "; revisa el usuario");
+        fail(std::string(tx("No encontramos el canal #", "Could not find channel #")) + m_channel + tx("; revisa el usuario", "; check the username"));
     });
 }
 
@@ -126,7 +129,7 @@ void TwitchIrcSource::handleOpen() {
     m_socket->send("PASS SCHMOOPIIE\r\n");
     m_socket->send("NICK " + m_nick + "\r\n");
     m_socket->send("JOIN #" + m_channel + "\r\n");
-    status("Entrando al chat de #" + m_channel + "...");
+    status(std::string(tx("Entrando al chat de #", "Joining #")) + m_channel + tx("...", " chat..."));
     schedulePing();
 }
 
@@ -224,18 +227,18 @@ void TwitchIrcSource::handleLine(std::string_view line) {
     }
 
     if (command == "RECONNECT") {
-        fail("Twitch pidio reconectar");
+        fail(tx("Twitch pidio reconectar", "Twitch requested reconnect"));
         return;
     }
 
     if (command == "NOTICE") {
         auto msgId = tagValue(tags, "msg-id");
         if (msgId == "msg_channel_suspended" || params.find("msg_channel_suspended") != std::string_view::npos) {
-            fail("El canal #" + m_channel + " esta suspendido");
+            fail(std::string(tx("El canal #", "Channel #")) + m_channel + tx(" esta suspendido", " is suspended"));
             return;
         }
         if (params.find("authentication failed") != std::string_view::npos) {
-            fail("Twitch rechazo la conexion anonima");
+            fail(tx("Twitch rechazo la conexion anonima", "Twitch rejected anonymous connection"));
             return;
         }
         return;
@@ -246,7 +249,7 @@ void TwitchIrcSource::handleLine(std::string_view line) {
     if (command == "ROOMSTATE") {
         if (params.starts_with('#') && params.substr(1) == m_channel) {
             m_joined = true;
-            ready("Escuchando el chat de #" + m_channel);
+            ready(std::string(tx("Escuchando el chat de #", "Listening to #")) + m_channel + tx("", " chat"));
         }
     }
 }

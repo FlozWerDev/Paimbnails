@@ -1,5 +1,7 @@
 #include "ForumApi.hpp"
 #include "../../onboarding/WelcomeFlow.hpp"
+#include "../../achievements/services/AchievementService.hpp"
+#include "../../user-status/services/UserStatusService.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/HttpClient.hpp"
 #include <Geode/binding/GameManager.hpp>
@@ -446,30 +448,21 @@ void ForumApi::createPost(CreatePostRequest const& req, PostCallback cb) {
         [this, cb, localId = p.id](bool ok, std::string const& resp) {
             if (!ok) {
                 int code = extractHttpStatus(resp);
-                if (auto* cached = findCached(localId)) {
-                    if (code == 429) {
-                        markPostCooldown(30);
-                        dispatchForumCallback(cb, makeErr<Post>("Rate limited. Please wait before posting again."));
-                    } else {
-                        dispatchForumCallback(cb, makeOk(*cached));
-                    }
+                if (code == 429) {
+                    markPostCooldown(30);
+                    dispatchForumCallback(cb, makeErr<Post>("Rate limited. Please wait before posting again."));
+                } else if (code >= 400 && code < 500) {
+                    dispatchForumCallback(cb, makeErr<Post>("Request rejected: " + resp));
+                } else if (auto* cached = findCached(localId)) {
+                    dispatchForumCallback(cb, makeOk(*cached));
                 } else {
-                    if (code == 429) {
-                        markPostCooldown(30);
-                        dispatchForumCallback(cb, makeErr<Post>("Rate limited. Please wait before posting again."));
-                    } else {
-                        dispatchForumCallback(cb, makeErr<Post>("Server error: " + resp));
-                    }
+                    dispatchForumCallback(cb, makeErr<Post>("Server error: " + resp));
                 }
                 return;
             }
             auto parsed = matjson::parse(resp);
             if (!parsed.isOk()) {
-                if (auto* cached = findCached(localId)) {
-                    dispatchForumCallback(cb, makeOk(*cached));
-                } else {
-                    dispatchForumCallback(cb, makeErr<Post>("Bad JSON"));
-                }
+                dispatchForumCallback(cb, makeErr<Post>("Invalid server response"));
                 return;
             }
             auto srv = Post::fromJson(parsed.unwrap());
@@ -482,6 +475,12 @@ void ForumApi::createPost(CreatePostRequest const& req, PostCallback cb) {
             upsertCache(srv);
             saveCache();
             markPostCooldown(3);
+            paimon::achievements::AchievementService::get().claimEventAchievement(
+                "first_forum_post",
+                "create_post",
+                srv.id.empty() ? std::string("post") : srv.id,
+                false
+            );
             dispatchForumCallback(cb, makeOk(srv));
         });
 }
@@ -619,6 +618,12 @@ void ForumApi::createReply(CreateReplyRequest const& req, ReplyCallback cb) {
                 saveCache();
             }
             markReplyCooldown(3);
+            paimon::achievements::AchievementService::get().claimEventAchievement(
+                "first_forum_post",
+                "create_reply",
+                srv.id.empty() ? std::string("reply") : srv.id,
+                false
+            );
             dispatchForumCallback(cb, makeOk(srv));
         });
 }
@@ -790,36 +795,13 @@ ProfileView ProfileView::fromJson(matjson::Value const& v) {
 }
 
 void ForumApi::getUserStatus(int accountID, UserStatusCallback cb) {
-    if (!hasServer()) {
-        UserStatus offline;
-        offline.accountID = accountID;
-        offline.online = false;
-        offline.lastSeen = 0;
-        dispatchForumCallback(cb, makeOk(std::move(offline)));
-        return;
-    }
-
-    HttpClient::get().get(
-        forumBaseUrl() + fmt::format("/api/forum/users/{}/status", accountID),
-        [cb, accountID](bool ok, std::string const& resp) {
-            if (!ok) {
-                UserStatus offline;
-                offline.accountID = accountID;
-                offline.online = false;
-                offline.lastSeen = 0;
-                dispatchForumCallback(cb, makeOk(std::move(offline)));
-                return;
-            }
-            auto parsed = matjson::parse(resp);
-            if (!parsed.isOk()) {
-                UserStatus offline;
-                offline.accountID = accountID;
-                offline.online = false;
-                offline.lastSeen = 0;
-                dispatchForumCallback(cb, makeOk(std::move(offline)));
-                return;
-            }
-            dispatchForumCallback(cb, makeOk(UserStatus::fromJson(parsed.unwrap())));
+    paimon::status::UserStatusService::get().getUserStatus(accountID,
+        [cb, accountID](bool, paimon::status::UserStatusInfo const& info) {
+            UserStatus out;
+            out.accountID = info.accountID > 0 ? info.accountID : accountID;
+            out.online = info.online;
+            out.lastSeen = info.lastSeen;
+            dispatchForumCallback(cb, makeOk(std::move(out)));
         });
 }
 
@@ -828,22 +810,8 @@ void ForumApi::sendHeartbeat(BoolCallback cb) {
         dispatchForumCallback(cb, makeOk(false));
         return;
     }
-    if (!hasServer()) {
-        dispatchForumCallback(cb, makeOk(true));
-        return;
-    }
-
-    matjson::Value body = matjson::makeObject({
-        {"author", Author::currentUser().toJson()},
-        {"timestamp", static_cast<double>(nowEpoch())},
-    });
-
-    HttpClient::get().postWithAuth(
-        forumBaseUrl() + "/api/forum/users/heartbeat",
-        body.dump(),
-        [cb](bool ok, std::string const&) {
-            dispatchForumCallback(cb, makeOk(ok));
-        });
+    paimon::status::UserStatusService::get().ensureStarted();
+    dispatchForumCallback(cb, makeOk(true));
 }
 
 void ForumApi::recordProfileView(int accountID, BoolCallback cb) {

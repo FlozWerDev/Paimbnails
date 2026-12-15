@@ -76,9 +76,21 @@ class $modify(BadgeCommentCell, CommentCell) {
                 oldEmote->removeFromParent();
             }
         }
+        if (auto* menu = typeinfo_cast<CCMenu*>(this->getChildByIDRecursive("username-menu"))) {
+            std::vector<CCNode*> staleBadges;
+            for (auto* child : CCArrayExt<CCNode*>(menu->getChildren())) {
+                if (!child) continue;
+                std::string id = child->getID();
+                if (id == "paimon-custom-badge"_spr ||
+                    (id.find("paimon-") != std::string::npos && id.find("-badge") != std::string::npos)) {
+                    staleBadges.push_back(child);
+                }
+            }
+            for (auto* badge : staleBadges) badge->removeFromParent();
+        }
         CommentCell::loadFromComment(comment);
         
-        if (!comment || !m_mainLayer) return;
+        if (!comment || comment->m_commentDeleted || !m_mainLayer) return;
 
         if (auto* textArea = findCommentTextArea(m_mainLayer)) {
             textArea->setVisible(true);

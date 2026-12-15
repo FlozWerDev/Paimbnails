@@ -7,6 +7,7 @@
 #include "OpenVectorRunner.hpp"
 
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/ThreadTracker.hpp"
@@ -39,6 +40,8 @@
 using namespace geode::prelude;
 
 namespace paimon::gifimport {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -304,39 +307,39 @@ Result<PreparedImport> prepareImport(
     CCPoint origin
 ) {
     if (!paimon::modules::isEnabled("paimbnails.gifimport.editor")) {
-        return Err("El modulo GIF a Objetos esta desactivado.");
+        return Err(tx("El modulo GIF a Objetos esta desactivado.", "The GIF to Objects module is disabled."));
     }
     if (plan.mode == ImportMode::Render &&
         !paimon::modules::isEnabled("paimbnails.gifrender.editor")) {
-        return Err("El submodulo Render esta desactivado.");
+        return Err(tx("El submodulo Render esta desactivado.", "The Render submodule is disabled."));
     }
-    if (!ui || !ui->m_editorLayer) return Err("El editor ya no esta disponible.");
+    if (!ui || !ui->m_editorLayer) return Err(tx("El editor ya no esta disponible.", "The editor is no longer available."));
     if (plan.palette.empty() || plan.totalObjects == 0) {
-        return Err("El plan no contiene objetos.");
+        return Err(tx("El plan no contiene objetos.", "The plan contains no objects."));
     }
 
     auto* editor = ui->m_editorLayer;
     auto* settings = editor->m_levelSettings;
     auto* effects = settings ? settings->m_effectManager : nullptr;
-    if (!effects) return Err("No se pudo acceder a los colores del nivel.");
+    if (!effects) return Err(tx("No se pudo acceder a los colores del nivel.", "Could not access level colors."));
 
     auto& collab = paimon::collab::CollabManager::get();
     if (collab.connected() && !collab.canEditObjects()) {
-        return Err("La sesion Collab esta en modo solo lectura.");
+        return Err(tx("La sesion Collab esta en modo solo lectura.", "The Collab session is in read-only mode."));
     }
     if (collab.connected() && !collab.clientCanEditColors()) {
-        return Err("El host no permite editar los canales de color.");
+        return Err(tx("El host no permite editar los canales de color.", "The host does not allow editing color channels."));
     }
 
     auto shapes = defaultShapes();
     if (!resolveShapes(editor, plan.mode, shapes)) {
-        return Err("Esta version de GD no expone las figuras de color esperadas.");
+        return Err(tx("Esta version de GD no expone las figuras de color esperadas.", "This GD version does not expose the expected color shapes."));
     }
     verifySoftStamps(editor, plan);
 
     auto channels = freeColorChannels(effects, plan.palette.size());
     if (channels.size() != plan.palette.size()) {
-        return Err("No hay suficientes canales de color libres (1-999).");
+        return Err(tx("No hay suficientes canales de color libres (1-999).", "Not enough free color channels (1-999)."));
     }
 
     if (!plan.gradientPatches.empty()) {
@@ -349,7 +352,7 @@ Result<PreparedImport> prepareImport(
         std::size_t const groupCount = plan.gradientVertices.size() + eventGroupCount;
         auto groups = freeGroups(editor, groupCount);
         if (groups.size() != groupCount) {
-            return Err("No hay suficientes grupos libres para construir la malla VertX.");
+            return Err(tx("No hay suficientes grupos libres para construir la malla VertX.", "Not enough free groups to build the VertX mesh."));
         }
 
         std::uint32_t maxSlot = 0;
@@ -358,7 +361,7 @@ Result<PreparedImport> prepareImport(
         }
         auto gradientIDs = freeGradientIDs(editor, static_cast<std::size_t>(maxSlot) + 1);
         if (gradientIDs.size() <= maxSlot) {
-            return Err("No hay suficientes Gradient IDs libres para VertX.");
+            return Err(tx("No hay suficientes Gradient IDs libres para VertX.", "Not enough free Gradient IDs for VertX."));
         }
 
         std::vector<int> vertexGroups(
@@ -467,7 +470,7 @@ Result<PreparedImport> prepareImport(
 
         if (static_cast<std::size_t>(std::count(payload.begin(), payload.end(), ';')) !=
             plan.totalObjects) {
-            return Err("El plan VertX genero una cantidad de objetos inconsistente.");
+            return Err(tx("El plan VertX genero una cantidad de objetos inconsistente.", "The VertX plan generated an inconsistent object count."));
         }
         log::info("[GifImport] VertX 2903 mesh: {} gradients, {} anchors, {} unique IDs.",
             plan.gradientObjects, plan.anchorObjects, gradientIDs.size());
@@ -485,7 +488,7 @@ Result<PreparedImport> prepareImport(
         : 0;
     auto groups = freeGroups(editor, groupCount);
     if (groups.size() != groupCount) {
-        return Err("No hay suficientes grupos libres para animar el GIF.");
+        return Err(tx("No hay suficientes grupos libres para animar el GIF.", "Not enough free groups to animate the GIF."));
     }
 
     std::vector<int> stateGroups;
@@ -635,7 +638,7 @@ Result<PreparedImport> prepareImport(
 
     if (static_cast<std::size_t>(std::count(payload.begin(), payload.end(), ';')) !=
         plan.totalObjects) {
-        return Err("El plan genero una cantidad de objetos inconsistente.");
+        return Err(tx("El plan genero una cantidad de objetos inconsistente.", "The plan generated an inconsistent object count."));
     }
     return Ok(PreparedImport{
         std::move(payload), std::move(channels), std::move(groups), plan.totalObjects});
@@ -663,7 +666,7 @@ Result<> installPalette(
         if (!action) {
             removeColors(effects, std::vector<int>(
                 channels.begin(), channels.begin() + static_cast<std::ptrdiff_t>(i)));
-            return Err("No se pudo crear la paleta del GIF.");
+            return Err(tx("No se pudo crear la paleta del GIF.", "Could not create the GIF palette."));
         }
         action->m_colorID = channels[i];
         action->m_color = gdColor;
@@ -690,15 +693,15 @@ void removeCreated(LevelEditorLayer* editor, CCArray* created) {
 
 char const* stageText(BuildStage stage) {
     switch (stage) {
-        case BuildStage::Preparing: return "Preparando";
-        case BuildStage::Resizing: return "Revisando imagen";
-        case BuildStage::Palette: return "Ajustando colores";
-        case BuildStage::Geometry: return "Trazando curvas";
-        case BuildStage::Reviewing: return "Comparando resultado";
-        case BuildStage::Refining: return "Refinando";
-        case BuildStage::Done: return "Listo";
+        case BuildStage::Preparing: return tx("Preparando", "Preparing");
+        case BuildStage::Resizing: return tx("Revisando imagen", "Checking image");
+        case BuildStage::Palette: return tx("Ajustando colores", "Adjusting colors");
+        case BuildStage::Geometry: return tx("Trazando curvas", "Tracing curves");
+        case BuildStage::Reviewing: return tx("Comparando resultado", "Comparing result");
+        case BuildStage::Refining: return tx("Refinando", "Refining");
+        case BuildStage::Done: return tx("Listo", "Done");
     }
-    return "Procesando";
+    return tx("Procesando", "Processing");
 }
 
 class BackgroundImportJob : public CCNode {
@@ -743,7 +746,7 @@ private:
         panel->setAnchorPoint({0.f, 0.f});
         addChild(panel);
 
-        m_label = CCLabelBMFont::create("Preparando dibujo...", "bigFont.fnt");
+        m_label = CCLabelBMFont::create(tx("Preparando dibujo...", "Preparing drawing..."), "bigFont.fnt");
         m_label->setScale(0.34f);
         m_label->setPosition({115.f, 22.f});
         addChild(m_label, 2);
@@ -775,6 +778,7 @@ private:
         return paimon::ThreadTracker::get().spawn([source, options, progress] {
             geode::utils::thread::setName("Paimon GIF Background Plan");
             BuildResult result;
+            try {
             if (source->isSvg()) {
                 progress->stage.store(static_cast<int>(BuildStage::Geometry), std::memory_order_relaxed);
                 progress->value.store(0.25f, std::memory_order_relaxed);
@@ -855,6 +859,13 @@ private:
                         progress->passes.store(update.passes, std::memory_order_relaxed);
                     });
             }
+            } catch (std::exception const& error) {
+                result = BuildResult{};
+                result.error = error.what();
+            } catch (...) {
+                result = BuildResult{};
+                result.error = tx("Error inesperado al preparar el GIF.", "Unexpected error while preparing the GIF.");
+            }
             std::lock_guard lock(progress->mutex);
             progress->result = std::move(result);
         });
@@ -868,7 +879,7 @@ private:
         auto ui = m_ui.lock();
         auto* editor = LevelEditorLayer::get();
         if (!ui || !editor || ui->m_editorLayer != editor) {
-            fail("El editor ya no esta disponible.");
+            fail(tx("El editor ya no esta disponible.", "The editor is no longer available."));
             return;
         }
 
@@ -904,9 +915,10 @@ private:
     }
 
     void tick(float) {
+        bool const needsRenderModule = m_options.mode == ImportMode::Render;
         if (!paimon::modules::isEnabled("paimbnails.gifimport.editor") ||
-            !paimon::modules::isEnabled("paimbnails.gifrender.editor")) {
-            fail("La construccion en segundo plano fue desactivada.",
+            (needsRenderModule && !paimon::modules::isEnabled("paimbnails.gifrender.editor"))) {
+            fail(tx("La construccion en segundo plano fue desactivada.", "Background building was disabled."),
                  m_phase == Phase::Emitting);
             return;
         }
@@ -926,8 +938,8 @@ private:
                 int const done = m_progress->vecDone.load(std::memory_order_relaxed);
                 int const total = m_progress->vecTotal.load(std::memory_order_relaxed);
                 std::string text = total > 1
-                    ? fmt::format("Vectorizando {}/{} | {:.0f}%", done, total, value * 100.f)
-                    : fmt::format("Vectorizando SVG | {:.0f}%", value * 100.f);
+                    ? fmt::format(fmt::runtime(tx("Vectorizando {}/{} | {:.0f}%", "Vectorizing {}/{} | {:.0f}%")), done, total, value * 100.f)
+                    : fmt::format(fmt::runtime(tx("Vectorizando SVG | {:.0f}%", "Vectorizing SVG | {:.0f}%")), value * 100.f);
                 m_label->setString(text.c_str());
                 return;
             }
@@ -950,7 +962,7 @@ private:
         auto ui = m_ui.lock();
         auto* editor = LevelEditorLayer::get();
         if (!ui || !editor || ui->m_editorLayer != editor) {
-            fail("El editor ya no esta disponible.", true);
+            fail(tx("El editor ya no esta disponible.", "The editor is no longer available."), true);
             return;
         }
 
@@ -965,7 +977,7 @@ private:
             ++count;
         }
         if (count == 0) {
-            fail("El dibujo incremental quedo incompleto.", true);
+            fail(tx("El dibujo incremental quedo incompleto.", "Incremental drawing was incomplete."), true);
             return;
         }
 
@@ -973,7 +985,7 @@ private:
         CCArray* created = editor->createObjectsFromString(batch, false, true);
         if (!created || created->count() != count) {
             removeCreated(editor, created);
-            fail("GD no pudo crear un lote del dibujo.", true);
+            fail(tx("GD no pudo crear un lote del dibujo.", "GD could not create a drawing batch."), true);
             return;
         }
 
@@ -992,14 +1004,21 @@ private:
             ? static_cast<float>(m_createdCount) / m_total : 1.f;
         m_fill->setScaleX(0.7f + progress * 0.3f);
         m_label->setString(fmt::format(
-            "Construyendo | {} / {} objetos", m_createdCount, m_total).c_str());
+            fmt::runtime(tx("Construyendo | {} / {} objetos", "Building | {} / {} objects")), m_createdCount, m_total).c_str());
         if (m_cursor < payload.size()) return;
 
         editor->dirtifyTriggers();
         editor->updateGradientLayers();
-        if (collab.connected()) collab.sendLevelSettings(false);
+        if (collab.connected()) {
+            auto created = CCArray::create();
+            for (auto const& weak : m_created) {
+                if (auto obj = weak.lock()) created->addObject(obj.data());
+            }
+            collab.sendCreatedObjects(created);
+            collab.sendLevelSettings(false);
+        }
         PaimonNotify::show(
-            fmt::format("Dibujo terminado: {} objetos", m_createdCount),
+            fmt::format(fmt::runtime(tx("Dibujo terminado: {} objetos", "Drawing finished: {} objects")), m_createdCount),
             NotificationIcon::Success);
         removeFromParent();
     }
@@ -1061,7 +1080,7 @@ Result<EmitReport> emitToEditor(
     if (!created || created->count() != plan.totalObjects) {
         removeCreated(editor, created);
         removeColors(effects, prepared.channels);
-        return Err("GD no pudo crear todos los objetos; no se aplico la importacion.");
+        return Err(tx("GD no pudo crear todos los objetos; no se aplico la importacion.", "GD could not create all objects; import was not applied."));
     }
 
     editor->updateObjectColors(created);
@@ -1089,18 +1108,19 @@ Result<> startBackgroundImport(
     Options const& options,
     CCPoint center
 ) {
-    if (!paimon::modules::isEnabled("paimbnails.gifrender.editor")) {
-        return Err("El submodulo Render esta desactivado.");
+    if (options.mode == ImportMode::Render &&
+        !paimon::modules::isEnabled("paimbnails.gifrender.editor")) {
+        return Err(tx("El submodulo Render esta desactivado.", "The Render submodule is disabled."));
     }
     if (!ui || !ui->m_editorLayer || !source) {
-        return Err("El editor o la imagen ya no estan disponibles.");
+        return Err(tx("El editor o la imagen ya no estan disponibles.", "The editor or image is no longer available."));
     }
     if (ui->getChildByID("gif-import-background-job"_spr)) {
-        return Err("Ya hay un dibujo construyendose en segundo plano.");
+        return Err(tx("Ya hay un dibujo construyendose en segundo plano.", "A drawing is already being built in the background."));
     }
 
     auto* job = BackgroundImportJob::create(ui, std::move(source), options, center);
-    if (!job) return Err("No se pudo iniciar la construccion en segundo plano.");
+    if (!job) return Err(tx("No se pudo iniciar la construccion en segundo plano.", "Could not start background building."));
     ui->addChild(job, 9999);
     return Ok();
 }

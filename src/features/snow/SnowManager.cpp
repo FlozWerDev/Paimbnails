@@ -102,9 +102,26 @@ bool pointInRect(Vec2 p, Rect const& r) {
 
 bool isModalBlockingNode(CCNode* node) {
     if (!node) return false;
+    if (node->getID() == "paimon-multisettings-panel"_spr) return true;
     return typeinfo_cast<FLAlertLayer*>(node) != nullptr ||
            typeinfo_cast<GJDropDownLayer*>(node) != nullptr ||
+           typeinfo_cast<PauseLayer*>(node) != nullptr ||
            typeinfo_cast<DialogLayer*>(node) != nullptr;
+}
+
+bool isNodeOrDescendantOf(CCNode* node, CCNode* root) {
+    if (!node || !root) return false;
+    for (CCNode* cur = node; cur; cur = cur->getParent()) {
+        if (cur == root) return true;
+    }
+    return false;
+}
+
+CCNode* rootAncestorOf(CCNode* node) {
+    if (!node) return nullptr;
+    CCNode* cur = node;
+    while (cur->getParent()) cur = cur->getParent();
+    return cur;
 }
 
 bool isSkippedSubtree(CCNode* node) {
@@ -114,7 +131,8 @@ bool isSkippedSubtree(CCNode* node) {
         id == "paimon-snow-ticker"_spr ||
         id == "paimon-hidden-menu"_spr ||
         id == "paimon-hidden-btn"_spr ||
-        id == "paimon-hidden-animated"_spr) {
+        id == "paimon-hidden-animated"_spr ||
+        id == "paimon-status-dock"_spr) {
         return true;
     }
     return typeinfo_cast<GJBaseGameLayer*>(node) != nullptr ||
@@ -251,13 +269,9 @@ public:
         auto* tex = SnowAtlas::get().texture();
         if (!tex) return;
 
-        if (!this->getShaderProgram()) {
-            if (auto* prog = CCShaderCache::sharedShaderCache()->programForKey(kCCShader_PositionTextureColor)) {
-                this->setShaderProgram(prog);
-            } else {
-                return;
-            }
-        }
+        auto* prog = CCShaderCache::sharedShaderCache()->programForKey(kCCShader_PositionTextureColor);
+        if (!prog) return;
+        if (this->getShaderProgram() != prog) this->setShaderProgram(prog);
 
         CC_NODE_DRAW_SETUP();
 
@@ -304,6 +318,7 @@ SnowManager::SnowManager() {
     m_pendingSamples.reserve(16);
     m_ledges.reserve(kMaxTrackedTargets);
     m_occluders.reserve(kMaxTrackedTargets);
+    m_foregroundOccluders.reserve(4);
     m_pendingStrokes.reserve(16);
     m_simVerts.reserve(6144);
     m_glVerts.reserve(6144);
@@ -328,6 +343,9 @@ void SnowManager::shutdown() {
     m_trackedTargets.clear();
     m_pendingSamples.clear();
     m_ledges.clear();
+    m_foregroundOccluders.clear();
+    m_statusDock.reset();
+    m_statusDockPanel.reset();
     m_pendingStrokes.clear();
     m_glVerts.clear();
     m_sim.reset();
@@ -471,11 +489,7 @@ void SnowManager::detachFromOverlay() {
 void SnowManager::onGLContextReload(bool oldContextStillAlive) {
     SnowContourCache::get().onGLContextReload(oldContextStillAlive);
     SnowAtlas::get().invalidate(oldContextStillAlive);
-    if (!oldContextStillAlive) {
-        m_overlayNode = nullptr;
-    } else {
-        detachFromOverlay();
-    }
+    detachFromOverlay();
     if (m_config.enabled && !paimon::isRuntimeShuttingDown()) {
         attachToOverlay();
         m_rescanNeeded = true;
@@ -793,10 +807,90 @@ void SnowManager::scanSceneTargets(CCScene* scene) {
     walk(walk, scene, 0, {});
 }
 
+void SnowManager::collectForegroundOccluders(CCSize const& winSize) {
+    m_foregroundOccluders.clear();
+    if (winSize.width <= 1.f || winSize.height <= 1.f) return;
+
+    auto* director = CCDirector::get();
+    auto* scene = director ? director->getRunningScene() : nullptr;
+    if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) return;
+
+    auto addOccluder = [&](CCNode* root, Rect const& rect) {
+        if (!root || rect.w <= 1.f || rect.h <= 1.f) return;
+        for (auto const& existing : m_foregroundOccluders) {
+            if (existing.root == root) return;
+        }
+        m_foregroundOccluders.push_back({rect, root});
+    };
+
+    // Full-screen modal roots (popups, dropdowns, pause, own settings panel):
+    // their dim/background covers whatever sits behind them, so snow caps on
+    // the base layer must not draw over them. Descendants stay exempt.
+    auto considerModalRoot = [&](CCNode* node) {
+        if (!node || !node->getParent() || !node->isRunning()) return;
+        if (!geode::cocos::nodeIsVisible(node)) return;
+        if (!isModalBlockingNode(node)) return;
+        addOccluder(node, {0.f, 0.f, winSize.width, winSize.height});
+    };
+
+    auto considerChildren = [&](CCNode* parent) {
+        auto* children = parent ? parent->getChildren() : nullptr;
+        if (!children) return;
+        for (unsigned int i = 0; i < children->count(); ++i) {
+            considerModalRoot(typeinfo_cast<CCNode*>(children->objectAtIndex(i)));
+        }
+    };
+
+    considerChildren(scene);
+    // Popups nested one level inside the base layer (e.g. added to MenuLayer).
+    if (auto* children = scene->getChildren()) {
+        for (unsigned int i = 0; i < children->count(); ++i) {
+            if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
+                considerChildren(child);
+            }
+        }
+    }
+    // Modals hosted by the overlay manager draw above the scene too.
+    // (The snow overlay itself is a plain CCNode and never passes the modal test.)
+    if (auto* overlay = OverlayManager::get()) {
+        considerChildren(overlay);
+    }
+
+    // Top-right status dock: a partial panel, so occlude only its real rect
+    // (the pill when closed, the opened panel when shown).
+    auto resolveCached = [&](auto& handle, auto finder) -> CCNode* {
+        if (auto* cached = handle.get()) {
+            if (cached->isRunning() && rootAncestorOf(cached) == scene) return cached;
+            handle.reset();
+        }
+        if (CCNode* found = finder()) {
+            if (found->isRunning() && rootAncestorOf(found) == scene) handle.reset(found);
+        }
+        return handle.get();
+    };
+
+    CCNode* dock = resolveCached(m_statusDock, [&] {
+        return scene->getChildByIDRecursive("paimon-status-dock"_spr);
+    });
+    if (dock && geode::cocos::nodeIsVisible(dock)) {
+        CCNode* panel = resolveCached(m_statusDockPanel, [&] {
+            return dock->getChildByIDRecursive("paimon-status-dock-panel"_spr);
+        });
+        Rect rect{};
+        if (panel && panel->isVisible() && geode::cocos::nodeIsVisible(panel) &&
+            computeWorldBoundsRect(panel, rect)) {
+            addOccluder(panel, rect);
+        } else if (computeWorldBoundsRect(dock, rect)) {
+            addOccluder(dock, rect);
+        }
+    }
+}
+
 void SnowManager::collectLiveLedges(CCSize const& winSize) {
     m_ledges.clear();
     m_occluders.clear();
     m_pendingSamples.clear();
+    collectForegroundOccluders(winSize);
 
     auto& contourCache = SnowContourCache::get();
 
@@ -871,27 +965,49 @@ void SnowManager::collectLiveLedges(CCSize const& winSize) {
         ledge.isAsset = tt.isAsset;
 
         // Front-to-back foreground occlusion: mask bins covered by a higher-Z button
-        if (!m_occluders.empty()) {
-            bool anyDrawable = false;
-            for (int b = 0; b < kContourBins; ++b) {
-                if (ledge.contour.surfaceY[b] < 0.f || ledge.contour.catchWeight[b] <= 0.02f) continue;
-                float const u = (static_cast<float>(b) + 0.5f) / static_cast<float>(kContourBins);
-                Vec2 const p = worldPointOnLedge(ledge, u, ledge.contour.surfaceY[b]);
-                bool occluded = false;
-                for (auto const& occ : m_occluders) {
-                    if (pointInRect(p, occ)) {
-                        occluded = true;
-                        break;
+        // or by a popup/panel drawn in front of this element.
+        {
+            // Foreground rects that apply to this target (its own popup stays exempt).
+            Rect fgRects[8];
+            int fgCount = 0;
+            for (auto const& fg : m_foregroundOccluders) {
+                if (isNodeOrDescendantOf(item, fg.root) ||
+                    isNodeOrDescendantOf(visual, fg.root)) {
+                    continue;
+                }
+                if (fgCount < 8) fgRects[fgCount++] = fg.rect;
+            }
+
+            if (!m_occluders.empty() || fgCount > 0) {
+                bool anyDrawable = false;
+                for (int b = 0; b < kContourBins; ++b) {
+                    if (ledge.contour.surfaceY[b] < 0.f || ledge.contour.catchWeight[b] <= 0.02f) continue;
+                    float const u = (static_cast<float>(b) + 0.5f) / static_cast<float>(kContourBins);
+                    Vec2 const p = worldPointOnLedge(ledge, u, ledge.contour.surfaceY[b]);
+                    bool occluded = false;
+                    for (auto const& occ : m_occluders) {
+                        if (pointInRect(p, occ)) {
+                            occluded = true;
+                            break;
+                        }
+                    }
+                    if (!occluded) {
+                        for (int f = 0; f < fgCount; ++f) {
+                            if (pointInRect(p, fgRects[f])) {
+                                occluded = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (occluded) {
+                        ledge.contour.surfaceY[b] = -1.f;
+                        ledge.contour.catchWeight[b] = 0.f;
+                    } else {
+                        anyDrawable = true;
                     }
                 }
-                if (occluded) {
-                    ledge.contour.surfaceY[b] = -1.f;
-                    ledge.contour.catchWeight[b] = 0.f;
-                } else {
-                    anyDrawable = true;
-                }
+                ledge.contour.valid = anyDrawable;
             }
-            ledge.contour.valid = anyDrawable;
         }
 
         // Record this element as an occluder for lower-Z elements behind it
@@ -999,6 +1115,7 @@ void SnowManager::update(float dt) {
         m_pendingStrokes.clear();
         m_pendingSamples.clear();
         m_glVerts.clear();
+        m_ledgeCooldown = 0.f;
         m_hasLastMouse = false;
         if (scene != m_lastScene) {
             m_lastScene = scene;
@@ -1020,6 +1137,7 @@ void SnowManager::update(float dt) {
     if (scene != m_lastScene) {
         m_lastScene = scene;
         m_rescanNeeded = true;
+        m_ledgeCooldown = 0.f;
         m_hasLastMouse = false;
         m_touches.clear();
     }
@@ -1035,7 +1153,11 @@ void SnowManager::update(float dt) {
     }
 
     CCSize const winSize = director->getWinSize();
-    collectLiveLedges(winSize);
+    m_ledgeCooldown -= dt;
+    if (m_ledgeCooldown <= 0.f) {
+        collectLiveLedges(winSize);
+        m_ledgeCooldown = isMobilePlatform() ? 0.066f : 0.033f;
+    }
     collectDesktopMouseStroke(dt);
 
     m_sim.step(

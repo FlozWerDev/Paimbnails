@@ -4,6 +4,7 @@
 #include "../../../../ui/PaimonUI.hpp"
 #include "../../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../../utils/Localization.hpp"
 #include "../../../../utils/PaimonNotification.hpp"
 
 #include <Geode/ui/ScrollLayer.hpp>
@@ -13,6 +14,10 @@
 using namespace geode::prelude;
 
 namespace paimon::mods {
+
+namespace {
+using paimon::loc::tx;
+} // namespace
 
 ModSettingsPopup* ModSettingsPopup::create(std::string const& modId) {
     auto ret = new ModSettingsPopup();
@@ -31,7 +36,8 @@ bool ModSettingsPopup::init(std::string const& modId) {
     addCorners();
 
     auto const* entry = PaimonKernel::get().findMod(modId);
-    std::string title = entry ? ("Ajustes: " + entry->document.manifest.name) : "Ajustes del Mod";
+    std::string title = entry ? (std::string(tx("Ajustes: ", "Settings: ")) + entry->document.manifest.name)
+                              : tx("Ajustes del Mod", "Mod Settings");
     setTitle(title, "goldFont.fnt", 0.56f);
 
     m_scroll = ScrollLayer::create({358.f, 198.f});
@@ -73,7 +79,8 @@ void ModSettingsPopup::rebuild(bool resetScroll) {
     content->addChild(menu, 5);
 
     // Profiler + FairPlay strip
-    std::string badge = entry->isFairPlay ? "Fair Play (Seguro)" : "Sandbox (Safe Mode automatico)";
+    std::string badge = entry->isFairPlay ? tx("Fair Play (Seguro)", "Fair Play (Safe)")
+                                          : tx("Sandbox (Safe Mode automatico)", "Sandbox (Automatic Safe Mode)");
     auto* badgeLbl = paimon::ui::makeLabel(badge.c_str(), W - 16.f, 0.34f,
         entry->isFairPlay ? paimon::ui::palette::success : paimon::ui::palette::warning);
     badgeLbl->setAnchorPoint({0.f, 0.5f});
@@ -83,7 +90,9 @@ void ModSettingsPopup::rebuild(bool resetScroll) {
 
     if (entry->vm) {
         auto const& st = entry->vm->stats();
-        std::string prof = fmt::format("Ticks: {} | Ultimo: {}us | Pico: {}us | Corutinas: {}",
+        std::string prof = fmt::format(
+            fmt::runtime(tx("Ticks: {} | Ultimo: {}us | Pico: {}us | Corutinas: {}",
+                            "Ticks: {} | Last: {}us | Peak: {}us | Coroutines: {}")),
             st.totalTicks, st.lastTickMicros, st.peakTickMicros, st.activeFibers);
         auto* pLbl = paimon::ui::makeLabel(prof.c_str(), W - 16.f, 0.30f, paimon::ui::palette::muted);
         pLbl->setAnchorPoint({0.f, 0.5f});
@@ -93,7 +102,7 @@ void ModSettingsPopup::rebuild(bool resetScroll) {
 
         if (st.faulted) {
             auto* fLbl = paimon::ui::makeLabel(
-                fmt::format("DETENIDO ({}): {}", st.faultBlockId, st.faultReason).c_str(),
+                fmt::format(fmt::runtime(tx("DETENIDO ({}): {}", "STOPPED ({}): {}")), st.faultBlockId, st.faultReason).c_str(),
                 W - 16.f, 0.30f, paimon::ui::palette::danger);
             fLbl->setAnchorPoint({0.f, 0.5f});
             fLbl->setPosition({8.f, y});
@@ -104,7 +113,8 @@ void ModSettingsPopup::rebuild(bool resetScroll) {
 
     if (editable == 0) {
         auto* noneLbl = paimon::ui::makeLabel(
-            locked ? "El creador bloqueo todos los ajustes de este mod." : "Este mod no declara ajustes configurables.",
+            locked ? tx("El creador bloqueo todos los ajustes de este mod.", "The creator locked all settings for this mod.")
+                   : tx("Este mod no declara ajustes configurables.", "This mod declares no configurable settings."),
             W - 16.f, 0.34f, paimon::ui::palette::dim);
         noneLbl->setAnchorPoint({0.f, 0.5f});
         noneLbl->setPosition({8.f, y - 6.f});
@@ -130,7 +140,7 @@ void ModSettingsPopup::rebuild(bool resetScroll) {
             content->addChild(lbl, 2);
             std::string help = s.description;
             if (s.type == "number" || s.type == "slider") {
-                help += fmt::format("{}({} a {})", help.empty() ? "" : "  ", s.minVal, s.maxVal);
+                help += fmt::format(fmt::runtime(tx("{}({} a {})", "{}({} to {})")), help.empty() ? "" : "  ", s.minVal, s.maxVal);
             }
             if (!help.empty()) {
                 auto* d = paimon::ui::makeLabel(help.c_str(), 200.f, 0.24f, paimon::ui::palette::dim);
@@ -203,14 +213,15 @@ void ModSettingsPopup::rebuild(bool resetScroll) {
             y -= 48.f;
         }
         if (locked) {
-            auto* lockLbl = paimon::ui::makeLabel(fmt::format("{} ajuste(s) bloqueado(s) por el creador.", locked).c_str(),
+            auto* lockLbl = paimon::ui::makeLabel(
+                fmt::format(fmt::runtime(tx("{} ajuste(s) bloqueado(s) por el creador.", "{} setting(s) locked by the creator.")), locked).c_str(),
                 W - 16.f, 0.26f, paimon::ui::palette::dim);
             lockLbl->setAnchorPoint({0.f, 0.5f});
             lockLbl->setPosition({8.f, y - 4.f});
             content->addChild(lockLbl);
             y -= 18.f;
         }
-        auto* resetBtn = paimon::ui::makeButton("Restablecer", [modId, refreshLater] {
+        auto* resetBtn = paimon::ui::makeButton(tx("Restablecer", "Reset"), [modId, refreshLater] {
             if (auto const* e = PaimonKernel::get().findMod(modId)) {
                 auto defs = e->document.settings;
                 for (auto const& d : defs) PaimonKernel::get().setModSetting(modId, d.key, d.defaultValue);
@@ -223,7 +234,7 @@ void ModSettingsPopup::rebuild(bool resetScroll) {
 
     // Recent console logs
     if (entry->vm && !entry->vm->stats().recentLogs.empty()) {
-        auto* logTitle = paimon::ui::makeLabel("Consola en vivo:", W - 16.f, 0.34f, paimon::ui::palette::info);
+        auto* logTitle = paimon::ui::makeLabel(tx("Consola en vivo:", "Live console:"), W - 16.f, 0.34f, paimon::ui::palette::info);
         logTitle->setAnchorPoint({0.f, 0.5f});
         logTitle->setPosition({8.f, y - 4.f});
         content->addChild(logTitle);
@@ -285,9 +296,9 @@ bool PaiLangPopup::init(std::string const& title, std::string const& codeText) {
 
     auto* menu = paimon::ui::makeZeroMenu();
     m_mainLayer->addChild(menu, 5);
-    auto* copyBtn = paimon::ui::makeButton("Copiar codigo", [codeText] {
+    auto* copyBtn = paimon::ui::makeButton(tx("Copiar codigo", "Copy code"), [codeText] {
         geode::utils::clipboard::write(codeText);
-        PaimonNotify::show("Codigo PaiLang copiado al portapapeles.", NotificationIcon::Success);
+        PaimonNotify::show(tx("Codigo PaiLang copiado al portapapeles.", "PaiLang code copied to clipboard."), NotificationIcon::Success);
     }, paimon::ui::Btn::Cyan, 120.f, 0.55f);
     copyBtn->setPosition({210.f, 24.f});
     menu->addChild(copyBtn);

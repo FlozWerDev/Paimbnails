@@ -6,6 +6,7 @@
 #include "../../global-icon/services/GlobalIconService.hpp"
 #include "../../global-icon/ui/GlobalIconLinkPopup.hpp"
 #include "../../community-base/services/CommunityClient.hpp"
+#include "../../user-status/ui/UserStatusPopup.hpp"
 #include "../../../framework/compat/ModCompat.hpp"
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/ui/PopupManager.hpp>
@@ -110,13 +111,32 @@ bool ProfileSettingsPopup::init(int accountID) {
         if (maxDim > 0) spr->setScale(32.f / maxDim);
 
         auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ProfileSettingsPopup::onConfigureCommentBg));
-        btn->setPosition({cx - 45.f, botRowY});
+        btn->setPosition({cx - colSpacing, botRowY});
         btn->setID("commentbg-button"_spr);
         menu->addChild(btn);
 
         auto label = CCLabelBMFont::create(Localization::get().getString("profilesettings.comment_label").c_str(), "bigFont.fnt");
         label->setScale(0.30f);
-        label->setPosition({cx - 45.f, botRowY + labelOffsetY});
+        label->setPosition({cx - colSpacing, botRowY + labelOffsetY});
+        m_mainLayer->addChild(label);
+    }
+
+    {
+        auto spr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_profileButton_001.png");
+        if (!spr) spr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_menuBtn_001.png");
+        if (!spr) spr = CCSprite::create();
+        float maxDim = std::max(spr->getContentWidth(), spr->getContentHeight());
+        if (maxDim > 0) spr->setScale(32.f / maxDim);
+
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ProfileSettingsPopup::onConfigureStatus));
+        btn->setPosition({cx, botRowY});
+        btn->setID("status-button"_spr);
+        menu->addChild(btn);
+
+        bool es = Localization::get().getLanguage() == Localization::Language::SPANISH;
+        auto label = CCLabelBMFont::create(es ? "Estado" : "Status", "bigFont.fnt");
+        label->setScale(0.30f);
+        label->setPosition({cx, botRowY + labelOffsetY});
         m_mainLayer->addChild(label);
     }
 
@@ -147,13 +167,13 @@ bool ProfileSettingsPopup::init(int accountID) {
             iconSpr->setPosition({17.f, 17.f});
             btn->addChild(iconSpr);
         }
-        btn->setPosition({cx + 45.f, botRowY});
+        btn->setPosition({cx + colSpacing, botRowY});
         btn->setID("globalicon-button"_spr);
         menu->addChild(btn);
 
         auto label = CCLabelBMFont::create(Localization::get().getString("profilesettings.globalicon_label").c_str(), "bigFont.fnt");
         label->setScale(0.30f);
-        label->setPosition({cx + 45.f, botRowY + labelOffsetY});
+        label->setPosition({cx + colSpacing, botRowY + labelOffsetY});
         m_mainLayer->addChild(label);
 
         applyGlobalIconColor();
@@ -199,6 +219,13 @@ void ProfileSettingsPopup::onConfigureCommentBg(CCObject*) {
     auto cb = m_onCommentBgCallback;
     this->onClose(nullptr);
     if (cb) cb();
+}
+
+void ProfileSettingsPopup::onConfigureStatus(CCObject*) {
+    this->onClose(nullptr);
+    if (auto* popup = paimon::status::UserStatusPopup::createSelf()) {
+        popup->show();
+    }
 }
 
 void ProfileSettingsPopup::applyGlobalIconColor() {

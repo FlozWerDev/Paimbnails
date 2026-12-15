@@ -8,6 +8,9 @@
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/AtomicFileWrite.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
+#include "../../../utils/MainThread.hpp"
+#include "../../../utils/ThreadTracker.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include <cstring>
 
 using namespace geode::prelude;
@@ -40,29 +43,58 @@ std::filesystem::path AutoPreviewStore::pathFor(int32_t levelID) const {
 }
 
 void AutoPreviewStore::ensureScanned() {
-    if (m_scanned) return;
-    m_scanned = true;
-    auto d = dir();
-    std::error_code ec;
-    if (!std::filesystem::exists(d, ec)) return;
-    for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
-        auto const& entry = *paimonDirIt;
-        if (ec) break;
-        if (!entry.is_regular_file()) continue;
-        if (entry.path().extension() != ".rgb") continue;
-        auto stem = paimon::paths::toUtf8(entry.path().stem());
-        if (auto res = geode::utils::numFromString<int32_t>(stem); res.isOk()) {
-            m_present.insert(res.unwrap());
+    if (m_scanned.load(std::memory_order_acquire)) return;
+    bool expected = false;
+    if (!m_scanStarted.compare_exchange_strong(expected, true)) return;
+
+    auto scan = [this]() {
+        if (paimon::isRuntimeShuttingDown()) {
+            m_scanStarted.store(false, std::memory_order_release);
+            return;
         }
+        auto const generation = m_scanGeneration.load(std::memory_order_acquire);
+        std::unordered_set<int32_t> present;
+        auto d = dir();
+        std::error_code ec;
+        if (std::filesystem::exists(d, ec)) {
+            for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd;
+                 paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+                auto const& entry = *paimonDirIt;
+                if (ec) break;
+                if (!entry.is_regular_file()) continue;
+                if (entry.path().extension() != ".rgb") continue;
+                auto stem = paimon::paths::toUtf8(entry.path().stem());
+                if (auto res = geode::utils::numFromString<int32_t>(stem); res.isOk()) {
+                    present.insert(res.unwrap());
+                }
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (generation != m_scanGeneration.load(std::memory_order_acquire)) return;
+        m_present.insert(present.begin(), present.end());
+        m_scanned.store(true, std::memory_order_release);
+        log::info("[AutoPreview] store scan found {} generated previews", m_present.size());
+    };
+
+    if (paimon::isMainThread()) {
+        if (!paimon::ThreadTracker::get().spawn(scan)) {
+            m_scanStarted.store(false, std::memory_order_release);
+        }
+    } else {
+        scan();
     }
-    log::info("[AutoPreview] store scan found {} generated previews", m_present.size());
 }
 
 bool AutoPreviewStore::has(int32_t levelID) {
     if (levelID <= 0) return false;
-    std::lock_guard<std::mutex> lock(m_mutex);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_scanned.load(std::memory_order_acquire)) return m_present.count(levelID) > 0;
+    }
     ensureScanned();
-    return m_present.count(levelID) > 0;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_scanned.load(std::memory_order_acquire) && m_present.count(levelID) > 0;
 }
 
 bool AutoPreviewStore::save(int32_t levelID, uint8_t const* rgba, uint32_t width, uint32_t height) {
@@ -81,16 +113,17 @@ bool AutoPreviewStore::save(int32_t levelID, uint8_t const* rgba, uint32_t width
         rgb[i * 3 + 2] = rgba[i * 4 + 2];
     }
 
-    // serialize publication with clearAll and the presence index. The shared
-    // writer uses a unique temporary file, including for simultaneous saves.
+    // Serialize publication with clearAll; keep the slow disk write outside
+    // m_mutex so main-thread has()/wasAttempted() never wait for the file.
+    ensureScanned();
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        std::lock_guard<std::mutex> publishLock(m_publishMutex);
         if (!paimon::file::writeAtomically(pathFor(levelID),
                 std::span<uint8_t const>(encoded.data(), encoded.size()))) {
             log::error("[AutoPreview] atomic write failed for level {}", levelID);
             return false;
         }
-        ensureScanned();
+        std::lock_guard<std::mutex> lock(m_mutex);
         m_present.insert(levelID);
         // workers only mark IDs; the next main-thread lookup releases the GL texture.
         m_staleTextures.insert(levelID);
@@ -193,6 +226,7 @@ void AutoPreviewStore::clearRamCache() {
 }
 
 void AutoPreviewStore::clearAll() {
+    std::lock_guard<std::mutex> publishLock(m_publishMutex);
     {
         std::lock_guard<std::mutex> lock(m_texMutex);
         for (auto& [id, tex] : m_texCache) if (tex) tex->release();
@@ -201,23 +235,24 @@ void AutoPreviewStore::clearAll() {
     }
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        std::error_code ec;
-        auto d = dir();
-        if (std::filesystem::exists(d, ec)) {
-            for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
-                auto const& entry = *paimonDirIt;
-                if (ec) break;
-                if (entry.is_regular_file() && entry.path().extension() == ".rgb") {
-                    std::error_code rmEc;
-                    std::filesystem::remove(entry.path(), rmEc);
-                }
-            }
-        }
+        m_scanGeneration.fetch_add(1, std::memory_order_acq_rel);
         m_present.clear();
         m_staleTextures.clear();
         m_attempted.clear();
-        m_scanned = true;
+        m_scanned.store(true, std::memory_order_release);
         m_generatedThisSession = 0;
+    }
+    std::error_code ec;
+    auto d = dir();
+    if (std::filesystem::exists(d, ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
+            if (ec) break;
+            if (entry.is_regular_file() && entry.path().extension() == ".rgb") {
+                std::error_code rmEc;
+                std::filesystem::remove(entry.path(), rmEc);
+            }
+        }
     }
     log::info("[AutoPreview] cleared all generated previews");
 }

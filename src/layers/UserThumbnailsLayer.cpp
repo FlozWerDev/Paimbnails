@@ -152,8 +152,9 @@ void UserThumbnailsLayer::displayLevels(std::vector<int> const& levelIds) {
 
     constexpr float itemH = 50.f;
     constexpr float gap = 10.f;
-    float y = 0.f;
     float listW = m_scrollLayer->getContentSize().width;
+    float contentH = static_cast<float>(levelIds.size()) * (itemH + gap);
+    float y = contentH;
 
     for (int levelId : levelIds) {
         auto levelBg = CCScale9Sprite::create("square02b_001.png");
@@ -169,12 +170,12 @@ void UserThumbnailsLayer::displayLevels(std::vector<int> const& levelIds) {
             levelBg, this, menu_selector(UserThumbnailsLayer::onLevelClicked)
         );
         btn->setTag(levelId);
-        btn->setPosition({listW / 2, y - itemH / 2});
+        y -= itemH;
+        btn->setPosition({listW / 2, y + itemH / 2});
         m_levelListMenu->addChild(btn);
-        y -= itemH + gap;
+        y -= gap;
     }
 
-    float contentH = levelIds.size() * (itemH + gap);
     m_levelListMenu->setContentSize({listW, contentH});
     m_scrollLayer->m_contentLayer->setContentSize({listW, contentH});
     m_scrollLayer->m_contentLayer->addChild(m_levelListMenu);

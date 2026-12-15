@@ -4,6 +4,7 @@
 #include "../../../utils/ExtendedKeybind.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
@@ -23,6 +24,7 @@ using paimon::keybinds::saveExtendedKeybind;
 namespace paimon::volscroll {
 
 namespace {
+    using paimon::loc::tx;
     constexpr float kPopupW    = 380.f;
     constexpr float kPopupH    = 260.f;
     constexpr float kScrollPad = 14.f;
@@ -35,9 +37,12 @@ namespace {
     constexpr char const* kSFXGameKey     = "volume-sfx-mod-game";
     constexpr char const* kMusicEditorKey = "volume-music-mod-editor";
     constexpr char const* kSFXEditorKey   = "volume-sfx-mod-editor";
+    constexpr char const* kSystemGameKey   = "volume-system-mod-game";
+    constexpr char const* kSystemEditorKey = "volume-system-mod-editor";
 
     constexpr char const* kVolumeKeys[] = {
-        kMusicGameKey, kSFXGameKey, kMusicEditorKey, kSFXEditorKey
+        kMusicGameKey, kSFXGameKey, kMusicEditorKey, kSFXEditorKey,
+        kSystemGameKey, kSystemEditorKey
     };
 
     bool isVolumeKey(std::string_view key) {
@@ -90,7 +95,7 @@ namespace {
             if (!text.empty()) text += " / ";
             text += ext.toDisplayString();
         }
-        if (text.empty()) return "(unset)";
+        if (text.empty()) return tx("(sin asignar)", "(unset)");
         // volume gestures read as "<bind> + scroll".
         if (appendScrollHint) {
             text += " + Scroll";
@@ -113,16 +118,20 @@ bool ScrollKeybindsPopup::init() {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
 
-    this->setTitle("Atajos de Teclado");
-    this->addInfoButton("Atajos de Teclado",
-        "Cada fila muestra su asignacion actual. Pulsa <cg>Set</c> para cambiarla "
-        "(tecla, mouse o scroll segun el atajo). <cr>Reset Volumen</c> restaura "
-        "los cuatro atajos de volumen a su valor original.");
+    this->setTitle(tx("Atajos de Teclado", "Keybinds"));
+    this->addInfoButton(
+        tx("Atajos de Teclado", "Keybinds"),
+        tx("Cada fila muestra su asignacion actual. Pulsa <cg>Fijar</c> para cambiarla "
+           "(tecla, mouse o scroll segun el atajo). <cr>Reset Volumen</c> restaura "
+           "los atajos de volumen a su valor original.",
+           "Each row shows its current binding. Click <cg>Set</c> to change it "
+           "(key, mouse, or scroll depending on the bind). <cr>Reset Volume</c> restores "
+           "the volume keybinds to their defaults."));
 
     auto winSize = m_mainLayer->getContentSize();
 
     auto resetSpr = paimon::ui::makeButtonSprite(
-        "Reset Volumen", paimon::ui::Btn::Red, 0.f, 0.7f, "bigFont.fnt");
+        tx("Reset Volumen", "Reset Volume"), paimon::ui::Btn::Red, 0.f, 0.7f, "bigFont.fnt");
     auto resetBtn = CCMenuItemSpriteExtra::create(
         resetSpr, this, menu_selector(ScrollKeybindsPopup::onResetVolumeDefaults));
     auto bottomMenu = CCMenu::create();
@@ -149,13 +158,15 @@ bool ScrollKeybindsPopup::init() {
     std::vector<CCNode*> rows;
     auto addRow = [&](CCNode* n) { if (n) rows.push_back(n); };
 
-    addRow(makeSectionHeader("Scroll de Volumen - Juego", scrollW));
-    addRow(makeKeybindRow(kMusicGameKey, "Music Volume", scrollW, /*allowscroll=*/false));
-    addRow(makeKeybindRow(kSFXGameKey,   "SFX Volume",   scrollW, /*allowscroll=*/false));
+    addRow(makeSectionHeader(tx("Scroll de Volumen - Juego", "Volume Scroll - Game"), scrollW));
+    addRow(makeKeybindRow(kMusicGameKey,   tx("Volumen de Musica", "Music Volume"),         scrollW, /*allowscroll=*/false));
+    addRow(makeKeybindRow(kSFXGameKey,     tx("Volumen de SFX", "SFX Volume"),              scrollW, /*allowscroll=*/false));
+    addRow(makeKeybindRow(kSystemGameKey,  tx("Volumen Sistema/Juego", "System/Game Volume"), scrollW, /*allowscroll=*/false));
 
-    addRow(makeSectionHeader("Scroll de Volumen - Editor", scrollW));
-    addRow(makeKeybindRow(kMusicEditorKey, "Music Volume", scrollW, /*allowscroll=*/false));
-    addRow(makeKeybindRow(kSFXEditorKey,   "SFX Volume",   scrollW, /*allowscroll=*/false));
+    addRow(makeSectionHeader(tx("Scroll de Volumen - Editor", "Volume Scroll - Editor"), scrollW));
+    addRow(makeKeybindRow(kMusicEditorKey, tx("Volumen de Musica", "Music Volume"),         scrollW, /*allowscroll=*/false));
+    addRow(makeKeybindRow(kSFXEditorKey,   tx("Volumen de SFX", "SFX Volume"),              scrollW, /*allowscroll=*/false));
+    addRow(makeKeybindRow(kSystemEditorKey,tx("Volumen Sistema/Juego", "System/Game Volume"), scrollW, /*allowscroll=*/false));
 
 #if defined(GEODE_IS_MOBILE)
     // no wheel on touch screens; the three-finger drag replaces it.
@@ -168,7 +179,8 @@ bool ScrollKeybindsPopup::init() {
         hintBg->setPosition({3.f, 2.f});
         hintRow->addChild(hintBg, 0);
         auto hint = CCLabelBMFont::create(
-            "En tactil: arrastra con 3 dedos (vertical = musica, horizontal = SFX)",
+            tx("En tactil: arrastra con 3 dedos (vertical = musica, horizontal = SFX)",
+               "On touch: drag with 3 fingers (vertical = music, horizontal = SFX)"),
             "chatFont.fnt");
         hint->setScale(0.42f);
         hint->setAnchorPoint({0.5f, 0.5f});
@@ -179,21 +191,22 @@ bool ScrollKeybindsPopup::init() {
     }
 #endif
 
-    addRow(makeSectionHeader("Captura", scrollW));
-    addRow(makeKeybindRow("capture-keybind", "Capturar", scrollW, /*allowscroll=*/true));
-    addRow(makeKeybindRow("capture-menu-keybind", "Abrir Menu Captura", scrollW, /*allowscroll=*/true));
+    addRow(makeSectionHeader(tx("Captura", "Capture"), scrollW));
+    addRow(makeKeybindRow("capture-keybind", tx("Capturar", "Capture"), scrollW, /*allowscroll=*/true));
+    addRow(makeKeybindRow("capture-menu-keybind", tx("Abrir Menu Captura", "Open Capture Menu"), scrollW, /*allowscroll=*/true));
     addRow(makeKeybindRow("feedback-keybind", "Paimon Feedback", scrollW, /*allowscroll=*/true));
 
-    addRow(makeSectionHeader("Pause Zoom", scrollW));
-    addRow(makeKeybindRow("zoom-in-keybind",          "Zoom In",      scrollW, true));
-    addRow(makeKeybindRow("zoom-out-keybind",         "Zoom Out",     scrollW, true));
-    addRow(makeKeybindRow("zoom-reset-keybind",       "Zoom Reset",   scrollW, true));
-    addRow(makeKeybindRow("zoom-toggle-menu-keybind", "Toggle Menu",  scrollW, true));
+    addRow(makeSectionHeader(tx("Zoom en Pausa", "Pause Zoom"), scrollW));
+    addRow(makeKeybindRow("zoom-in-keybind",          tx("Acercar", "Zoom In"),         scrollW, true));
+    addRow(makeKeybindRow("zoom-out-keybind",         tx("Alejar", "Zoom Out"),         scrollW, true));
+    addRow(makeKeybindRow("zoom-reset-keybind",       tx("Reiniciar Zoom", "Zoom Reset"), scrollW, true));
+    addRow(makeKeybindRow("zoom-toggle-menu-keybind", tx("Alternar Menu", "Toggle Menu"), scrollW, true));
 
-    addRow(makeSectionHeader("General", scrollW));
-    addRow(makeKeybindRow("settings-panel-keybind",   "Settings Panel",   scrollW, true));
-    addRow(makeKeybindRow("main-menu-layout-keybind", "Layout Editor",    scrollW, true));
-    addRow(makeKeybindRow("level-search-enter",       "Quick Search",     scrollW, true));
+    addRow(makeSectionHeader(tx("General", "General"), scrollW));
+    addRow(makeKeybindRow("settings-panel-keybind",   tx("Panel de Ajustes", "Settings Panel"), scrollW, true));
+    addRow(makeKeybindRow("status-dock-keybind",      tx("Control Rapido", "Quick Control"),    scrollW, true));
+    addRow(makeKeybindRow("main-menu-layout-keybind", tx("Editor de Layout", "Layout Editor"),  scrollW, true));
+    addRow(makeKeybindRow("level-search-enter",       tx("Busqueda Rapida", "Quick Search"),    scrollW, true));
 
     float totalH = 0.f;
     for (auto* r : rows) {
@@ -272,7 +285,7 @@ CCNode* ScrollKeybindsPopup::makeKeybindRow(
     bindingLabel->limitLabelWidth(width * 0.34f, 0.5f, 0.26f);
     row->addChild(bindingLabel, 1);
 
-    auto setSpr = paimon::ui::makeButtonSprite("Set", paimon::ui::Btn::Cyan, 42.f, 0.45f, "bigFont.fnt");
+    auto setSpr = paimon::ui::makeButtonSprite(tx("Fijar", "Set"), paimon::ui::Btn::Cyan, 42.f, 0.45f, "bigFont.fnt");
 
     std::string keyCopy = settingKey;
     std::string nameCopy = displayName;
@@ -371,7 +384,7 @@ void ScrollKeybindsPopup::onResetVolumeDefaults(CCObject*) {
         }
     }
 
-    Notification::create("Volume keybinds reset", NotificationIcon::Success, 1.5f)->show();
+    Notification::create(tx("Atajos de volumen restablecidos", "Volume keybinds reset"), NotificationIcon::Success, 1.5f)->show();
 }
 
 }

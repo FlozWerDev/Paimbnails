@@ -3,6 +3,7 @@
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../services/SmoothScrollController.hpp"
 
 #include <fmt/format.h>
@@ -13,6 +14,7 @@ using namespace cocos2d;
 namespace {
 namespace ss = paimon::settings::smoothscroll;
 namespace kit = paimon::configkit;
+using paimon::loc::tx;
 }
 
 namespace paimon::smoothscroll {
@@ -29,16 +31,19 @@ SmoothScrollConfigPopup* SmoothScrollConfigPopup::create() {
 
 bool SmoothScrollConfigPopup::init() {
     if (!PaimonPopup::init(420.f, 300.f)) return false;
-    this->setTitle("Scroll Suave");
-    this->addInfoButton("Scroll Suave",
-        "Agrega <cy>inercia</c> al desplazar menus y al hacer zoom en el editor.\n"
-        "<cg>Velocidad</c> controla cuanto avanza cada giro de rueda; "
-        "<cg>Suavidad</c> cuanto tarda en frenar.");
+    this->setTitle(tx("Scroll Suave", "Smooth Scroll"));
+    this->addInfoButton(tx("Scroll Suave", "Smooth Scroll"),
+        tx("Agrega <cy>inercia</c> al desplazar menus y al hacer zoom en el editor.\n"
+           "<cg>Velocidad</c> controla cuanto avanza cada giro de rueda; "
+           "<cg>Suavidad</c> cuanto tarda en frenar.",
+           "Adds <cy>inertia</c> when scrolling menus and zooming in the editor.\n"
+           "<cg>Speed</c> controls how far each wheel notch moves; "
+           "<cg>Smoothness</c> controls how gradually it slows down."));
     paimon::markDynamicPopup(this);
 
     rebuild();
 
-    auto* resetBtn = paimon::ui::makeButton("Restaurar",
+    auto* resetBtn = paimon::ui::makeButton(tx("Restaurar", "Reset"),
         [this] {
             (void)Mod::get()->setSavedValue<double>("smooth-scroll-sensitivity", ss::kSensitivityDefault);
             (void)Mod::get()->setSavedValue<double>("smooth-scroll-smoothness", ss::kSmoothnessDefault);
@@ -82,49 +87,53 @@ void SmoothScrollConfigPopup::rebuild() {
     auto fmtPlain = [](double v) { return fmt::format("{:.2f}", v); };
 
     auto* hero = kit::makeHeroToggle(scrollW,
-        "Scroll suave",
-        "Desplaza los menus con inercia suave, como en el celular.",
+        tx("Scroll suave", "Smooth Scroll"),
+        tx("Desplaza los menus con inercia suave, como en el celular.",
+           "Scrolls menus with smooth inertia, like on mobile."),
         ss::enabled(),
         [](bool v) { Mod::get()->setSettingValue<bool>("smooth-scroll", v); });
 
-    auto* tabs = kit::makeTabBar(scrollW, {"Basico", "Avanzado"}, m_tab,
+    auto* tabs = kit::makeTabBar(scrollW, {tx("Basico", "Basic"), tx("Avanzado", "Advanced")}, m_tab,
         [this](int i) {
             m_tab = i;
             scheduleRebuild();
         });
 
-    auto* menusCard = kit::makeCard(scrollW, "En los menus", {120, 210, 255}, {
+    auto* menusCard = kit::makeCard(scrollW, tx("En los menus", "In Menus"), {120, 210, 255}, {
         kit::makeSliderRow(innerW,
-            "Velocidad",
-            "Cuanto avanza cada giro de la rueda.",
+            tx("Velocidad", "Speed"),
+            tx("Cuanto avanza cada giro de la rueda.", "How far each wheel notch scrolls."),
             ss::sensitivity(), ss::kSensitivityMin, ss::kSensitivityMax, fmtScrollSpeed,
             [](double v) { (void)Mod::get()->setSavedValue<double>("smooth-scroll-sensitivity", v); }),
         kit::makeSliderRow(innerW,
-            "Suavidad",
-            "Mas alto = frena mas lento y se siente mas fluido.",
+            tx("Suavidad", "Smoothness"),
+            tx("Mas alto = frena mas lento y se siente mas fluido.",
+               "Higher = slows down more gradually and feels smoother."),
             ss::smoothness(), ss::kSmoothnessMin, ss::kSmoothnessMax, fmtPlain,
             [](double v) { (void)Mod::get()->setSavedValue<double>("smooth-scroll-smoothness", v); }),
     });
 
-    auto* editorCard = kit::makeCard(scrollW, "En el editor", {130, 240, 170}, {
+    auto* editorCard = kit::makeCard(scrollW, tx("En el editor", "In Editor"), {130, 240, 170}, {
         kit::makeToggleRow(innerW,
-            "Zoom suave",
-            "Anima el zoom del editor al usar la rueda.",
+            tx("Zoom suave", "Smooth Zoom"),
+            tx("Anima el zoom del editor al usar la rueda.",
+               "Animates editor zoom when scrolling the wheel."),
             ss::editorZoomEnabled(),
             [](bool v) { (void)Mod::get()->setSavedValue<bool>("smooth-scroll-editor-zoom", v); }),
         kit::makeSliderRow(innerW,
-            "Velocidad del zoom",
-            "Cuanto acerca o aleja cada giro.",
+            tx("Velocidad del zoom", "Zoom Speed"),
+            tx("Cuanto acerca o aleja cada giro.", "How much each notch zooms in or out."),
             ss::editorZoomSensitivity(), ss::kEditorZoomSensitivityMin, ss::kEditorZoomSensitivityMax, fmtZoomSpeed,
             [](double v) { (void)Mod::get()->setSavedValue<double>("smooth-scroll-editor-zoom-sensitivity", v); }),
         kit::makeSliderRow(innerW,
-            "Suavidad del zoom",
-            "Que tan gradual se siente el acercamiento.",
+            tx("Suavidad del zoom", "Zoom Smoothness"),
+            tx("Que tan gradual se siente el acercamiento.", "How gradual the zoom feels."),
             ss::editorZoomSmoothness(), ss::kEditorZoomSmoothnessMin, ss::kEditorZoomSmoothnessMax, fmtPlain,
             [](double v) { (void)Mod::get()->setSavedValue<double>("smooth-scroll-editor-zoom-smoothness", v); }),
         kit::makeToggleRow(innerW,
-            "Frenar zoom al soltar Ctrl",
-            "Corta la inercia del zoom apenas sueltas Ctrl.",
+            tx("Frenar zoom al soltar Ctrl", "Stop zoom on Ctrl release"),
+            tx("Corta la inercia del zoom apenas sueltas Ctrl.",
+               "Stops zoom inertia as soon as you release Ctrl."),
             ss::fixEditorScroll(),
             [](bool v) { (void)Mod::get()->setSavedValue<bool>("smooth-scroll-fix-editor", v); }),
     });
@@ -133,7 +142,8 @@ void SmoothScrollConfigPopup::rebuild() {
     if (m_tab == 0) {
         items.push_back(menusCard);
         items.push_back(kit::makeHint(scrollW,
-            "En Avanzado: zoom suave y ajustes del editor de niveles."));
+            tx("En Avanzado: zoom suave y ajustes del editor de niveles.",
+               "In Advanced: smooth zoom and level editor settings.")));
         editorCard->removeAllChildren();
     } else {
         items.push_back(editorCard);

@@ -61,7 +61,8 @@ public:
 
     // Install / hot-load / hot-reload / unload
     KernelOpResult installFromDocument(PmodDocument doc, bool enableNow = true,
-                                       std::string const& storeId = "", bool isBuiltIn = false);
+                                       std::string const& storeId = "", bool isBuiltIn = false,
+                                       std::string const& localFile = {});
     KernelOpResult installFromJson(std::string_view jsonText, bool enableNow = true,
                                    std::string const& storeId = "");
     KernelOpResult importLocalFile(std::filesystem::path const& path, bool enableNow = true);

@@ -22,6 +22,7 @@
 #include "../features/capture/ui/CaptureAssetBrowserPopup.hpp"
 #include "../features/capture/services/FramebufferCapture.hpp"
 #include "../features/capture/services/CaptureDeathTracker.hpp"
+#include "../features/auto-preview/services/OffscreenLevelRenderer.hpp"
 
 #include "../utils/PlayerToggleHelper.hpp"
 #include "../utils/Localization.hpp"
@@ -763,35 +764,44 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
 
     $override
     bool init(GJGameLevel* level, bool dontCreateObjects) {
-        if (auto* gameManager = GameManager::get();
-            paimon::gameplayperf::isEnabled() && gameManager) {
-            m_fields->m_previousPerformanceMode = gameManager->m_performanceMode;
-            m_fields->m_previousAddGlow = gameManager->m_addGlow;
-            m_fields->m_performanceApplied = true;
-            if (paimon::gameplayperf::isOptionEnabled(
-                    paimon::gameplayperf::kNativeModeModuleId)) {
-                gameManager->m_performanceMode = true;
+        bool const offscreenRender = paimon::autopreview::OffscreenLevelRenderer::isRendering();
+        if (!offscreenRender) {
+            if (auto* gameManager = GameManager::get();
+                paimon::gameplayperf::isEnabled() && gameManager) {
+                m_fields->m_previousPerformanceMode = gameManager->m_performanceMode;
+                m_fields->m_previousAddGlow = gameManager->m_addGlow;
+                m_fields->m_performanceApplied = true;
+                if (paimon::gameplayperf::isOptionEnabled(
+                        paimon::gameplayperf::kNativeModeModuleId)) {
+                    gameManager->m_performanceMode = true;
+                }
+                if (paimon::gameplayperf::isOptionEnabled(
+                        paimon::gameplayperf::kGlowModuleId)) {
+                    gameManager->m_addGlow = false;
+                }
             }
-            if (paimon::gameplayperf::isOptionEnabled(
-                    paimon::gameplayperf::kGlowModuleId)) {
-                gameManager->m_addGlow = false;
-            }
-        }
 
-        AudioContextCoordinator::get().notifyGameplayStarted(level);
-        paimon::menumusic::SpotifyService::get().onEnterLevel();
+            AudioContextCoordinator::get().notifyGameplayStarted(level);
+            paimon::menumusic::SpotifyService::get().onEnterLevel();
+        }
 
         s_hideP1ForCapture = false;
         s_hideP2ForCapture = false;
         if (!PlayLayer::init(level, dontCreateObjects)) {
-            this->restorePerformanceMode();
+            if (!offscreenRender) this->restorePerformanceMode();
             return false;
         }
+        if (offscreenRender) return true;
         paimon::gameplayperf::setActive(m_fields->m_performanceApplied);
         if (m_fields->m_performanceApplied) {
             if (paimon::gameplayperf::isOptionActive(
                     paimon::gameplayperf::kBackgroundEffectsModuleId)) {
+#if defined(GEODE_IS_IOS)
+                this->m_bgEffectDisabled = true;
+                if (this->m_glitterParticles) this->m_glitterParticles->stopSystem();
+#else
                 this->toggleBGEffectVisibility(false);
+#endif
             }
             if (paimon::gameplayperf::isOptionActive(
                     paimon::gameplayperf::kGameplayEffectsModuleId)) {

@@ -26,10 +26,15 @@ public:
     }
 
     // runs inside the scheduler, so before the scene is visited and drawn.
-    void update(float) override {
+    void update(float dt) override {
         if (paimon::isRuntimeShuttingDown()) return;
+        m_watchAccum += dt;
+        if (m_watchAccum < 0.05f) return;
+        m_watchAccum = 0.f;
         watchPopups();
     }
+private:
+    float m_watchAccum = 0.f;
 };
 
 // after the other update targets, so popups they open this frame count.

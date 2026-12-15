@@ -1,5 +1,6 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "ExternalSongsPopup.hpp"
+#include "../../../utils/LocalAssetStore.hpp"
 
 #include "../services/MenuMusicLibrary.hpp"
 #include "../services/MenuMusicPlayer.hpp"
@@ -12,8 +13,6 @@
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GameManager.hpp>
-#include <Geode/binding/MusicDownloadManager.hpp>
-#include <Geode/binding/SongInfoObject.hpp>
 #include <Geode/ui/Notification.hpp>
 #include <Geode/utils/cocos.hpp>
 #include <Geode/utils/string.hpp>
@@ -52,6 +51,23 @@ bool ExternalSongsPopup::init(float width, float height) {
         "loop</c> songs, and <co>downloaded</c> Geometry Dash songs. Tap the <cg>play</c> "
         "button on a row to hear it, or <cy>Shuffle</c> to pick one at random.");
 
+    buildHeader();
+    buildList();
+
+    auto& library = MenuMusicLibrary::get();
+    WeakRef<ExternalSongsPopup> selfRef = this;
+    m_libToken = library.addListener([selfRef] {
+        if (auto self = selfRef.lock()) self->refreshSongs();
+    });
+    refreshSongs();
+    library.syncDownloadedSongsAsync();
+
+    return true;
+}
+
+void ExternalSongsPopup::refreshSongs() {
+    m_rows.clear();
+
     auto addUnique = [this](const std::string& path, const std::string& label,
                             const std::string& source) {
         for (auto& r : m_rows) if (r.path == path) return;
@@ -69,33 +85,15 @@ bool ExternalSongsPopup::init(float width, float height) {
         if (s.empty()) continue;
         addUnique(s, paimon::paths::toUtf8(std::filesystem::path(s).stem()), "menu-loop");
     }
-    if (auto* mdm = MusicDownloadManager::sharedState()) {
-        for (auto* song : CCArrayExt<SongInfoObject*>(mdm->getDownloadedSongs())) {
-            if (!song) continue;
-            if (mdm->isResourceSong(song->m_songID)) continue;
-            std::string songPath = mdm->pathForSong(song->m_songID);
-            if (songPath.empty()) continue;
-            std::error_code ec;
-            if (!std::filesystem::exists(songPath, ec) || ec) continue;
-            auto ext = geode::utils::string::toLower(
-                paimon::paths::toUtf8(std::filesystem::path(songPath).extension()));
-            if (ext != ".mp3" && ext != ".ogg" && ext != ".wav" &&
-                ext != ".flac" && ext != ".oga" && ext != ".m4a") continue;
-            std::string label = song->m_songName.empty()
-                ? paimon::paths::toUtf8(std::filesystem::path(songPath).stem())
-                : std::string(song->m_songName);
-            addUnique(songPath, label, "downloaded");
-        }
-    }
 
-    buildHeader();
-    buildList();
     rebuildList();
-
-    return true;
 }
 
 void ExternalSongsPopup::onExit() {
+    if (m_libToken) {
+        MenuMusicLibrary::get().removeListener(m_libToken);
+        m_libToken = 0;
+    }
     if (m_searchBar) {
         m_searchBar->setCallback(nullptr);
     }
@@ -293,10 +291,10 @@ void ExternalSongsPopup::onPlayTapped(CCObject* sender) {
 
 void ExternalSongsPopup::playSongPath(const std::string& path) {
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec) || ec) {
+    if (!std::filesystem::exists(paimon::assets::pathFromUtf8(path), ec) || ec) {
         Notification::create(
             fmt::format("File not found: {}",
-                paimon::paths::toUtf8(std::filesystem::path(path).filename())),
+                paimon::paths::toUtf8(paimon::assets::pathFromUtf8(path).filename())),
             NotificationIcon::Error)->show();
         return;
     }

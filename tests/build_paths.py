@@ -14,10 +14,17 @@ def build_directory(explicit=None):
     configured = os.environ.get("PAIMBNAILS_BUILD_DIR")
     if configured:
         return build_directory(configured)
+    candidates = []
     for name in ("build-clang", "build-win", "build"):
         candidate = ROOT / name
-        if (candidate / "CMakeCache.txt").is_file():
-            return candidate
+        cache = candidate / "CMakeCache.txt"
+        if cache.is_file():
+            candidates.append((cache.stat().st_mtime, candidate))
+    if candidates:
+        # Prefer the most recently configured build (stale build dirs can hold
+        # a different bindings revision than the one pinned in CMakeLists).
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
     raise FileNotFoundError("Configure a build or pass --build-dir before auditing generated bindings")
 
 

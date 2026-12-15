@@ -8,9 +8,10 @@
 #endif
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
-#include "../../../utils/SpriteHelper.hpp"
-#include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
+#include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/Geode.hpp>
 #include <algorithm>
@@ -20,6 +21,8 @@ using namespace cocos2d;
 
 namespace paimon::quickhub {
 namespace {
+
+using paimon::loc::tx;
 
 constexpr float kPopupW = 440.f;
 constexpr float kPopupH = 336.f;
@@ -72,21 +75,35 @@ bool RadialConfigPopup::init() {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
 
-    this->setTitle("Configurar Quick Hub");
+    this->setTitle(tx("Configurar Quick Hub", "Configure Quick Hub"));
     this->addCorners();
-    this->addInfoButton("Configurar Quick Hub",
-        "Arma tu rueda radial de accesos rapidos.\n\n"
-        "<cy>Activos</c> es lo que sale en la rueda; <cj>Añadir</c> lista lo disponible. "
-        "Usa las flechas para ordenar, el <co>+</c> para añadir y la papelera para quitar. "
+    this->addInfoButton(tx("Configurar Quick Hub", "Configure Quick Hub"),
+        tx(
+            "Arma tu rueda radial de accesos rapidos.\n\n"
+            "<cy>Activos</c> es lo que sale en la rueda; <cj>Añadir</c> lista lo disponible. "
+            "Usa las flechas para ordenar, el <co>+</c> para añadir y la papelera para quitar. "
 #if defined(GEODE_IS_MOBILE)
-        "Manten pulsado en cualquier boton del juego para crear un acceso.\n\n"
-        "Elige el <cy>gesto en Gestos (Manager Cut)</c> y la <cy>duracion</c> de la pulsacion. "
+            "Manten pulsado en cualquier boton del juego para crear un acceso.\n\n"
+            "Elige el <cy>gesto en Gestos (Manager Cut)</c> y la <cy>duracion</c> de la pulsacion. "
 #else
-        "Haz <cg>click derecho</c> en cualquier boton del juego para crear un acceso.\n\n"
-        "Elige el <cy>boton para mantener</c> y la <cy>duracion</c> de la pulsacion. "
+            "Haz <cg>click derecho</c> en cualquier boton del juego para crear un acceso.\n\n"
+            "Elige el <cy>boton para mantener</c> y la <cy>duracion</c> de la pulsacion. "
 #endif
-        "Un toque corto cancela la apertura. Estos ajustes se aplican al cambiarlos.\n\n"
-        "<cg>Guardar</c> aplica los cambios; <cr>Reset</c> vuelve a los valores por defecto.");
+            "Un toque corto cancela la apertura. Estos ajustes se aplican al cambiarlos.\n\n"
+            "<cg>Guardar</c> aplica los cambios; <cr>Reset</c> vuelve a los valores por defecto.",
+            "Build your quick-access radial wheel.\n\n"
+            "<cy>Active</c> shows what appears on the wheel; <cj>Add</c> lists available items. "
+            "Use the arrows to reorder, <co>+</c> to add, and the trash icon to remove. "
+#if defined(GEODE_IS_MOBILE)
+            "Press and hold any game button to create a shortcut.\n\n"
+            "Choose the <cy>gesture in Gestures (Manager Cut)</c> and the hold <cy>duration</c>. "
+#else
+            "<cg>Right-click</c> any game button to create a shortcut.\n\n"
+            "Choose the <cy>hold button</c> and the hold <cy>duration</c>. "
+#endif
+            "A short tap cancels opening. These settings apply immediately.\n\n"
+            "<cg>Save</c> applies changes; <cr>Reset</c> restores defaults."
+        ));
 
     namespace ui = paimon::ui;
     auto size = m_mainLayer->getContentSize();
@@ -94,11 +111,13 @@ bool RadialConfigPopup::init() {
 
 #if defined(GEODE_IS_MOBILE)
     auto* subtitle = ui::makeText(
-        "Manten pulsado un boton del juego para añadirlo o abre Gestos.",
+        tx("Manten pulsado un boton del juego para añadirlo o abre Gestos.",
+           "Hold any game button to add it or open Gestures."),
         size.width - 60.f, 0.5f, ui::palette::muted, kCCTextAlignmentCenter);
 #else
     auto* subtitle = ui::makeText(
-        "Click derecho en cualquier boton del juego para añadirlo aqui.",
+        tx("Click derecho en cualquier boton del juego para añadirlo aqui.",
+           "Right-click any game button to add it here."),
         size.width - 60.f, 0.5f, ui::palette::muted, kCCTextAlignmentCenter);
 #endif
     subtitle->setPosition({size.width / 2.f, size.height - 38.f});
@@ -119,15 +138,15 @@ bool RadialConfigPopup::init() {
     m_mainLayer->addChild(m_countLabel, 2);
 
     auto* holdRow = paimon::configkit::makeToggleRow(kPreviewSize + 8.f,
-        "Abrir al mantener",
-        "Usa el boton elegido.",
+        tx("Abrir al mantener", "Hold to open"),
+        tx("Usa el boton elegido.", "Uses the chosen button."),
         QuickHubManager::isHoldCtrlEnabled(),
         [](bool v) { QuickHubManager::setHoldCtrlEnabled(v); });
     holdRow->setPosition({kPreviewCx - (kPreviewSize + 8.f) / 2.f, 72.f});
     m_mainLayer->addChild(holdRow, 2);
 
     auto* timeRow = paimon::configkit::makeSliderRow(kPreviewSize + 8.f,
-        "Duracion",
+        tx("Duracion", "Duration"),
         "",
         static_cast<double>(QuickHubManager::holdSeconds()),
         static_cast<double>(QuickHubManager::kHoldSecondsMin),
@@ -139,7 +158,9 @@ bool RadialConfigPopup::init() {
 
 #if defined(GEODE_IS_MOBILE)
     auto* buttonRow = paimon::configkit::makeButtonRow(kListW,
-        "Gesto para abrir", "Configura el gesto en Manager Cut.", "Gestos",
+        tx("Gesto para abrir", "Gesture to open"),
+        tx("Configura el gesto en Manager Cut.", "Configure the gesture in Manager Cut."),
+        tx("Gestos", "Gestures"),
         [] {
             if (auto* p = paimon::keybinds::ManagerCutPopup::create(
                     paimon::keybinds::ManagerCutPopup::Mode::Gestures)) {
@@ -162,13 +183,13 @@ bool RadialConfigPopup::init() {
         }
     }
     auto* buttonRow = paimon::configkit::makeSelectRow(kListW,
-        "Boton para mantener", "", std::move(buttonNames), selectedButton,
+        tx("Boton para mantener", "Hold button"), "", std::move(buttonNames), selectedButton,
         [](int index) { QuickHubManager::setHoldButton(QuickHubManager::holdButtonOptions().at(index)); });
 #endif
     buttonRow->setPosition({kListX, 226.f});
     m_mainLayer->addChild(buttonRow, 2);
 
-    auto* tabs = paimon::configkit::makeTabBar(kListW, {"Activos", "Añadir"}, m_tab,
+    auto* tabs = paimon::configkit::makeTabBar(kListW, {tx("Activos", "Active"), tx("Añadir", "Add")}, m_tab,
         [this](int index) { this->setTab(index); });
     tabs->setPosition({kListX, kListY + kListH + 6.f});
     m_mainLayer->addChild(tabs, 2);
@@ -187,7 +208,7 @@ bool RadialConfigPopup::init() {
         ui::Btn::Red, 0.f, 0.6f);
     m_buttonMenu->addChildAtPosition(resetBtn, Anchor::BottomRight, ccp(-138.f, 18.f));
 
-    auto* saveBtn = ui::makeButton("Guardar", [this] { this->onSave(nullptr); },
+    auto* saveBtn = ui::makeButton(tx("Guardar", "Save"), [this] { this->onSave(nullptr); },
         ui::Btn::Green, 0.f, 0.6f);
     m_buttonMenu->addChildAtPosition(saveBtn, Anchor::BottomRight, ccp(-58.f, 18.f));
 
@@ -209,7 +230,7 @@ void RadialConfigPopup::rebuildPreview() {
     int count = static_cast<int>(m_activeIds.size());
     if (m_countLabel) {
         m_countLabel->setString(
-            fmt::format("{} de {} botones", count, MAX_RADIAL_OPTIONS).c_str());
+            fmt::format(fmt::runtime(tx("{} de {} botones", "{} of {} buttons")), count, MAX_RADIAL_OPTIONS).c_str());
     }
 
     // same geometry as the real wheel, scaled down.
@@ -224,7 +245,7 @@ void RadialConfigPopup::rebuildPreview() {
     }
 
     if (count == 0) {
-        auto* empty = CCLabelBMFont::create("Vacio", "chatFont.fnt");
+        auto* empty = CCLabelBMFont::create(tx("Vacio", "Empty"), "chatFont.fnt");
         empty->setScale(0.4f);
         empty->setColor({150, 155, 170});
         m_previewNode->addChild(empty, 3);
@@ -292,8 +313,8 @@ void RadialConfigPopup::rebuildList() {
 
     if (rows.empty()) {
         auto* empty = CCLabelBMFont::create(
-            m_tab == 0 ? "Añade botones desde la otra pestaña"
-                       : "Todo esta ya en la rueda",
+            m_tab == 0 ? tx("Añade botones desde la otra pestaña", "Add buttons from the other tab")
+                       : tx("Todo esta ya en la rueda", "Everything is already on the wheel"),
             "chatFont.fnt");
         empty->setColor({150, 155, 170});
         empty->limitLabelWidth(kListW - 24.f, 0.42f, 0.2f);
@@ -441,7 +462,7 @@ void RadialConfigPopup::onRemoveOption(int idx) {
     if (idx < 0 || idx >= static_cast<int>(m_activeIds.size())) return;
 
     if (m_activeIds.size() <= 1) {
-        PaimonNotify::show("Necesitas al menos 1 opcion.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Necesitas al menos 1 opcion.", "You need at least 1 option."), NotificationIcon::Warning);
         return;
     }
 
@@ -453,7 +474,7 @@ void RadialConfigPopup::onRemoveOption(int idx) {
 void RadialConfigPopup::onAddOption(std::string const& id) {
     if (std::ranges::find(m_activeIds, id) != m_activeIds.end()) return;
     if (static_cast<int>(m_activeIds.size()) >= MAX_RADIAL_OPTIONS) {
-        std::string message = fmt::format("Maximo {} opciones.", MAX_RADIAL_OPTIONS);
+        std::string message = fmt::format(fmt::runtime(tx("Maximo {} opciones.", "Maximum {} options.")), MAX_RADIAL_OPTIONS);
         PaimonNotify::show(message.c_str(), NotificationIcon::Warning);
         return;
     }
@@ -481,9 +502,9 @@ void RadialConfigPopup::onDeleteCustom(std::string const& id) {
     if (!saved) return;
 
     geode::createQuickPopup(
-        "Borrar boton",
-        fmt::format("Quitar <cy>{}</c> del Quick Hub para siempre?", saved->name),
-        "Cancelar", "Borrar",
+        tx("Borrar boton", "Delete button"),
+        fmt::format(fmt::runtime(tx("Quitar <cy>{}</c> del Quick Hub para siempre?", "Remove <cy>{}</c> from Quick Hub permanently?")), saved->name),
+        tx("Cancelar", "Cancel"), tx("Borrar", "Delete"),
         [this, id](auto*, bool confirmed) {
             if (!confirmed) return;
             QuickHubManager::get().deleteCustomButton(id);
@@ -495,7 +516,7 @@ void RadialConfigPopup::onDeleteCustom(std::string const& id) {
 
 void RadialConfigPopup::onSave(CCObject*) {
     QuickHubManager::get().setActiveOptions(m_activeIds);
-    PaimonNotify::show("Quick Hub guardado!", NotificationIcon::Success);
+    PaimonNotify::show(tx("Quick Hub guardado!", "Quick Hub saved!"), NotificationIcon::Success);
     this->keyBackClicked();
 }
 
@@ -503,7 +524,7 @@ void RadialConfigPopup::onReset(CCObject*) {
     m_activeIds = getDefaultRadialOrder();
     rebuildList();
     rebuildPreview();
-    PaimonNotify::show("Restaurado a valores por defecto.", NotificationIcon::Success);
+    PaimonNotify::show(tx("Restaurado a valores por defecto.", "Restored to defaults."), NotificationIcon::Success);
 }
 
 } // namespace paimon::quickhub

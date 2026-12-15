@@ -44,7 +44,7 @@ struct CapturedBody {
     BodyMaterial material;
     NativeBodySettings native;
     int exactGroup = 0;
-    std::vector<geode::WeakRef<GameObject>> objects;
+    std::vector<paimon::SafeNodeHandle<GameObject>> objects;
     std::vector<ObjectMaterial> materials;
 };
 

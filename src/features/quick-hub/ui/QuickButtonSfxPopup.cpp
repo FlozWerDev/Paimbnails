@@ -5,6 +5,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <algorithm>
@@ -13,6 +14,8 @@
 using namespace geode::prelude;
 
 namespace paimon::quickhub {
+
+using paimon::loc::tx;
 
 QuickButtonSfxPopup* QuickButtonSfxPopup::create(
     CustomQuickButton* target, std::function<void()> onChanged) {
@@ -52,15 +55,20 @@ void QuickButtonSfxPopup::onExit() {
 bool QuickButtonSfxPopup::init() {
     if (!PaimonPopup::init(400.f, 330.f)) return false;
     paimon::markDynamicPopup(this);
-    this->setTitle("Sonido del boton");
+    this->setTitle(tx("Sonido del boton", "Button sound"));
     this->addCorners();
-    this->addInfoButton("Sonido del boton",
-        "Elige que suena al pulsar el boton rapido.\n\n"
-        "<cy>No</c> usa el sonido original; <cj>Juego</c> un ogg del juego por nombre; "
-        "<cj>Online</c> un ID de la libreria de SFX; <cj>Archivo</c> un mp3/ogg/wav/flac "
-        "tuyo.\n\n"
-        "Ajusta <co>volumen, velocidad, recorte y fundidos</c>, o usa un preajuste. "
-        "<cg>Probar</c> reproduce el resultado.");
+    this->addInfoButton(tx("Sonido del boton", "Button sound"),
+        tx("Elige que suena al pulsar el boton rapido.\n\n"
+           "<cy>No</c> usa el sonido original; <cj>Juego</c> un ogg del juego por nombre; "
+           "<cj>Online</c> un ID de la libreria de SFX; <cj>Archivo</c> un mp3/ogg/wav/flac "
+           "tuyo.\n\n"
+           "Ajusta <co>volumen, velocidad, recorte y fundidos</c>, o usa un preajuste. "
+           "<cg>Probar</c> reproduce el resultado.",
+           "Choose what plays when pressing the quick button.\n\n"
+           "<cy>None</c> uses the original sound; <cj>Game</c> plays a game ogg by name; "
+           "<cj>Online</c> uses an SFX library ID; <cj>File</c> uses your own mp3/ogg/wav/flac.\n\n"
+           "Adjust <co>volume, speed, trim, and fades</c>, or use a preset. "
+           "<cg>Test</c> previews the result."));
 
     namespace ui = paimon::ui;
     auto size = m_mainLayer->getContentSize();
@@ -80,18 +88,18 @@ bool QuickButtonSfxPopup::init() {
     m_ctx->setPosition({0.f, 0.f});
     m_mainLayer->addChild(m_ctx, 2);
 
-    struct Src { char const* label; QuickButtonSfxKind kind; };
+    struct Src { char const* es; char const* en; QuickButtonSfxKind kind; };
     static const Src sources[] = {
-        {"No", QuickButtonSfxKind::None},
-        {"Juego", QuickButtonSfxKind::Game},
-        {"Online", QuickButtonSfxKind::Online},
-        {"Archivo", QuickButtonSfxKind::File},
+        {"No",      "None",   QuickButtonSfxKind::None},
+        {"Juego",   "Game",   QuickButtonSfxKind::Game},
+        {"Online",  "Online", QuickButtonSfxKind::Online},
+        {"Archivo", "File",   QuickButtonSfxKind::File},
     };
     float sx = cx - 141.f;
     for (auto const& src : sources) {
         bool selected = static_cast<QuickButtonSfxKind>(m_target->sfxKind) == src.kind;
         auto kind = src.kind;
-        auto* item = makeMiniButton(src.label, selected, [this, kind] {
+        auto* item = makeMiniButton(tx(src.es, src.en), selected, [this, kind] {
             syncInputs();
             m_target->sfxKind = static_cast<int>(kind);
             changed();
@@ -123,14 +131,14 @@ bool QuickButtonSfxPopup::init() {
         m_menu->addChild(plus);
     };
 
-    addCap("Volumen", 24.f, 168.f);
+    addCap(tx("Volumen", "Volume"), 24.f, 168.f);
     addValue(m_volValue, cx + 40.f, 168.f);
     addStepper(168.f, cx + 40.f, [this](int d) {
         m_target->sfxVolume = std::clamp(m_target->sfxVolume + d * 0.05f, 0.f, 1.f);
         changed();
     });
 
-    addCap("Velocidad", 24.f, 146.f);
+    addCap(tx("Velocidad", "Speed"), 24.f, 146.f);
     addValue(m_speedValue, cx + 40.f, 146.f);
     addStepper(146.f, cx + 40.f, [this](int d) {
         m_target->sfxSpeed = std::clamp(m_target->sfxSpeed + d * 0.05f, 0.4f, 2.5f);
@@ -148,25 +156,25 @@ bool QuickButtonSfxPopup::init() {
         item->setPosition({x, 124.f});
         m_menu->addChild(item);
     };
-    addPreset("Suave", cx - 80.f, 0.6f, 0.9f, 150, 200);
+    addPreset(tx("Suave", "Soft"), cx - 80.f, 0.6f, 0.9f, 150, 200);
     addPreset("Normal", cx, 1.f, 1.f, 0, 0);
-    addPreset("Impacto", cx + 80.f, 1.f, 1.25f, 0, 0);
+    addPreset(tx("Impacto", "Punch"), cx + 80.f, 1.f, 1.25f, 0, 0);
 
-    addCap("Inicio", 24.f, 102.f);
+    addCap(tx("Inicio", "Start"), 24.f, 102.f);
     addValue(m_startValue, cx - 40.f, 102.f);
     addStepper(102.f, cx - 40.f, [this](int d) {
         m_target->sfxStartMs = std::max(0, m_target->sfxStartMs + d * 100);
         changed();
     });
 
-    addCap("Fin (0=todo)", 200.f, 102.f);
+    addCap(tx("Fin (0=todo)", "End (0=full)"), 200.f, 102.f);
     addValue(m_endValue, cx + 116.f, 102.f);
     addStepper(102.f, cx + 116.f, [this](int d) {
         m_target->sfxEndMs = std::max(0, m_target->sfxEndMs + d * 100);
         changed();
     });
 
-    addCap("Fundido in/out", 24.f, 80.f);
+    addCap(tx("Fundido in/out", "Fade in/out"), 24.f, 80.f);
     addValue(m_fadeValue, cx - 40.f, 80.f);
     {
         auto* minus = makeMiniButton("-", false, [this] {
@@ -190,17 +198,17 @@ bool QuickButtonSfxPopup::init() {
     m_durLabel->setPosition({cx, 60.f});
     m_mainLayer->addChild(m_durLabel, 2);
 
-    auto* testBtn = ui::makeButton("Probar", [this] {
+    auto* testBtn = ui::makeButton(tx("Probar", "Test"), [this] {
         syncInputs();
         if (!playQuickButtonSfx(*m_target)) {
-            PaimonNotify::show("Sin sonido: elige o descarga primero.", NotificationIcon::Warning);
+            PaimonNotify::show(tx("Sin sonido: elige o descarga primero.", "No sound: choose or download first."), NotificationIcon::Warning);
         }
         refresh();
     }, ui::Btn::Cyan, 0.f, 0.55f, "bigFont.fnt");
     testBtn->setPosition({cx - 70.f, 32.f});
     m_menu->addChild(testBtn);
 
-    auto* doneBtn = ui::makeButton("Listo", [this] {
+    auto* doneBtn = ui::makeButton(tx("Listo", "Done"), [this] {
         syncInputs();
         this->keyBackClicked();
     }, ui::Btn::Green, 0.f, 0.6f);
@@ -228,41 +236,45 @@ void QuickButtonSfxPopup::refresh() {
     auto kind = static_cast<QuickButtonSfxKind>(m_target->sfxKind);
 
     if (kind == QuickButtonSfxKind::None) {
-        auto* hint = CCLabelBMFont::create("Suena el sonido original del juego.", "chatFont.fnt");
+        auto* hint = CCLabelBMFont::create(tx("Suena el sonido original del juego.", "Plays the original game sound."), "chatFont.fnt");
         hint->setScale(0.45f);
         hint->setPosition({cx, 236.f});
         m_ctx->addChild(hint);
     } else if (kind == QuickButtonSfxKind::Game) {
         m_gameInput = TextInput::create(240.f / 0.8f, "explode_11.ogg", "chatFont.fnt");
-        m_gameInput->setCommonFilter(CommonFilter::Text);
-        m_gameInput->setMaxCharCount(64);
-        m_gameInput->setString(m_target->sfxPath);
-        m_gameInput->setScale(0.8f);
-        m_gameInput->setPosition({cx, 244.f});
-        m_ctx->addChild(m_gameInput);
-        auto* hint = CCLabelBMFont::create("Nombre del ogg del juego", "chatFont.fnt");
+        if (m_gameInput) {
+            m_gameInput->setCommonFilter(CommonFilter::Text);
+            m_gameInput->setMaxCharCount(64);
+            m_gameInput->setString(m_target->sfxPath);
+            m_gameInput->setScale(0.8f);
+            m_gameInput->setPosition({cx, 244.f});
+            m_ctx->addChild(m_gameInput);
+        }
+        auto* hint = CCLabelBMFont::create(tx("Nombre del ogg del juego", "Game ogg filename"), "chatFont.fnt");
         hint->setScale(0.38f);
         hint->setColor({150, 160, 185});
         hint->setPosition({cx, 222.f});
         m_ctx->addChild(hint);
     } else if (kind == QuickButtonSfxKind::Online) {
-        m_onlineInput = TextInput::create(140.f / 0.8f, "ID de SFX", "chatFont.fnt");
-        m_onlineInput->setCommonFilter(CommonFilter::Uint);
-        m_onlineInput->setMaxCharCount(10);
-        m_onlineInput->setString(m_target->sfxId > 0 ? std::to_string(m_target->sfxId) : "");
-        m_onlineInput->setScale(0.8f);
-        m_onlineInput->setPosition({cx - 60.f, 244.f});
-        m_ctx->addChild(m_onlineInput);
-        auto* dl = makeMiniButton("Probar", false, [this] {
+        m_onlineInput = TextInput::create(140.f / 0.8f, tx("ID de SFX", "SFX ID"), "chatFont.fnt");
+        if (m_onlineInput) {
+            m_onlineInput->setCommonFilter(CommonFilter::Uint);
+            m_onlineInput->setMaxCharCount(10);
+            m_onlineInput->setString(m_target->sfxId > 0 ? std::to_string(m_target->sfxId) : "");
+            m_onlineInput->setScale(0.8f);
+            m_onlineInput->setPosition({cx - 60.f, 244.f});
+            m_ctx->addChild(m_onlineInput);
+        }
+        auto* dl = makeMiniButton(tx("Probar", "Test"), false, [this] {
             syncInputs();
             if (!playQuickButtonSfx(*m_target)) {
-                PaimonNotify::show("Descargando o sin ID...", NotificationIcon::Warning);
+                PaimonNotify::show(tx("Descargando o sin ID...", "Downloading or missing ID..."), NotificationIcon::Warning);
             }
             refresh();
         });
         dl->setPosition({cx + 90.f, 244.f});
         m_dynMenu->addChild(dl);
-        auto* hint = CCLabelBMFont::create("ID de la libreria de SFX", "chatFont.fnt");
+        auto* hint = CCLabelBMFont::create(tx("ID de la libreria de SFX", "SFX library ID"), "chatFont.fnt");
         hint->setScale(0.38f);
         hint->setColor({150, 160, 185});
         hint->setPosition({cx, 222.f});
@@ -270,11 +282,12 @@ void QuickButtonSfxPopup::refresh() {
     } else {
         std::string name = fileNameOf(m_target->sfxPath);
         auto* pick = makeMiniButton(
-            name.empty() ? "Elegir mp3/ogg/wav" : "Cambiar archivo", false, [this] { onChooseAudio(); });
+            name.empty() ? tx("Elegir mp3/ogg/wav", "Choose mp3/ogg/wav") : tx("Cambiar archivo", "Change file"),
+            false, [this] { onChooseAudio(); });
         pick->setPosition({cx - 70.f, 244.f});
         m_dynMenu->addChild(pick);
         m_fileLabel = CCLabelBMFont::create(
-            name.empty() ? "Sin archivo" : name.c_str(), "chatFont.fnt");
+            name.empty() ? tx("Sin archivo", "No file") : name.c_str(), "chatFont.fnt");
         m_fileLabel->setScale(0.42f);
         m_fileLabel->limitLabelWidth(150.f, 0.42f, 0.2f);
         m_fileLabel->setPosition({cx + 80.f, 244.f});
@@ -305,8 +318,10 @@ void QuickButtonSfxPopup::refresh() {
         m_startValue->setString(fmt::format("{}ms", m_target->sfxStartMs).c_str());
     }
     if (m_endValue) {
-        m_endValue->setString(
-            m_target->sfxEndMs <= 0 ? "todo" : fmt::format("{}ms", m_target->sfxEndMs).c_str());
+        std::string endText = m_target->sfxEndMs <= 0
+            ? std::string(tx("todo", "full"))
+            : fmt::format("{}ms", m_target->sfxEndMs);
+        m_endValue->setString(endText.c_str());
     }
     if (m_fadeValue) {
         m_fadeValue->setString(
@@ -325,21 +340,22 @@ void QuickButtonSfxPopup::updateDuration() {
         probe.sfxId = std::max(0, utils::numFromString<int>(
             std::string(m_onlineInput->getString())).unwrapOr(0));
     }
-    std::string path = resolveQuickButtonSfxPath(probe);
+    std::string path = resolveQuickButtonSfxPath(probe, false);
     if (path.empty()) {
-        m_durLabel->setString("Sin archivo");
+        m_durLabel->setString(tx("Sin archivo", "No file"));
         return;
     }
     unsigned int ms = 0;
     if (!probeQuickButtonSfxDuration(path, &ms) || ms == 0) {
-        m_durLabel->setString("No se pudo leer");
+        m_durLabel->setString(tx("No se pudo leer", "Could not read"));
         return;
     }
     int start = std::max(0, probe.sfxStartMs);
     int end = probe.sfxEndMs > start ? probe.sfxEndMs : static_cast<int>(ms);
     if (end > static_cast<int>(ms)) end = static_cast<int>(ms);
     m_durLabel->setString(
-        fmt::format("Dura {:.1f}s - suena {:.1f}s", ms / 1000.f, (end - start) / 1000.f).c_str());
+        fmt::format(fmt::runtime(tx("Dura {:.1f}s - suena {:.1f}s", "Length {:.1f}s - plays {:.1f}s")),
+                    ms / 1000.f, (end - start) / 1000.f).c_str());
 }
 
 void QuickButtonSfxPopup::onChooseAudio() {
@@ -360,12 +376,12 @@ void QuickButtonSfxPopup::importAudio(std::filesystem::path const& src) {
         src, quickHubSfxDir(), stem,
         [](std::filesystem::path const& srcPath, std::string const& destStr) {
             if (!isQuickHubAudioFile(srcPath)) {
-                PaimonNotify::show("Usa mp3, ogg, wav o flac.", NotificationIcon::Warning);
+                PaimonNotify::show(tx("Usa mp3, ogg, wav o flac.", "Use mp3, ogg, wav, or flac."), NotificationIcon::Warning);
                 return false;
             }
             unsigned int ms = 0;
             if (!probeQuickButtonSfxDuration(destStr, &ms) || ms == 0) {
-                PaimonNotify::show("FMOD no pudo abrir ese audio.", NotificationIcon::Error);
+                PaimonNotify::show(tx("FMOD no pudo abrir ese audio.", "FMOD could not open that audio."), NotificationIcon::Error);
                 return false;
             }
             return true;

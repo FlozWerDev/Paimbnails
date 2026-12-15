@@ -2,11 +2,17 @@
 #include "../../core/RuntimeLifecycle.hpp"
 #include "../../core/Settings.hpp"
 #include "../../core/modules/ModuleRegistry.hpp"
+#include "../../utils/Localization.hpp"
 #include "../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/CCScrollLayerExt.hpp>
+#include <Geode/binding/CCTextInputNode.hpp>
+#include <Geode/binding/EndLevelLayer.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
+#include <Geode/binding/PauseLayer.hpp>
 #include <Geode/binding/PlayLayer.hpp>
+#include <Geode/binding/RetryLevelLayer.hpp>
+#include <Geode/ui/TextInput.hpp>
 #include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <Geode/ui/Button.hpp>
@@ -62,8 +68,22 @@ CCNode* hoverVisualOf(CCNode* node) {
 // sortAllChildren() during CCScheduler::update().
 CCNode* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
     if (!node || --budget < 0 || !node->isVisible() || !node->isRunning()) return nullptr;
+    if (auto* play = typeinfo_cast<PlayLayer*>(node)) {
+        auto* children = play->getChildren();
+        if (!children) return nullptr;
+        for (int i = static_cast<int>(children->count()) - 1; i >= 0; --i) {
+            auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(static_cast<unsigned int>(i)));
+            if (!child || !child->isVisible()) continue;
+            if (!typeinfo_cast<EndLevelLayer*>(child) && !typeinfo_cast<RetryLevelLayer*>(child) &&
+                !typeinfo_cast<PauseLayer*>(child) && !typeinfo_cast<FLAlertLayer*>(child)) continue;
+            bool childBlocked = false;
+            if (auto* found = hit(child, point, budget, childBlocked)) return found;
+            if (childBlocked) { blocked = true; return nullptr; }
+        }
+        return nullptr;
+    }
     if (node->getID() == "custom-hover-popup"_spr ||
-        typeinfo_cast<PlayLayer*>(node) || typeinfo_cast<LevelEditorLayer*>(node) ||
+        typeinfo_cast<LevelEditorLayer*>(node) ||
         typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<geode::Label*>(node) ||
         typeinfo_cast<CCParticleSystem*>(node)) {
         return nullptr;
@@ -98,22 +118,28 @@ CCNode* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
     };
 
     auto const count = children->count();
-    std::vector<ChildOrder> ordered;
-    ordered.reserve(count);
-    for (unsigned int i = 0; i < count; ++i) {
+    ChildOrder inlineOrder[32];
+    std::vector<ChildOrder> heapOrder;
+    ChildOrder* ordered = inlineOrder;
+    if (count > 32) {
+        heapOrder.resize(count);
+        ordered = heapOrder.data();
+    }
+    size_t orderedCount = 0;
+    for (unsigned int i = 0; i < count && orderedCount < (count > 32 ? count : 32); ++i) {
         if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
-            ordered.push_back({child, child->getZOrder(), child->getOrderOfArrival()});
+            ordered[orderedCount++] = {child, child->getZOrder(), child->getOrderOfArrival()};
         }
     }
 
-    if (ordered.size() > 1) {
-        std::sort(ordered.begin(), ordered.end(), [](ChildOrder const& a, ChildOrder const& b) {
+    if (orderedCount > 1) {
+        std::sort(ordered, ordered + orderedCount, [](ChildOrder const& a, ChildOrder const& b) {
             if (a.zOrder != b.zOrder) return a.zOrder < b.zOrder;
             return a.arrival < b.arrival;
         });
     }
 
-    for (size_t i = ordered.size(); i > 0; --i) {
+    for (size_t i = orderedCount; i > 0; --i) {
         auto* child = ordered[i - 1].node;
         bool childBlocked = false;
         if (auto* found = hit(child, point, budget, childBlocked)) {
@@ -398,9 +424,25 @@ void init() {
             data.action != KeyboardInputData::Action::Press) {
             return false;
         }
+        auto focusedTextInput = [](auto&& self, CCNode* root) -> bool {
+            if (!root || !root->isRunning()) return false;
+            if (auto* input = typeinfo_cast<geode::TextInput*>(root); input && input->isFocused()) return true;
+            if (auto* legacy = typeinfo_cast<CCTextInputNode*>(root); legacy && legacy->m_selected) return true;
+            auto* kids = root->getChildren();
+            if (!kids) return false;
+            for (unsigned int i = 0; i < kids->count(); ++i) {
+                if (self(self, typeinfo_cast<CCNode*>(kids->objectAtIndex(i)))) return true;
+            }
+            return false;
+        };
+        auto* director = CCDirector::get();
+        auto* scene = director ? director->getRunningScene() : nullptr;
+        if (scene && focusedTextInput(focusedTextInput, scene)) return false;
         if (data.key == KEY_Escape && Manager::get().picking) {
             Manager::get().picking = false;
-            Notification::create("Seleccion de hover cancelada", NotificationIcon::Info)->show();
+            Notification::create(
+                paimon::loc::tx("Seleccion de hover cancelada", "Hover selection cancelled"),
+                NotificationIcon::Info)->show();
             return true;
         }
         if (!allowed() || data.key != KEY_D ||
@@ -413,7 +455,9 @@ void init() {
         }
         if (auto* item = under(geode::cocos::getMousePos())) {
             Manager::get().group(Manager::get().resolve(buttonKey(item)));
-            Notification::create("Hover: todos vinculados", NotificationIcon::Success)->show();
+            Notification::create(
+                paimon::loc::tx("Hover: todos vinculados", "Hover: all linked"),
+                NotificationIcon::Success)->show();
             return true;
         }
         return false;

@@ -5,6 +5,7 @@
 #include "../../../utils/AccountVerifier.hpp"
 #include "../../../utils/Base64.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/WebHelper.hpp"
 
@@ -19,6 +20,8 @@ using namespace geode::prelude;
 
 namespace paimon::twitch {
 namespace {
+
+using paimon::loc::tx;
 
 VerificationIdentity currentIdentity() {
     auto account = AccountVerifier::get().verify();
@@ -87,7 +90,7 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
                     ? matjson::parse(body.substr(jsonStart))
                     : matjson::parse(body);
                 if (!ok || !json || !json.unwrap().isObject()) {
-                    callback({false, {}, {}, "No se pudo generar el codigo. Reintenta en unos momentos.", {}});
+                    callback({false, {}, {}, tx("No se pudo generar el codigo. Reintenta en unos momentos.", "Could not generate the code. Please try again in a moment."), {}});
                     return;
                 }
                 auto const& value = json.unwrap();
@@ -96,11 +99,11 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
                 if (challengeToken.empty()) {
                     auto const serverErr = value["error"].asString().unwrapOr("");
                     if (code == "RATE_LIMITED") {
-                        callback({false, {}, {}, "Demasiados intentos seguidos. Espera un momento.", {}});
+                        callback({false, {}, {}, tx("Demasiados intentos seguidos. Espera un momento.", "Too many attempts. Please wait a moment."), {}});
                         return;
                     }
                     callback({false, {}, {},
-                        serverErr.empty() ? "Falta el desafio del servidor. Genera un codigo nuevo." : serverErr, {}});
+                        serverErr.empty() ? std::string(tx("Falta el desafio del servidor. Genera un codigo nuevo.", "Server challenge missing. Generate a new code.")) : serverErr, {}});
                     return;
                 }
                 callback({value["success"].asBool().unwrapOr(false), responseIdentity(value),
@@ -108,7 +111,7 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
             });
     };
     actions.publishComment = [identity](std::string const& code, auto callback) {
-        if (!RequestVerificationFlow::validCode(code)) { callback(false, 0, "Codigo invalido."); return; }
+        if (!RequestVerificationFlow::validCode(code)) { callback(false, 0, tx("Codigo invalido.", "Invalid code.")); return; }
         std::vector<uint8_t> bytes(code.begin(), code.end());
         auto encoded = paimon::base64Encode(bytes);
         std::replace(encoded.begin(), encoded.end(), '+', '-');
@@ -118,12 +121,12 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
         postOfficial(identity, "uploadGJAccComment20.php", std::move(fields),
             [callback = std::move(callback)](bool ok, std::string body) {
                 auto id = ok ? positiveCommentID(std::move(body)) : 0;
-                callback(id > 0, id, id > 0 ? "" : "GD no confirmo el comentario. Revisa tu perfil; puedes usar el modo manual.");
+                callback(id > 0, id, id > 0 ? "" : tx("GD no confirmo el comentario. Revisa tu perfil; puedes usar el modo manual.", "GD did not confirm the comment. Check your profile; you can use manual mode."));
             });
     };
     actions.checkCommentWithChallenge = [identity](std::string const& challengeToken, auto callback) {
         if (challengeToken.empty()) {
-            callback({false, false, {}, {}, "Falta el desafio de verificacion. Genera un codigo nuevo."});
+            callback({false, false, {}, {}, tx("Falta el desafio de verificacion. Genera un codigo nuevo.", "Verification challenge missing. Generate a new code.")});
             return;
         }
         auto body = matjson::makeObject({
@@ -137,7 +140,7 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
                     ? matjson::parse(response.substr(jsonStart))
                     : matjson::parse(response);
                 if (!json || !json.unwrap().isObject()) {
-                    callback({false, false, {}, {}, "El servidor no respondio correctamente. Reintenta."});
+                    callback({false, false, {}, {}, tx("El servidor no respondio correctamente. Reintenta.", "The server did not respond properly. Retry.")});
                     return;
                 }
                 auto const& value = json.unwrap();
@@ -145,17 +148,17 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
                 bool const pending = errCode == "CODE_NOT_FOUND";
                 std::string errorMessage;
                 if (pending) {
-                    errorMessage = "El codigo aun no aparece o ya vencio. Genera otro si hace falta.";
+                    errorMessage = tx("El codigo aun no aparece o ya vencio. Genera otro si hace falta.", "The code has not appeared yet or expired. Generate another if needed.");
                 } else if (errCode == "CHALLENGE_EXPIRED") {
-                    errorMessage = "El codigo vencio. Genera un codigo nuevo e intentalo otra vez.";
+                    errorMessage = tx("El codigo vencio. Genera un codigo nuevo e intentalo otra vez.", "The code expired. Generate a new code and try again.");
                 } else if (errCode == "INVALID_CHALLENGE" || errCode == "CHALLENGE_REQUIRED") {
-                    errorMessage = "El desafio de verificacion no es valido. Genera un codigo nuevo.";
+                    errorMessage = tx("El desafio de verificacion no es valido. Genera un codigo nuevo.", "The verification challenge is invalid. Generate a new code.");
                 } else if (errCode == "RATE_LIMITED") {
-                    errorMessage = "Demasiados intentos seguidos. Espera unos segundos.";
+                    errorMessage = tx("Demasiados intentos seguidos. Espera unos segundos.", "Too many attempts. Wait a few seconds.");
                 } else {
                     auto const serverErr = value["error"].asString().unwrapOr("");
                     errorMessage = serverErr.empty()
-                        ? "No se pudo comprobar el comentario. Reintenta mas tarde."
+                        ? std::string(tx("No se pudo comprobar el comentario. Reintenta mas tarde.", "Could not check the comment. Try again later."))
                         : serverErr;
                 }
                 callback({ok && value["success"].asBool().unwrapOr(false), pending,
@@ -164,12 +167,12 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
             });
     };
     actions.deleteComment = [identity](int id, auto callback) {
-        if (id <= 0) { callback(false, "No hay un comentario temporal identificado."); return; }
+        if (id <= 0) { callback(false, tx("No hay un comentario temporal identificado.", "No temporary comment identified.")); return; }
         postOfficial(identity, "deleteGJAccComment20.php",
             fmt::format("commentID={}&targetAccountID={}&cType=1", id, identity.accountID),
             [callback = std::move(callback)](bool ok, std::string body) {
                 bool const deleted = ok && positiveCommentID(std::move(body)) == 1;
-                callback(deleted, deleted ? "" : "Reintenta el borrado o elimina el comentario desde tu perfil.");
+                callback(deleted, deleted ? "" : tx("Reintenta el borrado o elimina el comentario desde tu perfil.", "Retry deletion or remove the comment from your profile."));
             });
     };
     actions.storeToken = [identity](std::string const& token) {
@@ -193,7 +196,8 @@ std::shared_ptr<RequestVerificationFlow> createWebAccountVerification() {
 }
 
 std::string webAccountVerificationInfo() {
-    return "Comprueba que la cuenta de GD es tuya para abrir o recuperar tu pagina.\n\n"
+    return tx(
+        "Comprueba que la cuenta de GD es tuya para abrir o recuperar tu pagina.\n\n"
         "<cg>Automatico:</c> al autorizarlo, publica un codigo temporal en tu perfil de GD. "
         "El servidor lee ese comentario publico, emite un token y el mod lo guarda en este equipo. "
         "Despues borra <cy>solo el comentario que acaba de crear</c>. "
@@ -203,7 +207,18 @@ std::string webAccountVerificationInfo() {
         "<cj>Manual:</c> copias el codigo, lo publicas y pulsas Comprobar. "
         "El mod no publica ni borra comentarios en este modo; tu eliminas el codigo despues.\n\n"
         "El codigo dura unos 20 minutos. No hace falta cerrar el juego. "
-        "Cerrar este panel cancela la verificacion e intenta limpiar un comentario automatico pendiente.";
+        "Cerrar este panel cancela la verificacion e intenta limpiar un comentario automatico pendiente.",
+        "Verify that this GD account is yours to open or restore your page.\n\n"
+        "<cg>Automatic:</c> when authorized, it posts a temporary code on your GD profile. "
+        "The server reads that public comment, issues a token, and the mod saves it on this device. "
+        "Then it deletes <cy>only the comment it just created</c>. "
+        "If deletion fails, you can retry or remove it from your profile.\n\n"
+        "Your GD credential is used <cy>only with official Geometry Dash servers</c>; "
+        "it is never sent to Paimbnails. The backend receives your username, public ID, and the comment.\n\n"
+        "<cj>Manual:</c> you copy the code, post it, and press Check. "
+        "The mod does not post or delete comments in this mode; you remove the code afterwards.\n\n"
+        "The code lasts about 20 minutes. You do not need to close the game. "
+        "Closing this panel cancels verification and tries to clean up any pending automatic comment.");
 }
 
 } // namespace paimon::twitch

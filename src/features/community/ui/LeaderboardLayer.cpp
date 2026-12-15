@@ -2036,6 +2036,10 @@ void LeaderboardLayer::updateBackground(int levelID) {
     }
 }
 
+void LeaderboardLayer::loadLevelsFinished(CCArray* levels, char const* key, int) {
+    loadLevelsFinished(levels, key);
+}
+
 void LeaderboardLayer::loadLevelsFinished(CCArray* levels, char const*) {
     if (!levels) return;
 
@@ -2078,6 +2082,10 @@ void LeaderboardLayer::loadLevelsFinished(CCArray* levels, char const*) {
     }
     
     updateLevelInfo();
+}
+
+void LeaderboardLayer::loadLevelsFailed(char const* key, int) {
+    loadLevelsFailed(key);
 }
 
 void LeaderboardLayer::loadLevelsFailed(char const*) {

@@ -3,6 +3,7 @@
 #include "AmbientDecorator.hpp"
 #include "../../button-skins/services/ButtonSkinRuntime.hpp"
 #include "../../../utils/GLSLLoader.hpp"
+#include "../../../core/GLContextReload.hpp"
 
 #include <Geode/cocos/menu_nodes/CCMenuItem.h>
 #include <Geode/binding/ButtonSprite.hpp>
@@ -760,6 +761,13 @@ void AmbientNode::draw() {
 
 void AmbientNode::onGLContextReloadAll(bool deleteHandles) {
     AmbientAnalyzer::get().releaseGL(deleteHandles);
+    if (!deleteHandles) {
+        if (auto* program = ambientProgram().program.data()) {
+            program->m_uProgram = 0;
+            program->m_uVertShader = 0;
+            program->m_uFragShader = 0;
+        }
+    }
     ambientProgram() = AmbientProgram{};
     if (solidWhiteTextureSlot()) {
         if (deleteHandles) {
@@ -772,5 +780,6 @@ void AmbientNode::onGLContextReloadAll(bool deleteHandles) {
 } // namespace paimon::ambient
 
 $on_game(TexturesUnloaded) {
-    paimon::ambient::AmbientNode::onGLContextReloadAll();
+    paimon::ambient::AmbientNode::onGLContextReloadAll(
+        paimon::glreload::lastContextReloadKeptContext());
 }

@@ -9,6 +9,7 @@
 #include "../services/GradientImage.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
+#include "../../../core/Settings.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../smooth-scroll/services/SmoothScrollController.hpp"
 
@@ -174,8 +175,9 @@ void GradientLayer::pointReleased() { updateGarage(); }
 
 void GradientLayer::setRGBInputs(ccColor3B color) {
     // one writer for the three numeric fields.
-    m_rInput->setString(std::to_string(color.r).c_str()); m_gInput->setString(std::to_string(color.g).c_str());
-    m_bInput->setString(std::to_string(color.b).c_str());
+    if (m_rInput) m_rInput->setString(std::to_string(color.r).c_str());
+    if (m_gInput) m_gInput->setString(std::to_string(color.g).c_str());
+    if (m_bInput) m_bInput->setString(std::to_string(color.b).c_str());
 }
 
 void GradientLayer::colorSelected(const ccColor3B& color) {
@@ -269,7 +271,9 @@ void GradientLayer::updateUI() {
     m_colorSelector->setEnabled(hasPoints);
     m_picker->setEnabled(hasPoints);
     // the rgb fields share one state.
-    m_rInput->setEnabled(hasPoints); m_gInput->setEnabled(hasPoints); m_bInput->setEnabled(hasPoints);
+    if (m_rInput) m_rInput->setEnabled(hasPoints);
+    if (m_gInput) m_gInput->setEnabled(hasPoints);
+    if (m_bInput) m_bInput->setEnabled(hasPoints);
 
     m_pointsLayer->setPointsHidden(m_pointsHidden, 0.f);
 
@@ -539,6 +543,7 @@ void GradientLayer::onHideToggle(CCObject*) {
 }
 
 void GradientLayer::onRGBInputChanged() {
+    if (!m_rInput || !m_gInput || !m_bInput || !m_picker || !m_colorSelector) return;
     TextInput* inputs[] = {m_rInput, m_gInput, m_bInput};
     int rgb[3];
     for (int i = 0; i < 3; i++) rgb[i] = numFromString<int>(inputs[i]->getString()).unwrapOr(0);
@@ -629,7 +634,7 @@ void GradientLayer::keyDown(enumKeyCodes key, double timestamp) {
     }
 
     CCPoint move = {0, 0};
-    float amount = Mod::get()->getSettingValue<float>(kSettingMoveStep);
+    float amount = paimon::settings::internal::safeSetting<float>(kSettingMoveStep, 1.0f);
 
     switch (key) {
         case enumKeyCodes::KEY_Up: move.setPoint(0, amount); break;
@@ -822,6 +827,7 @@ bool GradientLayer::init() {
         m_mainLayer->addChild(label);
 
         input = TextInput::create(47.f, name);
+        if (!input) return;
         input->setScale(0.52f);
         input->setPosition({x, 145.f});
         input->setString("255");

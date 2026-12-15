@@ -10,10 +10,13 @@
 #include "../services/IconApplier.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
+#include "../../../utils/ThreadTracker.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
+#include <memory>
 
 using namespace geode::prelude;
 namespace kit = paimon::icon_maker::gdkit;
@@ -27,45 +30,72 @@ constexpr float kPopupH = 275.f;
 constexpr char const* kNameFilter =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_";
 
-void seedFromTemplate(std::string const& slotId, int iconId) {
+void seedFromTemplate(std::string const& slotId, int iconId, std::function<void()> onDone) {
     auto loaded = IconProjectStore::get().loadProject(slotId);
-    if (!loaded) return;
-    auto project = loaded.unwrap();
-
-    auto const* def = anatomyFor(project.type);
-    if (!def) return;
-
-    auto extracted = TemplateExtractor::extract(project.type, iconId, def->canvasUhd);
-    if (!extracted) {
-        Notification::create(("Plantilla: " + extracted.unwrapErr()).c_str(),
-            NotificationIcon::Error, 3.f)->show();
+    if (!loaded) {
+        if (onDone) onDone();
         return;
     }
+    auto project = std::make_shared<IconProject>(loaded.unwrap());
 
-    for (auto& frame : extracted.unwrap()) {
-        int part = 0;
-        std::string slotKey;
-        if (!slotForSuffix(project.type, frame.suffix, part, slotKey)) continue;
-
-        IconPiece piece;
-        piece.id = project.makePieceId();
-        piece.name = "Base";
-        piece.shape.kind = PieceShape::Kind::Template;
-        piece.shape.templateIconId = iconId;
-        piece.shape.templateFrameSuffix = frame.suffix;
-        piece.shape.file = IconPaths::sanitizeFilename(
-            fmt::format("tpl_{}_{}.png", piece.id, frame.suffix));
-
-        if (auto r = frame.pixels.saveToPng(
-                IconPaths::imageFile(slotId, piece.shape.file)); !r) {
-            continue;
-        }
-        project.slots[slotStorageKey(part, slotKey)].pieces.push_back(std::move(piece));
+    auto const* def = anatomyFor(project->type);
+    if (!def) {
+        if (onDone) onDone();
+        return;
     }
+    int const canvas = def->canvasUhd;
+    std::string const slotIdCopy = slotId;
 
-    project.modifiedAt = nowUnixMs();
-    if (auto r = IconProjectStore::get().saveProject(project); !r) {
-        log::warn("[icon-maker] seedFromTemplate save: {}", r.unwrapErr());
+    auto work = [project, iconId, canvas, slotIdCopy, onDone]() mutable {
+        auto extracted = TemplateExtractor::extract(project->type, iconId, canvas);
+        if (!extracted) {
+            std::string error = extracted.unwrapErr();
+            Loader::get()->queueInMainThread([error, onDone] {
+                if (!paimon::isRuntimeShuttingDown()) {
+                    Notification::create((std::string(paimon::loc::tx("Plantilla: ", "Template: ")) + error).c_str(),
+                        NotificationIcon::Error, 3.f)->show();
+                }
+                if (onDone) onDone();
+            });
+            return;
+        }
+
+        for (auto& frame : extracted.unwrap()) {
+            int part = 0;
+            std::string slotKey;
+            if (!slotForSuffix(project->type, frame.suffix, part, slotKey)) continue;
+
+            IconPiece piece;
+            piece.id = project->makePieceId();
+            piece.name = paimon::loc::tx("Base", "Base");
+            piece.shape.kind = PieceShape::Kind::Template;
+            piece.shape.templateIconId = iconId;
+            piece.shape.templateFrameSuffix = frame.suffix;
+            piece.shape.file = IconPaths::sanitizeFilename(
+                fmt::format("tpl_{}_{}.png", piece.id, frame.suffix));
+
+            if (auto r = frame.pixels.saveToPng(
+                    IconPaths::imageFile(slotIdCopy, piece.shape.file)); !r) {
+                continue;
+            }
+            project->slots[slotStorageKey(part, slotKey)].pieces.push_back(std::move(piece));
+        }
+
+        project->modifiedAt = nowUnixMs();
+        Loader::get()->queueInMainThread([project, onDone]() mutable {
+            if (paimon::isRuntimeShuttingDown()) {
+                if (onDone) onDone();
+                return;
+            }
+            if (auto r = IconProjectStore::get().saveProject(*project); !r) {
+                log::warn("[icon-maker] seedFromTemplate save: {}", r.unwrapErr());
+            }
+            if (onDone) onDone();
+        });
+    };
+
+    if (!paimon::ThreadTracker::get().spawn(work)) {
+        work();
     }
 }
 
@@ -82,7 +112,7 @@ void seedFromStarterShape(std::string const& slotId) {
     // 1. Main body shape tuned to the gamemode
     IconPiece body;
     body.id = project.makePieceId();
-    body.name = "Cuerpo base";
+    body.name = paimon::loc::tx("Cuerpo base", "Base body");
     body.shape.kind = PieceShape::Kind::Primitive;
     switch (project.type) {
         case IconType::Ball:
@@ -120,7 +150,7 @@ void seedFromStarterShape(std::string const& slotId) {
     // 2. Secondary inner frame accent
     IconPiece accent;
     accent.id = project.makePieceId();
-    accent.name = "Marco interior";
+    accent.name = paimon::loc::tx("Marco interior", "Inner frame");
     accent.shape.kind = PieceShape::Kind::Primitive;
     accent.shape.primitive = project.type == IconType::Ball
         ? PrimitiveKind::Circle
@@ -138,7 +168,7 @@ void seedFromStarterShape(std::string const& slotId) {
     if (project.type != IconType::Wave) {
         IconPiece eyes;
         eyes.id = project.makePieceId();
-        eyes.name = "Ojos GD";
+        eyes.name = paimon::loc::tx("Ojos GD", "GD Eyes");
         eyes.shape.kind = PieceShape::Kind::Decal;
         eyes.shape.decal = DecalKind::EyesClassic;
         eyes.transform.scale = 0.78f;
@@ -154,7 +184,7 @@ void seedFromStarterShape(std::string const& slotId) {
     // 4. Glow outline
     IconPiece glow;
     glow.id = project.makePieceId();
-    glow.name = "Brillo";
+    glow.name = paimon::loc::tx("Brillo", "Glow");
     glow.shape.kind = PieceShape::Kind::Primitive;
     glow.shape.primitive = project.type == IconType::Ball
         ? PrimitiveKind::Circle
@@ -192,15 +222,21 @@ NewIconPopup* NewIconPopup::create(CreatedCallback onCreated) {
 bool NewIconPopup::init(CreatedCallback onCreated) {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
+    using paimon::loc::tx;
     m_onCreated = std::move(onCreated);
-    setTitle("Nuevo icono");
+    setTitle(tx("Nuevo icono", "New Icon"));
     setID("icon-maker-new-popup"_spr);
-    addInfoButton("Nuevo icono",
-        "Elige el <cy>modo</c> (cubo, nave, bola...), ponle un <cy>nombre</c> y "
-        "decide de donde partir:\n"
-        "- <cg>Oficial</c>: copia un icono del juego para editarlo.\n"
-        "- <cg>Forma base</c>: empieza con un diseño geometrico + ojos listo.\n"
-        "- <cg>En blanco</c>: lienzo vacio para crear desde cero.");
+    addInfoButton(tx("Nuevo icono", "New Icon"),
+        tx("Elige el <cy>modo</c> (cubo, nave, bola...), ponle un <cy>nombre</c> y "
+           "decide de donde partir:\n"
+           "- <cg>Oficial</c>: copia un icono del juego para editarlo.\n"
+           "- <cg>Forma base</c>: empieza con un diseño geometrico + ojos listo.\n"
+           "- <cg>En blanco</c>: lienzo vacio para crear desde cero.",
+           "Choose the <cy>mode</c> (cube, ship, ball...), give it a <cy>name</c>, "
+           "and pick a starting point:\n"
+           "- <cg>Official</c>: copies an in-game icon to edit.\n"
+           "- <cg>Starter</c>: starts with a ready-made geometric shape + eyes.\n"
+           "- <cg>Blank</c>: empty canvas to build from scratch."));
 
     auto size = m_mainLayer->getContentSize();
 
@@ -209,7 +245,7 @@ bool NewIconPopup::init(CreatedCallback onCreated) {
     float const rightX = 18.f + leftW + 16.f;
     float const rightW = size.width - rightX - 18.f;
 
-    if (auto* heading = CCLabelBMFont::create("1. Para que modo", "goldFont.fnt")) {
+    if (auto* heading = CCLabelBMFont::create(tx("1. Para que modo", "1. Game mode"), "goldFont.fnt")) {
         heading->setAnchorPoint({0.5f, 1.f});
         heading->setScale(0.48f);
         heading->setPosition({leftCX, size.height - 46.f});
@@ -263,14 +299,14 @@ bool NewIconPopup::init(CreatedCallback onCreated) {
         }
     }
 
-    m_typeLabel = CCLabelBMFont::create("Cubo", "goldFont.fnt");
+    m_typeLabel = CCLabelBMFont::create(tx("Cubo", "Cube"), "goldFont.fnt");
     if (m_typeLabel) {
         m_typeLabel->setScale(0.5f);
         m_typeLabel->setPosition({leftCX, gridTop - kCell * 3.f - 8.f});
         m_mainLayer->addChild(m_typeLabel);
     }
 
-    if (auto* heading = CCLabelBMFont::create("2. Como se llama", "goldFont.fnt")) {
+    if (auto* heading = CCLabelBMFont::create(tx("2. Como se llama", "2. Icon name"), "goldFont.fnt")) {
         heading->setAnchorPoint({0.f, 1.f});
         heading->setScale(0.48f);
         heading->setPosition({rightX, size.height - 46.f});
@@ -278,7 +314,7 @@ bool NewIconPopup::init(CreatedCallback onCreated) {
     }
 
     constexpr float kNameScale = 0.8f;
-    m_nameInput = TextInput::create(rightW / kNameScale, "Mi icono");
+    m_nameInput = TextInput::create(rightW / kNameScale, tx("Mi icono", "My icon"));
     if (m_nameInput) {
         m_nameInput->setScale(kNameScale);
         m_nameInput->setPosition({rightX + rightW / 2.f, size.height - 76.f});
@@ -287,14 +323,15 @@ bool NewIconPopup::init(CreatedCallback onCreated) {
         m_mainLayer->addChild(m_nameInput);
     }
 
-    if (auto* heading = CCLabelBMFont::create("3. De donde partimos", "goldFont.fnt")) {
+    if (auto* heading = CCLabelBMFont::create(tx("3. De donde partimos", "3. Starting point"), "goldFont.fnt")) {
         heading->setAnchorPoint({0.f, 1.f});
         heading->setScale(0.48f);
         heading->setPosition({rightX, size.height - 100.f});
         m_mainLayer->addChild(heading);
     }
 
-    auto* tabs = kit::makeTabBar(rightW, {"Oficial", "Forma base", "En blanco"}, 0,
+    auto* tabs = kit::makeTabBar(rightW,
+        {tx("Oficial", "Official"), tx("Forma base", "Starter"), tx("En blanco", "Blank")}, 0,
         [this](int index) { this->setStartMode(static_cast<StartMode>(index)); });
     if (tabs) {
         tabs->setPosition({rightX, size.height - 120.f - kit::kTabBarHeight});
@@ -332,7 +369,7 @@ bool NewIconPopup::init(CreatedCallback onCreated) {
         }
     }
 
-    if (auto* btn = paimon::ui::makeButton("Elegir", [this] { this->pickTemplate(); },
+    if (auto* btn = paimon::ui::makeButton(tx("Elegir", "Choose"), [this] { this->pickTemplate(); },
             paimon::ui::Btn::Gray, 60.f, 0.5f)) {
         btn->setPosition({rightW - 12.f - 30.f, 20.f});
         rowMenu->addChild(btn);
@@ -342,7 +379,7 @@ bool NewIconPopup::init(CreatedCallback onCreated) {
     actionMenu->setPosition({0.f, 0.f});
     m_mainLayer->addChild(actionMenu);
 
-    if (auto* btn = paimon::ui::makeButton("Crear", [this] { this->onCreate(); },
+    if (auto* btn = paimon::ui::makeButton(tx("Crear", "Create"), [this] { this->onCreate(); },
             paimon::ui::Btn::Green, 110.f, 0.65f)) {
         btn->setPosition({leftCX, 28.f});
         actionMenu->addChild(btn);
@@ -392,14 +429,24 @@ void NewIconPopup::refreshStartRow() {
     if (m_templateRow) m_templateRow->setVisible(m_startMode == StartMode::Official);
     if (m_startLabel) m_startLabel->removeFromParent();
 
-    char const* desc = "Copiamos la forma de un icono oficial para que lo pintes y "
-                       "le agregues accesorios a tu gusto.";
+    using paimon::loc::tx;
+    char const* desc = tx(
+        "Copiamos la forma de un icono oficial para que lo pintes y "
+        "le agregues accesorios a tu gusto.",
+        "Copies an official icon's shape so you can paint it and add "
+        "accessories as you like.");
     if (m_startMode == StartMode::StarterShape) {
-        desc = "Empieza con una forma geometrica brillante, marco interior y ojos GD "
-               "listos para personalizar sin archivos externos.";
+        desc = tx(
+            "Empieza con una forma geometrica brillante, marco interior y ojos GD "
+            "listos para personalizar sin archivos externos.",
+            "Starts with a glossy geometric shape, inner frame and GD eyes "
+            "ready to customize with no external files.");
     } else if (m_startMode == StartMode::Blank) {
-        desc = "Lienzo completamente vacio. Agrega formas, caras, accesorios, "
-               "iconos oficiales o tus propias imagenes PNG.";
+        desc = tx(
+            "Lienzo completamente vacio. Agrega formas, caras, accesorios, "
+            "iconos oficiales o tus propias imagenes PNG.",
+            "Completely empty canvas. Add shapes, faces, accessories, "
+            "official icons or your own PNG images.");
     }
 
     m_startLabel = paimon::ui::makeText(desc, m_startLabelW, 0.44f, kit::kDescColor);
@@ -427,7 +474,9 @@ void NewIconPopup::onCreate() {
     while (!name.empty() && name.front() == ' ') name.erase(name.begin());
     while (!name.empty() && name.back() == ' ') name.pop_back();
     if (name.empty()) {
-        Notification::create("Ponle un nombre al icono.",
+        Notification::create(paimon::loc::tx(
+            "Ponle un nombre al icono.",
+            "Give the icon a name."),
             NotificationIcon::Warning, 2.f)->show();
         return;
     }
@@ -438,7 +487,8 @@ void NewIconPopup::onCreate() {
 
     auto created = IconProjectStore::get().createProject(std::move(seed));
     if (!created) {
-        Notification::create(("No se pudo crear: " + created.unwrapErr()).c_str(),
+        Notification::create((std::string(paimon::loc::tx(
+            "No se pudo crear: ", "Could not create: ")) + created.unwrapErr()).c_str(),
             NotificationIcon::Error, 3.f)->show();
         return;
     }
@@ -451,12 +501,15 @@ void NewIconPopup::onCreate() {
 
     Loader::get()->queueInMainThread([callback, slotId, mode, templateIcon] {
         if (paimon::isRuntimeShuttingDown()) return;
+        auto finish = [callback, slotId] {
+            if (callback) callback(slotId);
+        };
         if (mode == StartMode::Official) {
-            seedFromTemplate(slotId, templateIcon);
-        } else if (mode == StartMode::StarterShape) {
-            seedFromStarterShape(slotId);
+            seedFromTemplate(slotId, templateIcon, finish);
+        } else {
+            if (mode == StartMode::StarterShape) seedFromStarterShape(slotId);
+            finish();
         }
-        if (callback) callback(slotId);
     });
 }
 

@@ -1,6 +1,7 @@
 #include "../utils/FilesystemPath.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/loader/SettingV3.hpp>
+#include "../utils/Localization.hpp"
 #include "../utils/PaimonNotification.hpp"
 #include "ModAuthFlow.hpp"
 #include "QualityConfig.hpp"
@@ -18,7 +19,7 @@ void revealFolder(std::filesystem::path const& dir, char const* doneMsg) {
     if (!ec && geode::utils::file::openFolder(paimon::paths::toSdkPath(dir))) {
         PaimonNotify::show(doneMsg, NotificationIcon::Success);
     } else {
-        PaimonNotify::show("Carpeta: " + pathStr, NotificationIcon::Info);
+        PaimonNotify::show(std::string(paimon::loc::tx("Carpeta: ", "Folder: ")) + pathStr, NotificationIcon::Info);
     }
 }
 
@@ -36,11 +37,15 @@ $execute {
     ButtonSettingPressedEventV3(Mod::get(), "open-menu-music-folder").listen([](auto buttonKey) {
         if (buttonKey != "run") return;
         revealFolder(paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "menu-music",
-            "Menu music folder opened (cover-debug.log is here).");
+            paimon::loc::tx(
+                "Carpeta de musica del menu abierta (aqui esta cover-debug.log).",
+                "Menu music folder opened (cover-debug.log is here)."
+            ));
     }).leak();
 
     ButtonSettingPressedEventV3(Mod::get(), "open-thumbnails-folder").listen([](auto buttonKey) {
         if (buttonKey != "run") return;
-        revealFolder(paimon::quality::cacheDir(), "Carpeta de thumbnails abierta.");
+        revealFolder(paimon::quality::cacheDir(),
+            paimon::loc::tx("Carpeta de thumbnails abierta.", "Thumbnails folder opened."));
     }).leak();
 }

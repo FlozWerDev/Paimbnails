@@ -20,7 +20,9 @@ YtDlpBootstrap& YtDlpBootstrap::get() {
 }
 
 std::filesystem::path YtDlpBootstrap::bundledPath() const {
-#ifdef GEODE_IS_WINDOWS
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+    return {};
+#elif defined(GEODE_IS_WINDOWS)
     constexpr const char* kName = "yt-dlp.exe";
 #elif defined(GEODE_IS_MACOS)
     constexpr const char* kName = "yt-dlp_macos";

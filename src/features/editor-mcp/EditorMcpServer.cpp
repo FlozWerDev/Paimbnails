@@ -630,7 +630,7 @@ EditorMcpServer::~EditorMcpServer() {
 }
 
 bool EditorMcpServer::supported() const {
-#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS) || defined(GEODE_IS_LINUX)
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
     return true;
 #else
     return false;
@@ -646,6 +646,7 @@ void EditorMcpServer::init() {
 void EditorMcpServer::requestStop() {
     m_initialized = false;
     m_impl->stopping.store(true, std::memory_order_release);
+    setMcpRequestAbort(true);
     m_impl->closeListener();
 }
 
@@ -676,6 +677,7 @@ void EditorMcpServer::start() {
     if (!supported() || m_impl->worker.joinable() || !m_impl->finished) return;
     uint16_t const p = configuredPort();
     m_impl->stopping = false;
+    setMcpRequestAbort(false);
     m_impl->running = false;
     m_impl->finished = false;
     m_impl->setStatus("Starting...");

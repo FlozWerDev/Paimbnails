@@ -3,6 +3,8 @@
 #include <Geode/Geode.hpp>
 
 #include <cstdint>
+#include <deque>
+#include <filesystem>
 #include <functional>
 #include <list>
 #include <map>
@@ -48,6 +50,16 @@ private:
     std::uint64_t m_nextToken = 0;
     std::list<std::string> m_cacheOrder;
     std::map<std::string, PendingRender> m_pending;
+    struct ThumbJob {
+        std::string projectId;
+        std::vector<std::string> keys;
+        std::filesystem::path imagesDir;
+        std::uint64_t token = 0;
+    };
+    std::deque<ThumbJob> m_jobs;
+    std::size_t m_activeJobs = 0;
+    static constexpr std::size_t kMaxActiveJobs = 2;
+    void startNextJob();
 };
 
 }  // namespace paimon::icon_maker

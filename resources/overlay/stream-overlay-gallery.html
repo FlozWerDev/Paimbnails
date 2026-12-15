@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Paimbnails - Galeria de overlays</title>
+<title>Paimbnails - Overlay Gallery</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;background:#0e1020;color:#fff;font:14px/1.4 Inter,"Segoe UI",system-ui,sans-serif}
@@ -31,14 +31,14 @@ body.bg-light{--bg:#e9ecf5}
 </head>
 <body>
 <header>
-  <h1>Galeria de estilos</h1>
-  <label>Diseno <select id="layout"></select></label>
-  <label>Animacion <select id="anim"></select></label>
-  <span class="bg" role="group" aria-label="Fondo de la vista previa">
-    <button type="button" data-bg="" title="Transparente" aria-label="Fondo transparente">▦</button>
-    <button type="button" data-bg="bg-game" title="Juego" aria-label="Fondo azul de juego">■</button>
-    <button type="button" data-bg="bg-dark" title="Oscuro" aria-label="Fondo oscuro">●</button>
-    <button type="button" data-bg="bg-light" title="Claro" aria-label="Fondo claro">○</button>
+  <h1 id="gallery-title">Style Gallery</h1>
+  <label><span id="lbl-layout">Layout</span> <select id="layout"></select></label>
+  <label><span id="lbl-anim">Animation</span> <select id="anim"></select></label>
+  <span class="bg" id="bg-group" role="group" aria-label="Preview background">
+    <button type="button" data-bg="" title="Transparent" aria-label="Transparent background">▦</button>
+    <button type="button" data-bg="bg-game" title="Game" aria-label="Blue game background">■</button>
+    <button type="button" data-bg="bg-dark" title="Dark" aria-label="Dark background">●</button>
+    <button type="button" data-bg="bg-light" title="Light" aria-label="Light background">○</button>
   </span>
 </header>
 <main id="grid"></main>
@@ -47,12 +47,63 @@ body.bg-light{--bg:#e9ecf5}
 const grid = document.getElementById('grid');
 const layoutSel = document.getElementById('layout');
 const animSel = document.getElementById('anim');
+const params = new URLSearchParams(location.search);
+const UI_COPY = {
+  english: {
+    docTitle: 'Paimbnails - Overlay Gallery',
+    heading: 'Style Gallery',
+    layout: 'Layout',
+    anim: 'Animation',
+    bgGroup: 'Preview background',
+    bgTitles: ['Transparent', 'Game', 'Dark', 'Light'],
+    bgLabels: ['Transparent background', 'Blue game background', 'Dark background', 'Light background'],
+    sameAsMod: 'Same as mod',
+    copyLink: 'Copy link',
+    copied: 'Copied',
+    copyPrompt: 'Copy this link for OBS:',
+    previewPrefix: 'Preview',
+    loadError: 'Could not load style list. Make sure the overlay is still enabled.',
+  },
+  spanish: {
+    docTitle: 'Paimbnails - Galeria de overlays',
+    heading: 'Galeria de estilos',
+    layout: 'Diseno',
+    anim: 'Animacion',
+    bgGroup: 'Fondo de la vista previa',
+    bgTitles: ['Transparente', 'Juego', 'Oscuro', 'Claro'],
+    bgLabels: ['Fondo transparente', 'Fondo azul de juego', 'Fondo oscuro', 'Fondo claro'],
+    sameAsMod: 'Como en el mod',
+    copyLink: 'Copiar link',
+    copied: 'Copiado',
+    copyPrompt: 'Copia este link para OBS:',
+    previewPrefix: 'Vista previa',
+    loadError: 'No se pudo leer la lista de estilos. Comprueba que el overlay siga encendido.',
+  },
+};
+let ui = UI_COPY.english;
 let catalog = null;
 const previewSizes = new ResizeObserver(entries => {
   entries.forEach(({ target, contentRect }) => {
     target.style.setProperty('--preview-scale', contentRect.width / 1280);
   });
 });
+
+function applyUiLang(lang) {
+  const q = (params.get('lang') || '').toLowerCase();
+  const useEs = q === 'es' || q === 'spanish' || (q !== 'en' && q !== 'english' && lang === 'spanish');
+  ui = useEs ? UI_COPY.spanish : UI_COPY.english;
+  document.documentElement.lang = useEs ? 'es' : 'en';
+  document.title = ui.docTitle;
+  document.getElementById('gallery-title').textContent = ui.heading;
+  document.getElementById('lbl-layout').textContent = ui.layout;
+  document.getElementById('lbl-anim').textContent = ui.anim;
+  const bgGroup = document.getElementById('bg-group');
+  bgGroup.setAttribute('aria-label', ui.bgGroup);
+  bgGroup.querySelectorAll('button').forEach((btn, i) => {
+    if (ui.bgTitles[i]) btn.title = ui.bgTitles[i];
+    if (ui.bgLabels[i]) btn.setAttribute('aria-label', ui.bgLabels[i]);
+  });
+}
 
 function query(style) {
   const q = new URLSearchParams({ style });
@@ -62,7 +113,7 @@ function query(style) {
 }
 
 function fillSelect(select, options) {
-  select.append(new Option('Como en el mod', ''));
+  select.append(new Option(ui.sameAsMod, ''));
   options.forEach(o => select.append(new Option(o.name, o.key)));
 }
 
@@ -73,11 +124,11 @@ function bindCopy(copy, getUrl) {
     const url = getUrl();
     try {
       await navigator.clipboard.writeText(url);
-      copy.textContent = 'Copiado';
+      copy.textContent = ui.copied;
       copy.classList.add('copied');
-      setTimeout(() => { copy.textContent = 'Copiar link'; copy.classList.remove('copied'); }, 1600);
+      setTimeout(() => { copy.textContent = ui.copyLink; copy.classList.remove('copied'); }, 1600);
     } catch {
-      prompt('Copia este link para OBS:', url);
+      prompt(ui.copyPrompt, url);
     }
   });
 }
@@ -89,7 +140,7 @@ function build() {
     const frame = document.createElement('div');
     frame.className = 'frame';
     const iframe = document.createElement('iframe');
-    iframe.title = `Vista previa ${style.name}`;
+    iframe.title = `${ui.previewPrefix} ${style.name}`;
     iframe.loading = 'lazy';
     frame.append(iframe);
     const info = document.createElement('div');
@@ -99,7 +150,7 @@ function build() {
     const code = document.createElement('code');
     const copy = document.createElement('button');
     copy.type = 'button';
-    copy.textContent = 'Copiar link';
+    copy.textContent = ui.copyLink;
     bindCopy(copy, () => `${location.origin}/overlay?${query(style.key)}`);
     info.append(name, copy, code);
     card.append(frame, info);
@@ -127,13 +178,15 @@ document.querySelectorAll('[data-bg]').forEach(button => button.addEventListener
 layoutSel.addEventListener('change', render);
 animSel.addEventListener('change', render);
 
+applyUiLang('english');
 fetch('/api/styles', { cache: 'no-store' }).then(r => r.json()).then(data => {
   catalog = data;
+  applyUiLang(data.language);
   fillSelect(layoutSel, data.layouts);
   fillSelect(animSel, data.animations);
   render();
 }).catch(() => {
-  grid.textContent = 'No se pudo leer la lista de estilos. Comprueba que el overlay siga encendido.';
+  grid.textContent = ui.loadError;
 });
 </script>
 </body>

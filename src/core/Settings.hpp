@@ -71,19 +71,19 @@ namespace thumbnails {
         return geode::Mod::get()->getSavedValue<bool>("levelcell-effect-on-gradient", false);
     }
     inline bool compactListMode() {
-        return geode::Mod::get()->getSettingValue<bool>("compact-list-mode");
+        return internal::safeSetting<bool>("compact-list-mode", true);
     }
     inline bool transparentListMode() {
         return geode::Mod::get()->getSavedValue<bool>("transparent-list-mode", false);
     }
     inline double thumbWidth() {
-        return geode::Mod::get()->getSettingValue<double>("level-thumb-width");
+        return internal::safeSetting<double>("level-thumb-width", 0.5);
     }
     inline int64_t concurrentDownloads() {
-        return geode::Mod::get()->getSettingValue<int64_t>("thumbnail-concurrent-downloads");
+        return internal::safeSetting<int64_t>("thumbnail-concurrent-downloads", 20);
     }
     inline bool enableCapture() {
-        return geode::Mod::get()->getSettingValue<bool>("enable-thumbnail-taking");
+        return internal::safeSetting<bool>("enable-thumbnail-taking", true);
     }
     inline bool gifRamCache() {
         return geode::Mod::get()->getSavedValue<bool>("gif-ram-cache", true);
@@ -95,7 +95,7 @@ namespace thumbnails {
 
 namespace levelinfo {
     inline std::string backgroundStyle() {
-        return geode::Mod::get()->getSettingValue<std::string>("levelinfo-background-style");
+        return internal::safeSetting<std::string>("levelinfo-background-style", "blur");
     }
     inline int effectIntensity() {
         return geode::Mod::get()->getSavedValue<int>("levelinfo-effect-intensity", 4);
@@ -107,7 +107,7 @@ namespace levelinfo {
         return geode::Mod::get()->getSavedValue<std::string>("levelinfo-extra-styles", "");
     }
     inline bool dynamicSong() {
-        return geode::Mod::get()->getSettingValue<bool>("dynamic-song");
+        return internal::safeSetting<bool>("dynamic-song", true);
     }
 }
 
@@ -137,7 +137,7 @@ namespace backgrounds {
 
 namespace popupblur {
     inline bool enabled() {
-        return geode::Mod::get()->getSettingValue<bool>("popup-blur-enabled");
+        return internal::safeSetting<bool>("popup-blur-enabled", true);
     }
     inline std::string style() {
         return geode::Mod::get()->getSavedValue<std::string>("popup-blur-style", "paiblur");
@@ -260,7 +260,7 @@ namespace profiles {
         return geode::Mod::get()->getSavedValue<std::string>("profile-bg-path", "");
     }
     inline bool redesignEnabled() {
-        return geode::Mod::get()->getSettingValue<bool>("profile-redesign-enabled");
+        return internal::safeSetting<bool>("profile-redesign-enabled", true);
     }
 }
 
@@ -283,23 +283,22 @@ namespace moderation {
 
 namespace general {
     inline bool smoothScroll() {
-        auto* mod = geode::Mod::get();
-        return mod && mod->hasSetting("smooth-scroll") && mod->getSettingValue<bool>("smooth-scroll");
+        return internal::safeSetting<bool>("smooth-scroll", false);
     }
     inline bool clearCacheOnExit() {
-        return geode::Mod::get()->getSettingValue<bool>("clear-cache-on-exit");
+        return internal::safeSetting<bool>("clear-cache-on-exit", false);
     }
     inline std::string language() {
-        return geode::Mod::get()->getSettingValue<std::string>("language");
+        return internal::safeSetting<std::string>("language", "english");
     }
     inline bool enableDebugLogs() {
-        return geode::Mod::get()->getSettingValue<bool>("enable-debug-logs");
+        return internal::safeSetting<bool>("enable-debug-logs", false);
     }
     inline bool enableDiskCache() {
-        return geode::Mod::get()->getSettingValue<bool>("enable-disk-cache");
+        return internal::safeSetting<bool>("enable-disk-cache", true);
     }
     inline bool autoUpdate() {
-        return geode::Mod::get()->getSettingValue<bool>("auto-update");
+        return internal::safeSetting<bool>("auto-update", false);
     }
 }
 
@@ -318,8 +317,7 @@ namespace smoothscroll {
     inline constexpr double kEditorZoomSmoothnessMax      = 3.0;
 
     inline bool enabled() {
-        auto* mod = geode::Mod::get();
-        return mod && mod->hasSetting("smooth-scroll") && mod->getSettingValue<bool>("smooth-scroll");
+        return internal::safeSetting<bool>("smooth-scroll", false);
     }
     inline double sensitivity() {
         return geode::Mod::get()->getSavedValue<double>("smooth-scroll-sensitivity", kSensitivityDefault);
@@ -345,7 +343,7 @@ namespace smoothscroll {
 
 namespace smoothui {
     inline bool enabled() {
-        return geode::Mod::get()->getSettingValue<bool>("smooth-ui-enabled");
+        return internal::safeSetting<bool>("smooth-ui-enabled", true);
     }
     inline bool reducedMotion() {
         return geode::Mod::get()->getSavedValue<bool>("smooth-ui-reduced-motion", false);
@@ -372,10 +370,10 @@ namespace smoothui {
 
 namespace dynamicpopup {
     inline bool enabled() {
-        return geode::Mod::get()->getSettingValue<bool>("dynamic-popup-enabled");
+        return internal::safeSetting<bool>("dynamic-popup-enabled", true);
     }
     inline bool exitEnabled() {
-        return geode::Mod::get()->getSettingValue<bool>("dynamic-exit-enabled");
+        return internal::safeSetting<bool>("dynamic-exit-enabled", true);
     }
     inline std::string style() {
         return geode::Mod::get()->getSavedValue<std::string>("dynamic-popup-style", "paimonUI");
@@ -391,7 +389,8 @@ namespace dynamicpopup {
 namespace discord_rpc {
     inline bool enabled() {
         auto* mod = geode::Mod::get();
-        return mod && mod->hasSetting("discord-rpc-enabled") && mod->getSettingValue<bool>("discord-rpc-enabled");
+        return mod && mod->hasSetting("discord-rpc-enabled")
+            && internal::safeSetting<bool>("discord-rpc-enabled", false);
     }
     inline bool privateMode() {
         return geode::Mod::get()->getSavedValue<bool>("discord-rpc-private-mode", false);
@@ -439,7 +438,7 @@ namespace discord_rpc {
 
 namespace icon_maker {
     inline bool enabled() {
-        return geode::Mod::get()->getSettingValue<bool>("icon-maker-enabled");
+        return internal::safeSetting<bool>("icon-maker-enabled", true);
     }
 }
 
@@ -451,36 +450,25 @@ namespace cursor {
 
 namespace input_scroll {
     inline bool enabled() {
-        auto* mod = geode::Mod::get();
-        return mod && mod->hasSetting("input-scroll-enable") && mod->getSettingValue<bool>("input-scroll-enable");
+        return internal::safeSetting<bool>("input-scroll-enable", false);
     }
     inline int intStep() {
-        auto* mod = geode::Mod::get();
-        return (mod && mod->hasSetting("input-scroll-step"))
-            ? static_cast<int>(mod->getSettingValue<int64_t>("input-scroll-step")) : 1;
+        return static_cast<int>(internal::safeSetting<int64_t>("input-scroll-step", 1));
     }
     inline std::string decimalModifier() {
-        auto* mod = geode::Mod::get();
-        return (mod && mod->hasSetting("input-scroll-decimal-modifier"))
-            ? mod->getSettingValue<std::string>("input-scroll-decimal-modifier") : std::string("shift");
+        return internal::safeSetting<std::string>("input-scroll-decimal-modifier", "shift");
     }
     inline double decimalStep() {
-        auto* mod = geode::Mod::get();
-        return (mod && mod->hasSetting("input-scroll-decimal-step"))
-            ? mod->getSettingValue<double>("input-scroll-decimal-step") : 0.10;
+        return internal::safeSetting<double>("input-scroll-decimal-step", 0.10);
     }
     inline int decimalPlaces() {
-        auto* mod = geode::Mod::get();
-        return (mod && mod->hasSetting("input-scroll-decimal-places"))
-            ? static_cast<int>(mod->getSettingValue<int64_t>("input-scroll-decimal-places")) : 2;
+        return static_cast<int>(internal::safeSetting<int64_t>("input-scroll-decimal-places", 2));
     }
     inline bool focusOnly() {
-        auto* mod = geode::Mod::get();
-        return mod && mod->hasSetting("input-scroll-focus-only") && mod->getSettingValue<bool>("input-scroll-focus-only");
+        return internal::safeSetting<bool>("input-scroll-focus-only", false);
     }
     inline bool wrap() {
-        auto* mod = geode::Mod::get();
-        return mod && mod->hasSetting("input-scroll-wrap") && mod->getSettingValue<bool>("input-scroll-wrap");
+        return internal::safeSetting<bool>("input-scroll-wrap", false);
     }
 }
 

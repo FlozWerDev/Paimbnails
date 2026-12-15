@@ -4,6 +4,7 @@
 
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <matjson.hpp>
 #include <algorithm>
@@ -13,6 +14,8 @@ using namespace geode::prelude;
 namespace paimon::mods {
 
 namespace {
+
+using paimon::loc::tx;
 
 std::string extractError(std::string const& resp, bool& needsAuth) {
     needsAuth = false;
@@ -29,7 +32,7 @@ std::string extractError(std::string const& resp, bool& needsAuth) {
         }
     }
     if (resp.find("401") != std::string::npos) needsAuth = true;
-    return "Error de conexion con el servidor de Paimon Mods.";
+    return tx("Error de conexion con el servidor de Paimon Mods.", "Connection error with Paimon Mods server.");
 }
 
 StoreViewer parseViewer(matjson::Value const& v) {
@@ -129,7 +132,7 @@ void PaimonModsClient::listMods(
         }
         auto parsed = matjson::parse(resp);
         if (!parsed.isOk() || !parsed.unwrap().isObject()) {
-            out.error = "Respuesta invalida del servidor.";
+            out.error = tx("Respuesta invalida del servidor.", "Invalid server response.");
             cb(out);
             return;
         }
@@ -153,7 +156,7 @@ void PaimonModsClient::listMine(std::function<void(StoreListResult const&)> cb, 
         StoreListResult out;
         if (!ok) { out.error = extractError(resp, out.needsAuth); cb(out); return; }
         auto parsed = matjson::parse(resp);
-        if (!parsed.isOk() || !parsed.unwrap().isObject()) { out.error = "Respuesta invalida"; cb(out); return; }
+        if (!parsed.isOk() || !parsed.unwrap().isObject()) { out.error = tx("Respuesta invalida", "Invalid response"); cb(out); return; }
         auto const& j = parsed.unwrap();
         out.ok = j["success"].asBool().unwrapOr(false);
         if (j.contains("mods") && j["mods"].isArray()) {
@@ -172,7 +175,7 @@ void PaimonModsClient::listModerationQueue(std::function<void(StoreListResult co
         StoreListResult out;
         if (!ok) { out.error = extractError(resp, out.needsAuth); cb(out); return; }
         auto parsed = matjson::parse(resp);
-        if (!parsed.isOk() || !parsed.unwrap().isObject()) { out.error = "Respuesta invalida"; cb(out); return; }
+        if (!parsed.isOk() || !parsed.unwrap().isObject()) { out.error = tx("Respuesta invalida", "Invalid response"); cb(out); return; }
         auto const& j = parsed.unwrap();
         out.ok = j["success"].asBool().unwrapOr(false);
         if (j.contains("mods") && j["mods"].isArray()) {
@@ -193,7 +196,7 @@ void PaimonModsClient::getDetail(std::string const& modId, std::function<void(St
             bool dummyAuth = false;
             if (!ok) { out.error = extractError(resp, dummyAuth); cb(out); return; }
             auto parsed = matjson::parse(resp);
-            if (!parsed.isOk() || !parsed.unwrap().isObject()) { out.error = "Respuesta invalida"; cb(out); return; }
+            if (!parsed.isOk() || !parsed.unwrap().isObject()) { out.error = tx("Respuesta invalida", "Invalid response"); cb(out); return; }
             auto const& j = parsed.unwrap();
             out.ok = j["success"].asBool().unwrapOr(false);
             if (j.contains("mod")) out.mod = parseSummary(j["mod"]);

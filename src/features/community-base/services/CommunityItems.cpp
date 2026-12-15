@@ -8,6 +8,8 @@
 #include "../../../utils/AtomicFileWrite.hpp"
 #include "../../../utils/Base64.hpp"
 #include "../../../utils/BoundedFileRead.hpp"
+#include "../../../utils/ThreadTracker.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
 
@@ -168,56 +170,62 @@ void submitGradient(IconType type, std::string const& title, std::string const& 
         done(false, tx("No tienes un gradiente guardado para ese modo.", "You have no saved gradient for that gamemode."));
         return;
     }
-    auto const& saved = Mod::get()->getSaveContainer()[paimon::icon_gradients::GradientUtils::getConfigKey(type, false)];
-    auto uploads = std::make_shared<std::vector<Upload>>();
-    std::unordered_map<std::string, size_t> imageIndex;
-    // points keep "path:<n>" until file n is uploaded and its sha is known.
-    auto gradient = matjson::Value::object();
-    for (int color = 1; color <= 5; ++color) {
-        auto colorKey = "color" + std::to_string(color);
-        auto const& config = saved[colorKey];
-        if (!config.isObject() || !config["points"].isArray() || config["points"].size() == 0) continue;
-        auto points = matjson::Value::array();
-        for (auto const& point : config["points"]) {
-            if (points.size() >= 24) break;
-            auto clean = matjson::makeObject({
-                {"pos", matjson::makeObject({{"x", point["pos"]["x"].asDouble().unwrapOr(0.0)},
-                                             {"y", point["pos"]["y"].asDouble().unwrapOr(0.0)}})},
-                {"color", matjson::makeObject({{"r", point["color"]["r"].asInt().unwrapOr(0)},
-                                               {"g", point["color"]["g"].asInt().unwrapOr(0)},
-                                               {"b", point["color"]["b"].asInt().unwrapOr(0)}})},
-            });
-            auto image = point["image"].asString().unwrapOr("");
-            if (!image.empty()) {
-                auto found = imageIndex.find(image);
-                if (found == imageIndex.end() && uploads->size() < kMaxGradientImages) {
-                    auto bytes = paimon::file::readBytes(paimon::assets::pathFromUtf8(image), kMaxPngBytes);
-                    if (isPng(bytes)) {
-                        found = imageIndex.emplace(image, uploads->size()).first;
-                        uploads->push_back({"png", std::move(bytes), ""});
+    matjson::Value saved = Mod::get()->getSaveContainer()[paimon::icon_gradients::GradientUtils::getConfigKey(type, false)];
+    auto iconType = std::string(paimon::globalicon::iconTypeToString(type));
+    if (!paimon::ThreadTracker::get().spawn([saved = std::move(saved), iconType, title, description, done]() mutable {
+        auto uploads = std::make_shared<std::vector<Upload>>();
+        std::unordered_map<std::string, size_t> imageIndex;
+        auto gradient = matjson::Value::object();
+        for (int color = 1; color <= 5; ++color) {
+            auto colorKey = "color" + std::to_string(color);
+            auto const& config = saved[colorKey];
+            if (!config.isObject() || !config["points"].isArray() || config["points"].size() == 0) continue;
+            auto points = matjson::Value::array();
+            for (auto const& point : config["points"]) {
+                if (points.size() >= 24) break;
+                auto clean = matjson::makeObject({
+                    {"pos", matjson::makeObject({{"x", point["pos"]["x"].asDouble().unwrapOr(0.0)},
+                                                 {"y", point["pos"]["y"].asDouble().unwrapOr(0.0)}})},
+                    {"color", matjson::makeObject({{"r", point["color"]["r"].asInt().unwrapOr(0)},
+                                                   {"g", point["color"]["g"].asInt().unwrapOr(0)},
+                                                   {"b", point["color"]["b"].asInt().unwrapOr(0)}})},
+                });
+                auto image = point["image"].asString().unwrapOr("");
+                if (!image.empty()) {
+                    auto found = imageIndex.find(image);
+                    if (found == imageIndex.end() && uploads->size() < kMaxGradientImages) {
+                        auto bytes = paimon::file::readBytes(paimon::assets::pathFromUtf8(image), kMaxPngBytes);
+                        if (isPng(bytes)) {
+                            found = imageIndex.emplace(image, uploads->size()).first;
+                            uploads->push_back({"png", std::move(bytes), ""});
+                        }
+                    }
+                    if (found != imageIndex.end()) clean["image"] = "path:" + std::to_string(found->second);
+                }
+                points.push(clean);
+            }
+            gradient[colorKey] = matjson::makeObject({{"points", points}, {"linear", config["linear"].asBool().unwrapOr(true)}});
+        }
+        Loader::get()->queueInMainThread([uploads, gradient = std::move(gradient), iconType, title, description, done]() mutable {
+            if (paimon::isRuntimeShuttingDown()) return;
+            uploadAll(uploads, 0, [uploads, gradient, iconType, title, description, done](bool ok, std::string const& error) mutable {
+                if (!ok) { done(false, error); return; }
+                for (auto& config : gradient) {
+                    for (auto& point : config["points"]) {
+                        if (!point.contains("image")) continue;
+                        auto index = geode::utils::numFromString<size_t>(point["image"].asString().unwrapOr("").substr(5));
+                        if (index && index.unwrap() < uploads->size()) point["image"] = "asset:" + (*uploads)[index.unwrap()].sha;
+                        else point.erase("image");
                     }
                 }
-                if (found != imageIndex.end()) clean["image"] = "path:" + std::to_string(found->second);
-            }
-            points.push(clean);
-        }
-        gradient[colorKey] = matjson::makeObject({{"points", points}, {"linear", config["linear"].asBool().unwrapOr(true)}});
+                CommunityClient::get().submitItem("gradients", matjson::makeObject({
+                    {"iconType", iconType}, {"title", title}, {"description", description}, {"gradient", gradient},
+                }), submitCallback(done));
+            });
+        });
+    })) {
+        if (done) done(false, tx("No se pudo iniciar la lectura del gradiente.", "Could not start gradient preparation."));
     }
-    auto iconType = std::string(paimon::globalicon::iconTypeToString(type));
-    uploadAll(uploads, 0, [uploads, gradient, iconType, title, description, done](bool ok, std::string const& error) mutable {
-        if (!ok) { done(false, error); return; }
-        for (auto& config : gradient) {
-            for (auto& point : config["points"]) {
-                if (!point.contains("image")) continue;
-                auto index = geode::utils::numFromString<size_t>(point["image"].asString().unwrapOr("").substr(5));
-                if (index && index.unwrap() < uploads->size()) point["image"] = "asset:" + (*uploads)[index.unwrap()].sha;
-                else point.erase("image");
-            }
-        }
-        CommunityClient::get().submitItem("gradients", matjson::makeObject({
-            {"iconType", iconType}, {"title", title}, {"description", description}, {"gradient", gradient},
-        }), submitCallback(done));
-    });
 }
 
 void submitIcon(IconType type, std::string const& title, std::string const& description, Done done) {
@@ -226,17 +234,6 @@ void submitIcon(IconType type, std::string const& title, std::string const& desc
         return;
     }
     auto* info = more_icons::activeIcon(type);
-    auto png = paimon::file::readBytes(info->getTexture(), kMaxPngBytes);
-    if (!isPng(png)) {
-        done(false, tx("No se pudo leer la textura del icono.", "Could not read the icon texture."));
-        return;
-    }
-    auto uploads = std::make_shared<std::vector<Upload>>();
-    uploads->push_back({"png", std::move(png), ""});
-    if (!info->getSheet().empty()) {
-        auto plist = paimon::file::readBytes(info->getSheet(), kMaxPlistBytes);
-        if (!plist.empty()) uploads->push_back({"plist", std::move(plist), ""});
-    }
     auto shortName = info->getShortName().empty() ? info->getName() : info->getShortName();
     auto body = matjson::makeObject({
         {"iconType", std::string(paimon::globalicon::iconTypeToString(type))},
@@ -249,12 +246,38 @@ void submitIcon(IconType type, std::string const& title, std::string const& desc
         {"specialID", std::max(0, info->getSpecialID())},
         {"fireCount", std::max(0, info->getFireCount())},
     });
-    uploadAll(uploads, 0, [uploads, body, done](bool ok, std::string const& error) mutable {
-        if (!ok) { done(false, error); return; }
-        body["png"] = (*uploads)[0].sha;
-        body["plist"] = uploads->size() > 1 ? (*uploads)[1].sha : std::string();
-        CommunityClient::get().submitItem("icons", std::move(body), submitCallback(done));
-    });
+    std::filesystem::path texturePath = info->getTexture();
+    std::filesystem::path sheetPath = info->getSheet();
+    auto work = [texturePath = std::move(texturePath), sheetPath = std::move(sheetPath),
+                 body = std::move(body), done]() mutable {
+        auto png = paimon::file::readBytes(texturePath, kMaxPngBytes);
+        if (!isPng(png)) {
+            Loader::get()->queueInMainThread([done]() mutable {
+                if (!paimon::isRuntimeShuttingDown() && done) {
+                    done(false, tx("No se pudo leer la textura del icono.", "Could not read the icon texture."));
+                }
+            });
+            return;
+        }
+        auto uploads = std::make_shared<std::vector<Upload>>();
+        uploads->push_back({"png", std::move(png), ""});
+        if (!sheetPath.empty()) {
+            auto plist = paimon::file::readBytes(sheetPath, kMaxPlistBytes);
+            if (!plist.empty()) uploads->push_back({"plist", std::move(plist), ""});
+        }
+        Loader::get()->queueInMainThread([uploads, body = std::move(body), done]() mutable {
+            if (paimon::isRuntimeShuttingDown()) return;
+            uploadAll(uploads, 0, [uploads, body, done](bool ok, std::string const& error) mutable {
+                if (!ok) { done(false, error); return; }
+                body["png"] = (*uploads)[0].sha;
+                body["plist"] = uploads->size() > 1 ? (*uploads)[1].sha : std::string();
+                CommunityClient::get().submitItem("icons", std::move(body), submitCallback(done));
+            });
+        });
+    };
+    if (!paimon::ThreadTracker::get().spawn(work)) {
+        work();
+    }
 }
 
 paimon::globalicon::GlobalIconMeta gradientMeta(matjson::Value const& item) {

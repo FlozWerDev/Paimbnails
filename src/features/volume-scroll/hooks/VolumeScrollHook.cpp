@@ -8,6 +8,7 @@
 #include "../../../utils/ExtendedKeybind.hpp"
 #include "../../../utils/Debug.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../status-dock/DeviceStatus.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +48,13 @@ constexpr float kVolumeStep = 0.05f;
     constexpr char const* kSFXGameKey     = "volume-sfx-mod-game";
     constexpr char const* kMusicEditorKey = "volume-music-mod-editor";
     constexpr char const* kSFXEditorKey   = "volume-sfx-mod-editor";
+    constexpr char const* kSystemGameKey   = "volume-system-mod-game";
+    constexpr char const* kSystemEditorKey = "volume-system-mod-editor";
+
+    // the Wine/system channel only matches while the OS mixer is reachable.
+    bool systemVolumeAvailable() {
+        return paimon::statusdock::readSystemVolume().available;
+    }
 
     bool isInEditor() {
         auto* director = CCDirector::get();
@@ -133,16 +141,19 @@ constexpr float kVolumeStep = 0.05f;
 #endif
     }
 
-    // whether the current-context music/sfx bind is held.
+    // whether the current-context music/sfx/system bind is held.
     bool matchVolumeGesture(VolumeKind& outKind) {
         bool editor = isInEditor();
-        char const* musicKey = editor ? kMusicEditorKey : kMusicGameKey;
-        char const* sfxKey   = editor ? kSFXEditorKey   : kSFXGameKey;
+        char const* musicKey  = editor ? kMusicEditorKey  : kMusicGameKey;
+        char const* sfxKey    = editor ? kSFXEditorKey    : kSFXGameKey;
+        char const* systemKey = editor ? kSystemEditorKey : kSystemGameKey;
 
-        Keybind musicBind = getKeybind(musicKey);
-        Keybind sfxBind   = getKeybind(sfxKey);
-        auto musicExt = paimon::keybinds::loadExtendedKeybind(musicKey);
-        auto sfxExt   = paimon::keybinds::loadExtendedKeybind(sfxKey);
+        Keybind musicBind  = getKeybind(musicKey);
+        Keybind sfxBind    = getKeybind(sfxKey);
+        Keybind systemBind = getKeybind(systemKey);
+        auto musicExt  = paimon::keybinds::loadExtendedKeybind(musicKey);
+        auto sfxExt    = paimon::keybinds::loadExtendedKeybind(sfxKey);
+        auto systemExt = paimon::keybinds::loadExtendedKeybind(systemKey);
 
         if (isKeybindActive(musicBind) || paimon::keybinds::isExtendedHeld(musicExt)) {
             outKind = VolumeKind::Music;
@@ -150,6 +161,11 @@ constexpr float kVolumeStep = 0.05f;
         }
         if (isKeybindActive(sfxBind) || paimon::keybinds::isExtendedHeld(sfxExt)) {
             outKind = VolumeKind::SFX;
+            return true;
+        }
+        if ((isKeybindActive(systemBind) || paimon::keybinds::isExtendedHeld(systemExt))
+            && systemVolumeAvailable()) {
+            outKind = VolumeKind::System;
             return true;
         }
         return false;
@@ -247,14 +263,17 @@ class $modify(PaimonVolumeScrollMouseHook, CCMouseDispatcher) {
         resyncModifiersFromOS();
 
         bool editor = isInEditor();
-        char const* musicKey = editor ? kMusicEditorKey : kMusicGameKey;
-        char const* sfxKey   = editor ? kSFXEditorKey   : kSFXGameKey;
+        char const* musicKey  = editor ? kMusicEditorKey  : kMusicGameKey;
+        char const* sfxKey    = editor ? kSFXEditorKey    : kSFXGameKey;
+        char const* systemKey = editor ? kSystemEditorKey : kSystemGameKey;
 
-        Keybind musicBind = getKeybind(musicKey);
-        Keybind sfxBind   = getKeybind(sfxKey);
+        Keybind musicBind  = getKeybind(musicKey);
+        Keybind sfxBind    = getKeybind(sfxKey);
+        Keybind systemBind = getKeybind(systemKey);
 
-        auto musicExt = paimon::keybinds::loadExtendedKeybind(musicKey);
-        auto sfxExt   = paimon::keybinds::loadExtendedKeybind(sfxKey);
+        auto musicExt  = paimon::keybinds::loadExtendedKeybind(musicKey);
+        auto sfxExt    = paimon::keybinds::loadExtendedKeybind(sfxKey);
+        auto systemExt = paimon::keybinds::loadExtendedKeybind(systemKey);
 
         VolumeKind kind;
         bool match = false;
@@ -264,12 +283,16 @@ class $modify(PaimonVolumeScrollMouseHook, CCMouseDispatcher) {
         } else if (isKeybindActive(sfxBind) || paimon::keybinds::isExtendedHeld(sfxExt)) {
             kind = VolumeKind::SFX;
             match = true;
+        } else if ((isKeybindActive(systemBind) || paimon::keybinds::isExtendedHeld(systemExt))
+            && systemVolumeAvailable()) {
+            kind = VolumeKind::System;
+            match = true;
         }
 
         if (!match) return notOurs();
 
         PaimonDebug::log("[VolScroll] consuming scroll: kind={} y={} editor={} state ctrl={} shift={} alt={}",
-            kind == VolumeKind::Music ? "music" : "sfx", y, editor,
+            kind == VolumeKind::Music ? "music" : kind == VolumeKind::SFX ? "sfx" : "system", y, editor,
             g_ctrlDown, g_shiftDown, g_altDown);
 
         const float delta = (y > 0.f) ? -kVolumeStep : +kVolumeStep;

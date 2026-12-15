@@ -16,6 +16,7 @@
 #include "../features/emotes/services/EmoteService.hpp"
 #include "../features/emotes/services/EmoteCache.hpp"
 #include "../utils/HttpClient.hpp"
+#include "../utils/Localization.hpp"
 #include "../framework/HookConventions.hpp"
 
 using namespace geode::prelude;
@@ -101,11 +102,14 @@ class $modify(PaimonMenuLayerPreload, MenuLayer) {
 
         std::string text;
         if (total == 0) {
-            text = "Paimbnails: cargando...";
+            text = paimon::loc::tx("Paimbnails: cargando...", "Paimbnails: loading...");
         } else if (loaded < total) {
             text = fmt::format("Paimbnails: {}/{}", loaded, total);
         } else {
-            text = fmt::format("Paimbnails: {}/{} listo!", loaded, total);
+            text = fmt::format(
+                fmt::runtime(paimon::loc::tx("Paimbnails: {}/{} listo!", "Paimbnails: {}/{} ready!")),
+                loaded, total
+            );
             this->unschedule(schedule_selector(PaimonMenuLayerPreload::updatePreloadLabel));
             m_fields->updateScheduled = false;
             // remove 2s after done so it doesn't linger

@@ -275,12 +275,14 @@ class $modify(MyLevelSearchLayer, LevelSearchLayer) {
     }
 #endif
 
+#if !defined(GEODE_IS_IOS)
     $override
     void onBack(CCObject* sender) {
         destroyRealtimePreviewNow();
         paimon::levelsearch::SearchRequestCoordinator::get().reset();
         LevelSearchLayer::onBack(sender);
     }
+#endif
 
     $override
     void onSearch(CCObject* sender) {
@@ -322,9 +324,10 @@ class $modify(MyLevelSearchLayer, LevelSearchLayer) {
 
 
 
-    // bindings 2.2091 have no windows address for onStarAward; the native
-    // button is still covered by wrapNativeSearchButtons there.
-#ifndef GEODE_IS_WINDOWS
+    // onStarAward is non-virtual with no address in 2.2091; the class is
+    // [[link(android)]], so it can only be hooked on Android. Windows/macOS/iOS
+    // still cover the native button through wrapNativeSearchButtons.
+#if defined(GEODE_IS_ANDROID)
     $override
     void onStarAward(CCObject* sender) {
         destroyRealtimePreviewNow();

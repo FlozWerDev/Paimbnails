@@ -40,33 +40,48 @@ geode::Result<FramePixelCache::FrameData> FramePixelCache::frameData(
     std::error_code pngEc;
     auto plistMtime = std::filesystem::last_write_time(plistPath, plistEc);
     auto pngMtime = std::filesystem::last_write_time(pngPath, pngEc);
-    bool mtimesValid = !plistEc && !pngEc;
-    bool sourceChanged = m_cachedKey != sourceKey || m_atlas.empty();
-    if (!sourceChanged && mtimesValid != m_haveMtimes) {
-        sourceChanged = true;
-    } else if (!sourceChanged && mtimesValid && m_haveMtimes) {
-        sourceChanged = plistMtime != m_cachedPlistMtime || pngMtime != m_cachedPngMtime;
+    bool const mtimesValid = !plistEc && !pngEc;
+
+    auto atlasIt = m_atlases.find(sourceKey);
+    bool needLoad = atlasIt == m_atlases.end() || atlasIt->second.atlas.empty();
+    bool const hadCachedAtlas = !needLoad;
+    if (!needLoad) {
+        auto const& cached = atlasIt->second;
+        if (mtimesValid != cached.haveMtimes) {
+            needLoad = true;
+        } else if (mtimesValid && cached.haveMtimes &&
+                   (plistMtime != cached.plistMtime || pngMtime != cached.pngMtime)) {
+            needLoad = true;
+        }
     }
 
-    if (sourceChanged) {
-        m_atlas = ImageBuffer();
-        setFrames({});
-        m_cachedKey.clear();
-        m_frameCache.clear();
-        m_frameOrder.clear();
-        m_frameCacheBytes = 0;
-
+    if (needLoad) {
         GEODE_UNWRAP_INTO(auto parsed, PlistParser::parseFile(plistPath));
         GEODE_UNWRAP_INTO(auto atlas, ImageBuffer::loadFromFile(pngPath));
-
-        setFrames(std::move(parsed.frames));
-        m_atlas = std::move(atlas);
-        m_cachedKey = sourceKey;
-        m_cachedPlistMtime = plistMtime;
-        m_cachedPngMtime = pngMtime;
-        m_haveMtimes = mtimesValid;
+        if (hadCachedAtlas) {
+            m_frameCache.clear();
+            m_frameOrder.clear();
+            m_frameCacheBytes = 0;
+        }
+        CachedAtlas loaded;
+        loaded.plistMtime = plistMtime;
+        loaded.pngMtime = pngMtime;
+        loaded.haveMtimes = mtimesValid;
+        loaded.frames = std::move(parsed.frames);
+        for (std::size_t i = 0; i < loaded.frames.size(); ++i) {
+            loaded.frameIndex.emplace(loaded.frames[i].name, i);
+        }
+        loaded.atlas = std::move(atlas);
+        m_atlases[sourceKey] = std::move(loaded);
+        touchAtlasLocked(sourceKey);
+        evictAtlasesLocked();
+        atlasIt = m_atlases.find(sourceKey);
+        if (atlasIt == m_atlases.end()) return Err("{}", "atlas cache evicted immediately");
+    } else {
+        touchAtlasLocked(sourceKey);
     }
 
+    auto const& cached = atlasIt->second;
     if (auto it = m_frameCache.find(frameKey); it != m_frameCache.end()) {
         ++m_hits;
         return Ok(it->second);
@@ -79,13 +94,13 @@ geode::Result<FramePixelCache::FrameData> FramePixelCache::frameData(
             m_hits, total, total ? (100.0 * m_hits / total) : 0.0);
     }
 
-    auto idxIt = m_frameIndex.find(frameName);
-    if (idxIt == m_frameIndex.end() || idxIt->second >= m_frames.size()) {
+    auto idxIt = cached.frameIndex.find(frameName);
+    if (idxIt == cached.frameIndex.end() || idxIt->second >= cached.frames.size()) {
         return Err("frame '{}' not found in {}", frameName, paimon::paths::toUtf8(plistPath));
     }
     {
-        auto const& f = m_frames[idxIt->second];
-        auto pixels = SpritesheetReader::extractFrame(m_atlas, f);
+        auto const& f = cached.frames[idxIt->second];
+        auto pixels = SpritesheetReader::extractFrame(cached.atlas, f);
         if (pixels.empty()) {
             return Err("frame '{}' extracted empty (bad rect?)", frameName);
         }
@@ -114,16 +129,27 @@ std::size_t FramePixelCache::byteBudget() const {
 
 void FramePixelCache::clear() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_cachedKey.clear();
-    m_haveMtimes = false;
-    m_atlas = ImageBuffer();
-    setFrames({});
-    m_frames.shrink_to_fit();
+    m_atlases.clear();
+    m_atlasOrder.clear();
     m_frameCache.clear();
     m_frameOrder.clear();
     m_frameCacheBytes = 0;
     m_hits = 0;
     m_misses = 0;
+}
+
+void FramePixelCache::touchAtlasLocked(std::string const& key) {
+    auto it = std::find(m_atlasOrder.begin(), m_atlasOrder.end(), key);
+    if (it != m_atlasOrder.end()) m_atlasOrder.erase(it);
+    m_atlasOrder.push_back(key);
+}
+
+void FramePixelCache::evictAtlasesLocked() {
+    while (m_atlases.size() > kMaxCachedAtlases && !m_atlasOrder.empty()) {
+        auto oldest = std::move(m_atlasOrder.front());
+        m_atlasOrder.pop_front();
+        m_atlases.erase(oldest);
+    }
 }
 
 void FramePixelCache::evictWhileOverBudget() {
@@ -137,12 +163,5 @@ void FramePixelCache::evictWhileOverBudget() {
     }
 }
 
-void FramePixelCache::setFrames(std::vector<SpriteFrameInfo> frames) {
-    m_frames = std::move(frames);
-    m_frameIndex.clear();
-    for (std::size_t i = 0; i < m_frames.size(); ++i) {
-        m_frameIndex.emplace(m_frames[i].name, i);
-    }
-}
 
 }  // namespace paimon::texture_studio

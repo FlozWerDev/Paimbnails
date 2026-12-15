@@ -6,6 +6,7 @@
 #include "../../quick-hub/services/QuickHubButtonCapture.hpp"
 #include "../../quick-hub/ui/QuickButtonPopup.hpp"
 #include "../../../ui/PaimonUI.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <algorithm>
@@ -17,6 +18,7 @@ namespace paimon::buttonskin {
 namespace {
 
 namespace ui = paimon::ui;
+using paimon::loc::tx;
 
 constexpr float kPopupW = 300.f;
 constexpr float kPopupH = 180.f;
@@ -55,11 +57,13 @@ bool ButtonActionPopup::init() {
     this->setID("button-actions"_spr);
 
     auto const& id = m_target.identity;
-    this->setTitle(id.name.empty() ? "Boton" : id.name.c_str());
+    this->setTitle(id.name.empty() ? tx("Boton", "Button") : id.name.c_str());
     this->addCorners();
 
     std::string screen = quickhub::friendlyScreenName(id.ownerClass.empty() ? id.sceneClass : id.ownerClass);
-    auto* subtitle = CCLabelBMFont::create(fmt::format("Pantalla: {}", screen).c_str(), "chatFont.fnt");
+    auto* subtitle = CCLabelBMFont::create(
+        fmt::format(fmt::runtime(tx("Pantalla: {}", "Screen: {}")), screen).c_str(),
+        "chatFont.fnt");
     subtitle->limitLabelWidth(kPopupW - 40.f, 0.42f, 0.16f);
     subtitle->setColor({190, 200, 220});
     subtitle->setPosition({kPopupW / 2.f, kPopupH - 42.f});
@@ -86,13 +90,15 @@ bool ButtonActionPopup::init() {
         buttons.push_back(button);
         y -= 32.f;
     };
-    addAction("Añadir al Quick Hub", ui::Btn::Cyan, [this] { this->onQuickHub(); });
-    addAction(m_skin ? "Editar estilo" : "Personalizar boton", ui::Btn::Green,
+    addAction(tx("Añadir al Quick Hub", "Add to Quick Hub"), ui::Btn::Cyan, [this] { this->onQuickHub(); });
+    addAction(m_skin ? tx("Editar estilo", "Edit Style") : tx("Personalizar boton", "Customize Button"), ui::Btn::Green,
         [this] { this->onCustomize(); });
-    if (m_skin) addAction("Quitar estilo", ui::Btn::Red, [this] { this->onRemove(); });
+    if (m_skin) addAction(tx("Quitar estilo", "Remove Style"), ui::Btn::Red, [this] { this->onRemove(); });
     ui::matchButtonLabels(buttons);
 
-    auto* hint = CCLabelBMFont::create("Personalizar: imagen, color, forma y sonido.", "chatFont.fnt");
+    auto* hint = CCLabelBMFont::create(
+        tx("Personalizar: imagen, color, forma y sonido.", "Customize: image, color, shape, and sound."),
+        "chatFont.fnt");
     hint->limitLabelWidth(kPopupW - 40.f, 0.36f, 0.16f);
     hint->setColor({150, 160, 185});
     hint->setPosition({kPopupW / 2.f, 14.f});
@@ -122,18 +128,20 @@ void ButtonActionPopup::onCustomize() {
 void ButtonActionPopup::onRemove() {
     if (!m_skin) return;
     WeakRef<ButtonActionPopup> self = this;
-    geode::createQuickPopup("Quitar estilo",
+    geode::createQuickPopup(tx("Quitar estilo", "Remove Style"),
         m_skin->scope == SkinScope::Exact
-            ? std::string("El boton vuelve a verse y sonar como el original.")
-            : std::string("Todos los botones con este estilo vuelven a ser los originales."),
-        "Cancelar", "Quitar", [self](FLAlertLayer*, bool confirmed) {
+            ? std::string(tx("El boton vuelve a verse y sonar como el original.",
+                             "The button will look and sound like the original again."))
+            : std::string(tx("Todos los botones con este estilo vuelven a ser los originales.",
+                             "All buttons using this style will return to their originals.")),
+        tx("Cancelar", "Cancel"), tx("Quitar", "Remove"), [self](FLAlertLayer*, bool confirmed) {
             if (!confirmed) return;
             auto popup = self.lock();
             if (!popup) return;
             auto* chooser = static_cast<ButtonActionPopup*>(popup.data());
             if (chooser->m_skin) ButtonSkinStore::get().remove(chooser->m_skin->id);
             ButtonSkinRuntime::get().requestScan();
-            PaimonNotify::show("Estilo quitado.", NotificationIcon::Success);
+            PaimonNotify::show(tx("Estilo quitado.", "Style removed."), NotificationIcon::Success);
             chooser->keyBackClicked();
         });
 }

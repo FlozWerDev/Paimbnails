@@ -10,6 +10,7 @@
 #include "../../texture-studio/engine/SpritePreviewRenderer.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/ThreadTracker.hpp"
@@ -35,7 +36,6 @@ constexpr float kPopupH = 270.f;
 constexpr float kStageH = 138.f;
 
 constexpr float kSizes[] = {0.55f, 0.9f, 1.5f};
-constexpr char const* kSizeNames[] = {"Mini", "En juego", "Garaje"};
 
 // what gd multiplies over each icon layer.
 ccColor3B tintFor(std::string_view slotKey, bool exactColors) {
@@ -70,15 +70,20 @@ bool IconTryPopup::init(IconProject project) {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
 
+    using paimon::loc::tx;
     m_project = std::move(project);
     m_exactColors = m_project.exactColors;
-    setTitle(fmt::format("Probar: {}", m_project.name).c_str());
+    setTitle(fmt::format(fmt::runtime(tx("Probar: {}", "Preview: {}")), m_project.name).c_str());
     setID("icon-maker-try"_spr);
-    addInfoButton("Probar el icono",
-        "Asi se vera el icono en el juego, junto a un icono normal como "
-        "referencia de tamaño. <cy>Colores reales</c> muestra los colores que "
-        "pintaste; apagalo para verlo con tus colores de jugador. Cambia el "
-        "<cy>Tamaño</c> y el fondo con los botones de abajo.");
+    addInfoButton(tx("Probar el icono", "Preview icon"),
+        tx("Asi se vera el icono en el juego, junto a un icono normal como "
+           "referencia de tamaño. <cy>Colores reales</c> muestra los colores que "
+           "pintaste; apagalo para verlo con tus colores de jugador. Cambia el "
+           "<cy>Tamaño</c> y el fondo con los botones de abajo.",
+           "This is how your icon will look in-game, next to a regular icon "
+           "for size reference. <cy>Real colors</c> shows the colors you "
+           "painted; turn it off to preview with your player colors. Change the "
+           "<cy>Size</c> and background with the buttons below."));
 
     auto const size = m_mainLayer->getContentSize();
     float const stageW = size.width - 30.f;
@@ -132,7 +137,7 @@ bool IconTryPopup::init(IconProject project) {
         }
     }
 
-    m_statusLabel = CCLabelBMFont::create("Dibujando el icono...", "chatFont.fnt");
+    m_statusLabel = CCLabelBMFont::create(tx("Dibujando el icono...", "Rendering icon..."), "chatFont.fnt");
     m_statusLabel->setScale(0.5f);
     m_statusLabel->setColor(kit::kDescColor);
     m_statusLabel->setPosition({size.width / 2.f, stageY - 12.f});
@@ -218,10 +223,11 @@ void IconTryPopup::rebuildPreview() {
     for (auto* child : stale) child->removeFromParent();
 
     if (m_statusLabel) {
+        using paimon::loc::tx;
         m_statusLabel->setString(m_busy
-            ? "Dibujando el icono..."
-            : (m_zones.empty() ? "Este icono todavia no tiene nada dibujado."
-                               : "Asi se vera en el juego."));
+            ? tx("Dibujando el icono...", "Rendering icon...")
+            : (m_zones.empty() ? tx("Este icono todavia no tiene nada dibujado.", "This icon has nothing drawn yet.")
+                               : tx("Asi se vera en el juego.", "In-game preview.")));
     }
     if (m_busy || m_zones.empty()) return;
 
@@ -273,16 +279,18 @@ void IconTryPopup::refreshControls() {
 
     float const width = m_mainLayer->getContentSize().width - 30.f;
 
+    using paimon::loc::tx;
     std::vector<CCNode*> rows;
-    rows.push_back(kit::makeToggleRow(width, "Colores reales",
-        "Con esto puesto se ven los colores que pintaste; sin el, los tuyos.",
+    rows.push_back(kit::makeToggleRow(width, tx("Colores reales", "Real colors"),
+        tx("Con esto puesto se ven los colores que pintaste; sin el, los tuyos.",
+           "When enabled, shows the colors you painted; when off, your player colors."),
         m_exactColors,
         [this](bool value) {
             m_exactColors = value;
             rebuildPreview();
         }));
-    rows.push_back(kit::makeSelectRow(width, "Tamaño", nullptr,
-        {kSizeNames[0], kSizeNames[1], kSizeNames[2]}, m_sizeIndex,
+    rows.push_back(kit::makeSelectRow(width, tx("Tamaño", "Size"), nullptr,
+        {tx("Mini", "Mini"), tx("En juego", "In-game"), tx("Garaje", "Garage")}, m_sizeIndex,
         [this](int index) {
             m_sizeIndex = index;
             rebuildPreview();
@@ -318,8 +326,8 @@ void IconTryPopup::refreshControls() {
         x -= btn->getScaledContentSize().width / 2.f + 5.f;
     };
 
-    addToggleButton(m_backgroundMode == 1 ? "Fondo claro"
-                  : m_backgroundMode == 2 ? "Fondo cuadros" : "Fondo oscuro",
+    addToggleButton(m_backgroundMode == 1 ? tx("Fondo claro", "Light bg")
+                  : m_backgroundMode == 2 ? tx("Fondo cuadros", "Checker bg") : tx("Fondo oscuro", "Dark bg"),
         [this] {
             m_backgroundMode = (m_backgroundMode + 1) % 3;
             if (m_stageBg) {
@@ -330,7 +338,7 @@ void IconTryPopup::refreshControls() {
             if (m_stageChecker) m_stageChecker->setVisible(m_backgroundMode == 2);
             refreshControls();
         });
-    addToggleButton(m_showGlow ? "Brillo: si" : "Brillo: no",
+    addToggleButton(m_showGlow ? tx("Brillo: si", "Glow: on") : tx("Brillo: no", "Glow: off"),
         [this] {
             m_showGlow = !m_showGlow;
             rebuildPreview();

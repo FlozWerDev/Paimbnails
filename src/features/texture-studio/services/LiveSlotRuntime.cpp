@@ -31,8 +31,19 @@ constexpr std::size_t kMaskCacheBudget = 32 * 1024 * 1024;
 constexpr std::size_t kMaskCacheBudget = 64 * 1024 * 1024;
 #endif
 constexpr unsigned int kKeepRecentMaskFrames = 120;
-// rgba4444 role masks: half the memory of rgba8888 at the same resolution.
-constexpr std::size_t kMaskBytesPerTexel = 2;
+// uploaded role masks are rgba8888 (nibbles expanded): rgba4444 banded badly
+// on soft mask edges. analysis/cache texels stay packed uint16.
+constexpr std::size_t kMaskBytesPerTexel = 4;
+
+// a mask built from one content scale must serve the same texture at another
+// scale (hd/uhd): the shader already samples it through u_maskScale, so only
+// the aspect has to match, not the exact pixel size.
+bool maskSizeMatches(float texW, float texH, int maskW, int maskH) {
+    if (texW <= 0.f || texH <= 0.f || maskW <= 0 || maskH <= 0) return false;
+    auto tw = static_cast<long long>(std::llround(texW));
+    auto th = static_cast<long long>(std::llround(texH));
+    return tw * maskH == th * maskW;
+}
 
 struct MaskInput {
     std::string png, plist, base;
@@ -185,14 +196,14 @@ LiveTonePalette LiveSlotRuntime::tonesFor(TextureProject const& p) {
 void LiveSlotRuntime::restoreSaved() {
     if (paimon::isRuntimeShuttingDown()) return;
     m_restored = true;
-    auto& store = SlotStore::get();
-    store.loadIndex();
     m_enabled = false;
     if (!Mod::get()->getSettingValue<bool>("texture-studio-enabled")) {
         releaseSources();
         log::info("[LiveSlot] restore skipped: texture-studio disabled");
         return;
     }
+    auto& store = SlotStore::get();
+    store.loadIndex();
     if (store.activeSlotId().empty()) {
         releaseSources();
         log::info("[LiveSlot] restore skipped: no active slot");
@@ -346,25 +357,21 @@ void LiveSlotRuntime::collectSources() {
             if (!UiSpriteCatalog::isGameplaySheet(sheet.baseName)) add(sheet.baseName, true);
         }
     }
+    // neutral skins and chrome only: the semantic GJ_button_01/02/05/06 keep
+    // their action colors, meter fills keep their metric color, and the
+    // GJ_square popup variants keep their identity (all classify as Other).
     for (auto const* name : {
-        "GJ_button_01", "GJ_button_02", "GJ_button_03",
-        "GJ_button_04", "GJ_button_05", "GJ_button_06",
+        "GJ_button_03", "GJ_button_04",
         "GJ_button_07", "GJ_button_08", "GJ_button_09",
         "GJ_button_10", "GJ_button_11", "GJ_button_12",
         "GJ_button_13", "GJ_button_14", "GJ_button_15",
         "slidergroove", "slidergroove2", "slidergroove_02",
-        "sliderBar", "sliderBar2", "sliderthumb", "sliderthumbsel",
-        "loadingCircle", "smallDot", "progressBar",
+        "sliderthumb", "sliderthumbsel",
+        "loadingCircle", "smallDot",
         "edit_barBG_001",
         "square02_001", "square02b_001", "square02b_002",
         "square02c_001", "square02d_001", "square04_001"
     }) add(name, false);
-    // popup and panel fills (brown, blue, green, purple, gray): menu chrome
-    // for live painting even though packs keep them vanilla.
-    for (auto const* name : {
-        "GJ_square01", "GJ_square02", "GJ_square03",
-        "GJ_square04", "GJ_square05", "GJ_square06"
-    }) add(name, false, SourceKind::Masked, true);
     add("GJ_gradientBG", false, SourceKind::Background);
     // main menu art is shared with levels: painted only outside gameplay.
     for (int i = 1; i <= 59; ++i) {
@@ -430,9 +437,10 @@ void LiveSlotRuntime::onTextureLoaded(char const* path, CCTexture2D* texture, bo
     }
     auto& source = m_sources[index];
     auto size = texture->getContentSizeInPixels();
-    if (source.mask && (size.width != source.width || size.height != source.height)) return;
+    if (source.mask && !maskSizeMatches(size.width, size.height, source.width, source.height)) return;
     source.textures.emplace_back(texture);
     m_textures.emplace(texture, index);
+    if (source.requested && !source.analyzed) requestMaskBuild();
     // register before a mask exists. drawing this texture requests its analysis.
 }
 
@@ -443,12 +451,13 @@ void LiveSlotRuntime::prepareMasks() {
     m_maskBytes = 0;
     m_failures = 0;
     unbindMasks();
-    auto frame = CCDirector::get()->getTotalFrames();
     for (auto& source : m_sources) {
         source.mask = nullptr;
         source.maskBytes = 0;
         source.analyzed = false;
-        source.requested = source.requested && frame - source.lastUsedFrame <= 2;
+        // prebuild in the background from activation on: waiting for the first
+        // draw made every screen flash vanilla colors before painting.
+        source.requested = true;
     }
     requestMaskBuild();
 }
@@ -529,8 +538,17 @@ void LiveSlotRuntime::startNextMask() {
                         auto bytes = result.texels.size() * kMaskBytesPerTexel;
                         auto frame = CCDirector::get()->getTotalFrames();
                         runtime.trimUnusedMasks(frame, bytes);
+                        // expand packed nibbles to rgba8888: same values, no banding.
+                        std::vector<std::uint8_t> rgbaBytes(result.texels.size() * 4);
+                        for (std::size_t i = 0; i < result.texels.size(); ++i) {
+                            auto word = result.texels[i];
+                            rgbaBytes[i * 4 + 0] = static_cast<std::uint8_t>(((word >> 12) & 0xF) * 17);
+                            rgbaBytes[i * 4 + 1] = static_cast<std::uint8_t>(((word >> 8) & 0xF) * 17);
+                            rgbaBytes[i * 4 + 2] = static_cast<std::uint8_t>(((word >> 4) & 0xF) * 17);
+                            rgbaBytes[i * 4 + 3] = static_cast<std::uint8_t>((word & 0xF) * 17);
+                        }
                         auto* mask = new CCTexture2D();
-                        if (mask->initWithData(result.texels.data(), kCCTexture2DPixelFormat_RGBA4444,
+                        if (mask->initWithData(rgbaBytes.data(), kCCTexture2DPixelFormat_RGBA8888,
                                 static_cast<unsigned int>(result.width), static_cast<unsigned int>(result.height),
                                 CCSize(static_cast<float>(result.width), static_cast<float>(result.height)))) {
                             mask->autorelease();
@@ -727,14 +745,68 @@ CCGLProgram* LiveSlotRuntime::prepareDraw(CCTexture2D* texture, CCGLProgram* ori
         if (source.kind == SourceKind::MenuBackground && m_inGameplay) return nullptr;
     } else {
         if (!source.mask) {
-            if (!source.requested && !source.analyzed) {
-                source.requested = true;
-                requestMaskBuild();
+            // Standalone chrome is small: build its mask right now so the very
+            // first frame already paints instead of flashing vanilla colors
+            // while the worker catches up. Sheets stay on the async path
+            // (prebuilt in the background since activation).
+            auto const texSize = texture->getContentSizeInPixels();
+            if (source.plist.empty() && !source.analyzed &&
+                texSize.width * texSize.height <= 1024.f * 1024.f) {
+                source.analyzed = true;
+                source.requested = false;
+                LiveMaskOptions options;
+                options.softness = m_project.maskSoftness;
+                options.clusterPrecision = m_project.clusterPrecision;
+                options.edgeCleanup = m_project.edgeCleanup;
+                MaskInput input{source.png, source.plist, source.base, source.forceTint, options,
+                                m_project.tintScope, m_maxTextureDimension, m_cacheDir, analysisThreads()};
+                Progress progress;
+                auto result = buildLiveMask(input,
+                    [] { return paimon::isRuntimeShuttingDown(); }, progress);
+                if (!result.texels.empty() && result.width > 0 && result.height > 0) {
+                    auto bytes = result.texels.size() * kMaskBytesPerTexel;
+                    trimUnusedMasks(frame, bytes);
+                    std::vector<std::uint8_t> rgbaBytes(result.texels.size() * 4);
+                    for (std::size_t i = 0; i < result.texels.size(); ++i) {
+                        auto word = result.texels[i];
+                        rgbaBytes[i * 4 + 0] = static_cast<std::uint8_t>(((word >> 12) & 0xF) * 17);
+                        rgbaBytes[i * 4 + 1] = static_cast<std::uint8_t>(((word >> 8) & 0xF) * 17);
+                        rgbaBytes[i * 4 + 2] = static_cast<std::uint8_t>(((word >> 4) & 0xF) * 17);
+                        rgbaBytes[i * 4 + 3] = static_cast<std::uint8_t>((word & 0xF) * 17);
+                    }
+                    auto* mask = new CCTexture2D();
+                    if (mask->initWithData(rgbaBytes.data(), kCCTexture2DPixelFormat_RGBA8888,
+                            static_cast<unsigned int>(result.width), static_cast<unsigned int>(result.height),
+                            CCSize(static_cast<float>(result.width), static_cast<float>(result.height)))) {
+                        mask->autorelease();
+                        ccTexParams params{GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE};
+                        mask->setTexParameters(&params);
+                        source.mask = mask;
+                        source.width = result.width;
+                        source.height = result.height;
+                        source.maskBytes = bytes;
+                        m_maskBytes += bytes;
+                        if (result.cached) ++m_cacheHits;
+                    } else {
+                        mask->release();
+                        ++m_failures;
+                    }
+                }
+                if (!result.error.empty()) {
+                    ++m_failures;
+                    log::warn("[LiveSlot] {}: {}", source.base, result.error);
+                }
             }
-            return nullptr;
+            if (!source.mask) {
+                if (!source.analyzed) {
+                    source.requested = true;
+                    requestMaskBuild();
+                }
+                return nullptr;
+            }
         }
         auto size = texture->getContentSizeInPixels();
-        if (size.width != source.width || size.height != source.height) return nullptr;
+        if (!maskSizeMatches(size.width, size.height, source.width, source.height)) return nullptr;
     }
     if (!m_loggedTintApplied) {
         m_loggedTintApplied = true;
@@ -780,6 +852,7 @@ bool LiveSlotRuntime::remapLayerColors(ccColor4F* colors, int count) {
 }
 
 void LiveSlotRuntime::onGLContextReload() {
+    bool const wasEnabled = m_enabled;
     m_enabled = false;
     m_restored = false;
     releaseSources();
@@ -791,6 +864,14 @@ void LiveSlotRuntime::onGLContextReload() {
     m_uniformLocations = {};
     m_uniformsDirty = true;
     m_loggedTintApplied = false;
+    if (wasEnabled) {
+        paimon::scheduleMainThreadDelay(0.05f, [] {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto& runtime = get();
+            if (runtime.m_enabled || runtime.m_restored) return;
+            runtime.restoreSaved();
+        });
+    }
 }
 
 std::string LiveSlotRuntime::status() const {

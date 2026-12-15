@@ -87,9 +87,9 @@ public:
     std::vector<int> consumersOf(int src) const;
 
     bool canHaveSlot(GNode const& n, Slot slot) const;
-    bool connectStmt(int fromUid, Slot slot, int toUid, std::string* err = nullptr);
+    bool connectStmt(int fromUid, Slot slot, int toUid, std::string* err = nullptr, bool spanish = true);
     void detachStmt(int uid);
-    bool connectValue(int srcUid, int dstUid, std::string const& param, std::string* err = nullptr);
+    bool connectValue(int srcUid, int dstUid, std::string const& param, std::string* err = nullptr, bool spanish = true);
     void disconnectValue(int dstUid, std::string const& param);
 
     size_t blockCount() const;

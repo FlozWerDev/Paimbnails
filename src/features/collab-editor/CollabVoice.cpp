@@ -1,10 +1,12 @@
 #include "../../utils/Base64.hpp"
+#include "../../utils/Localization.hpp"
 #include "CollabVoice.hpp"
 
 #include "CollabManager.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/utils/permission.hpp>
 #include <fmod.hpp>
 
 #include <chrono>
@@ -220,9 +222,34 @@ void CollabVoice::setMicEnabled(bool enabled) {
     if (m_micEnabled == enabled) return;
     m_micEnabled = enabled;
     if (enabled) {
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+        auto const permission = geode::utils::permission::Permission::RecordAudio;
+        if (!geode::utils::permission::getPermissionStatus(permission)) {
+            geode::utils::permission::requestPermission(permission, [](bool granted) {
+                auto& voice = CollabVoice::get();
+                if (!voice.m_micEnabled) return;
+                if (!granted) {
+                    voice.m_micEnabled = false;
+                    Notification::create(
+                        paimon::loc::tx("Permiso de microfono denegado", "Microphone permission denied"),
+                        NotificationIcon::Error)->show();
+                    return;
+                }
+                if (!voice.startRecording()) {
+                    voice.m_micEnabled = false;
+                    Notification::create(
+                        paimon::loc::tx("No se pudo abrir el microfono", "Could not open microphone"),
+                        NotificationIcon::Error)->show();
+                }
+            });
+            return;
+        }
+#endif
         if (!startRecording()) {
             m_micEnabled = false;
-            Notification::create("No se pudo abrir el microfono", NotificationIcon::Error)->show();
+            Notification::create(
+                paimon::loc::tx("No se pudo abrir el microfono", "Could not open microphone"),
+                NotificationIcon::Error)->show();
         }
     } else {
         stopRecording();

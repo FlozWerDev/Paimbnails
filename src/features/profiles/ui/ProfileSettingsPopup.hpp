@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "../../../ui/PaimonPopup.hpp"
 #include "../../global-icon/GlobalIconTypes.hpp"
 #include <Geode/Geode.hpp>
@@ -23,6 +23,7 @@ protected:
     void onAddProfileImg(cocos2d::CCObject*);
     void onConfigureBadge(cocos2d::CCObject*);
     void onConfigureCommentBg(cocos2d::CCObject*);
+    void onConfigureStatus(cocos2d::CCObject*);
     void onToggleGlobalIcon(cocos2d::CCObject*);
     void applyGlobalIconColor();
     void onInfo(cocos2d::CCObject*);

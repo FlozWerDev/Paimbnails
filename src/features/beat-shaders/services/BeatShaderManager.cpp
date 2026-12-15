@@ -1,6 +1,7 @@
 #include "BeatShaderManager.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include "../../audio/services/PaimonAudio.hpp"
 #include "../../backgrounds/services/LayerBackgroundManager.hpp"
@@ -390,22 +391,23 @@ void BeatShaderManager::setLayerEnabled(std::string const& key, bool enabled) {
 }
 
 std::vector<BeatShaderManager::ShaderEntry> BeatShaderManager::availableShaders() const {
+    using paimon::loc::tx;
     return {
-        {"glitch-beat",       "Glitch",        "Slicing horizontal + chromatico, intensifica con bass."},
-        {"wave-beat",         "Wave",          "Distorsion sinusoidal con frecuencia/amplitud reactiva."},
-        {"chromatic-beat",    "Chromatic",     "Aberracion cromatica radial que pulsa con beat."},
-        {"pixelate-beat",     "Pixelate",      "Tamaño de pixel variable segun bass."},
-        {"shockwave-beat",    "Shockwave",     "Anillos radiales emitidos con cada beat."},
-        {"rgb-split-beat",    "RGB Split",     "Separacion fuerte + zoom pulse en cada beat."},
-        {"kaleidoscope-beat", "Kaleidoscope",  "Espejo caleidoscopico, segmentos crecen con bass."},
-        {"zoom-pulse-beat",   "Zoom Pulse",    "Zoom radial que late con cada golpe."},
-        {"scanlines-beat",    "Scanlines",     "Lineas CRT animadas, banda brillante con beat."},
-        {"vortex-beat",       "Vortex",        "Remolino central que se intensifica con bass+beat."},
-        {"edge-pulse-beat",   "Edge Pulse",    "Detector de bordes con neon que pulsa al ritmo."},
-        {"hue-shift-beat",    "Hue Shift",     "Rotacion de tono continua + saturacion con bass."},
-        {"liquid-beat",       "Liquid",        "Distorsion fluida tipo agua, bass = amplitud."},
-        {"mosaic-beat",       "Mosaic",        "Bloques voronoi pulsando, celdas crecen con bass."},
-        {"dream-beat",        "Dream",         "Soft blur + halo + sparkles que respiran con la musica."},
+        {"glitch-beat",       "Glitch",        tx("Slicing horizontal + chromatico, intensifica con bass.", "Horizontal slicing + chromatic aberration, intensifies with bass.")},
+        {"wave-beat",         "Wave",          tx("Distorsion sinusoidal con frecuencia/amplitud reactiva.", "Sinusoidal distortion with reactive frequency and amplitude.")},
+        {"chromatic-beat",    "Chromatic",     tx("Aberracion cromatica radial que pulsa con beat.", "Radial chromatic aberration pulsing with the beat.")},
+        {"pixelate-beat",     "Pixelate",      tx("Tamaño de pixel variable segun bass.", "Variable pixel size driven by bass.")},
+        {"shockwave-beat",    "Shockwave",     tx("Anillos radiales emitidos con cada beat.", "Radial shockwave rings emitted on every beat.")},
+        {"rgb-split-beat",    "RGB Split",     tx("Separacion fuerte + zoom pulse en cada beat.", "Strong RGB split + zoom pulse on every beat.")},
+        {"kaleidoscope-beat", "Kaleidoscope",  tx("Espejo caleidoscopico, segmentos crecen con bass.", "Kaleidoscopic mirror, segments grow with bass.")},
+        {"zoom-pulse-beat",   "Zoom Pulse",    tx("Zoom radial que late con cada golpe.", "Radial zoom pulsing with every hit.")},
+        {"scanlines-beat",    "Scanlines",     tx("Lineas CRT animadas, banda brillante con beat.", "Animated CRT scanlines with a bright beat band.")},
+        {"vortex-beat",       "Vortex",        tx("Remolino central que se intensifica con bass+beat.", "Center swirl intensifying with bass + beat.")},
+        {"edge-pulse-beat",   "Edge Pulse",    tx("Detector de bordes con neon que pulsa al ritmo.", "Neon edge detector pulsing to the rhythm.")},
+        {"hue-shift-beat",    "Hue Shift",     tx("Rotacion de tono continua + saturacion con bass.", "Continuous hue rotation + bass-driven saturation.")},
+        {"liquid-beat",       "Liquid",        tx("Distorsion fluida tipo agua, bass = amplitud.", "Fluid water-like distortion, bass = amplitude.")},
+        {"mosaic-beat",       "Mosaic",        tx("Bloques voronoi pulsando, celdas crecen con bass.", "Pulsing Voronoi blocks, cells grow with bass.")},
+        {"dream-beat",        "Dream",         tx("Soft blur + halo + sparkles que respiran con la musica.", "Soft blur + halo + sparkles breathing with the music.")},
     };
 }
 

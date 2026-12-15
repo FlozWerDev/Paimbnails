@@ -9,6 +9,7 @@
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
 #include "../../../utils/LevelMetadata.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/Shaders.hpp"
 #include "../../../utils/SpriteHelper.hpp"
@@ -24,6 +25,8 @@ using namespace geode::prelude;
 using namespace paimon::info::blocks;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -120,16 +123,20 @@ bool ExtendedInfoPopup::init(GJGameLevel* level) {
         m_title->setZOrder(kZChrome);
     }
 
-    this->addInfoButton("Informacion del nivel",
-        "Pestaña <cy>Resumen</c> con portada, stats y aprobacion; las demas listan "
-        "cada campo. Toca una fila para <cg>copiarla</c> o abrir lo que apunta "
-        "(<co>flecha</c>). El buscador filtra por campo y la <co>flecha</c> de arriba "
-        "despliega la lista a pantalla completa.",
+    this->addInfoButton(tx("Informacion del nivel", "Level Info"),
+        tx("Pestaña <cy>Resumen</c> con portada, stats y aprobacion; las demas listan "
+           "cada campo. Toca una fila para <cg>copiarla</c> o abrir lo que apunta "
+           "(<co>flecha</c>). El buscador filtra por campo y la <co>flecha</c> de arriba "
+           "despliega la lista a pantalla completa.",
+           "<cy>Summary</c> tab with thumbnail, stats and approval; the other tabs list "
+           "every field. Tap a row to <cg>copy</c> it or open its target "
+           "(<co>arrow</c>). The search bar filters by field and the top <co>arrow</c> "
+           "expands the list to full height."),
         Anchor::TopLeft, {36.f, -18.f});
 
     buildTabBar(cx, kTabY);
 
-    m_filter = TextInput::create(kListW - 8.f, "Buscar campo...", "chatFont.fnt");
+    m_filter = TextInput::create(kListW - 8.f, tx("Buscar campo...", "Search field..."), "chatFont.fnt");
     m_filter->setPosition({cx, kFilterY});
     m_filter->setScale(0.68f);
     m_filter->setFilter(
@@ -145,7 +152,7 @@ bool ExtendedInfoPopup::init(GJGameLevel* level) {
     if (m_scroll) m_scroll->setAnchorPoint({0.f, 0.f});
     m_mainLayer->addChild(m_scroll, kZList);
 
-    m_emptyLabel = CCLabelBMFont::create("Sin coincidencias", "bigFont.fnt");
+    m_emptyLabel = CCLabelBMFont::create(tx("Sin coincidencias", "No matches"), "bigFont.fnt");
     m_emptyLabel->setScale(0.42f);
     m_emptyLabel->setColor(kLabel);
     m_emptyLabel->setVisible(false);
@@ -165,13 +172,13 @@ void ExtendedInfoPopup::buildActionRow(float centerX) {
     m_actionRow->setPosition({0.f, 0.f});
     m_mainLayer->addChild(m_actionRow, 101);
 
-    auto copySpr = ButtonSprite::create("Copiar todo", "goldFont.fnt", "GJ_button_02.png", 0.65f);
+    auto copySpr = ButtonSprite::create(tx("Copiar todo", "Copy all"), "goldFont.fnt", "GJ_button_02.png", 0.65f);
     auto copyBtn = CCMenuItemSpriteExtra::create(
         copySpr, this, menu_selector(ExtendedInfoPopup::onCopyAll));
     copyBtn->setPosition({centerX - 66.f, 27.f});
     m_actionRow->addChild(copyBtn);
 
-    auto statsSpr = ButtonSprite::create("Tus stats", "goldFont.fnt", "GJ_button_01.png", 0.65f);
+    auto statsSpr = ButtonSprite::create(tx("Tus stats", "Your stats"), "goldFont.fnt", "GJ_button_01.png", 0.65f);
     auto statsBtn = CCMenuItemSpriteExtra::create(
         statsSpr, this, menu_selector(ExtendedInfoPopup::onLevelStats));
     statsBtn->setPosition({centerX + 60.f, 27.f});
@@ -299,7 +306,7 @@ void ExtendedInfoPopup::buildTabBar(float centerX, float y) {
         m_tabButtons.push_back(btn);
     };
 
-    addTab("Resumen", kSummaryTab);
+    addTab(tx("Resumen", "Summary"), kSummaryTab);
     for (int i = 0; i < static_cast<int>(FactTab::Count); i++) {
         addTab(tabName(static_cast<FactTab>(i)), i);
     }
@@ -369,7 +376,7 @@ CCNode* ExtendedInfoPopup::makeHeaderBlock(float width) {
     }
 
     if (showRequest) {
-        addText(block, "solicitada", "chatFont.fnt", 0.34f, {205, 205, 205},
+        addText(block, tx("solicitada", "requested"), "chatFont.fnt", 0.34f, {205, 205, 205},
                 {faceX, 10.f}, {0.5f, 0.5f}, 74.f);
     }
 
@@ -381,7 +388,7 @@ CCNode* ExtendedInfoPopup::makeHeaderBlock(float width) {
 
     auto creator = std::string(level->m_creatorName);
     if (creator.empty()) creator = "-";
-    addText(block, fmt::format("por {}", creator).c_str(), "chatFont.fnt", 0.46f,
+    addText(block, fmt::format(fmt::runtime(tx("por {}", "by {}")), creator).c_str(), "chatFont.fnt", 0.46f,
             {205, 205, 205}, {textX, h - 41.f}, {0.f, 0.5f}, textW);
 
     addText(block, fmt::format("ID {}", level->m_levelID.value()).c_str(), "chatFont.fnt",
@@ -443,12 +450,12 @@ CCNode* ExtendedInfoPopup::makeStatGrid(float width) {
     auto length = lengthName(level->m_levelLength);
 
     std::vector<TileDef> const tiles = {
-        {{"GJ_downloadsIcon_001.png"}, formatThousands(level->m_downloads), "descargas"},
+        {{"GJ_downloadsIcon_001.png"}, formatThousands(level->m_downloads), tx("descargas", "downloads")},
         {{"GJ_likesIcon_001.png", "GJ_like2Icon_001.png", "GJ_starsIcon_001.png"},
          formatThousands(level->m_likes), "likes"},
         {{"GJ_hammerIcon_001.png", "GJ_sBlocksIcon_001.png"},
-         objects > 0 ? formatThousands(objects) : "?", "objetos"},
-        {{"GJ_timeIcon_001.png"}, length.empty() ? "?" : length, "duracion"},
+         objects > 0 ? formatThousands(objects) : "?", tx("objetos", "objects")},
+        {{"GJ_timeIcon_001.png"}, length.empty() ? "?" : length, tx("duracion", "length")},
     };
 
     float tileW = width / static_cast<float>(tiles.size());
@@ -471,7 +478,7 @@ CCNode* ExtendedInfoPopup::makeLikeBar(float width) {
 
     float ratio = static_cast<float>(level->m_likes) / static_cast<float>(votes);
 
-    addText(block, "Aprobacion", "chatFont.fnt", 0.44f, kLabel,
+    addText(block, tx("Aprobacion", "Approval"), "chatFont.fnt", 0.44f, kLabel,
             {10.f, h - 10.f}, {0.f, 0.5f});
     addText(block, fmt::format("{:.1f}%  ({} / {})", ratio * 100.f,
                                formatThousands(level->m_likes),
@@ -735,7 +742,7 @@ void ExtendedInfoPopup::onRow(CCObject* sender) {
 
     auto text = fact.copyText.empty() ? fact.value : fact.copyText;
     clipboard::write(text);
-    PaimonNotify::show(fmt::format("{} copiado", fact.label), NotificationIcon::Success);
+    PaimonNotify::show(fmt::format(fmt::runtime(tx("{} copiado", "{} copied")), fact.label), NotificationIcon::Success);
 }
 
 void ExtendedInfoPopup::runAction(Fact const& fact) {
@@ -763,12 +770,12 @@ void ExtendedInfoPopup::onCopyAll(CCObject*) {
 
     auto json = paimon::collectLevelMetadata(m_level.data());
     if (json.empty()) {
-        PaimonNotify::show("No hay datos que copiar", NotificationIcon::Error);
+        PaimonNotify::show(tx("No hay datos que copiar", "No data to copy"), NotificationIcon::Error);
         return;
     }
 
     clipboard::write(json);
-    PaimonNotify::show("Datos del nivel copiados como JSON", NotificationIcon::Success);
+    PaimonNotify::show(tx("Datos del nivel copiados como JSON", "Level data copied as JSON"), NotificationIcon::Success);
 }
 
 void ExtendedInfoPopup::requestExactDate() {
@@ -787,17 +794,17 @@ void ExtendedInfoPopup::applyExactDate(std::string const& date) {
     if (date.empty()) return;
 
     auto existing = std::find_if(m_facts.begin(), m_facts.end(),
-        [](Fact const& fact) { return fact.label == "Fecha exacta"; });
+        [](Fact const& fact) { return fact.label == tx("Fecha exacta", "Exact date"); });
     if (existing != m_facts.end()) return;
 
     Fact fact;
-    fact.label = "Fecha exacta";
+    fact.label = tx("Fecha exacta", "Exact date");
     fact.value = date;
     fact.tab = FactTab::Level;
     fact.accent = true;
 
     auto uploadRow = std::find_if(m_facts.begin(), m_facts.end(),
-        [](Fact const& row) { return row.label == "Subido"; });
+        [](Fact const& row) { return row.label == tx("Subido", "Uploaded"); });
     if (uploadRow != m_facts.end()) m_facts.insert(uploadRow + 1, std::move(fact));
     else m_facts.push_back(std::move(fact));
 

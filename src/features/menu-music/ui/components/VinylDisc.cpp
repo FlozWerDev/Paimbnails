@@ -1,4 +1,5 @@
 #include "VinylDisc.hpp"
+#include "../../../../utils/Localization.hpp"
 #include "../../../../utils/PaimonDrawNode.hpp"
 #include "../../../../utils/TextureBudget.hpp"
 #include <Geode/Geode.hpp>
@@ -998,7 +999,7 @@ void VinylDisc::setSavedStyle(VinylStyle style) {
 }
 
 std::vector<std::string> const& VinylDisc::getStyleNames() {
-    static std::vector<std::string> const names = {
+    static std::vector<std::string> const esNames = {
         "Vinilo Clasico",
         "Disco de Oro",
         "Disco de Platino",
@@ -1008,27 +1009,53 @@ std::vector<std::string> const& VinylDisc::getStyleNames() {
         "Vinilo Rubi",
         "Aurora Boreal"
     };
-    return names;
+    static std::vector<std::string> const enNames = {
+        "Classic Vinyl",
+        "Gold Record",
+        "Platinum Disc",
+        "Compact Disc (90s CD)",
+        "Cyberpunk Neon",
+        "Clear Acrylic",
+        "Ruby Vinyl",
+        "Aurora Borealis"
+    };
+    return paimon::loc::isSpanish() ? esNames : enNames;
 }
 
 char const* VinylDisc::getStyleDescription(VinylStyle style) {
     switch (style) {
         case VinylStyle::ClassicBlack:
-            return "Vinilo negro obsidiana HD con micro-surcos de alta densidad, pistas separadas, dead-wax y buje mecanizado.";
+            return paimon::loc::tx(
+                "Vinilo negro obsidiana HD con micro-surcos de alta densidad, pistas separadas, dead-wax y buje mecanizado.",
+                "HD obsidian black vinyl with high-density micro-grooves, track bands, dead-wax, and machined spindle.");
         case VinylStyle::GoldRecord:
-            return "Disco de oro VIP de 24k con acabado metalico cepillado, reflejos anisotropicos calidos y buje dorado.";
+            return paimon::loc::tx(
+                "Disco de oro VIP de 24k con acabado metalico cepillado, reflejos anisotropicos calidos y buje dorado.",
+                "VIP 24k gold record with brushed metallic finish, warm anisotropic sheen, and golden spindle.");
         case VinylStyle::PlatinumChrome:
-            return "Disco de platino espejo con surcos de titanio, destellos azul hielo y pulido cromado.";
+            return paimon::loc::tx(
+                "Disco de platino espejo con surcos de titanio, destellos azul hielo y pulido cromado.",
+                "Mirror platinum disc with titanium grooves, ice-blue glints, and chrome polish.");
         case VinylStyle::RetroCD:
-            return "Autentico CD-ROM de los 90s con anillo central de policarbonato y difraccion arcoiris holografica.";
+            return paimon::loc::tx(
+                "Autentico CD-ROM de los 90s con anillo central de policarbonato y difraccion arcoiris holografica.",
+                "Authentic 90s CD-ROM with polycarbonate hub ring and holographic rainbow diffraction.");
         case VinylStyle::CyberpunkNeon:
-            return "Estetica synthwave con vinilo violeta oscuro, micro-surcos laser cian/magenta y halo neon.";
+            return paimon::loc::tx(
+                "Estetica synthwave con vinilo violeta oscuro, micro-surcos laser cian/magenta y halo neon.",
+                "Synthwave aesthetic with dark violet vinyl, cyan/magenta laser micro-grooves, and neon rim.");
         case VinylStyle::GlassClear:
-            return "Vinilo acrilico transparente con borde Fresnel refractivo y micro-surcos esmerilados.";
+            return paimon::loc::tx(
+                "Vinilo acrilico transparente con borde Fresnel refractivo y micro-surcos esmerilados.",
+                "Clear acrylic vinyl with refractive Fresnel edge and frosted micro-grooves.");
         case VinylStyle::RubyMarbled:
-            return "Edicion coleccionista rojo rubi con vetas marmoladas organicas, surcos granate y buje de laton.";
+            return paimon::loc::tx(
+                "Edicion coleccionista rojo rubi con vetas marmoladas organicas, surcos granate y buje de laton.",
+                "Collector ruby-red edition with organic marbled veins, crimson grooves, and brass spindle.");
         case VinylStyle::AuroraCosmic:
-            return "Resina cosmica indigo con cortinas boreales esmeralda/cian, destellos estelares y brillo polar.";
+            return paimon::loc::tx(
+                "Resina cosmica indigo con cortinas boreales esmeralda/cian, destellos estelares y brillo polar.",
+                "Indigo cosmic resin with emerald/cyan aurora curtains, starlight glints, and polar shimmer.");
         default:
             return "";
     }

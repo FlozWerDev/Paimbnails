@@ -6,6 +6,10 @@
 #include "GifShapeRaster.hpp"
 #include "GifVectorMath.hpp"
 
+#ifdef PAIM_USE_GEODE
+#include "../../../utils/Localization.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -28,6 +32,19 @@
 #include <vector>
 
 namespace paimon::gifimport {
+
+namespace {
+
+char const* tx(char const* es, char const* en) {
+#ifdef PAIM_USE_GEODE
+    return paimon::loc::tx(es, en);
+#else
+    (void)es;
+    return en;
+#endif
+}
+
+} // namespace
 
 namespace {
 
@@ -122,7 +139,7 @@ double parseLength(std::string_view sv, double fallback = 0.0) {
     if (s.empty()) return fallback;
     char* end = nullptr;
     double val = std::strtod(s.c_str(), &end);
-    if (end == s.c_str()) return fallback;
+    if (end == s.c_str() || !std::isfinite(val)) return fallback;
     std::string unit = toLower(trim(std::string_view(end)));
     if (unit == "pt") val *= 1.3333333333;
     else if (unit == "pc") val *= 16.0;
@@ -148,7 +165,7 @@ std::vector<double> parseNumbers(std::string_view sv) {
             ++p;
             continue;
         }
-        out.push_back(v);
+        out.push_back(std::isfinite(v) ? v : 0.0);
         p = next;
     }
     return out;
@@ -350,7 +367,7 @@ std::vector<Ring> parsePathD(std::string_view d, Mat2D const& xform) {
         if (p >= end) return false;
         char* next = nullptr;
         val = std::strtod(p, &next);
-        if (next == p) return false;
+        if (next == p || !std::isfinite(val)) return false;
         p = next;
         return true;
     };
@@ -676,20 +693,22 @@ ParsedSvgDoc parseSvgDocument(std::string_view xml) {
             if (!key.empty()) attrs[key] = std::move(val);
         }
 
+        auto isSkippedContainer = [](std::string const& t) {
+            return t == "defs" || t == "clippath" || t == "mask" ||
+                t == "symbol" || t == "lineargradient" || t == "radialgradient" ||
+                t == "pattern" || t == "style" || t == "title" || t == "desc";
+        };
+
         if (closing) {
-            if (tag == "defs" || tag == "clippath" || tag == "mask" ||
-                tag == "symbol" || tag == "lineargradient" || tag == "radialgradient" ||
-                tag == "pattern" || tag == "style" || tag == "title" || tag == "desc") {
+            if (isSkippedContainer(tag)) {
                 if (skipDepth > 0) --skipDepth;
-            } else if (stack.size() > 1) {
+            } else if (skipDepth == 0 && stack.size() > 1) {
                 stack.pop_back();
             }
             continue;
         }
 
-        if (tag == "defs" || tag == "clippath" || tag == "mask" ||
-            tag == "symbol" || tag == "lineargradient" || tag == "radialgradient" ||
-            tag == "pattern" || tag == "style" || tag == "title" || tag == "desc") {
+        if (isSkippedContainer(tag)) {
             if (!selfClosing) ++skipDepth;
             continue;
         }
@@ -1803,7 +1822,7 @@ std::vector<Tri> triangulatePolygon(std::vector<Pt> const& pts) {
     if (polygonSignedArea(pts) < 0.0) std::reverse(idx.begin(), idx.end());
 
     // Quality-preferring ear clipping: among valid ears, pick the one with best min-angle.
-    int guard = n * n + 16;
+    long long guard = static_cast<long long>(n) * n + 16;
     while (idx.size() > 3 && guard-- > 0) {
         std::size_t m = idx.size();
         std::size_t bestPos = m;
@@ -1874,6 +1893,7 @@ std::vector<Tri> triangulatePolygon(std::vector<Pt> const& pts) {
                 }
             }
         }
+        if (bestPos >= idx.size()) break;
         int ia = idx[(bestPos + m - 1) % m];
         int ib = idx[bestPos];
         int ic = idx[(bestPos + 1) % m];
@@ -6038,7 +6058,7 @@ SvgBuildResult buildSvgPlanOnce(PreparedSvgDoc const& prep, SvgOptions const& op
     auto const tStart = std::chrono::steady_clock::now();
     SvgBuildResult res;
     if (prep.shapes.empty() || prep.normW <= 0.0 || prep.normH <= 0.0) {
-        res.error = "SVG vacio o sin geometria rellena";
+        res.error = tx("SVG vacio o sin geometria rellena", "Empty SVG or no filled geometry");
         return res;
     }
 
@@ -7061,7 +7081,8 @@ SvgBuildResult buildSvgPlan(std::string_view svgContent, SvgOptions const& optio
     auto doc = parseSvgDocument(svgContent);
     if (doc.shapes.empty() || doc.vbW <= 0.0 || doc.vbH <= 0.0) {
         SvgBuildResult err;
-        err.error = "No se encontro geometria rellena valida en el SVG";
+        err.error = tx("No se encontro geometria rellena valida en el SVG",
+                       "No valid filled geometry found in the SVG");
         return err;
     }
 
@@ -7108,7 +7129,7 @@ SvgBuildResult buildAnimatedSvgPlan(
     auto const tTotalStart = std::chrono::steady_clock::now();
     SvgBuildResult res;
     if (svgFrames.empty()) {
-        res.error = "No hay frames SVG para convertir.";
+        res.error = tx("No hay frames SVG para convertir.", "No SVG frames to convert.");
         return res;
     }
 
@@ -7183,14 +7204,15 @@ SvgBuildResult buildAnimatedSvgPlan(
 
     if (aborted.load(std::memory_order_relaxed) ||
         (cancelled && cancelled->load(std::memory_order_relaxed))) {
-        res.error = "Conversion SVG cancelada.";
+        res.error = tx("Conversion SVG cancelada.", "SVG conversion cancelled.");
         return res;
     }
 
     for (std::size_t u = 0; u < uniqueCount; ++u) {
         if (!perUnique[u]) {
             res.error = perUnique[u].error.empty()
-                ? "Un frame SVG no contiene geometria valida."
+                ? tx("Un frame SVG no contiene geometria valida.",
+                     "An SVG frame contains no valid geometry.")
                 : perUnique[u].error;
             return res;
         }
@@ -7254,7 +7276,8 @@ SvgBuildResult buildAnimatedSvgPlan(
         clusters.push_back({rgbToOkLab(c), w});
     }
     if (clusters.empty()) {
-        res.error = "Los frames SVG no generaron objetos visibles.";
+        res.error = tx("Los frames SVG no generaron objetos visibles.",
+                       "SVG frames generated no visible objects.");
         return res;
     }
 
@@ -7537,7 +7560,7 @@ SvgBuildResult buildSvgPlanFromFile(
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         SvgBuildResult err;
-        err.error = "No se pudo abrir el archivo SVG: " + path.string();
+        err.error = std::string(tx("No se pudo abrir el archivo SVG: ", "Could not open SVG file: ")) + path.string();
         return err;
     }
     std::ostringstream ss;

@@ -10,6 +10,7 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/HashKey.hpp"
 #include "../../../utils/ImageConverter.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
@@ -213,12 +214,8 @@ Ref<CCTexture2D> createRgbaTexture(uint8_t const* rgba, int width, int height, b
 }
 
 bool s3tcSupported() {
-    static int cached = -1;
-    if (cached < 0) {
-        auto* config = CCConfiguration::sharedConfiguration();
-        cached = config && config->checkForGLExtension("GL_EXT_texture_compression_s3tc") ? 1 : 0;
-    }
-    return cached == 1;
+    auto* config = CCConfiguration::sharedConfiguration();
+    return config && config->checkForGLExtension("GL_EXT_texture_compression_s3tc");
 }
 
 int maxTextureDimension() {
@@ -676,6 +673,7 @@ void SceneWallpaperNode::invalidateTextures(CCTexture2D* dummy) {
         m_poster->removeFromParentAndCleanup(true);
         m_poster = nullptr;
     }
+    m_posterShown = false;
     if (m_baked || !m_pendingUploads.empty() || !m_drawables.empty()) m_rebuildPending = true;
     if (m_baked) {
         m_baked->removeFromParentAndCleanup(true);
@@ -708,7 +706,7 @@ void SceneWallpaperNode::restartAfterContextLoss() {
         unschedule(schedule_selector(SceneWallpaperNode::uploadStep));
         m_uploadScheduled = false;
     }
-    showStatus("Cargando escena...", false);
+    showStatus(paimon::loc::tx("Cargando escena...", "Loading scene..."), false);
     // descriptors are cpu-only and survived the reload: only uploads repeat.
     startAsyncLoad(descriptorGet(m_rootKey));
 }
@@ -846,7 +844,7 @@ bool SceneWallpaperNode::initScene(std::filesystem::path const& project,
         }
     }
 
-    showStatus("Cargando escena...", false);
+    showStatus(paimon::loc::tx("Cargando escena...", "Loading scene..."), false);
     requestPoster();
     startAsyncLoad(std::move(descriptors));
     return true;
@@ -896,15 +894,16 @@ void SceneWallpaperNode::startAsyncLoad(std::shared_ptr<SceneData const> descrip
                 auto node = weak.lock();
                 if (!node || node->m_loadGeneration != generation) return;
                 if (failed) {
-                    node->showStatus(missingPackage ? "No se pudo abrir el paquete de la escena."
-                        : "No se pudo leer la escena.", true);
+                    node->showStatus(missingPackage
+                        ? paimon::loc::tx("No se pudo abrir el paquete de la escena.", "Could not open the scene package.")
+                        : paimon::loc::tx("No se pudo leer la escena.", "Could not read the scene."), true);
                     return;
                 }
                 node->queueUploads(data, std::move(decoded), extracted);
             });
     };
     if (!paimon::ThreadTracker::get().spawn(std::move(job))) {
-        showStatus("La escena no puede cargar durante el cierre.", true);
+        showStatus(paimon::loc::tx("La escena no puede cargar durante el cierre.", "Scene cannot load during shutdown."), true);
     }
 }
 
@@ -972,12 +971,12 @@ void SceneWallpaperNode::applyTransform(Drawable& d) {
 
 void SceneWallpaperNode::buildScene(std::shared_ptr<SceneData const> data) {
     if (!data) {
-        showStatus("No se pudo leer la escena.", true);
+        showStatus(paimon::loc::tx("No se pudo leer la escena.", "Could not read the scene."), true);
         return;
     }
     if (data->perspective) {
         // drawing 3D models flat produced a meaningless collage.
-        showStatus("Esta escena es 3D.\nEl motor 2D no puede mostrarla.", true);
+        showStatus(paimon::loc::tx("Esta escena es 3D.\nEl motor 2D no puede mostrarla.", "This scene is 3D.\nThe 2D engine cannot display it."), true);
         return;
     }
     // a texture evicted (LRU, or baked away by another node showing this
@@ -1228,7 +1227,7 @@ void SceneWallpaperNode::buildScene(std::shared_ptr<SceneData const> data) {
         m_poster = nullptr;
     }
     if (m_drawables.empty()) {
-        showStatus("La escena no tiene capas compatibles.", true);
+        showStatus(paimon::loc::tx("La escena no tiene capas compatibles.", "This scene has no compatible layers."), true);
         return;
     }
     if (m_status) m_status->setVisible(false);

@@ -8,6 +8,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/utils/string.hpp>
 #include "ThreadTracker.hpp"
+#include "Localization.hpp"
 #include "../core/BanGate.hpp"
 #include "../core/RuntimeLifecycle.hpp"
 
@@ -44,6 +45,8 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
     std::atomic_bool cancelled = false;
     std::atomic_bool done = false;
     std::atomic_bool open = false;
+    std::atomic_bool senderFinished = false;
+    std::atomic_bool receiverFinished = false;
     std::uint64_t authorization = 0;
     // callbacks are main-thread only; workers queue gated deliveries instead
     // of running UI-owning callbacks on the network thread.
@@ -78,13 +81,29 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void closeHandles() {
-        // sender/closer worker only. a late handshake handle is published
-        // under guard so cancellation can't miss (and leak) it.
         std::lock_guard lock(handleMutex);
         closeHandle(socket);
         closeHandle(request);
         closeHandle(connection);
         closeHandle(session);
+    }
+
+    void closeHandlesIfBothFinished() {
+        if (!senderFinished.load(std::memory_order_acquire) ||
+            !receiverFinished.load(std::memory_order_acquire)) {
+            return;
+        }
+        closeHandles();
+    }
+
+    void markSenderFinished() {
+        senderFinished.store(true, std::memory_order_release);
+        closeHandlesIfBothFinished();
+    }
+
+    void markReceiverFinished() {
+        receiverFinished.store(true, std::memory_order_release);
+        closeHandlesIfBothFinished();
     }
 
     bool publish(std::atomic<HINTERNET>& slot, HINTERNET handle) {
@@ -162,17 +181,25 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
                 auto result = WinHttpWebSocketSend(handle, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                     message.data(), static_cast<DWORD>(message.size()));
                 if (result != NO_ERROR) {
-                    finish(error("No se pudo enviar a", result));
+                    finish(error(paimon::loc::tx("No se pudo enviar a", "Could not send to"), result));
                     break;
                 }
             }
         } catch (...) {
-            finish("WebSocket send failed");
+            finish(paimon::loc::tx("Error al enviar por WebSocket", "WebSocket send failed"));
         }
-        closeHandles();
+        auto handle = socket.load();
+        if (handle && !receiverFinished.load(std::memory_order_acquire)) {
+            WinHttpWebSocketShutdown(handle, 1000, nullptr, 0);
+        }
+        markSenderFinished();
     }
 
     void run() {
+        struct ReceiverGuard {
+            Impl* self;
+            ~ReceiverGuard() { self->markReceiverFinished(); }
+        } receiverGuard{this};
         auto fail = [this](char const* message) {
             finish(error(message));
         };
@@ -184,13 +211,13 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
             WINHTTP_NO_PROXY_BYPASS,
             0
         );
-        if (!newSession) return fail("No se pudo iniciar WinHTTP para");
+        if (!newSession) return fail(paimon::loc::tx("No se pudo iniciar WinHTTP para", "Could not initialize WinHTTP for"));
         if (!publish(session, newSession)) return;
 
         WinHttpSetTimeouts(newSession, 15000, 15000, 5000, 0);
         auto newConnection = WinHttpConnect(
             newSession, wide(options.host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (!newConnection) return fail("No se pudo conectar con");
+        if (!newConnection) return fail(paimon::loc::tx("No se pudo conectar con", "Could not connect to"));
         if (!publish(connection, newConnection)) return;
 
         auto newRequest = WinHttpOpenRequest(
@@ -202,11 +229,11 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
             WINHTTP_DEFAULT_ACCEPT_TYPES,
             WINHTTP_FLAG_SECURE
         );
-        if (!newRequest) return fail("No se pudo crear el WebSocket de");
+        if (!newRequest) return fail(paimon::loc::tx("No se pudo crear el WebSocket de", "Could not create WebSocket for"));
         if (!publish(request, newRequest)) return;
 
         if (!WinHttpSetOption(newRequest, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) {
-            return fail("No acepto el upgrade WebSocket");
+            return fail(paimon::loc::tx("No acepto el upgrade WebSocket", "WebSocket upgrade rejected"));
         }
         for (auto const& [name, value] : options.headers) {
             auto header = wide(name + ": " + value);
@@ -215,7 +242,7 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
                     header.c_str(),
                     static_cast<DWORD>(header.size()),
                     WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
-                return fail("No pudo agregar las credenciales de");
+                return fail(paimon::loc::tx("No pudo agregar las credenciales de", "Could not add credentials for"));
             }
         }
         if (!WinHttpSendRequest(
@@ -227,14 +254,14 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
             0,
             0
         )) {
-            return fail("No se pudo enviar el handshake a");
+            return fail(paimon::loc::tx("No se pudo enviar el handshake a", "Could not send handshake to"));
         }
         if (!WinHttpReceiveResponse(newRequest, nullptr)) {
-            return fail("No hubo respuesta al handshake de");
+            return fail(paimon::loc::tx("No hubo respuesta al handshake de", "No handshake response from"));
         }
 
         auto newSocket = WinHttpWebSocketCompleteUpgrade(newRequest, 0);
-        if (!newSocket) return fail("No se pudo completar el WebSocket de");
+        if (!newSocket) return fail(paimon::loc::tx("No se pudo completar el WebSocket de", "Could not complete WebSocket for"));
         if (!publish(socket, newSocket)) return;
         {
             std::lock_guard lock(handleMutex);
@@ -270,7 +297,7 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
             );
             if (done) return;
             if (result != NO_ERROR) {
-                return finish(error("Se corto la conexion con", result));
+                return finish(error(paimon::loc::tx("Se corto la conexion con", "Connection lost with"), result));
             }
             if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) return finish({});
             if (type == WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE
@@ -281,7 +308,7 @@ struct WebSocketClient::Impl : std::enable_shared_from_this<Impl> {
 
             message.append(buffer.data(), bytesRead);
             if (message.size() > kMaxMessageSize) {
-                return finish(error("Mensaje demasiado grande de", 0));
+                return finish(error(paimon::loc::tx("Mensaje demasiado grande de", "Message too large from"), 0));
             }
             if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
                 if (!cancelled && !paimon::isRuntimeShuttingDown()) {
@@ -352,7 +379,7 @@ bool WebSocketClient::connect(
                 paimon::ThreadTracker::ShutdownPolicy::BestEffort,
                 [impl] {
                     try { impl->run(); }
-                    catch (...) { impl->finish("WebSocket receive failed"); }
+                    catch (...) { impl->finish(paimon::loc::tx("Error al recibir por WebSocket", "WebSocket receive failed")); }
                 })) {
             disconnect();
             return false;

@@ -232,18 +232,20 @@ bool PaimonModulesLayer::init() {
     float const searchW = m_innerW - 22.f;
     m_searchInput = TextInput::create(searchW / kSearchScale,
         text("Buscar modulo, grupo o id...", "Search module, group or id..."), "chatFont.fnt");
-    m_searchInput->setCommonFilter(CommonFilter::Text);
-    m_searchInput->setMaxCharCount(32);
-    m_searchInput->setScale(kSearchScale);
-    m_searchInput->setPosition({m_contentX + searchW / 2.f, searchY});
-    // plain this: the input is our child and cannot outlive us;
-    // a weakref would keep us alive into lock(), mid-callback.
-    m_searchInput->setCallback([this](std::string const& value) {
-        if (!this->getParent()) return;
-        m_query = value;
-        rebuild();
-    });
-    this->addChild(m_searchInput, 10);
+    if (m_searchInput) {
+        m_searchInput->setCommonFilter(CommonFilter::Text);
+        m_searchInput->setMaxCharCount(32);
+        m_searchInput->setScale(kSearchScale);
+        m_searchInput->setPosition({m_contentX + searchW / 2.f, searchY});
+        // plain this: the input is our child and cannot outlive us;
+        // a weakref would keep us alive into lock(), mid-callback.
+        m_searchInput->setCallback([this](std::string const& value) {
+            if (!this->getParent()) return;
+            m_query = value;
+            rebuild();
+        });
+        this->addChild(m_searchInput, 10);
+    }
 
     auto* clearBtn = paimon::ui::makeFrameButton("GJ_deleteIcon_001.png", 0.45f, [this] {
         if (!m_searchInput || m_query.empty()) return;

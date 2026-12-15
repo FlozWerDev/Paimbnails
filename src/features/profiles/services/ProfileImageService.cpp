@@ -2,6 +2,7 @@
 #include "ProfileImageService.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/JsonHelper.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../utils/HttpClient.hpp"
 #include "ProfileImageCache.hpp"
@@ -350,16 +351,16 @@ bool ProfileImageService::checkUploadPreconditions(int accountID, UploadCallback
         return false;
     }
     if (accountID != accountManager->m_accountID) {
-        callback(false, "La cuenta no coincide con la sesion.");
+        callback(false, paimon::loc::tx("La cuenta no coincide con la sesion.", "Account does not match current session."));
         return false;
     }
-    if (!m_serverEnabled) { callback(false, "Funcionalidad de servidor desactivada"); return false; }
+    if (!m_serverEnabled) { callback(false, paimon::loc::tx("Funcionalidad de servidor desactivada", "Server functionality disabled")); return false; }
     return true;
 }
 
 void ProfileImageService::uploadProfile(int accountID, std::vector<uint8_t> const& pngData,
                                         std::string const& username, UploadCallback callback) {
-    if (!checkUploadPreconditions(accountID, callback, "Debes estar logueado para subir miniaturas.")) return;
+    if (!checkUploadPreconditions(accountID, callback, paimon::loc::tx("Debes estar logueado para subir miniaturas.", "You must be logged in to upload thumbnails."))) return;
 
     HttpClient::get().uploadProfile(accountID, pngData, username,
         uploadCompletion(accountID, std::move(callback), true));
@@ -367,7 +368,7 @@ void ProfileImageService::uploadProfile(int accountID, std::vector<uint8_t> cons
 
 void ProfileImageService::uploadProfileGIF(int accountID, std::vector<uint8_t> const& gifData,
                                            std::string const& username, UploadCallback callback) {
-    if (!checkUploadPreconditions(accountID, callback, "Debes estar logueado para subir miniaturas.")) return;
+    if (!checkUploadPreconditions(accountID, callback, paimon::loc::tx("Debes estar logueado para subir miniaturas.", "You must be logged in to upload thumbnails."))) return;
 
     HttpClient::get().uploadProfileGIF(accountID, gifData, username,
         uploadCompletion(accountID, std::move(callback), true));
@@ -375,7 +376,7 @@ void ProfileImageService::uploadProfileGIF(int accountID, std::vector<uint8_t> c
 
 void ProfileImageService::uploadProfileVideo(int accountID, std::vector<uint8_t> const& mp4Data,
                                              std::string const& username, UploadCallback callback) {
-    if (!checkUploadPreconditions(accountID, callback, "Debes estar logueado para subir miniaturas.")) return;
+    if (!checkUploadPreconditions(accountID, callback, paimon::loc::tx("Debes estar logueado para subir miniaturas.", "You must be logged in to upload thumbnails."))) return;
 
     HttpClient::get().uploadProfileVideo(accountID, mp4Data, username,
         uploadCompletion(accountID, std::move(callback), true));
@@ -492,7 +493,7 @@ void ProfileImageService::uploadProfileImg(int accountID, std::vector<uint8_t> c
                                            std::string const& username,
                                            std::string const& contentType,
                                            UploadCallback callback) {
-    if (!checkUploadPreconditions(accountID, callback, "Debes estar logueado para subir imagen de perfil.")) return;
+    if (!checkUploadPreconditions(accountID, callback, paimon::loc::tx("Debes estar logueado para subir imagen de perfil.", "You must be logged in to upload a profile picture."))) return;
 
     HttpClient::get().uploadProfileImg(accountID, imgData, username, contentType,
         uploadCompletion(accountID, std::move(callback), false));

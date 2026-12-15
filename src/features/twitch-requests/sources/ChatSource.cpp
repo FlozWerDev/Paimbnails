@@ -5,6 +5,7 @@
 #include "TwitchIrcSource.hpp"
 #include "YouTubeChatSource.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/WebHelper.hpp"
 
@@ -18,6 +19,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 // every platform we read is a website first, so we ask like a browser.
 constexpr char const* kUserAgent =
@@ -144,21 +147,21 @@ char const* platformName(Platform platform) {
 
 char const* platformFieldName(Platform platform) {
     switch (platform) {
-        case Platform::YouTube: return "Canal o link del directo";
-        case Platform::Kick: return "Canal de Kick";
-        case Platform::TikTok: return "Usuario de TikTok";
-        case Platform::Web: return "Pagina de requests";
-        default: return "Usuario de Twitch";
+        case Platform::YouTube: return tx("Canal o link del directo", "Channel or stream link");
+        case Platform::Kick: return tx("Canal de Kick", "Kick channel");
+        case Platform::TikTok: return tx("Usuario de TikTok", "TikTok username");
+        case Platform::Web: return tx("Pagina de requests", "Requests page");
+        default: return tx("Usuario de Twitch", "Twitch username");
     }
 }
 
 char const* platformPlaceholder(Platform platform) {
     switch (platform) {
-        case Platform::YouTube: return "@tu_canal";
-        case Platform::Kick: return "tu_canal";
-        case Platform::TikTok: return "@tu_usuario";
-        case Platform::Web: return "tu_usuario_de_gd";
-        default: return "tu_usuario";
+        case Platform::YouTube: return tx("@tu_canal", "@your_channel");
+        case Platform::Kick: return tx("tu_canal", "your_channel");
+        case Platform::TikTok: return tx("@tu_usuario", "@your_user");
+        case Platform::Web: return tx("tu_usuario_de_gd", "your_gd_username");
+        default: return tx("tu_usuario", "your_user");
     }
 }
 
@@ -237,7 +240,7 @@ std::string channelLabel(Platform platform, std::string const& channel) {
         case Platform::Kick:
             return "kick/" + channel;
         case Platform::TikTok:
-            return looksLikeRoomId(channel) ? "sala " + channel : "@" + channel;
+            return looksLikeRoomId(channel) ? std::string(tx("sala ", "room ")) + channel : "@" + channel;
         case Platform::Web:
             return "flozwer.org/request/" + channel;
         default:

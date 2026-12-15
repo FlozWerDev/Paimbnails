@@ -1,10 +1,12 @@
 #pragma once
 
 #include "../model/AchievementTypes.hpp"
+#include "AchievementCrypto.hpp"
 #include "../../snow/SnowmanSimulation.hpp"
 
 #include <Geode/Geode.hpp>
 #include <chrono>
+#include <matjson.hpp>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -18,6 +20,8 @@ public:
     using CatalogCallback = geode::CopyableFunction<void(bool ok, std::vector<AchievementEntry> const& items, int64_t serverTimeMs, std::string const& error)>;
     using UserAchievementsCallback = geode::CopyableFunction<void(bool ok, UserAchievementsData const& data, std::string const& error)>;
     using UserSummaryCallback = geode::CopyableFunction<void(bool ok, UserAchievementsSummary const& summary, std::string const& error)>;
+    using ClaimCallback = geode::CopyableFunction<void(bool unlocked, bool alreadyUnlocked, std::string const& error)>;
+    using SyncCallback = geode::CopyableFunction<void(bool ok, int newlyUnlockedCount, std::string const& error)>;
 
     static AchievementService& get();
 
@@ -35,6 +39,27 @@ public:
     void ensureSnowmanLease();
     std::optional<AchievementChallengeLease> peekSnowmanLease() const;
     void onSnowmanShattered(paimon::snow::SnowmanShatterEvent const& ev, std::string const& boundChallengeId);
+
+    // Community achievements ("join_discord" & "follow_flozwer")
+    void claimJoinDiscord(std::string const& source = "achievements_popup", ClaimCallback cb = nullptr);
+    void onCreatorFollowed(
+        std::string const& trigger = "profile_follow",
+        int targetUserID = kCreatorUserID,
+        ClaimCallback cb = nullptr
+    );
+    void checkExistingCreatorFollow(ClaimCallback cb = nullptr);
+    bool isFollowingCreatorLocally() const;
+
+    // Generic interactive, community-link, seasonal & server-verified achievements
+    void claimEventAchievement(
+        std::string const& achievementId,
+        std::string const& action,
+        std::string const& detail,
+        bool notifyGuest = false,
+        ClaimCallback cb = nullptr
+    );
+    void syncServerAchievements(bool force = false, SyncCallback cb = nullptr);
+    void checkSeasonalVisits();
 
 private:
     AchievementService() = default;
@@ -62,9 +87,14 @@ private:
     std::optional<AchievementChallengeLease> m_snowLease;
     bool m_leaseInFlight = false;
     bool m_claimInFlight = false;
+    bool m_syncInFlight = false;
+    bool m_syncedOnce = false;
     bool m_snowUnlockedKnown = false;
     bool m_snowRevokedKnown = false;
     bool m_snowWindowKnownClosed = false;
+    std::unordered_set<std::string> m_unlockedKnown;
+    std::unordered_set<std::string> m_revokedKnown;
+    std::unordered_set<std::string> m_actionClaimInFlight;
     std::chrono::steady_clock::time_point m_lastCatalogCheckAt{};
     std::chrono::steady_clock::time_point m_lastChallengeAttemptAt{};
     std::chrono::steady_clock::time_point m_lastGuestHintAt{};
@@ -77,6 +107,25 @@ private:
         std::string proofDigest,
         uint32_t powNonce,
         std::string clientMac
+    );
+    void runActionChallengeClaim(
+        std::string achievementId,
+        matjson::Value telemetryJson,
+        geode::CopyableFunction<std::string(AchievementChallengeLease const&)> canonicalBuilder,
+        std::string toastTitle,
+        int toastPoints,
+        bool notifyGuest,
+        ClaimCallback cb
+    );
+    void submitActionClaimWithProof(
+        AchievementChallengeLease lease,
+        matjson::Value telemetryJson,
+        std::string proofDigest,
+        uint32_t powNonce,
+        std::string clientMac,
+        std::string toastTitle,
+        int toastPoints,
+        ClaimCallback cb
     );
     void trimUserCaches();
 };

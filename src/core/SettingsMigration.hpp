@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <Geode/Geode.hpp>
 #include <string>
@@ -25,10 +25,10 @@ inline void applyDefaults(bool force) {
     for (auto const& option : paimon::discord::kBooleanOptions) set(option.key, option.value);
     for (auto const& option : paimon::discord::kTextOptions) setS(option.key, option.value);
 
-    setS("paidraw-server-url", "https://paimbnailsbot.onrender.com");
+    setS("paidraw-server-url", "http://node.akiomae.xyz:4401");
     setS("paimon-emote-server-url", "https://paimbnailsbot.onrender.com");
     setS("paidraw-display-name", "");
-    setS("paidraw-word-language", "es");
+    setS("paidraw-word-language", "en");
     set("paidraw-sound-effects", true);
     set("paidraw-invite-notifications", true);
     set("paidraw-show-ping", true);
@@ -200,26 +200,39 @@ inline void runOneShotMigrations() {
     auto* mod = geode::Mod::get();
     if (!mod) return;
 
-// move saved urls from retired hosts to the render endpoint.
+// move saved urls from retired hosts to their active endpoints.
     {
-        constexpr const char* NEW_URL = "https://paimbnailsbot.onrender.com";
-        const char* legacyHosts[] = {
+        constexpr const char* PAIDRAW_URL = "http://node.akiomae.xyz:4401";
+        constexpr const char* EMOTE_URL = "https://paimbnailsbot.onrender.com";
+        const char* paidrawLegacyHosts[] = {
+            "paimbnailsbot.onrender.com",
             "paimbnails-emote.vercel.app",
             "paidraw.example.com",
             "example.com",
         };
-        const char* keys[] = {
+        const char* paidrawKeys[] = {
             "paidraw-server-url",
-            "paimon-emote-server-url",
             "paidraw_server_url",
         };
-        for (const char* key : keys) {
+        for (const char* key : paidrawKeys) {
             auto current = mod->getSavedValue<std::string>(key, "");
-            for (const char* legacy : legacyHosts) {
+            for (const char* legacy : paidrawLegacyHosts) {
                 if (current.find(legacy) != std::string::npos) {
-                    mod->setSavedValue<std::string>(key, NEW_URL);
+                    mod->setSavedValue<std::string>(key, PAIDRAW_URL);
                     break;
                 }
+            }
+        }
+        const char* emoteLegacyHosts[] = {
+            "paimbnails-emote.vercel.app",
+            "paidraw.example.com",
+            "example.com",
+        };
+        auto currentEmote = mod->getSavedValue<std::string>("paimon-emote-server-url", "");
+        for (const char* legacy : emoteLegacyHosts) {
+            if (currentEmote.find(legacy) != std::string::npos) {
+                mod->setSavedValue<std::string>("paimon-emote-server-url", EMOTE_URL);
+                break;
             }
         }
     }
@@ -254,7 +267,7 @@ inline void forceResetSavedValuesToDefaults() {
 
     internal::applyDefaults(true);
 
-    mod->setSavedValue<std::string>("paidraw_server_url", "https://paimbnailsbot.onrender.com");
+    mod->setSavedValue<std::string>("paidraw_server_url", "http://node.akiomae.xyz:4401");
     mod->setSavedValue<bool>("popup-blur-style-migrated-to-paimonblur", true);
     mod->setSavedValue<bool>("popup-blur-style-migrated-to-paiblur", true);
     mod->setSavedValue<bool>("profile-img-zlayer-fixed-default", true);

@@ -1,5 +1,6 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "MenuMusicAddPopup.hpp"
+#include "../../../utils/LocalAssetStore.hpp"
 
 #include "../services/MenuMusicLibrary.hpp"
 #include "../services/MenuMusicCopy.hpp"
@@ -12,6 +13,7 @@
 
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../ui/PaimonUI.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -44,7 +46,7 @@ MenuMusicAddPopup* MenuMusicAddPopup::create(std::string initialUrl) {
 bool MenuMusicAddPopup::init(float width, float height) {
     if (!PaimonPopup::init(width, height)) return false;
     paimon::markDynamicPopup(this);
-    this->setTitle("Add Music");
+    this->setTitle(paimon::loc::tx("Agregar Musica", "Add Music"));
 
     MenuMusicLibrary::get().load();
 
@@ -76,7 +78,7 @@ void MenuMusicAddPopup::buildUrlSection() {
 
     const CCSize panelSize{size.width - 28.f, 114.f};
     const float panelY = size.height - 40.f - panelSize.height;
-    m_urlPanel = paimon::ui::makePanel(panelSize, "Music Sources");
+    m_urlPanel = paimon::ui::makePanel(panelSize, paimon::loc::tx("Fuentes de Musica", "Music Sources"));
     m_urlPanel->setPosition({14.f, panelY});
     m_urlPanel->setID("url-panel"_spr);
     m_mainLayer->addChild(m_urlPanel, 2);
@@ -112,7 +114,9 @@ void MenuMusicAddPopup::buildUrlSection() {
     tabsMenu->updateLayout();
 
     m_sourceDescLabel = paimon::ui::makeText(
-        "YouTube (Uso Personal) · Descarga local MP3",
+        paimon::loc::tx(
+            "YouTube (Uso Personal) · Descarga local MP3",
+            "YouTube (Personal Use) · Local MP3 download"),
         panelSize.width - 24.f, 0.38f,
         paimon::ui::palette::gold, kCCTextAlignmentCenter
     );
@@ -137,7 +141,9 @@ void MenuMusicAddPopup::buildUrlSection() {
         m_urlSubContainer->addChild(m_ytDlpLabel, 3);
     }
 
-    m_urlInput = TextInput::create(panelSize.width * 0.62f, "Pega enlace de YouTube (youtube.com / youtu.be)", "chatFont.fnt");
+    m_urlInput = TextInput::create(panelSize.width * 0.62f,
+        paimon::loc::tx("Pega enlace de YouTube (youtube.com / youtu.be)", "Paste YouTube link (youtube.com / youtu.be)"),
+        "chatFont.fnt");
     if (m_urlInput) {
         m_urlInput->setCommonFilter(geode::CommonFilter::Text);
         m_urlInput->setMaxCharCount(2048);
@@ -198,15 +204,25 @@ void MenuMusicAddPopup::switchSourceTab(MusicSourceTab tab) {
 
     if (m_sourceDescLabel) {
         if (tab == MusicSourceTab::YouTube) {
-            m_sourceDescLabel->setString("YouTube (Uso Personal) · Descarga local MP3");
+            m_sourceDescLabel->setString(paimon::loc::tx(
+                "YouTube (Uso Personal) · Descarga local MP3",
+                "YouTube (Personal Use) · Local MP3 download"));
             m_sourceDescLabel->setColor(paimon::ui::palette::gold);
-            if (m_urlInput) m_urlInput->setPlaceholder("Pega enlace de YouTube (youtube.com / youtu.be)");
+            if (m_urlInput) m_urlInput->setPlaceholder(paimon::loc::tx(
+                "Pega enlace de YouTube (youtube.com / youtu.be)",
+                "Paste YouTube link (youtube.com / youtu.be)"));
         } else if (tab == MusicSourceTab::SoundCloud) {
-            m_sourceDescLabel->setString("SoundCloud (Legal) · Pistas publicas y Creative Commons");
+            m_sourceDescLabel->setString(paimon::loc::tx(
+                "SoundCloud (Legal) · Pistas publicas y Creative Commons",
+                "SoundCloud (Legal) · Public & Creative Commons tracks"));
             m_sourceDescLabel->setColor(paimon::ui::palette::warning);
-            if (m_urlInput) m_urlInput->setPlaceholder("Pega enlace de SoundCloud (soundcloud.com)");
+            if (m_urlInput) m_urlInput->setPlaceholder(paimon::loc::tx(
+                "Pega enlace de SoundCloud (soundcloud.com)",
+                "Paste SoundCloud link (soundcloud.com)"));
         } else {
-            m_sourceDescLabel->setString("Spotify Connect · Vinculacion oficial sin descargas");
+            m_sourceDescLabel->setString(paimon::loc::tx(
+                "Spotify Connect · Vinculacion oficial sin descargas",
+                "Spotify Connect · Official linking without downloads"));
             m_sourceDescLabel->setColor(paimon::ui::palette::success);
         }
     }
@@ -220,13 +236,16 @@ void MenuMusicAddPopup::refreshSpotifyUI() {
     bool linked = SpotifyService::get().isLinked();
 
     if (!linked) {
-        auto* promptLbl = CCLabelBMFont::create("Ingresa tu usuario de Spotify para vincular:", "chatFont.fnt");
+        auto* promptLbl = CCLabelBMFont::create(
+            paimon::loc::tx("Ingresa tu usuario de Spotify para vincular:", "Enter your Spotify username to link:"),
+            "chatFont.fnt");
         promptLbl->setScale(0.38f);
         promptLbl->setPosition({panelSize.width * 0.38f, panelSize.height - 12.f});
         promptLbl->setColor(paimon::ui::palette::muted);
         m_spotifySubContainer->addChild(promptLbl);
 
-        m_spotifyUserInput = TextInput::create(panelSize.width * 0.44f, "Usuario de Spotify", "chatFont.fnt");
+        m_spotifyUserInput = TextInput::create(panelSize.width * 0.44f,
+            paimon::loc::tx("Usuario de Spotify", "Spotify Username"), "chatFont.fnt");
         m_spotifyUserInput->setMaxCharCount(64);
         m_spotifyUserInput->setPosition({panelSize.width * 0.28f, panelSize.height - 30.f});
         m_spotifySubContainer->addChild(m_spotifyUserInput);
@@ -235,26 +254,28 @@ void MenuMusicAddPopup::refreshSpotifyUI() {
         menu->setPosition({0, 0});
         m_spotifySubContainer->addChild(menu);
 
-        auto linkBtn = paimon::ui::makeButton("Vincular", [this] {
+        auto linkBtn = paimon::ui::makeButton(paimon::loc::tx("Vincular", "Link"), [this] {
             onLinkSpotify();
         }, paimon::ui::Btn::Green, 70.f, 0.44f);
         linkBtn->setPosition({panelSize.width * 0.60f, panelSize.height - 30.f});
         menu->addChild(linkBtn);
 
-        auto webBtn = paimon::ui::makeButton("Abrir Web", [] {
+        auto webBtn = paimon::ui::makeButton(paimon::loc::tx("Abrir Web", "Open Web"), [] {
             SpotifyService::get().openSpotifyAppOrWeb();
         }, paimon::ui::Btn::Cyan, 70.f, 0.44f);
         webBtn->setPosition({panelSize.width * 0.82f, panelSize.height - 30.f});
         menu->addChild(webBtn);
     } else {
-        std::string userStr = "✓ Conectado como: " + SpotifyService::get().getUserName();
+        std::string userStr = std::string(paimon::loc::tx("✓ Conectado como: ", "✓ Connected as: ")) + SpotifyService::get().getUserName();
         auto* userLbl = CCLabelBMFont::create(userStr.c_str(), "goldFont.fnt");
         userLbl->setScale(0.40f);
         userLbl->setColor(paimon::ui::palette::success);
         userLbl->setPosition({panelSize.width / 2.f, panelSize.height - 10.f});
         m_spotifySubContainer->addChild(userLbl);
 
-        m_spotifyTrackInput = TextInput::create(panelSize.width * 0.58f, "Pega enlace de cancion (open.spotify.com/track/...)", "chatFont.fnt");
+        m_spotifyTrackInput = TextInput::create(panelSize.width * 0.58f,
+            paimon::loc::tx("Pega enlace de cancion (open.spotify.com/track/...)", "Paste track link (open.spotify.com/track/...)"),
+            "chatFont.fnt");
         m_spotifyTrackInput->setMaxCharCount(2048);
         m_spotifyTrackInput->setPosition({panelSize.width * 0.36f, panelSize.height - 30.f});
         m_spotifySubContainer->addChild(m_spotifyTrackInput);
@@ -263,13 +284,13 @@ void MenuMusicAddPopup::refreshSpotifyUI() {
         menu->setPosition({0, 0});
         m_spotifySubContainer->addChild(menu);
 
-        auto addTrackBtn = paimon::ui::makeButton("Agregar al Disco", [this] {
+        auto addTrackBtn = paimon::ui::makeButton(paimon::loc::tx("Agregar al Disco", "Add to Disc"), [this] {
             onAddSpotifyTrack();
         }, paimon::ui::Btn::Green, 95.f, 0.42f);
         addTrackBtn->setPosition({panelSize.width * 0.74f, panelSize.height - 30.f});
         menu->addChild(addTrackBtn);
 
-        auto unlinkBtn = paimon::ui::makeButton("Salir", [this] {
+        auto unlinkBtn = paimon::ui::makeButton(paimon::loc::tx("Salir", "Unlink"), [this] {
             onUnlinkSpotify();
         }, paimon::ui::Btn::Red, 50.f, 0.42f);
         unlinkBtn->setPosition({panelSize.width * 0.92f, panelSize.height - 30.f});
@@ -281,16 +302,16 @@ void MenuMusicAddPopup::onAddSpotifyTrack() {
     if (!m_spotifyTrackInput) return;
     auto url = m_spotifyTrackInput->getString();
     if (url.empty()) {
-        Notification::create("Pega un enlace de cancion de Spotify.", NotificationIcon::Warning)->show();
+        Notification::create(paimon::loc::tx("Pega un enlace de cancion de Spotify.", "Paste a Spotify track link."), NotificationIcon::Warning)->show();
         return;
     }
     if (url.find("spotify.com") == std::string::npos && url.find("spotify:") == std::string::npos) {
-        Notification::create("El enlace debe ser de Spotify (ej. open.spotify.com/track/...)", NotificationIcon::Warning)->show();
+        Notification::create(paimon::loc::tx("El enlace debe ser de Spotify (ej. open.spotify.com/track/...)", "The link must be from Spotify (e.g. open.spotify.com/track/...)"), NotificationIcon::Warning)->show();
         return;
     }
 
     if (m_statusLabel) {
-        m_statusLabel->setString("Descargando banner de album de Spotify...");
+        m_statusLabel->setString(paimon::loc::tx("Descargando banner de album de Spotify...", "Downloading Spotify album banner..."));
         m_statusLabel->setColor(paimon::ui::palette::gold);
     }
 
@@ -302,17 +323,23 @@ void MenuMusicAddPopup::onAddSpotifyTrack() {
 
         if (ok) {
             if (self->m_statusLabel) {
-                self->m_statusLabel->setString(fmt::format("Agregada con banner: {} ({})", title, artist).c_str());
+                self->m_statusLabel->setString(fmt::format(
+                    fmt::runtime(paimon::loc::tx("Agregada con banner: {} ({})", "Added with banner: {} ({})")),
+                    title, artist).c_str());
                 self->m_statusLabel->setColor(paimon::ui::palette::success);
             }
             if (self->m_spotifyTrackInput) self->m_spotifyTrackInput->setString("");
-            Notification::create("Cancion de Spotify añadida con banner al disco!", NotificationIcon::Success, 3.5f)->show();
+            Notification::create(
+                paimon::loc::tx("Cancion de Spotify añadida con banner al disco!", "Spotify song added with banner to disc!"),
+                NotificationIcon::Success, 3.5f)->show();
         } else {
             if (self->m_statusLabel) {
-                self->m_statusLabel->setString("Error al obtener datos de Spotify.");
+                self->m_statusLabel->setString(paimon::loc::tx("Error al obtener datos de Spotify.", "Failed to fetch Spotify data."));
                 self->m_statusLabel->setColor(paimon::ui::palette::danger);
             }
-            Notification::create("No se pudo obtener informacion de la cancion.", NotificationIcon::Error)->show();
+            Notification::create(
+                paimon::loc::tx("No se pudo obtener informacion de la cancion.", "Could not retrieve song info."),
+                NotificationIcon::Error)->show();
         }
     });
 }
@@ -320,22 +347,22 @@ void MenuMusicAddPopup::onAddSpotifyTrack() {
 void MenuMusicAddPopup::onLinkSpotify() {
     std::string user = m_spotifyUserInput ? m_spotifyUserInput->getString() : "";
     if (user.empty()) {
-        user = "Usuario Spotify";
+        user = paimon::loc::tx("Usuario Spotify", "Spotify User");
     }
     SpotifyService::get().linkAccount(user);
-    Notification::create("Cuenta de Spotify vinculada!", NotificationIcon::Success)->show();
+    Notification::create(paimon::loc::tx("Cuenta de Spotify vinculada!", "Spotify account linked!"), NotificationIcon::Success)->show();
     refreshSpotifyUI();
 }
 
 void MenuMusicAddPopup::onUnlinkSpotify() {
     SpotifyService::get().unlinkAccount();
-    Notification::create("Cuenta de Spotify desvinculada.", NotificationIcon::Info)->show();
+    Notification::create(paimon::loc::tx("Cuenta de Spotify desvinculada.", "Spotify account unlinked."), NotificationIcon::Info)->show();
     refreshSpotifyUI();
 }
 
 void MenuMusicAddPopup::onSpotifyMediaCmd(std::string const& cmd) {
     SpotifyService::get().sendMediaCommand(cmd);
-    Notification::create("Comando enviado a Spotify", NotificationIcon::Info, 1.2f)->show();
+    Notification::create(paimon::loc::tx("Comando enviado a Spotify", "Command sent to Spotify"), NotificationIcon::Info, 1.2f)->show();
 }
 
 void MenuMusicAddPopup::buildLocalSection() {
@@ -343,7 +370,7 @@ void MenuMusicAddPopup::buildLocalSection() {
 
     const CCSize panelSize{size.width - 28.f, 128.f};
     const float panelY = 40.f;
-    auto panel = paimon::ui::makePanel(panelSize, "Import a file from your PC");
+    auto panel = paimon::ui::makePanel(panelSize, paimon::loc::tx("Importar archivo desde tu PC", "Import a file from your PC"));
     panel->setPosition({14.f, panelY});
     panel->setID("local-panel"_spr);
     m_mainLayer->addChild(panel, 2);
@@ -363,7 +390,7 @@ void MenuMusicAddPopup::buildLocalSection() {
         b->setPosition({58.f, row1});
         menu->addChild(b);
     }
-    m_audioPathLabel = paimon::ui::makeLabel("No audio selected",
+    m_audioPathLabel = paimon::ui::makeLabel(paimon::loc::tx("Sin audio seleccionado", "No audio selected"),
         panelSize.width - 120.f, 0.4f, paimon::ui::palette::muted);
     if (m_audioPathLabel) {
         m_audioPathLabel->setAnchorPoint({0.f, 0.5f});
@@ -371,13 +398,13 @@ void MenuMusicAddPopup::buildLocalSection() {
         panel->addChild(m_audioPathLabel, 3);
     }
 
-    if (auto* b = paimon::ui::makeButton("Cover",
+    if (auto* b = paimon::ui::makeButton(paimon::loc::tx("Portada", "Cover"),
             [this] { this->onPickCover(nullptr); },
             paimon::ui::Btn::Cyan, 86.f, 0.55f, "bigFont.fnt")) {
         b->setPosition({58.f, row2});
         menu->addChild(b);
     }
-    m_coverPathLabel = paimon::ui::makeLabel("No cover (optional)",
+    m_coverPathLabel = paimon::ui::makeLabel(paimon::loc::tx("Sin portada (opcional)", "No cover (optional)"),
         panelSize.width - 120.f, 0.4f, paimon::ui::palette::muted);
     if (m_coverPathLabel) {
         m_coverPathLabel->setAnchorPoint({0.f, 0.5f});
@@ -385,7 +412,7 @@ void MenuMusicAddPopup::buildLocalSection() {
         panel->addChild(m_coverPathLabel, 3);
     }
 
-    m_nameInput = TextInput::create(panelSize.width * 0.8f, "Display name (optional)", "chatFont.fnt");
+    m_nameInput = TextInput::create(panelSize.width * 0.8f, paimon::loc::tx("Nombre visible (opcional)", "Display name (optional)"), "chatFont.fnt");
     if (m_nameInput) {
         m_nameInput->setCommonFilter(geode::CommonFilter::Text);
         m_nameInput->setMaxCharCount(120);
@@ -394,7 +421,7 @@ void MenuMusicAddPopup::buildLocalSection() {
         panel->addChild(m_nameInput, 3);
     }
 
-    if (auto* b = paimon::ui::makeButton("Import",
+    if (auto* b = paimon::ui::makeButton(paimon::loc::tx("Importar", "Import"),
             [this] { this->onImportLocal(nullptr); },
             paimon::ui::Btn::Green, 120.f, 0.6f)) {
         b->setPosition({panelSize.width / 2.f, 16.f});
@@ -471,15 +498,21 @@ void MenuMusicAddPopup::updateProgressBar(float ratio01) {
 void MenuMusicAddPopup::refreshStatus() {
     if (!m_ytDlpLabel) return;
 #if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
-    m_ytDlpLabel->setString("En movil: usa Newgrounds, Spotify o 'Importar archivo local'");
+    m_ytDlpLabel->setString(paimon::loc::tx(
+        "En movil: usa Newgrounds, Spotify o 'Importar archivo local'",
+        "On mobile: use Newgrounds, Spotify, or 'Import a file'"));
     m_ytDlpLabel->setColor(paimon::ui::palette::muted);
 #else
     auto& boot = YtDlpBootstrap::get();
     if (boot.exists()) {
-        m_ytDlpLabel->setString("Ready - paste a link and press the download button");
+        m_ytDlpLabel->setString(paimon::loc::tx(
+            "Listo - pega un enlace y pulsa descargar",
+            "Ready - paste a link and press the download button"));
         m_ytDlpLabel->setColor(paimon::ui::palette::success);
     } else {
-        m_ytDlpLabel->setString("The first download installs a small helper (~17 MB, one time)");
+        m_ytDlpLabel->setString(paimon::loc::tx(
+            "La primera descarga instala un asistente (~17 MB, una vez)",
+            "The first download installs a small helper (~17 MB, one time)"));
         m_ytDlpLabel->setColor(paimon::ui::palette::warning);
     }
 #endif
@@ -525,12 +558,13 @@ void MenuMusicAddPopup::onImportLocal(CCObject*) {
 
 void MenuMusicAddPopup::finalizeLocalImport() {
     if (m_pendingAudioPath.empty()) {
-        Notification::create("Select an audio file first.", NotificationIcon::Warning)->show();
+        Notification::create(paimon::loc::tx("Selecciona un archivo de audio primero.", "Select an audio file first."), NotificationIcon::Warning)->show();
         return;
     }
-    auto audioP = std::filesystem::path(m_pendingAudioPath);
+    auto audioP = paimon::assets::pathFromUtf8(m_pendingAudioPath);
     if (!MenuMusicLibrary::isAudioExtension(audioP)) {
-        Notification::create("Selected file is not a supported audio format.",
+        Notification::create(
+            paimon::loc::tx("El archivo seleccionado no es un formato de audio soportado.", "Selected file is not a supported audio format."),
             NotificationIcon::Error)->show();
         return;
     }
@@ -544,13 +578,13 @@ void MenuMusicAddPopup::finalizeLocalImport() {
     std::filesystem::copy_file(audioP, destAudio,
         std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        Notification::create("Failed to copy audio file.", NotificationIcon::Error)->show();
+        Notification::create(paimon::loc::tx("No se pudo copiar el archivo de audio.", "Failed to copy audio file."), NotificationIcon::Error)->show();
         return;
     }
 
     std::string destCoverStr;
     if (!m_pendingCoverPath.empty()) {
-        auto coverP = std::filesystem::path(m_pendingCoverPath);
+        auto coverP = paimon::assets::pathFromUtf8(m_pendingCoverPath);
         if (MenuMusicLibrary::isImageExtension(coverP)) {
             auto destCover = lib.getCoversDir() / (id + paimon::paths::toUtf8(coverP.extension()));
             std::filesystem::copy_file(coverP, destCover,
@@ -574,29 +608,31 @@ void MenuMusicAddPopup::finalizeLocalImport() {
 
     m_pendingAudioPath.clear();
     m_pendingCoverPath.clear();
-    if (m_audioPathLabel) m_audioPathLabel->setString("No audio selected");
-    if (m_coverPathLabel) m_coverPathLabel->setString("No cover (optional)");
+    if (m_audioPathLabel) m_audioPathLabel->setString(paimon::loc::tx("Sin audio seleccionado", "No audio selected"));
+    if (m_coverPathLabel) m_coverPathLabel->setString(paimon::loc::tx("Sin portada (opcional)", "No cover (optional)"));
     if (m_nameInput) m_nameInput->setString("");
 
-    Notification::create("Track imported!", NotificationIcon::Success)->show();
+    Notification::create(paimon::loc::tx("Cancion importada!", "Track imported!"), NotificationIcon::Success)->show();
 }
 
 void MenuMusicAddPopup::onStartDownload(CCObject*) {
     if (!m_urlInput) return;
     auto url = m_urlInput->getString();
     if (url.empty()) {
-        Notification::create("Enter a URL.", NotificationIcon::Warning)->show();
+        Notification::create(paimon::loc::tx("Ingresa una URL.", "Enter a URL."), NotificationIcon::Warning)->show();
         return;
     }
     if (m_busy) {
-        Notification::create("Download already in progress...", NotificationIcon::Info)->show();
+        Notification::create(paimon::loc::tx("Descarga ya en progreso...", "Download already in progress..."), NotificationIcon::Info)->show();
         return;
     }
 
     // intercept Spotify links to direct users to account linking
     if (url.find("spotify.com") != std::string::npos) {
         Notification::create(
-            "Spotify requiere vincular tu cuenta (pestaña Spotify). No admite descarga directa.",
+            paimon::loc::tx(
+                "Spotify requiere vincular tu cuenta (pestaña Spotify). No admite descarga directa.",
+                "Spotify requires linking your account (Spotify tab). Direct download is not supported."),
             NotificationIcon::Warning, 4.0f
         )->show();
         switchSourceTab(MusicSourceTab::Spotify);
@@ -611,7 +647,9 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
                    url.find("youtu.be") == std::string::npos &&
                    parseNewgroundsSongId(url) == 0) {
             Notification::create(
-                "Solo se admiten enlaces de YouTube (o Newgrounds) en esta seccion.",
+                paimon::loc::tx(
+                    "Solo se admiten enlaces de YouTube (o Newgrounds) en esta seccion.",
+                    "Only YouTube (or Newgrounds) links are supported in this tab."),
                 NotificationIcon::Warning, 3.5f
             )->show();
             return;
@@ -621,7 +659,9 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
             switchSourceTab(MusicSourceTab::YouTube);
         } else if (url.find("soundcloud.com") == std::string::npos && parseNewgroundsSongId(url) == 0) {
             Notification::create(
-                "Solo se admiten enlaces de SoundCloud en esta seccion.",
+                paimon::loc::tx(
+                    "Solo se admiten enlaces de SoundCloud en esta seccion.",
+                    "Only SoundCloud links are supported in this tab."),
                 NotificationIcon::Warning, 3.5f
             )->show();
             return;
@@ -633,7 +673,9 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
         m_busy = true;
         if (m_statusLabel) {
             m_statusLabel->setString(
-                fmt::format("Looking up song #{} on GD's servers...", songId).c_str());
+                fmt::format(fmt::runtime(paimon::loc::tx(
+                    "Buscando cancion #{} en servidores de GD...",
+                    "Looking up song #{} on GD's servers...")), songId).c_str());
             m_statusLabel->setColor({255, 220, 120});
         }
 
@@ -658,7 +700,7 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
 
                 if (self->m_statusLabel) {
                     self->m_statusLabel->setString(fmt::format(
-                        "Downloading {} by {}...",
+                        fmt::runtime(paimon::loc::tx("Descargando {} de {}...", "Downloading {} by {}...")),
                         info.track.title, info.track.artist).c_str());
                     self->m_statusLabel->setColor({255, 220, 120});
                 }
@@ -686,11 +728,13 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
 
                         if (self->m_statusLabel) {
                             self->m_statusLabel->setString(fmt::format(
-                                "Saved as {}.mp3 - added to your library!", songId).c_str());
+                                fmt::runtime(paimon::loc::tx(
+                                    "Guardada como {}.mp3 - añadida a tu biblioteca!",
+                                    "Saved as {}.mp3 - added to your library!")), songId).c_str());
                             self->m_statusLabel->setColor({140, 230, 140});
                         }
                         if (self->m_urlInput) self->m_urlInput->setString("");
-                        Notification::create("Track downloaded!", NotificationIcon::Success)->show();
+                        Notification::create(paimon::loc::tx("Cancion descargada!", "Track downloaded!"), NotificationIcon::Success)->show();
                     });
             });
         return;
@@ -698,11 +742,15 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
 
 #if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
     if (m_statusLabel) {
-        m_statusLabel->setString("Descarga directa de URL solo disponible en PC; usa Newgrounds o archivo local.");
+        m_statusLabel->setString(paimon::loc::tx(
+            "Descarga directa de URL solo disponible en PC; usa Newgrounds o archivo local.",
+            "Direct URL download is only available on PC; use Newgrounds or a local file."));
         m_statusLabel->setColor({255, 190, 110});
     }
     Notification::create(
-        "yt-dlp no esta soportado en movil. Usa un ID/enlace de Newgrounds o 'Importar archivo local'.",
+        paimon::loc::tx(
+            "yt-dlp no esta soportado en movil. Usa un ID/enlace de Newgrounds o 'Importar archivo local'.",
+            "yt-dlp is not supported on mobile. Use a Newgrounds ID/link or local file import."),
         NotificationIcon::Warning, 4.0f)->show();
     return;
 #endif
@@ -710,23 +758,28 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
     auto& bootstrap = YtDlpBootstrap::get();
     if (!bootstrap.exists()) {
         if (m_statusLabel) {
-            m_statusLabel->setString("yt-dlp is not installed.");
+            m_statusLabel->setString(paimon::loc::tx("yt-dlp no esta instalado.", "yt-dlp is not installed."));
             m_statusLabel->setColor({255, 200, 140});
         }
 
         PopupManager::get().quickPopup(
-            "yt-dlp Required",
-            "To download music from a URL, the <cy>yt-dlp</c> binary is needed.\n"
-            "<cl>~17 MB, one-time download.</c>\n\n"
-            "Do you want to install it now?",
-            "Cancel", "Install",
+            paimon::loc::tx("Se requiere yt-dlp", "yt-dlp Required"),
+            paimon::loc::tx(
+                "Para descargar musica desde una URL, se necesita el binario <cy>yt-dlp</c>.\n"
+                "<cl>~17 MB, descarga unica.</c>\n\n"
+                "¿Quieres instalarlo ahora?",
+                "To download music from a URL, the <cy>yt-dlp</c> binary is needed.\n"
+                "<cl>~17 MB, one-time download.</c>\n\n"
+                "Do you want to install it now?"),
+            paimon::loc::tx("Cancelar", "Cancel"),
+            paimon::loc::tx("Instalar", "Install"),
             [weakThis = geode::WeakRef<cocos2d::CCNode>(this)](FLAlertLayer*, bool accepted) {
                 auto ref = weakThis.lock();
                 auto* self = typeinfo_cast<MenuMusicAddPopup*>(ref.data());
                 if (!self || !self->m_alive.load()) return;
                 if (!accepted) {
                     if (self->m_statusLabel) {
-                        self->m_statusLabel->setString("Install cancelled.");
+                        self->m_statusLabel->setString(paimon::loc::tx("Instalacion cancelada.", "Install cancelled."));
                         self->m_statusLabel->setColor({200, 200, 200});
                     }
                     self->refreshStatus();
@@ -737,15 +790,21 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
                 ToolInstallPopupConfig ytConfig;
                 ytConfig.popupW = 400.f;
                 ytConfig.popupH = 220.f;
-                ytConfig.title = "Installing yt-dlp";
+                ytConfig.title = paimon::loc::tx("Instalando yt-dlp", "Installing yt-dlp");
                 ytConfig.infoTitle = "yt-dlp";
-                ytConfig.infoBody =
+                ytConfig.infoBody = paimon::loc::tx(
+                    "yt-dlp es el <cy>descargador de audio</c> que usa Paimbnails para obtener canciones de "
+                    "fuentes online. Se descarga <cg>una vez</c> (~17 MB) y se guarda junto al mod.",
                     "yt-dlp is the <cy>audio downloader</c> Paimbnails uses to fetch songs from "
-                    "online sources. It downloads <cg>once</c> (~17 MB) and is kept bundled with the mod.";
-                ytConfig.headline = "Downloading the audio downloader (one-time, ~17 MB)";
+                    "online sources. It downloads <cg>once</c> (~17 MB) and is kept bundled with the mod.");
+                ytConfig.headline = paimon::loc::tx(
+                    "Descargando el descargador de audio (una vez, ~17 MB)",
+                    "Downloading the audio downloader (one-time, ~17 MB)");
                 ytConfig.barW = 320.f;
                 ytConfig.fillColor = {120, 220, 255, 255};
-                ytConfig.successMessage = "yt-dlp installed - starting download...";
+                ytConfig.successMessage = paimon::loc::tx(
+                    "yt-dlp instalado - iniciando descarga...",
+                    "yt-dlp installed - starting download...");
                 ytConfig.pathLimit = 60;
                 auto installPopup = ToolInstallPopupBase::createForTool(
                     ytConfig, YtDlpBootstrap::get(),
@@ -755,7 +814,9 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
                         if (!self || !self->m_alive.load()) return;
                         if (!ok) {
                             if (self->m_statusLabel) {
-                                self->m_statusLabel->setString("yt-dlp install failed or cancelled.");
+                                self->m_statusLabel->setString(paimon::loc::tx(
+                                    "La instalacion de yt-dlp fallo o fue cancelada.",
+                                    "yt-dlp install failed or cancelled."));
                                 self->m_statusLabel->setColor({255, 130, 130});
                             }
                             self->refreshStatus();
@@ -775,24 +836,30 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
     auto& ffmpeg = FfmpegBootstrap::get();
     if (!ffmpeg.exists()) {
         if (m_statusLabel) {
-            m_statusLabel->setString("ffmpeg is not installed.");
+            m_statusLabel->setString(paimon::loc::tx("ffmpeg no esta instalado.", "ffmpeg is not installed."));
             m_statusLabel->setColor({255, 200, 140});
         }
 
         PopupManager::get().quickPopup(
-            "ffmpeg Required",
-            "Geometry Dash's audio engine can only play <cy>MP3</c> from YouTube-style sources.\n"
-            "We use <cy>ffmpeg</c> to convert downloaded audio to MP3.\n"
-            "<cl>~80 MB, one-time download.</c>\n\n"
-            "Do you want to install it now?",
-            "Cancel", "Install",
+            paimon::loc::tx("Se requiere ffmpeg", "ffmpeg Required"),
+            paimon::loc::tx(
+                "El motor de audio de Geometry Dash solo reproduce <cy>MP3</c> de fuentes tipo YouTube.\n"
+                "Usamos <cy>ffmpeg</c> para convertir el audio descargado a MP3.\n"
+                "<cl>~80 MB, descarga unica.</c>\n\n"
+                "¿Quieres instalarlo ahora?",
+                "Geometry Dash's audio engine can only play <cy>MP3</c> from YouTube-style sources.\n"
+                "We use <cy>ffmpeg</c> to convert downloaded audio to MP3.\n"
+                "<cl>~80 MB, one-time download.</c>\n\n"
+                "Do you want to install it now?"),
+            paimon::loc::tx("Cancelar", "Cancel"),
+            paimon::loc::tx("Instalar", "Install"),
             [weakThis = geode::WeakRef<cocos2d::CCNode>(this)](FLAlertLayer*, bool accepted) {
                 auto ref = weakThis.lock();
                 auto* self = typeinfo_cast<MenuMusicAddPopup*>(ref.data());
                 if (!self || !self->m_alive.load()) return;
                 if (!accepted) {
                     if (self->m_statusLabel) {
-                        self->m_statusLabel->setString("Install cancelled.");
+                        self->m_statusLabel->setString(paimon::loc::tx("Instalacion cancelada.", "Install cancelled."));
                         self->m_statusLabel->setColor({200, 200, 200});
                     }
                     self->refreshStatus();
@@ -802,15 +869,21 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
                 ToolInstallPopupConfig ffConfig;
                 ffConfig.popupW = 420.f;
                 ffConfig.popupH = 230.f;
-                ffConfig.title = "Installing ffmpeg";
+                ffConfig.title = paimon::loc::tx("Instalando ffmpeg", "Installing ffmpeg");
                 ffConfig.infoTitle = "ffmpeg";
-                ffConfig.infoBody =
+                ffConfig.infoBody = paimon::loc::tx(
+                    "ffmpeg es el <cy>conversor de audio</c> que usa Paimbnails para decodificar y recodificar "
+                    "canciones. Se descarga <cg>una vez</c> (~80 MB) y se guarda junto al mod.",
                     "ffmpeg is the <cy>audio converter</c> Paimbnails uses to decode and re-encode "
-                    "songs. It downloads <cg>once</c> (~80 MB) and is kept bundled with the mod.";
-                ffConfig.headline = "Downloading audio converter (one-time, ~80 MB)";
+                    "songs. It downloads <cg>once</c> (~80 MB) and is kept bundled with the mod.");
+                ffConfig.headline = paimon::loc::tx(
+                    "Descargando conversor de audio (una vez, ~80 MB)",
+                    "Downloading audio converter (one-time, ~80 MB)");
                 ffConfig.barW = 340.f;
                 ffConfig.fillColor = {180, 140, 255, 255};
-                ffConfig.successMessage = "ffmpeg installed - resuming download...";
+                ffConfig.successMessage = paimon::loc::tx(
+                    "ffmpeg instalado - reanudando descarga...",
+                    "ffmpeg installed - resuming download...");
                 ffConfig.pathLimit = 62;
                 auto installPopup = ToolInstallPopupBase::createForTool(
                     ffConfig, FfmpegBootstrap::get(),
@@ -820,7 +893,9 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
                         if (!self || !self->m_alive.load()) return;
                         if (!ok) {
                             if (self->m_statusLabel) {
-                                self->m_statusLabel->setString("ffmpeg install failed or cancelled.");
+                                self->m_statusLabel->setString(paimon::loc::tx(
+                                    "La instalacion de ffmpeg fallo o fue cancelada.",
+                                    "ffmpeg install failed or cancelled."));
                                 self->m_statusLabel->setColor({255, 130, 130});
                             }
                             self->refreshStatus();
@@ -839,14 +914,16 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
     auto& dl = YtDlpDownloader::get();
     if (!dl.isAvailable()) {
         Notification::create(
-            "yt-dlp binary missing. Try clicking Download again.",
+            paimon::loc::tx(
+                "Falta el binario yt-dlp. Intenta pulsar Descargar de nuevo.",
+                "yt-dlp binary missing. Try clicking Download again."),
             NotificationIcon::Error, 4.f)->show();
         return;
     }
 
     m_busy = true;
     if (m_statusLabel) {
-        m_statusLabel->setString("Starting download...");
+        m_statusLabel->setString(paimon::loc::tx("Iniciando descarga...", "Starting download..."));
         m_statusLabel->setColor({255, 220, 120});
     }
     setProgressBarVisible(true);
@@ -863,7 +940,8 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
                 self->updateProgressBar(p.percent);
                 if (self->m_statusLabel) {
                     self->m_statusLabel->setString(
-                        fmt::format("Downloading... {:.0f}%", p.percent * 100.f).c_str());
+                        fmt::format(fmt::runtime(paimon::loc::tx("Descargando... {:.0f}%", "Downloading... {:.0f}%")),
+                                    p.percent * 100.f).c_str());
                 }
             } else if (!p.message.empty()) {
                 if (self->m_statusLabel) {
@@ -935,11 +1013,11 @@ void MenuMusicAddPopup::onStartDownload(CCObject*) {
             self->setProgressBarVisible(false);
 
             if (self->m_statusLabel) {
-                self->m_statusLabel->setString("Download complete!");
+                self->m_statusLabel->setString(paimon::loc::tx("Descarga completa!", "Download complete!"));
                 self->m_statusLabel->setColor({140, 230, 140});
             }
             if (self->m_urlInput) self->m_urlInput->setString("");
-            Notification::create("Track downloaded!", NotificationIcon::Success)->show();
+            Notification::create(paimon::loc::tx("Cancion descargada!", "Track downloaded!"), NotificationIcon::Success)->show();
         }
     );
 }
@@ -955,12 +1033,12 @@ void MenuMusicAddPopup::onPasteUrl(CCObject*) {
     while (!clip.empty() && isSpace(static_cast<unsigned char>(clip.back()))) clip.pop_back();
 
     if (clip.empty()) {
-        Notification::create("Clipboard is empty.", NotificationIcon::Warning)->show();
+        Notification::create(paimon::loc::tx("El portapapeles esta vacio.", "Clipboard is empty."), NotificationIcon::Warning)->show();
         return;
     }
     if (clip.size() > 2048) clip = clip.substr(0, 2048);
     m_urlInput->setString(clip);
-    Notification::create("URL pasted from clipboard.", NotificationIcon::Success)->show();
+    Notification::create(paimon::loc::tx("URL pegada desde el portapapeles.", "URL pasted from clipboard."), NotificationIcon::Success)->show();
 }
 
 void MenuMusicAddPopup::onOpenYtDlpHelp(CCObject*) {
@@ -970,27 +1048,45 @@ void MenuMusicAddPopup::onOpenYtDlpHelp(CCObject*) {
 
     std::string msg = installed
         ? fmt::format(
-            "<cg>yt-dlp is installed</c> at:\n"
-            "<cl>{}</c>\n\n"
-            "The binary lives inside the mod's save data folder, so if you "
-            "uninstall Paimbnails with <cy>'delete data'</c>, it is removed "
-            "automatically.\n\n"
-            "Paste any YouTube, SoundCloud, TikTok, Bandcamp, etc. URL and "
-            "hit Download. Audio is kept in its native format "
-            "(<cy>no ffmpeg required</c>).",
+            fmt::runtime(paimon::loc::tx(
+                "<cg>yt-dlp esta instalado</c> en:\n"
+                "<cl>{}</c>\n\n"
+                "El binario vive dentro de la carpeta de datos del mod, asi que si "
+                "desinstalas Paimbnails con <cy>'delete data'</c>, se elimina "
+                "automaticamente.\n\n"
+                "Pega cualquier URL de YouTube, SoundCloud, TikTok, Bandcamp, etc. y "
+                "pulsa Descargar. El audio se guarda en su formato nativo "
+                "(<cy>no requiere ffmpeg</c>).",
+                "<cg>yt-dlp is installed</c> at:\n"
+                "<cl>{}</c>\n\n"
+                "The binary lives inside the mod's save data folder, so if you "
+                "uninstall Paimbnails with <cy>'delete data'</c>, it is removed "
+                "automatically.\n\n"
+                "Paste any YouTube, SoundCloud, TikTok, Bandcamp, etc. URL and "
+                "hit Download. Audio is kept in its native format "
+                "(<cy>no ffmpeg required</c>).")),
             bundleStr)
         : fmt::format(
-            "<cy>yt-dlp will auto-install on first download</c>\n"
-            "(~17MB, one-time) into the mod's save data folder:\n"
-            "<cl>{}</c>\n\n"
-            "Because it lives in the mod's data dir, uninstalling Paimbnails "
-            "with <cy>'delete data'</c> will also remove the binary.\n\n"
-            "You can also manually drop the official binary there if you "
-            "cannot reach github.com.\n\n"
-            "Source: <cb>https://github.com/yt-dlp/yt-dlp</c>",
+            fmt::runtime(paimon::loc::tx(
+                "<cy>yt-dlp se instalara automaticamente en la primera descarga</c>\n"
+                "(~17MB, una sola vez) en la carpeta de datos del mod:\n"
+                "<cl>{}</c>\n\n"
+                "Como vive en la carpeta de datos del mod, desinstalar Paimbnails "
+                "con <cy>'delete data'</c> tambien eliminara el binario.\n\n"
+                "Tambien puedes colocar manualmente el binario oficial ahi si no "
+                "puedes acceder a github.com.\n\n"
+                "Fuente: <cb>https://github.com/yt-dlp/yt-dlp</c>",
+                "<cy>yt-dlp will auto-install on first download</c>\n"
+                "(~17MB, one-time) into the mod's save data folder:\n"
+                "<cl>{}</c>\n\n"
+                "Because it lives in the mod's data dir, uninstalling Paimbnails "
+                "with <cy>'delete data'</c> will also remove the binary.\n\n"
+                "You can also manually drop the official binary there if you "
+                "cannot reach github.com.\n\n"
+                "Source: <cb>https://github.com/yt-dlp/yt-dlp</c>")),
             bundleStr);
 
-    PopupManager::get().alert("yt-dlp setup", msg).showInstant();
+    PopupManager::get().alert(paimon::loc::tx("Configuracion de yt-dlp", "yt-dlp setup"), msg).showInstant();
 }
 
 }

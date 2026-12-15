@@ -218,10 +218,15 @@ bool IdeasPanel::init(CCSize size, bool gdMode) {
 }
 
 void IdeasPanel::onExit() {
+    paimon::ui::unfocusGeodeTextInputsRecursive(this);
+    CCNodeRGBA::onExit();
+}
+
+void IdeasPanel::cleanup() {
     this->unscheduleUpdate();
     paimon::ui::detachGeodeTextInputsRecursive(this);
     m_searchInput = nullptr;
-    CCNodeRGBA::onExit();
+    CCNodeRGBA::cleanup();
 }
 
 void IdeasPanel::update(float dt) {

@@ -6,6 +6,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -27,59 +28,97 @@ using namespace paimon::gestures;
 namespace paimon::keybinds {
 namespace {
 
+using paimon::loc::tx;
+
 struct KeybindDef {
     char const* key;
-    char const* name;
-    char const* category;
+    char const* nameEs;
+    char const* nameEn;
+    char const* categoryEs;
+    char const* categoryEn;
     bool isVolume = false;
     bool isQuickHubHold = false;
 };
 
 constexpr KeybindDef kAllKeybinds[] = {
     // General
-    {"settings-panel-keybind",    "Panel de Ajustes",           "General",  false, false},
-    {"main-menu-layout-keybind",  "Editor de Layout",           "General",  false, false},
-    {"quick-hub-hold-button",     "Quick Hub (Mantener)",       "General",  false, true},
-    {"level-search-enter",        "Busqueda Rapida",            "General",  false, false},
-    {"paimon-assistant-keybind",  "Asistente Paimon",           "General",  false, false},
+    {"settings-panel-keybind",    "Panel de Ajustes",           "Settings Panel",            "General",  "General",  false, false},
+    {"status-dock-keybind",       "Centro de Control Rapido",   "Quick Control Center",      "General",  "General",  false, false},
+    {"main-menu-layout-keybind",  "Editor de Layout",           "Layout Editor",             "General",  "General",  false, false},
+    {"quick-hub-hold-button",     "Quick Hub (Mantener)",       "Quick Hub (Hold)",          "General",  "General",  false, true},
+    {"level-search-enter",        "Busqueda Rapida",            "Quick Search",              "General",  "General",  false, false},
+    {"paimon-assistant-keybind",  "Asistente Paimon",           "Paimon Assistant",          "General",  "General",  false, false},
     // Captura & Feedback
-    {"capture-keybind",           "Capturar Miniatura",         "Captura",  false, false},
-    {"capture-menu-keybind",      "Abrir Menu de Captura",      "Captura",  false, false},
-    {"feedback-keybind",          "Paimon Feedback",            "Captura",  false, false},
+    {"capture-keybind",           "Capturar Miniatura",         "Capture Thumbnail",         "Captura",  "Capture",  false, false},
+    {"capture-menu-keybind",      "Abrir Menu de Captura",      "Open Capture Menu",         "Captura",  "Capture",  false, false},
+    {"feedback-keybind",          "Paimon Feedback",            "Paimon Feedback",           "Captura",  "Capture",  false, false},
     // Audio & Volumen
-    {"volume-music-mod-game",     "Volumen Musica (Juego)",     "Audio",    true,  false},
-    {"volume-sfx-mod-game",       "Volumen SFX (Juego)",        "Audio",    true,  false},
-    {"volume-music-mod-editor",   "Volumen Musica (Editor)",    "Audio",    true,  false},
-    {"volume-sfx-mod-editor",     "Volumen SFX (Editor)",       "Audio",    true,  false},
+    {"volume-music-mod-game",     "Volumen Musica (Juego)",     "Music Volume (Game)",       "Audio",    "Audio",    true,  false},
+    {"volume-sfx-mod-game",       "Volumen SFX (Juego)",        "SFX Volume (Game)",         "Audio",    "Audio",    true,  false},
+    {"volume-music-mod-editor",   "Volumen Musica (Editor)",    "Music Volume (Editor)",     "Audio",    "Audio",    true,  false},
+    {"volume-sfx-mod-editor",     "Volumen SFX (Editor)",       "SFX Volume (Editor)",       "Audio",    "Audio",    true,  false},
+    {"volume-system-mod-game",    "Volumen Sistema/Juego (Juego)",  "System/Game Volume (Game)",   "Audio", "Audio",  true,  false},
+    {"volume-system-mod-editor",  "Volumen Sistema/Juego (Editor)", "System/Game Volume (Editor)", "Audio", "Audio",  true,  false},
     // Gameplay (Pause Zoom)
-    {"zoom-in-keybind",           "Pause Zoom: Acercar",        "Gameplay", false, false},
-    {"zoom-out-keybind",          "Pause Zoom: Alejar",         "Gameplay", false, false},
-    {"zoom-reset-keybind",        "Pause Zoom: Reset",          "Gameplay", false, false},
-    {"zoom-toggle-menu-keybind",  "Pause Zoom: Ocultar Menu",   "Gameplay", false, false},
+    {"zoom-in-keybind",           "Pause Zoom: Acercar",        "Pause Zoom: Zoom In",       "Gameplay", "Gameplay", false, false},
+    {"zoom-out-keybind",          "Pause Zoom: Alejar",         "Pause Zoom: Zoom Out",      "Gameplay", "Gameplay", false, false},
+    {"zoom-reset-keybind",        "Pause Zoom: Reset",          "Pause Zoom: Reset",         "Gameplay", "Gameplay", false, false},
+    {"zoom-toggle-menu-keybind",  "Pause Zoom: Ocultar Menu",   "Pause Zoom: Hide Menu",     "Gameplay", "Gameplay", false, false},
     // Editor
-    {"editor-color-picker-keybind", "Editor: Color Picker",     "Editor",   false, false},
-    {"gif-import-keybind",          "Editor: GIF to Objects",   "Editor",   false, false},
-    {"editor-physics-keybind",      "Editor: Physics Lab",      "Editor",   false, false},
-    {"editor-optimizer-keybind",    "Editor: Optimizer",        "Editor",   false, false},
-    {"editor-music-keybind",        "Editor: Editor Music",     "Editor",   false, false},
-    {"editor-animate-keybind",      "Editor: Paimon Animate",   "Editor",   false, false},
-    {"editor-animate-play-key",     "Animate: Play / Pausa",    "Editor",   false, false},
-    {"editor-animate-prev-key",     "Animate: Frame Anterior",  "Editor",   false, false},
-    {"editor-animate-next-key",     "Animate: Frame Siguiente", "Editor",   false, false},
-    {"editor-animate-new-frame-key",   "Animate: Nuevo Frame",  "Editor",   false, false},
-    {"editor-animate-blank-frame-key", "Animate: Frame Vacio",  "Editor",   false, false},
-    {"collab-room-keybind",         "Collab: Sala / Peers",     "Editor",   false, false},
-    {"collab-chat-keybind",         "Collab: Chat",             "Editor",   false, false},
-    {"collab-mic-keybind",          "Collab: Microfono",        "Editor",   false, false},
-    {"collab-deafen-keybind",       "Collab: Silenciar Voz",    "Editor",   false, false},
-    {"collab-ping-keybind",         "Collab: Ping Cursor",      "Editor",   false, false},
-    {"collab-follow-keybind",       "Collab: Seguir Peer",      "Editor",   false, false},
-    {"collab-presence-keybind",     "Collab: Ver Presencia",    "Editor",   false, false},
-    {"collab-dock-keybind",         "Collab: Barra Superior",   "Editor",   false, false},
+    {"editor-color-picker-keybind", "Editor: Color Picker",     "Editor: Color Picker",      "Editor",   "Editor",   false, false},
+    {"gif-import-keybind",          "Editor: GIF to Objects",   "Editor: GIF to Objects",    "Editor",   "Editor",   false, false},
+    {"editor-physics-keybind",      "Editor: Physics Lab",      "Editor: Physics Lab",       "Editor",   "Editor",   false, false},
+    {"editor-optimizer-keybind",    "Editor: Optimizer",        "Editor: Optimizer",         "Editor",   "Editor",   false, false},
+    {"editor-reference-keybind",    "Editor: Imagenes Ref.",    "Editor: Ref. Images",       "Editor",   "Editor",   false, false},
+    {"editor-mcp-keybind",          "Editor: MCP Panel",        "Editor: MCP Panel",         "Editor",   "Editor",   false, false},
+    {"editor-music-keybind",        "Editor: Editor Music",     "Editor: Editor Music",      "Editor",   "Editor",   false, false},
+    {"editor-animate-keybind",      "Editor: Paimon Animate",   "Editor: Paimon Animate",    "Editor",   "Editor",   false, false},
+    {"editor-animate-play-key",     "Animate: Play / Pausa",    "Animate: Play / Pause",     "Editor",   "Editor",   false, false},
+    {"editor-animate-prev-key",     "Animate: Frame Anterior",  "Animate: Prev Frame",       "Editor",   "Editor",   false, false},
+    {"editor-animate-next-key",     "Animate: Frame Siguiente", "Animate: Next Frame",       "Editor",   "Editor",   false, false},
+    {"editor-animate-new-frame-key",   "Animate: Nuevo Frame",  "Animate: New Frame",        "Editor",   "Editor",   false, false},
+    {"editor-animate-blank-frame-key", "Animate: Frame Vacio",  "Animate: Blank Frame",      "Editor",   "Editor",   false, false},
+    {"collab-room-keybind",         "Collab: Sala / Peers",     "Collab: Room / Peers",      "Editor",   "Editor",   false, false},
+    {"collab-chat-keybind",         "Collab: Chat",             "Collab: Chat",              "Editor",   "Editor",   false, false},
+    {"collab-mic-keybind",          "Collab: Microfono",        "Collab: Microphone",        "Editor",   "Editor",   false, false},
+    {"collab-deafen-keybind",       "Collab: Silenciar Voz",    "Collab: Deafen",            "Editor",   "Editor",   false, false},
+    {"collab-ping-keybind",         "Collab: Ping Cursor",      "Collab: Ping Cursor",       "Editor",   "Editor",   false, false},
+    {"collab-follow-keybind",       "Collab: Seguir Peer",      "Collab: Follow Peer",       "Editor",   "Editor",   false, false},
+    {"collab-presence-keybind",     "Collab: Ver Presencia",    "Collab: Presence",          "Editor",   "Editor",   false, false},
+    {"collab-dock-keybind",         "Collab: Barra Superior",   "Collab: Top Bar",           "Editor",   "Editor",   false, false},
+    // OBS Studio
+    {"obs-studio-keybind",          "OBS Studio",               "OBS Studio",                "OBS",      "OBS",      false, false},
+    {"obs-record-keybind",          "OBS: Grabar",              "OBS: Record",               "OBS",      "OBS",      false, false},
+    {"obs-pause-record-keybind",    "OBS: Pausar Grabacion",    "OBS: Pause Recording",      "OBS",      "OBS",      false, false},
+    {"obs-stream-keybind",          "OBS: Streaming",           "OBS: Stream",               "OBS",      "OBS",      false, false},
+    {"obs-clip-keybind",            "OBS: Guardar Clip",        "OBS: Save Clip",            "OBS",      "OBS",      false, false},
+    {"obs-replay-toggle-keybind",   "OBS: Replay Buffer",       "OBS: Replay Buffer",        "OBS",      "OBS",      false, false},
+    {"obs-mute-mic-keybind",        "OBS: Silenciar Microfono", "OBS: Mute Mic",             "OBS",      "OBS",      false, false},
+    {"obs-snapshot-keybind",        "OBS: Captura",             "OBS: Snapshot",             "OBS",      "OBS",      false, false},
+    {"obs-ptt-keybind",             "OBS: Push-To-Talk",        "OBS: Push-To-Talk",         "OBS",      "OBS",      false, false},
 };
 
-constexpr char const* kKeyCats[]     = {"Todos", "General", "Captura", "Audio", "Gameplay", "Editor"};
-constexpr char const* kGestureCats[] = {"Todos", "General", "Audio", "Captura", "Gameplay"};
+struct CategoryPair {
+    char const* es;
+    char const* en;
+};
+
+constexpr CategoryPair kKeyCats[] = {
+    {"Todos", "All"},
+    {"General", "General"},
+    {"Captura", "Capture"},
+    {"Audio", "Audio"},
+    {"Gameplay", "Gameplay"},
+    {"Editor", "Editor"},
+    {"OBS", "OBS"},
+};
+constexpr CategoryPair kGestureCats[] = {
+    {"Todos", "All"},
+    {"General", "General"},
+    {"Audio", "Audio"},
+    {"Captura", "Capture"},
+    {"Gameplay", "Gameplay"},
+};
 
 std::optional<Keybind> getFirstKeyboardKeybind(char const* settingKey) {
     auto* mod = Mod::get();
@@ -105,14 +144,14 @@ void writeKeyboardKeybind(char const* settingKey, std::optional<Keybind> kb) {
     setting->setValue(newBinds);
 }
 
-std::string buildKeyBindingLabel(KeybindDef const& def) {
-    if (def.isQuickHubHold) {
-        if (!paimon::quickhub::QuickHubManager::isHoldCtrlEnabled()) return "(desactivado)";
+std::string buildKeyBindingLabel(char const* key, bool isVolume, bool isQuickHubHold) {
+    if (isQuickHubHold) {
+        if (!paimon::quickhub::QuickHubManager::isHoldCtrlEnabled()) return tx("(desactivado)", "(disabled)");
         auto hold = paimon::quickhub::QuickHubManager::holdButton();
-        return hold.isEmpty() ? "(sin asignar)" : hold.toDisplayString();
+        return hold.isEmpty() ? tx("(sin asignar)", "(unassigned)") : hold.toDisplayString();
     }
-    auto kb = getFirstKeyboardKeybind(def.key);
-    auto ext = loadExtendedKeybind(def.key);
+    auto kb = getFirstKeyboardKeybind(key);
+    auto ext = loadExtendedKeybind(key);
     std::string text;
     if (kb.has_value() &&
         (kb->key != KEY_None || kb->modifiers != KeyboardModifier::None)) {
@@ -123,16 +162,16 @@ std::string buildKeyBindingLabel(KeybindDef const& def) {
         text += ext.toDisplayString();
     }
     if (text.empty()) {
-        if (std::string_view(def.key) == "capture-menu-keybind") {
+        if (std::string_view(key) == "capture-menu-keybind") {
             auto* mod = Mod::get();
             if (mod && mod->hasSetting("capture-menu-rightclick")
                 && mod->getSettingValue<bool>("capture-menu-rightclick")) {
                 return "Right Click";
             }
         }
-        return "(sin asignar)";
+        return tx("(sin asignar)", "(unassigned)");
     }
-    if (def.isVolume) text += " + Scroll";
+    if (isVolume) text += " + Scroll";
     return text;
 }
 
@@ -161,13 +200,15 @@ protected:
 
         m_meta = meta;
         m_onPicked = std::move(onPicked);
-        this->setTitle(fmt::format("Gesto: {}", meta.name).c_str(), "goldFont.fnt", 0.56f, 18.f);
+        this->setTitle(fmt::format(fmt::runtime(tx("Gesto: {}", "Gesture: {}")), meta.name).c_str(),
+                       "goldFont.fnt", 0.56f, 18.f);
 
         auto content = m_mainLayer->getContentSize();
         auto const current = GestureManager::get().getBinding(meta.id);
 
         auto* desc = CCLabelBMFont::create(
-            fmt::format("{} (Actual: {})", meta.description, GestureManager::kindDisplayName(current)).c_str(),
+            fmt::format(fmt::runtime(tx("{} (Actual: {})", "{} (Current: {})")),
+                        meta.description, GestureManager::kindDisplayName(current)).c_str(),
             "chatFont.fnt");
         desc->setScale(0.42f);
         desc->setColor(paimon::ui::palette::muted);
@@ -235,7 +276,8 @@ protected:
         scroll->scrollToTop();
 
         auto* footerLbl = CCLabelBMFont::create(
-            "* En uso por otra accion (tocar para reasignar aqui)",
+            tx("* En uso por otra accion (tocar para reasignar aqui)",
+               "* In use by another action (tap to reassign here)"),
             "chatFont.fnt");
         footerLbl->setScale(0.38f);
         footerLbl->setColor(paimon::ui::palette::warning);
@@ -285,10 +327,14 @@ bool ManagerCutPopup::init(Mode initialMode) {
 
     this->setTitle("Manager Cut", "goldFont.fnt", 0.68f, 18.f);
     this->addInfoButton("Manager Cut",
-        "<cy>Teclas</c> muestra todos los controles de teclado, raton y scroll del mod.\n"
-        "<cg>Gestos</c> te permite cambiar a los gestos tactiles y personalizar cada accion "
-        "(mantener 1-3 dedos, doble toque, deslizar o arrastrar) ademas de su sensibilidad.\n"
-        "Pulsa el boton superior derecho o la barra de modos para cambiar entre Teclas y Gestos.");
+        tx("<cy>Teclas</c> muestra todos los controles de teclado, raton y scroll del mod.\n"
+           "<cg>Gestos</c> te permite cambiar a los gestos tactiles y personalizar cada accion "
+           "(mantener 1-3 dedos, doble toque, deslizar o arrastrar) ademas de su sensibilidad.\n"
+           "Pulsa el boton superior derecho o la barra de modos para cambiar entre Teclas y Gestos.",
+           "<cy>Keys</c> shows all keyboard, mouse, and scroll bindings for the mod.\n"
+           "<cg>Gestures</c> lets you switch to touch gestures and customize each action "
+           "(1-3 finger hold, double tap, swipe, or drag) along with sensitivity.\n"
+           "Press the top-right button or mode bar to switch between Keys and Gestures."));
 
     auto content = m_mainLayer->getContentSize();
     float const sideMargin = 14.f;
@@ -352,16 +398,18 @@ void ManagerCutPopup::rebuildHeaderControls() {
 
     if (m_subtitleLbl) {
         m_subtitleLbl->setString(m_mode == Mode::Keys
-            ? "Todos los atajos de teclado y mouse del mod"
-            : "Gestos tactiles personalizables y ergonomia movil");
+            ? tx("Todos los atajos de teclado y mouse del mod",
+                 "All keyboard and mouse shortcuts of the mod")
+            : tx("Gestos tactiles personalizables y ergonomia movil",
+                 "Customizable touch gestures and mobile ergonomics"));
         m_subtitleLbl->limitLabelWidth(rowW, 0.42f, 0.2f);
     }
 
     int const keyCount = static_cast<int>(std::size(kAllKeybinds));
     int const gestCount = static_cast<int>(GestureManager::actions().size());
     std::vector<std::string> tabs = {
-        fmt::format("Teclas ({})", keyCount),
-        fmt::format("Gestos ({})", gestCount),
+        fmt::format(fmt::runtime(tx("Teclas ({})", "Keys ({})")), keyCount),
+        fmt::format(fmt::runtime(tx("Gestos ({})", "Gestures ({})")), gestCount),
     };
     m_tabBar = kit::makeTabBar(rowW, tabs, m_mode == Mode::Keys ? 0 : 1, [this](int idx) {
         this->setMode(idx == 0 ? Mode::Keys : Mode::Gestures);
@@ -371,9 +419,9 @@ void ManagerCutPopup::rebuildHeaderControls() {
 
     std::vector<std::string> cats;
     if (m_mode == Mode::Keys) {
-        for (auto const* c : kKeyCats) cats.emplace_back(c);
+        for (auto const& c : kKeyCats) cats.emplace_back(tx(c.es, c.en));
     } else {
-        for (auto const* c : kGestureCats) cats.emplace_back(c);
+        for (auto const& c : kGestureCats) cats.emplace_back(tx(c.es, c.en));
     }
     if (m_categoryFilter >= static_cast<int>(cats.size())) m_categoryFilter = 0;
 
@@ -402,14 +450,16 @@ void ManagerCutPopup::rebuildFooterControls() {
     m_mainLayer->addChild(m_footerMenu, 5);
 
     char const* switchLabel = (m_mode == Mode::Keys)
-        ? "Cambiar a Gestos"
-        : "Cambiar a Teclas";
+        ? tx("Cambiar a Gestos", "Switch to Gestures")
+        : tx("Cambiar a Teclas", "Switch to Keys");
     m_switchModeBtn = paimon::ui::makeButton(switchLabel, [this]() {
         this->setMode(m_mode == Mode::Keys ? Mode::Gestures : Mode::Keys);
     }, paimon::ui::Btn::Cyan, 132.f, 0.48f, "bigFont.fnt");
     m_footerMenu->addChild(m_switchModeBtn);
 
-    char const* resetLabel = (m_mode == Mode::Keys) ? "Reset Teclas" : "Reset Gestos";
+    char const* resetLabel = (m_mode == Mode::Keys)
+        ? tx("Reset Teclas", "Reset Keys")
+        : tx("Reset Gestos", "Reset Gestures");
     m_resetBtn = paimon::ui::makeButton(resetLabel, [this]() {
         this->onResetAll();
     }, paimon::ui::Btn::Red, 108.f, 0.48f, "bigFont.fnt");
@@ -428,25 +478,25 @@ void ManagerCutPopup::rebuildList() {
 
     if (m_mode == Mode::Keys) {
         std::string_view wanted = (m_categoryFilter > 0 && m_categoryFilter < static_cast<int>(std::size(kKeyCats)))
-            ? std::string_view(kKeyCats[m_categoryFilter])
+            ? std::string_view(kKeyCats[m_categoryFilter].es)
             : std::string_view{};
 
         std::string lastCat;
         for (auto const& def : kAllKeybinds) {
-            if (!wanted.empty() && wanted != def.category) continue;
-            if (lastCat != def.category) {
-                lastCat = def.category;
-                addRow(makeSectionHeader(def.category, m_listW));
+            if (!wanted.empty() && wanted != def.categoryEs) continue;
+            if (lastCat != def.categoryEs) {
+                lastCat = def.categoryEs;
+                addRow(makeSectionHeader(tx(def.categoryEs, def.categoryEn), m_listW));
             }
-            addRow(makeKeyRow(def.key, def.name, def.isVolume, def.isQuickHubHold, m_listW));
+            addRow(makeKeyRow(def.key, tx(def.nameEs, def.nameEn), def.isVolume, def.isQuickHubHold, m_listW));
         }
     } else {
         std::string_view wanted = (m_categoryFilter > 0 && m_categoryFilter < static_cast<int>(std::size(kGestureCats)))
-            ? std::string_view(kGestureCats[m_categoryFilter])
+            ? std::string_view(tx(kGestureCats[m_categoryFilter].es, kGestureCats[m_categoryFilter].en))
             : std::string_view{};
 
         if (wanted.empty() || wanted == "General") {
-            addRow(makeSectionHeader("Ergonomia y Confort", m_listW));
+            addRow(makeSectionHeader(tx("Ergonomia y Confort", "Ergonomics & Comfort"), m_listW));
             for (auto* c : buildGestureComfortCards(m_listW)) addRow(c);
         }
 
@@ -511,8 +561,6 @@ CCNode* ManagerCutPopup::makeKeyRow(
     auto* mod = Mod::get();
     if (!isQuickHubHold && (!mod || !mod->hasSetting(settingKey))) return nullptr;
 
-    KeybindDef def{settingKey.c_str(), displayName.c_str(), "", isVolume, isQuickHubHold};
-
     auto* row = CCNode::create();
     row->setAnchorPoint({0.f, 0.f});
     row->setContentSize({width, kRowH});
@@ -529,11 +577,11 @@ CCNode* ManagerCutPopup::makeKeyRow(
     nameLbl->limitLabelWidth(width * 0.44f, 0.36f, 0.16f);
     row->addChild(nameLbl, 1);
 
-    std::string bindText = buildKeyBindingLabel(def);
+    std::string bindText = buildKeyBindingLabel(settingKey.c_str(), isVolume, isQuickHubHold);
     auto* bindLbl = CCLabelBMFont::create(bindText.c_str(), "chatFont.fnt");
     bindLbl->setAnchorPoint({0.5f, 0.5f});
     bindLbl->setPosition({width * 0.60f, kRowH * 0.5f});
-    bindLbl->setColor(bindText == "(sin asignar)"
+    bindLbl->setColor(bindText == tx("(sin asignar)", "(unassigned)")
         ? paimon::ui::palette::dim
         : paimon::ui::palette::info);
     bindLbl->limitLabelWidth(width * 0.25f, 0.46f, 0.22f);
@@ -651,8 +699,9 @@ std::vector<CCNode*> ManagerCutPopup::buildGestureComfortCards(float width) {
 
     out.push_back(kit::makeSliderRow(
         width - 6.f,
-        "Tiempo de Hold (Quick Hub / Layout)",
-        "Segundos manteniendo antes de activar el gesto",
+        tx("Tiempo de Hold (Quick Hub / Layout)", "Hold Time (Quick Hub / Layout)"),
+        tx("Segundos manteniendo antes de activar el gesto",
+           "Seconds to hold before triggering the gesture"),
         comf.holdSeconds,
         0.3,
         3.0,
@@ -662,8 +711,9 @@ std::vector<CCNode*> ManagerCutPopup::buildGestureComfortCards(float width) {
 
     out.push_back(kit::makeSliderRow(
         width - 6.f,
-        "Sensibilidad Deslizar / Volumen",
-        "Ajusta la facilidad al deslizar o controlar volumen",
+        tx("Sensibilidad Deslizar / Volumen", "Swipe / Volume Sensitivity"),
+        tx("Ajusta la facilidad al deslizar o controlar volumen",
+           "Adjusts how easily swipes and volume drags trigger"),
         comf.swipeSensitivity,
         0.5,
         2.0,
@@ -673,8 +723,9 @@ std::vector<CCNode*> ManagerCutPopup::buildGestureComfortCards(float width) {
 
     out.push_back(kit::makeSliderRow(
         width - 6.f,
-        "Tolerancia al mantener dedo quieto",
-        "Margen en puntos UI antes de cancelar un hold",
+        tx("Tolerancia al mantener dedo quieto", "Hold Still Tolerance"),
+        tx("Margen en puntos UI antes de cancelar un hold",
+           "Margin in UI points before cancelling a hold"),
         comf.moveTolerancePt,
         8.0,
         32.0,
@@ -684,8 +735,9 @@ std::vector<CCNode*> ManagerCutPopup::buildGestureComfortCards(float width) {
 
     out.push_back(kit::makeToggleRow(
         width - 6.f,
-        "Indicador visual de gestos",
-        "Muestra la barra superior y avisos al activar un gesto",
+        tx("Indicador visual de gestos", "Gesture Visual Indicator"),
+        tx("Muestra la barra superior y avisos al activar un gesto",
+           "Shows top bar and notifications when a gesture triggers"),
         comf.hudFeedback,
         [](bool on) { GestureManager::get().setHudFeedback(on); }
     ));
@@ -790,12 +842,14 @@ void ManagerCutPopup::onResetAll() {
     WeakRef<ManagerCutPopup> weakSelf = this;
     bool const keysMode = (m_mode == Mode::Keys);
     geode::createQuickPopup(
-        keysMode ? "Resetear Teclas" : "Resetear Gestos",
+        keysMode ? tx("Resetear Teclas", "Reset Keys") : tx("Resetear Gestos", "Reset Gestures"),
         keysMode
-            ? "Restaurar <cy>todas las teclas y botones</c> a su valor por defecto?"
-            : "Restaurar <cg>todos los gestos y ajustes de confort</c> a su valor por defecto?",
-        "Cancelar",
-        "Restaurar",
+            ? tx("Restaurar <cy>todas las teclas y botones</c> a su valor por defecto?",
+                 "Reset <cy>all keys and buttons</c> to default?")
+            : tx("Restaurar <cg>todos los gestos y ajustes de confort</c> a su valor por defecto?",
+                 "Reset <cg>all gestures and comfort settings</c> to default?"),
+        tx("Cancelar", "Cancel"),
+        tx("Restaurar", "Reset"),
         [weakSelf, keysMode](auto*, bool confirmed) {
             if (!confirmed) return;
             auto self = weakSelf.lock();
@@ -818,10 +872,12 @@ void ManagerCutPopup::onResetAll() {
                 if (mod && mod->hasSetting("capture-menu-rightclick")) {
                     mod->setSettingValue<bool>("capture-menu-rightclick", true);
                 }
-                PaimonNotify::show("Controles de teclado restaurados", NotificationIcon::Success, 1.5f);
+                PaimonNotify::show(tx("Controles de teclado restaurados", "Keyboard controls reset"),
+                                   NotificationIcon::Success, 1.5f);
             } else {
                 GestureManager::get().resetAllBindings();
-                PaimonNotify::show("Gestos restaurados por defecto", NotificationIcon::Success, 1.5f);
+                PaimonNotify::show(tx("Gestos restaurados por defecto", "Gestures reset to defaults"),
+                                   NotificationIcon::Success, 1.5f);
             }
             self->rebuildList();
         }

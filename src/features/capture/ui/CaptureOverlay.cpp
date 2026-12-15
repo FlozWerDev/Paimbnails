@@ -5,6 +5,7 @@
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/ClipboardImage.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../services/FramebufferCapture.hpp"
 
@@ -279,12 +280,12 @@ void CaptureOverlay::triggerCaptureProcess(float) {
                             if (paimon::isRuntimeShuttingDown()) return;
                             if (ok) {
                                 PaimonNotify::show(
-                                    "Captura copiada al portapapeles",
+                                    paimon::loc::tx("Captura copiada al portapapeles", "Screenshot copied to clipboard"),
                                     NotificationIcon::Success
                                 );
                             } else {
                                 PaimonNotify::show(
-                                    "No se pudo copiar al portapapeles",
+                                    paimon::loc::tx("No se pudo copiar al portapapeles", "Could not copy to clipboard"),
                                     NotificationIcon::Warning
                                 );
                             }
@@ -292,7 +293,7 @@ void CaptureOverlay::triggerCaptureProcess(float) {
                     });
                 }
 #else
-                PaimonNotify::show("Captura lista", NotificationIcon::Success);
+                PaimonNotify::show(paimon::loc::tx("Captura lista", "Screenshot ready"), NotificationIcon::Success);
 #endif
 
                 if (self->m_dimBg) {
@@ -303,7 +304,7 @@ void CaptureOverlay::triggerCaptureProcess(float) {
             } else {
                 PopupManager::get().alert(
                     "Error",
-                    "No se pudo realizar la captura de pantalla."
+                    paimon::loc::tx("No se pudo realizar la captura de pantalla.", "Could not take the screenshot.")
                 ).showInstant();
                 self->onClose(nullptr);
             }
@@ -485,8 +486,9 @@ void CaptureOverlay::revealPreviewControls() {
 }
 
 void CaptureOverlay::onDownload(CCObject*) {
+    using paimon::loc::tx;
     if (!m_rgbaBuffer) {
-        PaimonNotify::show("No hay datos de captura disponibles.", NotificationIcon::Error);
+        PaimonNotify::show(tx("No hay datos de captura disponibles.", "No capture data available."), NotificationIcon::Error);
         return;
     }
 
@@ -495,7 +497,7 @@ void CaptureOverlay::onDownload(CCObject*) {
     if (!std::filesystem::exists(capturesDir, ec)) {
         std::filesystem::create_directories(capturesDir, ec);
         if (ec) {
-            PaimonNotify::show("Error al crear carpeta de capturas.", NotificationIcon::Error);
+            PaimonNotify::show(tx("Error al crear carpeta de capturas.", "Failed to create captures folder."), NotificationIcon::Error);
             return;
         }
     }
@@ -519,7 +521,7 @@ void CaptureOverlay::onDownload(CCObject*) {
     std::memcpy(bufCopy.get(), m_rgbaBuffer.get(), dataSize);
     int w = m_captureWidth, h = m_captureHeight;
 
-    PaimonNotify::show("Guardando captura...", NotificationIcon::Info);
+    PaimonNotify::show(tx("Guardando captura...", "Saving screenshot..."), NotificationIcon::Info);
 
     startAutoDismissTimer();
 
@@ -530,19 +532,26 @@ void CaptureOverlay::onDownload(CCObject*) {
             if (paimon::isRuntimeShuttingDown()) return;
             Loader::get()->queueInMainThread([filePath]() {
                 if (paimon::isRuntimeShuttingDown()) return;
-                PaimonNotify::show("Captura de pantalla guardada con exito!", NotificationIcon::Success);
+                PaimonNotify::show(
+                    paimon::loc::tx("Captura de pantalla guardada con exito!", "Screenshot saved successfully!"),
+                    NotificationIcon::Success
+                );
             });
         } else {
             if (paimon::isRuntimeShuttingDown()) return;
             Loader::get()->queueInMainThread([]() {
                 if (paimon::isRuntimeShuttingDown()) return;
-                PaimonNotify::show("Error al guardar la captura.", NotificationIcon::Error);
+                PaimonNotify::show(
+                    paimon::loc::tx("Error al guardar la captura.", "Failed to save screenshot."),
+                    NotificationIcon::Error
+                );
             });
         }
     });
 }
 
 void CaptureOverlay::onOpenFolder(CCObject*) {
+    using paimon::loc::tx;
     startAutoDismissTimer();
 
     auto capturesDir = paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "captures";
@@ -552,15 +561,15 @@ void CaptureOverlay::onOpenFolder(CCObject*) {
     // openfolder keeps the path wide: shellexecutea mangles non-ascii user dirs silently.
 #if defined(GEODE_IS_MOBILE)
     geode::utils::clipboard::write(paimon::paths::toUtf8(capturesDir));
-    PaimonNotify::show(fmt::format("Capturas (ruta copiada): {}", paimon::paths::toUtf8(capturesDir)),
+    PaimonNotify::show(fmt::format(fmt::runtime(tx("Capturas (ruta copiada): {}", "Captures (path copied): {}")), paimon::paths::toUtf8(capturesDir)),
         NotificationIcon::Info, 3.0f);
 #else
     if (ec || !geode::utils::file::openFolder(paimon::paths::toSdkPath(capturesDir))) {
-        PaimonNotify::show("No se pudo abrir la carpeta de capturas.",
+        PaimonNotify::show(tx("No se pudo abrir la carpeta de capturas.", "Could not open captures folder."),
             NotificationIcon::Error);
         return;
     }
 
-    PaimonNotify::show("Carpeta de capturas abierta.", NotificationIcon::Success);
+    PaimonNotify::show(tx("Carpeta de capturas abierta.", "Captures folder opened."), NotificationIcon::Success);
 #endif
 }

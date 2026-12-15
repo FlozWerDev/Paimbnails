@@ -1,6 +1,7 @@
 #include "ModPreviewGalleryPopup.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include <Geode/Geode.hpp>
 
 using namespace geode::prelude;
@@ -25,10 +26,14 @@ bool ModPreviewGalleryPopup::init(int index, int total, std::string base) {
     m_total = std::max(total, 1);
     m_base = std::move(base);
 
-    this->setTitle("Mod Images");
-    this->addInfoButton("Mod Images",
-        "Galeria de capturas del mod. Usa las <cy>flechas</c> para pasar entre fotos; "
-        "el contador de abajo indica la posicion actual.");
+    this->setTitle(paimon::loc::tx("Imagenes del Mod", "Mod Images"));
+    this->addInfoButton(paimon::loc::tx("Imagenes del Mod", "Mod Images"),
+        paimon::loc::tx(
+            "Galeria de capturas del mod. Usa las <cy>flechas</c> para pasar entre fotos; "
+            "el contador de abajo indica la posicion actual.",
+            "Mod screenshot gallery. Use the <cy>arrows</c> to browse photos; "
+            "the counter below shows the current position."
+        ));
 
     auto* photoInset = paimon::ui::makeInset({kPhotoW + 8.f, kPhotoH + 8.f}, 110);
     m_mainLayer->addChildAtPosition(photoInset, Anchor::Center,

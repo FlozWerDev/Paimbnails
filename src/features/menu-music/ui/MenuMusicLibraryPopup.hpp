@@ -73,6 +73,7 @@ protected:
     ButtonSprite* m_reverseSprite = nullptr;
     ButtonSprite* m_compactSprite = nullptr;
     std::unordered_set<std::string> m_downloadingTrackIds;
+    std::unordered_set<int> m_coverLookupRequested;
     std::size_t m_libListenerToken = 0;
     std::size_t m_playerListenerToken = 0;
 };

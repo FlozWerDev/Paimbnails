@@ -275,7 +275,7 @@ namespace MenuLoopControl {
         if (fullLength <= 0) return;
 
         sm.setPauseSongPositionTracking(true);
-        auto* ch = paimon::audio::activeMusicChannel(fmod, 0);
+        auto* ch = paimon::audio::mainMusicChannel(fmod);
         if (ch) {
             int target = static_cast<int>(
                 static_cast<float>(fullLength) * (std::clamp(percentage, 0, 100) / 100.f));
@@ -301,7 +301,7 @@ namespace MenuLoopControl {
 
         sm.setPauseSongPositionTracking(true);
         int newPos = 0;
-        auto* ch = paimon::audio::activeMusicChannel(fmod, 0);
+        auto* ch = paimon::audio::mainMusicChannel(fmod);
         if (!ch) { sm.setPauseSongPositionTracking(false); return; }
 
         if ((lastPos - jump) < 0) {
@@ -335,7 +335,7 @@ namespace MenuLoopControl {
         const int jump = getJumpAmountMs();
 
         sm.setPauseSongPositionTracking(true);
-        auto* ch = paimon::audio::activeMusicChannel(fmod, 0);
+        auto* ch = paimon::audio::mainMusicChannel(fmod);
         if (!ch) { sm.setPauseSongPositionTracking(false); return; }
 
         int newPos = 0;

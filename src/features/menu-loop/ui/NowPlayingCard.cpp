@@ -26,7 +26,7 @@ static std::string buildDisplayName() {
     if (sm.isPreviousSong()) return sm.getCurrentSongDisplayName() + " (PREVIOUS SONG)";
 
     const std::string& current = sm.getCurrentSong();
-    auto path = std::filesystem::path(current);
+    auto path = paimon::paths::fromUtf8(current);
     auto stem = paimon::paths::toUtf8(path.stem());
 
     auto numRes = geode::utils::numFromString<int>(stem);

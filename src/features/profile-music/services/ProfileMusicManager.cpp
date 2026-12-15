@@ -163,6 +163,14 @@ void pruneProfileMusicCache() {
         totalBytes = (entry.size > totalBytes) ? 0 : (totalBytes - entry.size);
     }
 }
+
+void pruneProfileMusicCacheAsync() {
+    paimon::ThreadTracker::get().spawn([] {
+        geode::utils::thread::setName("PaimonProfileMusicPrune");
+        if (paimon::isRuntimeShuttingDown()) return;
+        pruneProfileMusicCache();
+    });
+}
 }
 
 static FMOD::Channel* getMainBgChannel(FMODAudioEngine* engine) {
@@ -173,11 +181,7 @@ ProfileMusicManager::ProfileMusicManager() {
     std::error_code ec;
     std::filesystem::create_directories(getCacheDir(), ec);
     // pruning walks and stats the whole cache dir; keep it off the main thread.
-    paimon::ThreadTracker::get().spawn([] {
-        geode::utils::thread::setName("PaimonProfileMusicPrune");
-        if (paimon::isRuntimeShuttingDown()) return;
-        pruneProfileMusicCache();
-    });
+    pruneProfileMusicCacheAsync();
 }
 
 std::filesystem::path ProfileMusicManager::getCacheDir() {
@@ -747,23 +751,31 @@ void ProfileMusicManager::downloadMusicFragment(int accountID, std::string const
         }
 
         auto cachePath = getCachePath(accountID);
-        std::error_code ec;
-        std::filesystem::create_directories(cachePath.parent_path(), ec);
-
-        auto writeRes = geode::utils::file::writeBinary(paimon::paths::toSdkPath(cachePath), data);
-        if (writeRes.isOk()) {
-            pruneProfileMusicCache();
-            log::info("[ProfileMusic] Downloaded and cached music for account {} ({} bytes)", accountID, data.size());
-            Loader::get()->queueInMainThread([token, callback, cachePath]() {
-                if (!alive(token)) return;
-                callback(true, paimon::paths::toUtf8(cachePath));
-            });
-        } else {
-            log::error("[ProfileMusic] Failed to write cache file for account {}: {}", accountID, writeRes.unwrapErr());
-            Loader::get()->queueInMainThread([token, callback]() {
-                if (!alive(token)) return;
-                callback(false, "");
-            });
+        auto bytes = std::make_shared<std::vector<uint8_t>>(data);
+        auto work = [accountID, cachePath, bytes, token, callback]() {
+            if (!alive(token) || paimon::isRuntimeShuttingDown()) return;
+            std::error_code ec;
+            std::filesystem::create_directories(cachePath.parent_path(), ec);
+            auto writeRes = geode::utils::file::writeBinary(paimon::paths::toSdkPath(cachePath), *bytes);
+            if (writeRes.isOk()) {
+                pruneProfileMusicCache();
+                log::info("[ProfileMusic] Downloaded and cached music for account {} ({} bytes)",
+                    accountID, bytes->size());
+                Loader::get()->queueInMainThread([token, callback, cachePath]() {
+                    if (!alive(token)) return;
+                    callback(true, paimon::paths::toUtf8(cachePath));
+                });
+            } else {
+                auto err = writeRes.unwrapErr();
+                log::error("[ProfileMusic] Failed to write cache file for account {}: {}", accountID, err);
+                Loader::get()->queueInMainThread([token, callback]() {
+                    if (!alive(token)) return;
+                    callback(false, "");
+                });
+            }
+        };
+        if (!paimon::ThreadTracker::get().spawn(work)) {
+            work();
         }
     });
 }
@@ -1265,10 +1277,62 @@ void ProfileMusicManager::stopProfileMusic() {
     }
 }
 
+namespace {
+struct SongInfoPollState {
+    int attempts = 0;
+    bool active = true;
+    ProfileMusicManager::SongInfoCallback callback;
+};
+
+void pollSongInfo(std::shared_ptr<SongInfoPollState> state, int songID) {
+    if (!state || !state->active) return;
+    auto finish = [&](bool ok, std::string name = {}, std::string artist = {}, int durationMs = 0) {
+        state->active = false;
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (state->callback) state->callback(ok, name, artist, durationMs);
+    };
+    auto mdm = MusicDownloadManager::sharedState();
+    if (!mdm) { finish(false); return; }
+    if (auto songInfo = mdm->getSongInfoObject(songID)) {
+        finish(true, songInfo->m_songName, songInfo->m_artistName, 0);
+        return;
+    }
+    if (++state->attempts >= 20) { finish(false); return; }
+    paimon::scheduleMainThreadDelay(0.5f, [state, songID] {
+        if (state && state->active) pollSongInfo(state, songID);
+    });
+}
+
+struct SongDownloadPollState {
+    int attempts = 0;
+    bool active = true;
+    ProfileMusicManager::DownloadCallback callback;
+};
+
+void pollSongDownload(std::shared_ptr<SongDownloadPollState> state, int songID) {
+    if (!state || !state->active) return;
+    auto finish = [&](bool ok, std::string path = {}) {
+        state->active = false;
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (state->callback) state->callback(ok, path);
+    };
+    auto mdm = MusicDownloadManager::sharedState();
+    if (!mdm) { finish(false); return; }
+    if (mdm->isSongDownloaded(songID)) {
+        finish(true, mdm->pathForSong(songID));
+        return;
+    }
+    if (++state->attempts >= 30) { finish(false); return; }
+    paimon::scheduleMainThreadDelay(1.0f, [state, songID] {
+        if (state && state->active) pollSongDownload(state, songID);
+    });
+}
+} // namespace
+
 void ProfileMusicManager::getSongInfo(int songID, SongInfoCallback callback) {
     auto mdm = MusicDownloadManager::sharedState();
     if (!mdm) {
-        callback(false, "", "", 0);
+        if (callback) callback(false, "", "", 0);
         return;
     }
 
@@ -1276,96 +1340,35 @@ void ProfileMusicManager::getSongInfo(int songID, SongInfoCallback callback) {
     if (songInfo) {
         std::string name = songInfo->m_songName;
         std::string artist = songInfo->m_artistName;
-        callback(true, name, artist, 0);
+        if (callback) callback(true, name, artist, 0);
         return;
     }
 
     mdm->getSongInfo(songID, true);
 
-    auto attempts = std::make_shared<int>(0);
-    auto poll = std::make_shared<geode::CopyableFunction<void()>>();
-    *poll = [songID, callback, attempts, poll]() {
-        auto mdm = MusicDownloadManager::sharedState();
-        if (!mdm) {
-            auto cb = callback;
-            *poll = {};
-            cb(false, "", "", 0);
-            return;
-        }
-
-        auto songInfo = mdm->getSongInfoObject(songID);
-        if (songInfo) {
-            std::string name = songInfo->m_songName;
-            std::string artist = songInfo->m_artistName;
-            auto cb = callback;
-            *poll = {};
-            cb(true, name, artist, 0);
-            return;
-        }
-
-        if (++(*attempts) >= 20) {
-            auto cb = callback;
-            *poll = {};
-            cb(false, "", "", 0);
-            return;
-        }
-
-        paimon::scheduleMainThreadDelay(0.5f, [poll]() {            if (*poll) {
-                (*poll)();
-            }
-        });
-    };
-    (*poll)();
+    auto state = std::make_shared<SongInfoPollState>();
+    state->callback = std::move(callback);
+    pollSongInfo(state, songID);
 }
 
 void ProfileMusicManager::downloadSongForPreview(int songID, DownloadCallback callback) {
     auto mdm = MusicDownloadManager::sharedState();
     if (!mdm) {
-        callback(false, "");
+        if (callback) callback(false, "");
         return;
     }
 
     if (mdm->isSongDownloaded(songID)) {
         std::string path = mdm->pathForSong(songID);
-        callback(true, path);
+        if (callback) callback(true, path);
         return;
     }
 
     mdm->downloadSong(songID);
 
-    auto attempts = std::make_shared<int>(0);
-    auto poll = std::make_shared<geode::CopyableFunction<void()>>();
-    *poll = [songID, callback, attempts, poll]() {
-        auto mdm = MusicDownloadManager::sharedState();
-        if (!mdm) {
-            auto cb = callback;
-            *poll = {};
-            cb(false, "");
-            return;
-        }
-
-        if (mdm->isSongDownloaded(songID)) {
-            std::string path = mdm->pathForSong(songID);
-            auto cb = callback;
-            *poll = {};
-            cb(true, path);
-            return;
-        }
-
-        if (++(*attempts) >= 30) {
-            auto cb = callback;
-            *poll = {};
-            cb(false, "");
-            return;
-        }
-
-        paimon::scheduleMainThreadDelay(1.0f, [poll]() {
-            if (*poll) {
-                (*poll)();
-            }
-        });
-    };
-    (*poll)();
+    auto state = std::make_shared<SongDownloadPollState>();
+    state->callback = std::move(callback);
+    pollSongDownload(state, songID);
 }
 
 void ProfileMusicManager::getWaveformPeaks(int songID, WaveformCallback callback) {
@@ -1557,7 +1560,7 @@ void ProfileMusicManager::saveMetaFile(int accountID, ProfileMusicConfig const& 
         config.isCustom ? "1" : "0");
     auto writeRes = geode::utils::file::writeString(paimon::paths::toSdkPath(metaPath), content);
     if (writeRes.isOk()) {
-        pruneProfileMusicCache();
+        pruneProfileMusicCacheAsync();
         log::info("[ProfileMusic] Saved meta for account {}: songID={}, {}ms-{}ms, updatedAt={}, isCustom={}",
             accountID, config.songID, config.startMs, config.endMs, config.updatedAt, config.isCustom);
     }

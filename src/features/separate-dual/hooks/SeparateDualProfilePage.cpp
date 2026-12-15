@@ -96,7 +96,7 @@ class $modify(PaimonSeparateDualProfile, ProfilePage) {
         ProfilePage::loadPageFromUserInfo(p0);
         if (!moduleEnabled()) return;
         auto vault = DualKitVault::get();
-        vault->chooseSide(false);
+        if (this->m_ownProfile) vault->chooseSide(false);
 
         if (this->m_ownProfile && m_mainLayer) {
             if (auto menu = typeinfo_cast<CCMenu*>(m_mainLayer->getChildByID("player-menu"))) {

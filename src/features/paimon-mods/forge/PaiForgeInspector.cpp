@@ -354,7 +354,7 @@ void PaiForgeLayer::rebuildInspector() {
         // ── Mod info ──
         titleLabel(m_es ? "Tu mod" : "Your mod", 0.44f);
         label(m_es ? "Nombre" : "Name", 0.24f, paimon::ui::palette::muted);
-        input(m_doc.manifest.name, "Mi mod", [this](std::string const& v) {
+        input(m_doc.manifest.name, m_es ? "Mi mod" : "My mod", [this](std::string const& v) {
             if (v.empty()) return;
             m_doc.manifest.name = v.substr(0, 64);
             m_dirty = true;
@@ -369,7 +369,7 @@ void PaiForgeLayer::rebuildInspector() {
         label(m_es ? "Etiquetas (separadas por coma)" : "Tags (comma separated)", 0.24f, paimon::ui::palette::muted);
         std::string tags;
         for (auto const& t : m_doc.manifest.tags) tags += (tags.empty() ? "" : ", ") + t;
-        input(tags, "hud, efectos", [this](std::string const& v) {
+        input(tags, m_es ? "hud, efectos" : "hud, effects", [this](std::string const& v) {
             m_doc.manifest.tags.clear();
             size_t pos = 0;
             while (pos <= v.size() && m_doc.manifest.tags.size() < 8) {
@@ -450,9 +450,9 @@ void PaiForgeLayer::rebuildInspector() {
             redrawWires();
         };
         label(m_es ? "Nombre visible" : "Display name", 0.24f, paimon::ui::palette::muted);
-        input(s.label, "Velocidad", [edit](std::string const& v) { edit([&](ModSettingDef& d) { d.label = v.substr(0, 64); }); }, nullptr, 64);
+        input(s.label, m_es ? "Velocidad" : "Speed", [edit](std::string const& v) { edit([&](ModSettingDef& d) { d.label = v.substr(0, 64); }); }, nullptr, 64);
         label(m_es ? "Clave interna" : "Internal key", 0.24f, paimon::ui::palette::muted);
-        input(s.key, "velocidad", [edit](std::string const& v) {
+        input(s.key, m_es ? "velocidad" : "speed", [edit](std::string const& v) {
             std::string k;
             for (unsigned char c : v) if (std::isalnum(c) || c == '_') k.push_back(static_cast<char>(c));
             if (!k.empty()) edit([&](ModSettingDef& d) { d.key = k.substr(0, 40); });
@@ -790,16 +790,17 @@ void PaiForgeLayer::rebuildConsole() {
     };
     auto& kernel = PaimonKernel::get();
     auto const* mod = kernel.findMod(sanitizeModId(m_doc.manifest.id));
-    line(fmt::format("Kernel: {} mods activos, {:.0f}us por frame", kernel.enabledCount(), kernel.lastFrameMicros()), paimon::ui::palette::info);
+    line(fmt::format(fmt::runtime(m_es ? "Kernel: {} mods activos, {:.0f}us por frame" : "Kernel: {} active mods, {:.0f}us per frame"),
+        kernel.enabledCount(), kernel.lastFrameMicros()), paimon::ui::palette::info);
     if (!mod || !mod->vm) {
         line(m_es ? "Este mod no esta cargado. Pulsa Probar." : "This mod is not loaded. Press Test.", paimon::ui::palette::dim);
     } else {
         auto const& st = mod->vm->stats();
-        line(fmt::format("{} | {}us (pico {}us) | ops {} | corutinas {}{}",
+        line(fmt::format(fmt::runtime(m_es ? "{} | {}us (pico {}us) | ops {} | corutinas {}{}" : "{} | {}us (peak {}us) | ops {} | coroutines {}{}"),
             mod->enabled ? (m_es ? "Activo" : "Active") : (m_es ? "Pausado" : "Paused"),
             st.lastTickMicros, st.peakTickMicros, st.lastTickOps, st.activeFibers,
-            st.droppedFibers ? fmt::format(" | descartadas {}", st.droppedFibers) : std::string()), paimon::ui::palette::text);
-        if (st.faulted) line(fmt::format("DETENIDO: {}", st.faultReason), paimon::ui::palette::danger);
+            st.droppedFibers ? fmt::format(fmt::runtime(m_es ? " | descartadas {}" : " | dropped {}"), st.droppedFibers) : std::string()), paimon::ui::palette::text);
+        if (st.faulted) line(fmt::format(fmt::runtime(m_es ? "DETENIDO: {}" : "STOPPED: {}"), st.faultReason), paimon::ui::palette::danger);
         if (mod->avgTickMicros > 800.f) line(m_es ? "Aviso: este mod es pesado, otros mods pueden ir mas lentos." : "Warning: this mod is heavy.", paimon::ui::palette::warning);
         auto const& logs = st.recentLogs;
         size_t start = logs.size() > 5 ? logs.size() - 5 : 0;
@@ -887,7 +888,7 @@ void PaiForgeLayer::keyBackClicked() {
              : "Your mod has unsaved changes. <cy>Save before leaving?</c>",
         m_es ? "Salir" : "Leave", m_es ? "Guardar y salir" : "Save & leave", [self](FLAlertLayer*, bool save) {
             if (!self->getParent()) return;
-            if (save) self->onSaveLocal();
+            if (save && !self->onSaveLocal()) return;
             self->m_dirty = false;
             CCDirector::get()->popSceneWithTransition(0.22f, kPopTransitionFade);
         });
@@ -912,16 +913,17 @@ void PaiForgeLayer::onHotTest() {
         paimon::ui::palette::success, 4.f);
 }
 
-void PaiForgeLayer::onSaveLocal() {
+bool PaiForgeLayer::onSaveLocal() {
     auto doc = currentDocument();
     auto r = PaimonKernel::get().installFromDocument(doc, true);
     if (!r.ok) {
         PaimonNotify::show((m_es ? "Error al guardar: " : "Save error: ") + r.error, NotificationIcon::Error);
-        return;
+        return false;
     }
     m_dirty = false;
     PaimonNotify::show(m_es ? "Guardado y activo!" : "Saved and active!", NotificationIcon::Success);
     if (m_onSaved) m_onSaved();
+    return true;
 }
 
 void PaiForgeLayer::onExportFile() {
@@ -944,7 +946,7 @@ void PaiForgeLayer::onOpenVisualizer() {
     Ref<PaiForgeLayer> self = this;
     PaiSceneVisualizer::open(currentDocument(), [self](PmodDocument const& updated) {
         if (!self->getParent()) return;
-        self->applyDocument(updated, "Escena");
+        self->applyDocument(updated, self->m_es ? "Escena" : "Scene");
     });
 }
 
@@ -988,7 +990,7 @@ void PaiForgeLayer::pollLiveCode(float dt) {
     if (bytes.empty()) return;
     std::string src(reinterpret_cast<char const*>(bytes.data()), bytes.size());
     auto base = currentDocument();
-    auto parsed = parsePaiLang(src, &base);
+    auto parsed = parsePaiLang(src, &base, m_es);
     if (!parsed.ok) {
         showStatus(fmt::format("{} {}: {}", m_es ? "Codigo con error en linea" : "Code error at line", parsed.errorLine, parsed.error),
             paimon::ui::palette::danger, 8.f);

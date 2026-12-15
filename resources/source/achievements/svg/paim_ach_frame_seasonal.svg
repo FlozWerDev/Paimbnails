@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0.0" stop-color="#ffe885"/>
+      <stop offset="0.45" stop-color="#20c997"/>
+      <stop offset="1.0" stop-color="#0a5c54"/>
+    </linearGradient>
+    <radialGradient id="faceGrad" cx="0.5" cy="0.35" r="0.72">
+      <stop offset="0.0" stop-color="#114242"/>
+      <stop offset="1.0" stop-color="#072024"/>
+    </radialGradient>
+    <linearGradient id="glossGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffffff"/>
+      <stop offset="1.0" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="topGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.0"/></linearGradient>
+    <clipPath id="faceClip"><rect x="19" y="19" width="90" height="90" rx="18"/></clipPath>
+    <filter id="softBlur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.8"/></filter>
+  </defs>
+  <rect x="8" y="10.5" width="112" height="112" rx="25" fill="#000000" opacity="0.42" filter="url(#softBlur)"/>
+  <rect x="8" y="8" width="112" height="112" rx="25" fill="url(#rimGrad)" stroke="#120d1d" stroke-width="5.5" stroke-linejoin="round"/>
+  <path d="M26 12.5 H102" stroke="#ffffff" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <rect x="19" y="19" width="90" height="90" rx="18" fill="url(#faceGrad)" stroke="#120d1d" stroke-width="3.6" stroke-linejoin="round"/>
+  <rect x="22.5" y="22.5" width="83" height="83" rx="15" fill="none" stroke="#ffe066" stroke-opacity="0.72" stroke-width="1.8"/>
+  <g clip-path="url(#faceClip)">
+    <ellipse cx="64" cy="24" rx="52" ry="28" fill="url(#topGloss)"/>
+  </g>
+  <path d="M18.00 10.80 Q18.86 17.14 25.20 18.00 Q18.86 18.86 18.00 25.20 Q17.14 18.86 10.80 18.00 Q17.14 17.14 18.00 10.80 Z" fill="#fff099" stroke="#120d1d" stroke-width="2.2" stroke-linejoin="round"/><path d="M110.00 10.80 Q110.86 17.14 117.20 18.00 Q110.86 18.86 110.00 25.20 Q109.14 18.86 102.80 18.00 Q109.14 17.14 110.00 10.80 Z" fill="#fff099" stroke="#120d1d" stroke-width="2.2" stroke-linejoin="round"/><path d="M18.00 102.80 Q18.86 109.14 25.20 110.00 Q18.86 110.86 18.00 117.20 Q17.14 110.86 10.80 110.00 Q17.14 109.14 18.00 102.80 Z" fill="#fff099" stroke="#120d1d" stroke-width="2.2" stroke-linejoin="round"/><path d="M110.00 102.80 Q110.86 109.14 117.20 110.00 Q110.86 110.86 110.00 117.20 Q109.14 110.86 102.80 110.00 Q109.14 109.14 110.00 102.80 Z" fill="#fff099" stroke="#120d1d" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M64.00 3.50 Q64.90 10.10 71.50 11.00 Q64.90 11.90 64.00 18.50 Q63.10 11.90 56.50 11.00 Q63.10 10.10 64.00 3.50 Z" fill="#fff099" stroke="#120d1d" stroke-width="2.2" stroke-linejoin="round"/>
+</svg>

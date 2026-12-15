@@ -69,7 +69,7 @@ static CCNode* makeIconPreview(ProfilePicConfig* cfg, float size) {
 }
 
 void ProfilePicIconsDetailPopup::rebuild() {
-    if (!m_editor.lock()) { this->onClose(nullptr); return; }
+    if (!m_editor || !m_editor->getParent()) { this->onClose(nullptr); return; }
     if (!m_contentNode) return;
     m_contentNode->removeAllChildren();
 
@@ -303,7 +303,7 @@ void ProfilePicIconsDetailPopup::rebuild() {
 }
 
 void ProfilePicIconsDetailPopup::rebuildPreview() {
-    if (!m_editor.lock()) return;
+    if (!m_editor || !m_editor->getParent()) return;
     if (!m_previewNode) return;
     m_previewNode->removeAllChildrenWithCleanup(true);
     if (auto preview = makeIconPreview(m_cfg, 56.f)) {
@@ -322,7 +322,15 @@ void ProfilePicIconsDetailPopup::onColor1Source(CCObject* sender) {
 void ProfilePicIconsDetailPopup::onPickColor1(CCObject*) {
     auto* pop = geode::ColorPickPopup::create(m_cfg->iconConfig.color1);
     if (!pop) return;
-    pop->setCallback([this](ccColor4B const& c){ m_cfg->iconConfig.color1 = {c.r,c.g,c.b}; rebuild(); if (m_onChange) m_onChange(); });
+    geode::WeakRef<ProfilePicIconsDetailPopup> self = this;
+    pop->setCallback([self](ccColor4B const& c){
+        auto popup = self.lock();
+        if (!popup) return;
+        auto* p = static_cast<ProfilePicIconsDetailPopup*>(popup.data());
+        p->m_cfg->iconConfig.color1 = {c.r,c.g,c.b};
+        p->rebuild();
+        if (p->m_onChange) p->m_onChange();
+    });
     pop->show();
 }
 void ProfilePicIconsDetailPopup::onColor2Source(CCObject* sender) {
@@ -333,7 +341,15 @@ void ProfilePicIconsDetailPopup::onColor2Source(CCObject* sender) {
 void ProfilePicIconsDetailPopup::onPickColor2(CCObject*) {
     auto* pop = geode::ColorPickPopup::create(m_cfg->iconConfig.color2);
     if (!pop) return;
-    pop->setCallback([this](ccColor4B const& c){ m_cfg->iconConfig.color2 = {c.r,c.g,c.b}; rebuild(); if (m_onChange) m_onChange(); });
+    geode::WeakRef<ProfilePicIconsDetailPopup> self = this;
+    pop->setCallback([self](ccColor4B const& c){
+        auto popup = self.lock();
+        if (!popup) return;
+        auto* p = static_cast<ProfilePicIconsDetailPopup*>(popup.data());
+        p->m_cfg->iconConfig.color2 = {c.r,c.g,c.b};
+        p->rebuild();
+        if (p->m_onChange) p->m_onChange();
+    });
     pop->show();
 }
 void ProfilePicIconsDetailPopup::onGlowToggle(CCObject*) {
@@ -348,7 +364,15 @@ void ProfilePicIconsDetailPopup::onGlowColorSource(CCObject* sender) {
 void ProfilePicIconsDetailPopup::onPickGlowColor(CCObject*) {
     auto* pop = geode::ColorPickPopup::create(m_cfg->iconConfig.glowColor);
     if (!pop) return;
-    pop->setCallback([this](ccColor4B const& c){ m_cfg->iconConfig.glowColor = {c.r,c.g,c.b}; rebuild(); if (m_onChange) m_onChange(); });
+    geode::WeakRef<ProfilePicIconsDetailPopup> self = this;
+    pop->setCallback([self](ccColor4B const& c){
+        auto popup = self.lock();
+        if (!popup) return;
+        auto* p = static_cast<ProfilePicIconsDetailPopup*>(popup.data());
+        p->m_cfg->iconConfig.glowColor = {c.r,c.g,c.b};
+        p->rebuild();
+        if (p->m_onChange) p->m_onChange();
+    });
     pop->show();
 }
 void ProfilePicIconsDetailPopup::onScaleChanged(CCObject*) {

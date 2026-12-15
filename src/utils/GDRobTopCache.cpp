@@ -86,7 +86,9 @@ void trimResponseTail(std::string& body) {
 } // namespace
 
 CachePolicy policyForEndpoint(std::string const& endpoint) {
-    if (endpoint == "getGJMessages20.php" || endpoint == "getGJFriendRequests20.php") {
+    if (endpoint == "getGJMessages20.php" || endpoint == "getGJFriendRequests20.php"
+        || endpoint == "getGJThreads.php" || endpoint == "getGJNotifications.php"
+        || endpoint == "getGJThreadMessages.php" || endpoint == "sendGJThreadMessage.php") {
         return CachePolicy::None;
     }
     if (endpoint == "getGJComments21.php") {

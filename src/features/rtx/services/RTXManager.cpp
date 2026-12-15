@@ -3,6 +3,7 @@
 #include "../../../utils/AtomicFileWrite.hpp"
 
 #include "../../../utils/EditorContext.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/PlayLayer.hpp>
@@ -54,22 +55,24 @@ void applyPreset(RTXConfig& cfg, Preset preset) {
 }
 
 char const* presetName(int preset) {
+    using paimon::loc::tx;
     switch (static_cast<Preset>(preset)) {
-        case Preset::Performance: return "Rendimiento";
-        case Preset::Balanced:    return "Equilibrado";
-        case Preset::Quality:     return "Calidad";
+        case Preset::Performance: return tx("Rendimiento", "Performance");
+        case Preset::Balanced:    return tx("Equilibrado", "Balanced");
+        case Preset::Quality:     return tx("Calidad", "Quality");
         case Preset::Ultra:       return "Ultra";
-        case Preset::Custom:      return "Personalizado";
+        case Preset::Custom:      return tx("Personalizado", "Custom");
     }
-    return "Equilibrado";
+    return tx("Equilibrado", "Balanced");
 }
 
 char const* tonemapName(int tonemap) {
+    using paimon::loc::tx;
     switch (static_cast<Tonemap>(tonemap)) {
-        case Tonemap::None:       return "Ninguno";
+        case Tonemap::None:       return tx("Ninguno", "None");
         case Tonemap::Reinhard:   return "Reinhard";
         case Tonemap::ACES:       return "ACES";
-        case Tonemap::Filmic:     return "Filmico";
+        case Tonemap::Filmic:     return tx("Filmico", "Filmic");
         case Tonemap::Uncharted2: return "Uncharted 2";
     }
     return "ACES";

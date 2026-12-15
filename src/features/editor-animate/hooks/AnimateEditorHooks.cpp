@@ -1,3 +1,4 @@
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../framework/HookConventions.hpp"
 #include "../../editor-suite/EditorAssets.hpp"
@@ -106,7 +107,9 @@ class $modify(PaimonAnimateEditorLayer, LevelEditorLayer) {
     $override
     void updateVisibility(float dt) {
         LevelEditorLayer::updateVisibility(dt);
-        if (attachedTo(this)) session().applyOverrides();
+        if (!paimon::isRuntimeShuttingDown() && this->isRunning() && this->getParent() && attachedTo(this)) {
+            session().applyOverrides();
+        }
     }
 
     $override

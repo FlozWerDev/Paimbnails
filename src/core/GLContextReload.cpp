@@ -19,6 +19,7 @@
 #include "../features/thumbnails/services/LocalThumbs.hpp"
 #include "../features/profiles/services/ProfileThumbs.hpp"
 #include "../features/profiles/services/ProfileImageCache.hpp"
+#include "../features/profiles/services/ProfilePicRenderer.hpp"
 #include "../features/emotes/services/EmoteCache.hpp"
 #include "../features/auto-preview/services/AutoPreviewStore.hpp"
 #include "../features/pet/services/PetManager.hpp"
@@ -37,6 +38,7 @@
 #include "../features/icon-maker/services/IconApplier.hpp"
 #include "../features/icon-maker/services/IconThumbs.hpp"
 #include "../features/icon-maker/ui/IconMakerUI.hpp"
+#include "../features/icon-maker/ui/IconEditorLayer.hpp"
 #include "../features/icon-gradients/services/GradientImage.hpp"
 #include "../features/texture-studio/services/LiveSlotRuntime.hpp"
 #include "../features/liquid-glass/services/GlassNode.hpp"
@@ -45,6 +47,9 @@
 #include "../features/volume-scroll/services/VolumeScrollManager.hpp"
 #include "../features/menu-music/ui/components/VinylDisc.hpp"
 #include "../features/thread-images/ChatImageService.hpp"
+#include "../features/transitions/services/TransitionMedia.hpp"
+#include "../features/transitions/services/TransitionManager.hpp"
+#include <atomic>
 
 using namespace geode::prelude;
 
@@ -52,7 +57,27 @@ namespace paimon::glreload {
 
 namespace {
 
+std::atomic<bool>& cleaningLostContextFlag() {
+    static std::atomic<bool> flag{false};
+    return flag;
+}
+
+std::atomic<bool>& lastReloadAliveFlag() {
+    static std::atomic<bool> flag{true};
+    return flag;
+}
+
 void resetModGLState(bool oldContextStillAlive) {
+    struct ContextCleanupFlag {
+        bool active;
+        explicit ContextCleanupFlag(bool alive) : active(!alive) {
+            if (active) cleaningLostContextFlag().store(true, std::memory_order_release);
+        }
+        ~ContextCleanupFlag() {
+            if (active) cleaningLostContextFlag().store(false, std::memory_order_release);
+        }
+    } cleanupFlag(oldContextStillAlive);
+
     paimon::texture_studio::LiveSlotRuntime::get().onGLContextReload();
     log::info("[GLContextReload] soltando texturas y shaders del mod (contextAlive={})",
               oldContextStillAlive);
@@ -64,6 +89,7 @@ void resetModGLState(bool oldContextStillAlive) {
     ProfileThumbs::get().clearPendingDownloads();
     ProfileThumbs::get().clearAllCache();
     clearProfileImgCache();
+    paimon::profile_pic::clearPreloadedProfilePhotos();
 
     paimon::emotes::EmoteCache::get().clearRam();
     paimon::autopreview::AutoPreviewStore::get().clearRamCache();
@@ -98,6 +124,7 @@ void resetModGLState(bool oldContextStillAlive) {
     paimon::icon_maker::IconApplier::get().onGLContextReload();
     paimon::icon_maker::IconThumbs::get().onGLContextReload();
     paimon::icon_maker::ui::resetCheckerTexture();
+    paimon::icon_maker::IconEditorLayer::onGLContextReloadAll();
     paimon::icon_gradients::shutdownGradientImageCache();
     paimon::buttonskin::ButtonSkinRuntime::get().onGLContextReload();
 
@@ -105,6 +132,8 @@ void resetModGLState(bool oldContextStillAlive) {
     paimon::ThumbnailBackgroundChangedEvent::s_lastLevelID = 0;
     PaimonDrawNode::invalidateWhiteTextureCache();
     DominantColorsGPU::onGLContextReload(oldContextStillAlive);
+    paimon::transitions::onGLContextReload();
+    TransitionManager::get().onGLContextReload();
 
     // mod shaders die with the context; ccshadercache only rebuilds cocos defaults.
     paimon::shaders::purgeTrackedShaders();
@@ -113,11 +142,21 @@ void resetModGLState(bool oldContextStillAlive) {
 } // namespace
 
 void onBeforeGameReload() {
+    lastReloadAliveFlag().store(true, std::memory_order_release);
     resetModGLState(true);
 }
 
 void onContextLost() {
+    lastReloadAliveFlag().store(false, std::memory_order_release);
     resetModGLState(false);
+}
+
+bool isCleaningLostContext() {
+    return cleaningLostContextFlag().load(std::memory_order_acquire);
+}
+
+bool lastContextReloadKeptContext() {
+    return lastReloadAliveFlag().load(std::memory_order_acquire);
 }
 
 #if defined(GEODE_IS_ANDROID)

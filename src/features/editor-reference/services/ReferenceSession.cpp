@@ -3,6 +3,7 @@
 #include "ReferenceStore.hpp"
 
 #include "../../editor-suite/EditorHelpers.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
 
 #include <Geode/binding/EditorUI.hpp>
@@ -55,7 +56,7 @@ ReferenceSession& ReferenceSession::get() {
 }
 
 bool ReferenceSession::isAttached(LevelEditorLayer* editor) const {
-    return editor && m_editor == editor && LevelEditorLayer::get() == editor;
+    return !paimon::isRuntimeShuttingDown() && editor && m_editor == editor && LevelEditorLayer::get() == editor;
 }
 
 LevelEditorLayer* ReferenceSession::editor() const {
@@ -344,11 +345,14 @@ bool hasValidSections(GameObject* obj) {
 
 void removeAnchorSafely(LevelEditorLayer* ed, GameObject* anchor, bool& internalFlag) {
     if (!ed || !anchor) return;
-    if (hasValidSections(anchor) && ed->m_objects && ed->m_objects->containsObject(anchor)) {
+    if (ed->m_objects && ed->m_objects->containsObject(anchor) && anchor->m_outerSectionIndex >= 0) {
         internalFlag = true;
         ed->removeObject(anchor, true);
         internalFlag = false;
     } else {
+        if (anchor->m_outerSectionIndex >= 0) {
+            ed->removeObjectFromSection(anchor);
+        }
         if (ed->m_objects) ed->m_objects->removeObject(anchor, true);
         if (anchor->getParent()) anchor->removeFromParent();
     }
@@ -683,7 +687,7 @@ std::vector<StashedAnchor> ReferenceSession::stripAnchorsForSerialization(LevelE
         auto* obj = typeinfo_cast<GameObject*>(editor->m_objects->objectAtIndex(idx));
         if (obj && isReferenceAnchor(obj)) {
             stashed.push_back(StashedAnchor{idx, obj});
-            editor->m_objects->removeObjectAtIndex(idx, false);
+            editor->m_objects->removeObjectAtIndex(idx, true);
         }
     }
     return stashed;

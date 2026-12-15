@@ -4,6 +4,9 @@
 #include "ShapeGenerator.hpp"
 #include "../data/IconAnatomy.hpp"
 #include "../../texture-studio/engine/SpritePreviewRenderer.hpp"
+#include "../../../utils/Localization.hpp"
+
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <cmath>
@@ -58,11 +61,15 @@ geode::Result<ts::ImageBuffer> PieceRenderer::renderPiece(
         scaleToGuide = true;
     } else {
         if (piece.shape.file.empty()) {
-            return Err("La pieza '{}' no tiene forma", piece.name);
+            return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+                "La pieza '{}' no tiene forma",
+                "Layer '{}' has no shape")), piece.name));
         }
         auto loaded = ts::ImageBuffer::loadFromFile(imagesDir / piece.shape.file);
         if (!loaded) {
-            return Err("Forma '{}': {}", piece.shape.file, loaded.unwrapErr());
+            return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+                "Forma '{}': {}",
+                "Shape '{}': {}")), piece.shape.file, loaded.unwrapErr()));
         }
         source = loaded.unwrap();
         scaleToGuide = (piece.shape.kind == PieceShape::Kind::Import);

@@ -135,8 +135,8 @@ private:
 };
 
 DynamicSongManager* DynamicSongManager::get() {
-    static DynamicSongManager instance;
-    return &instance;
+    static auto* instance = new DynamicSongManager();
+    return instance;
 }
 
 DynamicSongManager::~DynamicSongManager() {

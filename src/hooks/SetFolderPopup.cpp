@@ -3,6 +3,7 @@
 
 using namespace geode::prelude;
 
+#if !defined(GEODE_IS_IOS)
 class $modify(PaimonSetFolderPopupLifetime, SetFolderPopup) {
     $override
     void onSetFolderName(CCObject* sender) {
@@ -23,3 +24,4 @@ class $modify(PaimonSetFolderPopupLifetime, SetFolderPopup) {
         text->addChild(lifetime);
     }
 };
+#endif

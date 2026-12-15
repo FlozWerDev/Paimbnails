@@ -27,6 +27,7 @@
 #include "../utils/AnimatedGIFSprite.hpp"
 #include "../utils/DominantColors.hpp"
 #include "../utils/ImageLoadHelper.hpp"
+#include "../utils/AsyncImageLoad.hpp"
 #include "../utils/LocalAssetStore.hpp"
 #include "../utils/RetainedLazyTextureLoad.hpp"
 #include "../utils/ShapeStencil.hpp"
@@ -42,6 +43,7 @@
 #include "../utils/PaimonNotification.hpp"
 #include "../video/VideoPlayer.hpp"
 #include "../features/forum/services/ForumApi.hpp"
+#include "../features/user-status/services/UserStatusService.hpp"
 #include "../features/guide/GuideEvents.hpp"
 #include "../features/hidden-paimon/services/HiddenPaimon.hpp"
 #include "../utils/ThreadTracker.hpp"
@@ -73,14 +75,16 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         Ref<CCSprite> m_bgSprite = nullptr;
         Ref<CCLayerColor> m_bgOverlay = nullptr;
         bool m_adaptiveColors = false;
-        // cache the button weakly; other mods may remove it
-        WeakRef<CCNode> m_hubBtnCached;
+        // cache the button safely without WeakRefPool; other mods may remove it
+        paimon::SafeNodeHandle<CCNode> m_hubBtnCached;
         bool m_hubBtnSearched = false;
         int m_adaptiveFrameCounter = 0;
         ccColor3B m_lastAdaptiveColor = {255, 255, 255};
         int m_badgeFrameCounter = 0;
         // decode custom backgrounds off-thread; the loader cancels on scene exit
         paimon::image::RetainedLazyTextureLoad m_bgStaticLoad;
+        uint32_t m_profilePhotoGeneration = 0;
+        bool m_profileChromeApplied = false;
         paimon::SubscriptionHandle m_bgConfigSubscription = 0;
 
         ~Fields() {
@@ -196,16 +200,16 @@ class $modify(PaimonMenuLayer, MenuLayer) {
 
         if (!s_menuServicesInitialized && !s_menuServicesScheduled) {
             s_menuServicesScheduled = true;
-            this->scheduleOnce(schedule_selector(PaimonMenuLayer::deferredMenuServicesInit), 0.35f);
+            this->scheduleOnce(schedule_selector(PaimonMenuLayer::deferredMenuServicesInit), 0.1f);
         }
 
-        if (paimon::onboarding::isAccepted()) {
-            paimon::forum::ForumApi::get().sendHeartbeat([](paimon::forum::Result<bool>) {});
-            paimon::modauth::verifyStartupAccount(true);
-        } else {
+        if (!paimon::onboarding::isAccepted()) {
             this->scheduleOnce(schedule_selector(PaimonMenuLayer::openWelcomeFlow), 1.0f);
         }
         this->schedule(schedule_selector(PaimonMenuLayer::tickHeartbeat), 60.f);
+        // the loading screen stays up until this init returns. account checks,
+        // the profile photo and the guide sprite wait until the menu is shown.
+        this->scheduleOnce(schedule_selector(PaimonMenuLayer::deferredMenuChrome), 0.05f);
 
         paimon::SessionState::get().currentListID = 0;
 
@@ -255,11 +259,33 @@ class $modify(PaimonMenuLayer, MenuLayer) {
                     static_cast<PaimonMenuLayer*>(menu.data())->updateBackground();
                 }
             });
-        this->updateProfileButton();
 
-        paimon::hidden_paimon::attach(this);
-
+        this->addOnEnterCallback([this] {
+            bool const firstChrome = !m_fields->m_profileChromeApplied;
+            m_fields->m_profileChromeApplied = true;
+            bool const dirty = ProfilePicCustomizer::get().isDirty();
+            if (firstChrome || dirty) {
+                if (dirty) ProfilePicCustomizer::get().setDirty(false);
+                this->updateProfileButton(firstChrome);
+            }
+            PetManager::get().preloadForMenu();
+            initPetTicker();
+#if defined(GEODE_IS_DESKTOP)
+            CursorManager::get().preloadForMenu();
+#endif
+            initCursorTicker();
+            paimon::hidden_paimon::attach(this);
+            return true;
+        });
         return true;
+    }
+
+    void deferredMenuChrome(float) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (paimon::onboarding::isAccepted()) {
+            paimon::status::UserStatusService::get().ensureStarted();
+            paimon::modauth::verifyStartupAccount(true);
+        }
     }
 
     void tickMenu(float) {
@@ -415,7 +441,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
 
                 auto& pet = PetManager::get();
                 if (petConfig) pet.loadConfig(*petConfig);
-                pet.applyConfigLive();
+                pet.applyLoadedConfig();
 
                 log::info("[PaimonThumbnails] Pet/Cursor config loaded and applied");
             });
@@ -424,17 +450,19 @@ class $modify(PaimonMenuLayer, MenuLayer) {
 
     void tickHeartbeat(float) {
         if (paimon::onboarding::isAccepted()) {
-            paimon::forum::ForumApi::get().sendHeartbeat([](paimon::forum::Result<bool>) {});
+            paimon::status::UserStatusService::get().ensureStarted();
         }
     }
 
     void handleExit() {
+        this->unschedule(schedule_selector(PaimonMenuLayer::deferredMenuChrome));
         this->unschedule(schedule_selector(PaimonMenuLayer::tickHeartbeat));
         this->unschedule(schedule_selector(PaimonMenuLayer::deferredMenuServicesInit));
         if (!s_menuServicesInitialized) s_menuServicesScheduled = false;
         this->unschedule(schedule_selector(PaimonMenuLayer::openVerificationQueue));
         this->unschedule(schedule_selector(PaimonMenuLayer::openWelcomeFlow));
         this->unschedule(schedule_selector(PaimonMenuLayer::tickMenu));
+        ++m_fields->m_profilePhotoGeneration;
         if (auto* shaderSpr = typeinfo_cast<Shaders::ShaderBgSprite*>(m_fields->m_bgSprite.data())) {
             shaderSpr->unschedule(schedule_selector(Shaders::ShaderBgSprite::updateShaderTime));
         }
@@ -619,7 +647,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
                 });
                 return;
             } else {
-                if (auto* cachedTex = LayerBackgroundManager::get().loadStaticTextureCached(backgroundPath)) {
+                if (auto* cachedTex = LayerBackgroundManager::get().getCachedStaticTexture(backgroundPath)) {
                     this->finalizeBackgroundWithTexture(container, cachedTex, cfg, "custom", resolvedPath);
                     return;
                 }
@@ -674,10 +702,10 @@ class $modify(PaimonMenuLayer, MenuLayer) {
 
         if (!sprite && !tex && (resolvedType == "random" || resolvedType == "thumbnails")) {
             auto ids = LocalThumbs::get().getAllLevelIDs();
-            if (!ids.empty()) {
+            if (ids && !ids->empty()) {
                 static std::mt19937 rng(std::random_device{}());
-                std::uniform_int_distribution<size_t> dist(0, ids.size() - 1);
-                int32_t levelID = ids[dist(rng)];
+                std::uniform_int_distribution<size_t> dist(0, ids->size() - 1);
+                int32_t levelID = (*ids)[dist(rng)];
                 loadThumbBackgroundAsync(container, cfg, resolvedType, resolvedPath, levelID);
                 return;
             }
@@ -827,7 +855,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         }
     }
 
-    void updateProfileButton() {
+    void updateProfileButton(bool allowSync = false) {
         auto profileMenu = this->getChildByID("profile-menu");
         if (!profileMenu) profileMenu = this->getChildByIDRecursive("profile-menu");
         if (!profileMenu) return;
@@ -835,6 +863,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         auto profileButton = typeinfo_cast<CCMenuItemSpriteExtra*>(profileMenu->getChildByID("profile-button"));
         if (!profileButton) return;
 
+        uint32_t const generation = ++m_fields->m_profilePhotoGeneration;
         float const targetSize = 48.0f;
 
         auto picCfg = ProfilePicCustomizer::get().getConfig();
@@ -860,11 +889,27 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         using PhotoKind = paimon::profile_pic::ResolvedProfilePhoto::Kind;
 
         if (photo.kind == PhotoKind::GifFile) {
+            if (auto* preloaded = paimon::profile_pic::takePreloadedPhotoNode(photo)) {
+                auto container = paimon::profile_pic::composeProfilePicture(preloaded, targetSize, picCfg);
+                if (container) profileButton->setNormalImage(container);
+                return;
+            }
+            if (allowSync) {
+                auto* imageNode = paimon::profile_pic::createResolvedPhotoNode(photo);
+                if (imageNode) {
+                    auto container = paimon::profile_pic::composeProfilePicture(imageNode, targetSize, picCfg);
+                    if (container) profileButton->setNormalImage(container);
+                }
+                return;
+            }
             auto path = photo.path;
             AnimatedGIFSprite::pinGIF(path);
+            Ref<MenuLayer> safeMenu = this;
             Ref<CCMenuItemSpriteExtra> safeProfileBtn = profileButton;
-            AnimatedGIFSprite::createAsync(path, [safeProfileBtn, targetSize, picCfg, path](AnimatedGIFSprite* anim) {
-                if (!anim || !safeProfileBtn->getParent()) {
+            AnimatedGIFSprite::createAsync(path, [safeMenu, safeProfileBtn, targetSize, picCfg, path, generation](AnimatedGIFSprite* anim) {
+                auto* self = static_cast<PaimonMenuLayer*>(safeMenu.data());
+                if (!anim || !safeProfileBtn->getParent() || !self ||
+                    self->m_fields->m_profilePhotoGeneration != generation) {
                     AnimatedGIFSprite::unpinGIF(path);
                     return;
                 }
@@ -874,6 +919,38 @@ class $modify(PaimonMenuLayer, MenuLayer) {
                     safeProfileBtn->setNormalImage(container);
                 }
             });
+            return;
+        }
+
+        if (photo.kind == PhotoKind::StaticFile) {
+            if (auto* preloaded = paimon::profile_pic::takePreloadedPhotoNode(photo)) {
+                auto container = paimon::profile_pic::composeProfilePicture(preloaded, targetSize, picCfg);
+                if (container) profileButton->setNormalImage(container);
+                return;
+            }
+            if (allowSync) {
+                auto* imageNode = paimon::profile_pic::createResolvedPhotoNode(photo);
+                if (imageNode) {
+                    auto container = paimon::profile_pic::composeProfilePicture(imageNode, targetSize, picCfg);
+                    if (container) profileButton->setNormalImage(container);
+                }
+                return;
+            }
+            auto path = photo.path;
+            Ref<MenuLayer> safeMenu = this;
+            Ref<CCMenuItemSpriteExtra> safeProfileBtn = profileButton;
+            ProfilePicConfig cfgCopy = picCfg;
+            paimon::asyncimg::loadStaticSprite(std::filesystem::path(path), 16,
+                [safeMenu, safeProfileBtn, targetSize, generation, cfgCopy](CCSprite* sprite) {
+                    auto* self = static_cast<PaimonMenuLayer*>(safeMenu.data());
+                    if (!sprite || !self || !safeProfileBtn ||
+                        !safeProfileBtn->getParent() ||
+                        self->m_fields->m_profilePhotoGeneration != generation) {
+                        return;
+                    }
+                    auto container = paimon::profile_pic::composeProfilePicture(sprite, targetSize, cfgCopy);
+                    if (container) safeProfileBtn->setNormalImage(container);
+                });
             return;
         }
 

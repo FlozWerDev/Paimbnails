@@ -2,6 +2,7 @@
 
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../smooth-scroll/services/SmoothScrollController.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../services/NativePreview.hpp"
@@ -35,6 +36,8 @@ namespace paimon::editorphysics {
 namespace kit = paimon::editor::kit;
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr float kPopupWidth = 520.f;
 constexpr float kPopupHeight = 315.f;
@@ -122,7 +125,7 @@ std::string objectIDSummary(ResolvedBody const& body) {
     std::ranges::sort(ids);
     auto const unique = std::ranges::unique(ids);
     ids.erase(unique.begin(), unique.end());
-    if (ids.empty()) return "sin ID";
+    if (ids.empty()) return tx("sin ID", "no ID");
 
     std::string text = ids.size() == 1 ? "ID " : "IDs ";
     std::size_t const shown = std::min<std::size_t>(ids.size(), 3);
@@ -150,15 +153,24 @@ PhysicsPopup* PhysicsPopup::create() {
 bool PhysicsPopup::init() {
     if (!PaimonPopup::init(kPopupWidth, kPopupHeight)) return false;
     setID("physics-lab-popup"_spr);
-    setTitle("Simulador de Fisicas");
-    addInfoButton("Simulador de fisicas",
-        "Captura objetos del editor como cuerpos y simula su fisica. "
-        "<cg>Elegir A/B</c> definen los dos cuerpos y <cy>+ Din / + Fijo</c> "
-        "agregan mas. En la vista toca un objeto para elegirlo, arrastra para "
-        "mover la camara y usa la rueda para el zoom. La barra junto a la vista "
-        "tiene zoom, encuadre, <cy>hitboxes</c>, el cambio <cy>dinamico/fijo</c> "
-        "y el <cy>engranaje</c> con los ajustes de cada cuerpo. <cg>Previsualizar</c> "
-        "reproduce la simulacion y <cg>Compilar GD</c> la convierte en objetos nativos.");
+    setTitle(tx("Simulador de Fisicas", "Physics Simulator"));
+    addInfoButton(tx("Simulador de fisicas", "Physics simulator"),
+        tx(
+            "Captura objetos del editor como cuerpos y simula su fisica. "
+            "<cg>Elegir A/B</c> definen los dos cuerpos y <cy>+ Din / + Fijo</c> "
+            "agregan mas. En la vista toca un objeto para elegirlo, arrastra para "
+            "mover la camara y usa la rueda para el zoom. La barra junto a la vista "
+            "tiene zoom, encuadre, <cy>hitboxes</c>, el cambio <cy>dinamico/fijo</c> "
+            "y el <cy>engranaje</c> con los ajustes de cada cuerpo. <cg>Previsualizar</c> "
+            "reproduce la simulacion y <cg>Compilar GD</c> la convierte en objetos nativos.",
+            "Capture editor objects as bodies and simulate their physics. "
+            "<cg>Pick A/B</c> define the two main bodies and <cy>+ Dyn / + Static</c> "
+            "add more. In the preview, tap an object to select it, drag to pan "
+            "the camera, and scroll to zoom. The side rail provides zoom, fit, "
+            "<cy>hitboxes</c>, the <cy>dynamic/static</c> toggle, and the <cy>gear</c> "
+            "for per-body settings. <cg>Preview</c> plays the simulation and "
+            "<cg>Bake GD</c> compiles it into native GD objects."
+        ));
     addCorners(SideArtStyle::PopupGold);
     m_config = loadConfig();
 
@@ -181,13 +193,13 @@ bool PhysicsPopup::init() {
         void (PhysicsPopup::*run)();
     };
     for (auto const& action : std::array<Action, 4>{{
-        {"paim_ui_trash.png", "GJ_trashBtn_001.png", "Limpiar", "GJ_button_06.png",
+        {"paim_ui_trash.png", "GJ_trashBtn_001.png", tx("Limpiar", "Clear"), "GJ_button_06.png",
             60.f, 92.f, &PhysicsPopup::clearBodies},
-        {"paim_ui_undo.png", "GJ_undoBtn_001.png", "Quitar ultimo", "GJ_button_04.png",
+        {"paim_ui_undo.png", "GJ_undoBtn_001.png", tx("Quitar ultimo", "Remove last"), "GJ_button_04.png",
             171.f, 118.f, &PhysicsPopup::removeLast},
-        {"paim_ui_play.png", "GJ_playEditorBtn_001.png", "Previsualizar", "GJ_button_02.png",
+        {"paim_ui_play.png", "GJ_playEditorBtn_001.png", tx("Previsualizar", "Preview"), "GJ_button_02.png",
             308.f, 128.f, &PhysicsPopup::preview},
-        {"paim_ui_hammer.png", "GJ_hammerIcon_001.png", "Compilar GD", "GJ_button_01.png",
+        {"paim_ui_hammer.png", "GJ_hammerIcon_001.png", tx("Compilar GD", "Bake GD"), "GJ_button_01.png",
             442.f, 128.f, &PhysicsPopup::bake},
     }}) {
         auto const run = action.run;
@@ -221,13 +233,20 @@ bool PhysicsPopup::init() {
     }
     if (PhysicsWorkspace::get().empty()) {
         setStatus(
-            "Sin cuerpos: pulsa Elegir A, selecciona los objetos en el editor y vuelve a abrir.",
+            tx(
+                "Sin cuerpos: pulsa Elegir A, selecciona los objetos en el editor y vuelve a abrir.",
+                "No bodies: press Pick A, select objects in the editor, and reopen."
+            ),
             {255, 205, 95}
         );
     } else {
         setStatus(
-            "Listo: toca un objeto para elegirlo y afinalo con el engranaje. "
-            "Arrastra la vista, usa la rueda para el zoom y la barra lateral para las hitboxes.",
+            tx(
+                "Listo: toca un objeto para elegirlo y afinalo con el engranaje. "
+                "Arrastra la vista, usa la rueda para el zoom y la barra lateral para las hitboxes.",
+                "Ready: tap an object to select it and tune it with the gear. "
+                "Drag to pan, scroll to zoom, and use the side rail for hitboxes."
+            ),
             {170, 225, 185}
         );
     }
@@ -260,7 +279,7 @@ void PhysicsPopup::buildPreviewPanel(CCMenu* menu) {
     previewClip->addChild(focusBar, 5);
 
     float const focusY = kPreviewY + kPreviewHeight - kPreviewClipInset - kFocusBarHeight * 0.5f;
-    m_focusLabel = kit::label("Vista: todos | x1.0", "goldFont.fnt", 0.34f);
+    m_focusLabel = kit::label(tx("Vista: todos | x1.0", "View: all | x1.0"), "goldFont.fnt", 0.34f);
     m_focusLabel->setPosition({kPreviewX + kPreviewWidth * 0.5f, focusY + 1.4f});
     m_mainLayer->addChild(m_focusLabel, 6);
 
@@ -336,7 +355,7 @@ void PhysicsPopup::buildBodiesPanel(CCMenu* menu) {
     m_bodyALabel = row("paim_phys_ball.png", kit::tint::cyan, kBodyARowY);
     m_otherBodiesLabel = row("paim_phys_anchor.png", kit::tint::orange, kBodyBRowY);
 
-    m_bodyMode = kit::pill("paim_phys_anchor.png", "GJ_colorBtn_001.png", "B: fijo",
+    m_bodyMode = kit::pill("paim_phys_anchor.png", "GJ_colorBtn_001.png", tx("B: fijo", "B: static"),
         "GJ_button_05.png", {kBodyModeWidth, 16.f}, [self] {
             if (auto popup = self.lock()) popup->toggleBMotion();
         }, "bigFont.fnt");
@@ -355,13 +374,13 @@ void PhysicsPopup::buildBodiesPanel(CCMenu* menu) {
     float const width = (kLeftWidth - 12.f - 3.f * 4.f) / 4.f;
     float x = kPreviewX + 6.f + width * 0.5f;
     for (auto const& capture : std::array<Capture, 4>{{
-        {"paim_phys_capture.png", "Elegir A", "GJ_button_02.png", kit::tint::white,
+        {"paim_phys_capture.png", tx("Elegir A", "Pick A"), "GJ_button_02.png", kit::tint::white,
             CaptureRole::ReplaceA},
-        {"paim_phys_capture.png", "Elegir B", "GJ_button_05.png", kit::tint::orange,
+        {"paim_phys_capture.png", tx("Elegir B", "Pick B"), "GJ_button_05.png", kit::tint::orange,
             CaptureRole::ReplaceB},
-        {"paim_phys_addDyn.png", "+ Din", "GJ_button_04.png", kit::tint::cyan,
+        {"paim_phys_addDyn.png", tx("+ Din", "+ Dyn"), "GJ_button_04.png", kit::tint::cyan,
             CaptureRole::AddDynamic},
-        {"paim_phys_addStatic.png", "+ Fijo", "GJ_button_04.png", kit::tint::orange,
+        {"paim_phys_addStatic.png", tx("+ Fijo", "+ Static"), "GJ_button_04.png", kit::tint::orange,
             CaptureRole::AddStatic},
     }}) {
         auto const role = capture.role;
@@ -380,21 +399,21 @@ void PhysicsPopup::buildWorldPanel(CCMenu* menu) {
     float const top = kPreviewY + kPreviewHeight;
     m_mainLayer->addChild(kit::inset({kWorldX, kBodiesY, kWorldWidth, top - kBodiesY}, 70));
 
-    auto* heading = kit::header("paim_phys_world.png", "GJ_infoIcon_001.png", "Mundo",
+    auto* heading = kit::header("paim_phys_world.png", "GJ_infoIcon_001.png", tx("Mundo", "World"),
         kWorldWidth - 8.f);
     heading->setPosition({kWorldX + 4.f, top - 22.f});
     m_mainLayer->addChild(heading);
 
     std::array<kit::StepperSpec, 9> const rows{{
-        {"paim_phys_gravity.png", "GJ_arrow_02_001.png", "Gravedad", kit::tint::red},
-        {"paim_phys_bounce.png", "GJ_plus2Btn_001.png", "Rebote", kit::tint::green},
-        {"paim_phys_friction.png", "GJ_plus2Btn_001.png", "Friccion", kit::tint::yellow},
-        {"paim_phys_drag.png", "GJ_plus2Btn_001.png", "Arrastre", kit::tint::sky},
-        {"paim_ui_clock.png", "GJ_timeIcon_001.png", "Duracion", kit::tint::cream},
-        {"paim_phys_velX.png", "GJ_arrow_02_001.png", "Velocidad X", kit::tint::cyan},
-        {"paim_phys_velY.png", "GJ_arrow_02_001.png", "Velocidad Y", kit::tint::cyan},
-        {"paim_phys_spin.png", "GJ_updateBtn_001.png", "Giro inicial", kit::tint::violet},
-        {"paim_phys_quality.png", "GJ_plus2Btn_001.png", "Calidad", kit::tint::pink},
+        {"paim_phys_gravity.png", "GJ_arrow_02_001.png", tx("Gravedad", "Gravity"), kit::tint::red},
+        {"paim_phys_bounce.png", "GJ_plus2Btn_001.png", tx("Rebote", "Bounce"), kit::tint::green},
+        {"paim_phys_friction.png", "GJ_plus2Btn_001.png", tx("Friccion", "Friction"), kit::tint::yellow},
+        {"paim_phys_drag.png", "GJ_plus2Btn_001.png", tx("Arrastre", "Air drag"), kit::tint::sky},
+        {"paim_ui_clock.png", "GJ_timeIcon_001.png", tx("Duracion", "Duration"), kit::tint::cream},
+        {"paim_phys_velX.png", "GJ_arrow_02_001.png", tx("Velocidad X", "Velocity X"), kit::tint::cyan},
+        {"paim_phys_velY.png", "GJ_arrow_02_001.png", tx("Velocidad Y", "Velocity Y"), kit::tint::cyan},
+        {"paim_phys_spin.png", "GJ_updateBtn_001.png", tx("Giro inicial", "Initial spin"), kit::tint::violet},
+        {"paim_phys_quality.png", "GJ_plus2Btn_001.png", tx("Calidad", "Quality"), kit::tint::pink},
     }};
     float const firstRow = top - 25.f - kWorldRowHeight;
     for (std::size_t field = 0; field < rows.size(); ++field) {
@@ -426,9 +445,9 @@ void PhysicsPopup::beginCapture(CaptureRole role) {
     PhysicsWorkspace::get().beginCapture(role);
     char const* name = role == CaptureRole::ReplaceA ? "A" :
         role == CaptureRole::ReplaceB ? "B" :
-        role == CaptureRole::AddDynamic ? "dinamico extra" : "fijo extra";
+        role == CaptureRole::AddDynamic ? tx("dinamico extra", "extra dynamic") : tx("fijo extra", "extra static");
     PaimonNotify::show(
-        fmt::format("Selecciona el cuerpo {} y vuelve a abrir Fisicas.", name),
+        fmt::format(fmt::runtime(tx("Selecciona el cuerpo {} y vuelve a abrir Fisicas.", "Select body {} and reopen Physics.")), name),
         NotificationIcon::Info,
         4.f
     );
@@ -449,8 +468,8 @@ void PhysicsPopup::toggleBMotion() {
     refreshBodies();
     setStatus(
         result.unwrap() == Motion::Dynamic
-            ? "B ahora es dinamico; su salida se elige desde el engranaje."
-            : "B ahora funciona como colisionador fijo.",
+            ? tx("B ahora es dinamico; su salida se elige desde el engranaje.", "B is now dynamic; choose its output from the gear.")
+            : tx("B ahora funciona como colisionador fijo.", "B now acts as a static collider."),
         {170, 225, 185}
     );
 }
@@ -467,7 +486,7 @@ void PhysicsPopup::clearBodies() {
     rebuildPreview();
     updateFocusLabel();
     refreshBodies();
-    setStatus("Cuerpos borrados. Pulsa Elegir A y elige los objetos en el editor.", {255, 205, 95});
+    setStatus(tx("Cuerpos borrados. Pulsa Elegir A y elige los objetos en el editor.", "Bodies cleared. Press Pick A and select objects in the editor."), {255, 205, 95});
 }
 
 void PhysicsPopup::preview() {
@@ -513,13 +532,17 @@ void PhysicsPopup::preview() {
     });
     std::string backends;
     if (reactiveDynamics > 0) {
-        backends = fmt::format(" | {} con triggers", reactiveDynamics);
-        if (waiting > 0) backends += fmt::format(", {} esperan al jugador", waiting);
+        backends = fmt::format(fmt::runtime(tx(" | {} con triggers", " | {} with triggers")), reactiveDynamics);
+        if (waiting > 0) backends += fmt::format(fmt::runtime(tx(", {} esperan al jugador", ", {} wait for player")), waiting);
     }
     setStatus(
         fmt::format(
-            "{} cuerpos | {} bloques + {} rampas + {} redondos + {} siluetas | {} impactos | "
-            "impulso pico {:.1f} | {} frames{} | hasta {} objetos GD ({} baked + ~{} nativos)",
+            fmt::runtime(tx(
+                "{} cuerpos | {} bloques + {} rampas + {} redondos + {} siluetas | {} impactos | "
+                "impulso pico {:.1f} | {} frames{} | hasta {} objetos GD ({} baked + ~{} nativos)",
+                "{} bodies | {} blocks + {} slopes + {} circles + {} hulls | {} impacts | "
+                "peak impulse {:.1f} | {} frames{} | up to {} GD objects ({} baked + ~{} native)"
+            )),
             m_resolved.size(), shapes.boxes, shapes.ramps, shapes.rounds, shapes.hulls,
             m_trace.impacts, m_trace.peakImpulse, m_trace.frames.size(), backends,
             bakedEstimate + nativeEstimate, bakedEstimate, nativeEstimate
@@ -538,14 +561,18 @@ void PhysicsPopup::bake() {
     auto const report = result.unwrap();
     setStatus(
         fmt::format(
-            "Compilado GD: {} keyframes + {} triggers ({} fisica, {} colision) + "
-            "{} bloques, {} grupos.",
+            fmt::runtime(tx(
+                "Compilado GD: {} keyframes + {} triggers ({} fisica, {} colision) + "
+                "{} bloques, {} grupos.",
+                "Baked GD: {} keyframes + {} triggers ({} physics, {} collision) + "
+                "{} blocks, {} groups."
+            )),
             report.keyframes, report.triggers, report.physicsTriggers,
             report.collisionTriggers, report.collisionBlocks, report.groups
         ),
         {135, 255, 150}
     );
-    PaimonNotify::show("Fisicas compiladas a objetos nativos de GD.", NotificationIcon::Success);
+    PaimonNotify::show(tx("Fisicas compiladas a objetos nativos de GD.", "Physics compiled to native GD objects."), NotificationIcon::Success);
 }
 
 void PhysicsPopup::removeLast() {
@@ -555,7 +582,7 @@ void PhysicsPopup::removeLast() {
         return;
     }
     setStatus(
-        fmt::format("Se quitaron {} objetos de la ultima salida.", result.unwrap()),
+        fmt::format(fmt::runtime(tx("Se quitaron {} objetos de la ultima salida.", "Removed {} objects from the last output.")), result.unwrap()),
         {170, 225, 185}
     );
 }
@@ -599,14 +626,18 @@ bool PhysicsPopup::runSimulation() {
         m_trace = {};
         m_playing = false;
         setStatus(
-            "La simulacion pesa demasiado para resolverla sin congelar el editor. "
-            "Baja la duracion o la calidad, o captura menos objetos.",
+            tx(
+                "La simulacion pesa demasiado para resolverla sin congelar el editor. "
+                "Baja la duracion o la calidad, o captura menos objetos.",
+                "The simulation is too heavy to solve without freezing the editor. "
+                "Lower duration or quality, or capture fewer objects."
+            ),
             {255, 120, 120}
         );
         return false;
     }
     if (m_trace.frames.size() < 2) {
-        setStatus("El solver no produjo suficientes frames.", {255, 120, 120});
+        setStatus(tx("El solver no produjo suficientes frames.", "The solver did not produce enough frames."), {255, 120, 120});
         return false;
     }
     if (m_focusIndex >= static_cast<int>(m_resolved.size())) m_focusIndex = -1;
@@ -641,21 +672,26 @@ void PhysicsPopup::refreshBodies() {
         m_otherBodiesLabel->limitLabelWidth(kBodyBLabelWidth, kBodyLabelScale, 0.18f);
     };
     bool const bDynamic = bodies.size() > 1 && bodies[1].motion == Motion::Dynamic;
-    kit::setPillText(m_bodyMode, bDynamic ? "B: dinamico" : "B: fijo");
+    kit::setPillText(m_bodyMode, bDynamic ? tx("B: dinamico", "B: dynamic") : tx("B: fijo", "B: static"));
     kit::setPillIcon(m_bodyMode, bDynamic ? "paim_phys_ball.png" : "paim_phys_anchor.png",
         "GJ_colorBtn_001.png");
     if (bodies.empty()) {
-        setBodyLabels("A: sin capturar", "B / multiples: sin capturar");
+        setBodyLabels(
+            tx("A: sin capturar", "A: not captured"),
+            tx("B / multiples: sin capturar", "B / extras: not captured")
+        );
         return;
     }
 
     auto const& a = bodies.front();
     auto const bodyA = fmt::format(
-        "A: {} objeto{} | {} | {}",
+        fmt::runtime(tx("A: {} objeto{} | {} | {}", "A: {} object{}{} | {} | {}")),
         liveObjectCount(a), liveObjectCount(a) == 1 ? "" : "s",
-        a.exactGroup > 0 ? fmt::format("grupo {}", a.exactGroup) : "grupo automatico",
+        a.exactGroup > 0
+            ? fmt::format(fmt::runtime(tx("grupo {}", "group {}")), a.exactGroup)
+            : tx("grupo automatico", "auto group"),
         a.motion == Motion::Static
-            ? std::string("fijo")
+            ? std::string(tx("fijo", "static"))
             : fmt::format("{}:{}", backendName(a.native.backend), presetName(a.native.preset))
     );
 
@@ -668,7 +704,7 @@ void PhysicsPopup::refreshBodies() {
         else ++staticCount;
     }
     setBodyLabels(bodyA, fmt::format(
-        "B+: {} fijos + {} dinamicos | {} obj",
+        fmt::runtime(tx("B+: {} fijos + {} dinamicos | {} obj", "B+: {} static + {} dynamic | {} obj")),
         staticCount, dynamicCount, objectCount
     ));
 }
@@ -842,8 +878,8 @@ void PhysicsPopup::toggleHitboxes() {
     refreshOverlays();
     setStatus(
         m_showHitboxes
-            ? "Hitboxes a la vista: cada cuerpo muestra la forma con la que choca."
-            : "Hitboxes ocultas: la vista queda con los objetos del juego solamente.",
+            ? tx("Hitboxes a la vista: cada cuerpo muestra la forma con la que choca.", "Hitboxes shown: each body displays its collision shape.")
+            : tx("Hitboxes ocultas: la vista queda con los objetos del juego solamente.", "Hitboxes hidden: preview shows game objects only."),
         {170, 225, 185}
     );
 }
@@ -853,7 +889,7 @@ void PhysicsPopup::toggleHitboxes() {
 void PhysicsPopup::toggleFocusedMotion() {
     if (m_focusIndex < 0 || static_cast<std::size_t>(m_focusIndex) >= m_resolved.size()) {
         setStatus(
-            "Toca un cuerpo en la vista para poder cambiarlo entre dinamico y fijo.",
+            tx("Toca un cuerpo en la vista para poder cambiarlo entre dinamico y fijo.", "Tap a body in the preview to toggle it between dynamic and static."),
             {255, 205, 95}
         );
         return;
@@ -873,8 +909,8 @@ void PhysicsPopup::toggleFocusedMotion() {
     reloadBodies();
     setStatus(
         fmt::format(
-            "Cuerpo {} ahora es {}.",
-            bodyName(index), dynamic ? "dinamico" : "fijo"
+            fmt::runtime(tx("Cuerpo {} ahora es {}.", "Body {} is now {}.")),
+            bodyName(index), dynamic ? tx("dinamico", "dynamic") : tx("fijo", "static")
         ),
         {170, 225, 185}
     );
@@ -883,7 +919,7 @@ void PhysicsPopup::toggleFocusedMotion() {
 void PhysicsPopup::openBodyEditor() {
     if (m_focusIndex < 0 || static_cast<std::size_t>(m_focusIndex) >= m_resolved.size()) {
         setStatus(
-            "Toca un objeto en la vista o usa las flechas para elegir un cuerpo.",
+            tx("Toca un objeto en la vista o usa las flechas para elegir un cuerpo.", "Tap an object in the preview or use the arrows to choose a body."),
             {255, 205, 95}
         );
         return;
@@ -916,8 +952,12 @@ void PhysicsPopup::selectAt(CCPoint const& location) {
             int const objectID = slot < body.visuals.size() ? body.visuals[slot].objectID : 0;
             setStatus(
                 fmt::format(
-                    "Cuerpo {} | objeto {} de {} (ID {}) | friccion {:.2f} | rebote {:.2f}. "
-                    "Usa el engranaje para cambiarlos.",
+                    fmt::runtime(tx(
+                        "Cuerpo {} | objeto {} de {} (ID {}) | friccion {:.2f} | rebote {:.2f}. "
+                        "Usa el engranaje para cambiarlos.",
+                        "Body {} | object {} of {} (ID {}) | friction {:.2f} | bounce {:.2f}. "
+                        "Use the gear to change them."
+                    )),
                     bodyName(index), slot + 1, fixtures.size(), objectID,
                     fixtures[slot].friction >= 0.f ? fixtures[slot].friction : body.spec.friction,
                     fixtures[slot].restitution >= 0.f
@@ -946,7 +986,7 @@ void PhysicsPopup::reloadBodies() {
     rebuildPreview();
     refreshBodies();
     updateFocusLabel();
-    setStatus("Cuerpo actualizado: previsualiza para ver el cambio.", {170, 225, 185});
+    setStatus(tx("Cuerpo actualizado: previsualiza para ver el cambio.", "Body updated: preview to see the change."), {170, 225, 185});
 }
 
 void PhysicsPopup::drawBodyOutline(std::size_t index) {
@@ -1062,14 +1102,14 @@ void PhysicsPopup::updateFocusLabel() {
     std::string const zoom = fmt::format("x{:.1f}", m_zoom);
     std::string text;
     if (m_focusIndex < 0 || static_cast<std::size_t>(m_focusIndex) >= m_resolved.size()) {
-        text = fmt::format("Vista: todos | {}", zoom);
+        text = fmt::format(fmt::runtime(tx("Vista: todos | {}", "View: all | {}")), zoom);
     } else {
         std::size_t const index = static_cast<std::size_t>(m_focusIndex);
         auto const& visuals = m_resolved[index].visuals;
         bool const picked = m_selectedObject >= 0 &&
             static_cast<std::size_t>(m_selectedObject) < visuals.size();
         text = fmt::format(
-            "Vista: {} | {} | {}",
+            fmt::runtime(tx("Vista: {} | {} | {}", "View: {} | {} | {}")),
             bodyName(index),
             picked
                 ? fmt::format("ID {}", visuals[static_cast<std::size_t>(m_selectedObject)].objectID)

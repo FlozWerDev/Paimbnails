@@ -69,7 +69,10 @@ private:
     int m_accessCounter = 0;
 
     std::string makeKey(int levelID, bool isGif) const;
-    void rebuildFromDirectory(std::filesystem::path const& cacheDir);
+    void rebuildFromDirectory(std::filesystem::path const& cacheDir,
+        std::unordered_map<std::string, DiskManifestEntry>& out, bool& dirty) const;
+    void publishLoadedEntries(std::unordered_map<std::string, DiskManifestEntry>&& parsed,
+        bool dirtyFromDisk);
 };
 
 } // namespace paimon::cache

@@ -6,6 +6,7 @@
 #include "services/TwitchLevelBriefCache.hpp"
 #include "../../core/modules/ModuleRegistry.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
+#include "../../utils/Localization.hpp"
 #include "../../utils/MainThreadDelay.hpp"
 #include "../../utils/Utf8Cut.hpp"
 
@@ -21,6 +22,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr char const* kQueueKey = "twitch-requests-queue";
 constexpr char const* kAcceptingKey = "twitch-requests-accepting";
@@ -127,15 +130,15 @@ std::string lowerAsciiCopy(std::string_view text) {
 }
 
 std::string intakeStatus(std::string const& error, std::string const& queue) {
-    if (error.empty()) return "Guardado en " + queue;
-    if (error == "paused") return "Requests cerrados";
-    if (error == "blocked") return "Bloqueado por la lista negra";
-    if (error == "duplicate") return "Ese nivel ya esta en " + queue;
-    if (error == "full") return "Almacenamiento de requests lleno";
-    if (error == "user-limit") return "Limite de pedidos por usuario en " + queue;
-    if (error == "cooldown") return "El usuario debe esperar para pedir en " + queue;
-    if (error == "unverified") return "El filtro solo acepta usuarios GD verificados";
-    return "El nivel no pasa los filtros";
+    if (error.empty()) return std::string(tx("Guardado en ", "Saved in ")) + queue;
+    if (error == "paused") return tx("Requests cerrados", "Requests closed");
+    if (error == "blocked") return tx("Bloqueado por la lista negra", "Blocked by blocklist");
+    if (error == "duplicate") return std::string(tx("Ese nivel ya esta en ", "That level is already in ")) + queue;
+    if (error == "full") return tx("Almacenamiento de requests lleno", "Request storage is full");
+    if (error == "user-limit") return std::string(tx("Limite de pedidos por usuario en ", "Per-user request limit reached in ")) + queue;
+    if (error == "cooldown") return std::string(tx("El usuario debe esperar para pedir en ", "User must wait before requesting in ")) + queue;
+    if (error == "unverified") return tx("El filtro solo acepta usuarios GD verificados", "Filter only accepts verified GD users");
+    return tx("El nivel no pasa los filtros", "Level does not pass filters");
 }
 
 // count only requests known to fail the filters.
@@ -482,7 +485,7 @@ void TwitchRequestManager::restart(Platform platform) {
     link(platform).reconnectDelay = 3;
 
     if (!Mod::get()->getSettingValue<bool>("twitch-requests-enabled")) {
-        setState(platform, ConnectionState::Disabled, "Desactivado en los ajustes del mod");
+        setState(platform, ConnectionState::Disabled, tx("Desactivado en los ajustes del mod", "Disabled in mod settings"));
         return;
     }
 
@@ -490,11 +493,11 @@ void TwitchRequestManager::restart(Platform platform) {
     entry.channel = normalizeChannel(platform, channelSetting(platform));
     if (entry.channel.empty()) {
         setState(platform, ConnectionState::NeedsChannel,
-            fmt::format("Sin canal de {}", platformName(platform)));
+            fmt::format(fmt::runtime(tx("Sin canal de {}", "No {} channel")), platformName(platform)));
         return;
     }
     if (!m_live) {
-        setState(platform, ConnectionState::Offline, "Pausado; toca Conectar para escuchar");
+        setState(platform, ConnectionState::Offline, tx("Pausado; toca Conectar para escuchar", "Paused; press Connect to listen"));
         return;
     }
     connectLink(platform);
@@ -505,7 +508,7 @@ void TwitchRequestManager::connectLink(Platform platform) {
 
     auto& entry = link(platform);
     auto const label = channelLabel(platform, entry.channel);
-    setState(platform, ConnectionState::Connecting, "Conectando a " + label + "...");
+    setState(platform, ConnectionState::Connecting, std::string(tx("Conectando a ", "Connecting to ")) + label + "...");
 
     auto const generation = entry.generation;
     ChatCallbacks callbacks;
@@ -530,7 +533,7 @@ void TwitchRequestManager::connectLink(Platform platform) {
 
     entry.source = makeChatSource(platform, entry.channel, std::move(callbacks));
     if (!entry.source) {
-        setState(platform, ConnectionState::Error, "No pudimos abrir el chat");
+        setState(platform, ConnectionState::Error, tx("No pudimos abrir el chat", "Could not open chat"));
         return;
     }
     entry.source->start();
@@ -552,15 +555,15 @@ void TwitchRequestManager::restartWebRequests() {
     m_webReconnectDelay = 3;
 
     if (!webEnabled()) {
-        setWebState(ConnectionState::Disabled, "Pagina apagada; toca Activar pagina");
+        setWebState(ConnectionState::Disabled, tx("Pagina apagada; toca Activar pagina", "Page off; press Enable page"));
         return;
     }
     if (!WebRequestSource::supported()) {
-        setWebState(ConnectionState::Error, "La pagina de requests solo funciona en Windows");
+        setWebState(ConnectionState::Error, tx("La pagina de requests solo funciona en Windows", "The requests page only works on Windows"));
         return;
     }
     if (!m_live) {
-        setWebState(ConnectionState::Offline, "Pausado; toca Conectar para abrir la pagina");
+        setWebState(ConnectionState::Offline, tx("Pausado; toca Conectar para abrir la pagina", "Paused; press Connect to open page"));
         return;
     }
     connectWebRequests();
@@ -568,7 +571,7 @@ void TwitchRequestManager::restartWebRequests() {
 
 void TwitchRequestManager::connectWebRequests() {
     stopWebRequests();
-    setWebState(ConnectionState::Connecting, "Abriendo tu pagina de requests...");
+    setWebState(ConnectionState::Connecting, tx("Abriendo tu pagina de requests...", "Opening your requests page..."));
     auto const generation = m_webGeneration;
 
     WebRequestCallbacks callbacks;
@@ -582,7 +585,7 @@ void TwitchRequestManager::connectWebRequests() {
         m_webReconnectScheduled = false;
         m_webReconnectDelay = 3;
         m_webUser = std::move(user);
-        setWebState(ConnectionState::Connected, "Tu pagina: " + webUrl());
+        setWebState(ConnectionState::Connected, std::string(tx("Tu pagina: ", "Your page: ")) + webUrl());
     };
     callbacks.onRequest = [this, generation](WebRequest incoming) {
         if (generation != m_webGeneration || m_shuttingDown) return std::string("disabled");
@@ -592,7 +595,7 @@ void TwitchRequestManager::connectWebRequests() {
         if (generation != m_webGeneration || m_shuttingDown) return;
         log::warn("[WebRequests] {}", error);
         setWebState(ConnectionState::Error,
-            error.empty() ? "La pagina se desconecto; reintentando..." : std::move(error));
+            error.empty() ? std::string(tx("La pagina se desconecto; reintentando...", "Page disconnected; retrying...")) : std::move(error));
         if (!permanent) scheduleWebReconnect();
     };
     m_webSource = std::make_unique<WebRequestSource>(std::move(callbacks));
@@ -631,7 +634,7 @@ void TwitchRequestManager::handleError(
 ) {
     if (generation != link(platform).generation || m_shuttingDown) return;
     setState(platform, ConnectionState::Error,
-        error.empty() ? "Chat desconectado; reintentando..." : std::move(error));
+        error.empty() ? std::string(tx("Chat desconectado; reintentando...", "Chat disconnected; retrying...")) : std::move(error));
     scheduleReconnect(platform);
 }
 
@@ -702,12 +705,12 @@ void TwitchRequestManager::addRequest(
         m_lastRewardText = incoming.text;
         paimon::utf8::clampToLimit(m_lastRewardText, 300);
         if (!m_routing.pointsEnabled) {
-            m_lastIntakeStatus = "Canje detectado; activa puntos y vincula su destino";
+            m_lastIntakeStatus = tx("Canje detectado; activa puntos y vincula su destino", "Redeem detected; enable points and link its queue");
             return;
         }
         route = findRequestRoute(m_routing, platform, incoming.rewardID, true);
         if (!route) {
-            m_lastIntakeStatus = "Canje sin vincular; elige una cola en Origenes";
+            m_lastIntakeStatus = tx("Canje sin vincular; elige una cola en Origenes", "Unlinked redeem; choose a queue in Sources");
             return;
         }
         parsed = parseRequest(incoming.text, commands);
@@ -718,12 +721,12 @@ void TwitchRequestManager::addRequest(
         if (parsed) route = findRequestRoute(m_routing, platform, parsed->command, false);
     }
     if (!parsed) {
-        if (!incoming.rewardID.empty()) m_lastIntakeStatus = "Canje invalido: escribe ID descripcion";
+        if (!incoming.rewardID.empty()) m_lastIntakeStatus = tx("Canje invalido: escribe ID descripcion", "Invalid redeem: enter ID description");
         return;
     }
     auto const queue = route ? route->queue : config.queue;
     auto const sourceName = route && !route->name.empty()
-        ? route->name : (incoming.rewardID.empty() ? parsed->command : "Canje de puntos");
+        ? route->name : (incoming.rewardID.empty() ? parsed->command : tx("Canje de puntos", "Channel points"));
     if (!incoming.messageID.empty()) {
         incoming.messageID = std::string(platformKey(platform)) + ':'
             + channel(platform) + ':' + incoming.messageID;
@@ -771,7 +774,7 @@ std::string TwitchRequestManager::addWebRequest(WebRequest incoming) {
         incoming.requesterAccountID,
         m_routing.platforms[static_cast<size_t>(Platform::Web)].queue,
         std::move(metadata),
-        "Pagina web"
+        tx("Pagina web", "Web page")
     );
 }
 

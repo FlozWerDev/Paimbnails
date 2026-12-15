@@ -24,15 +24,22 @@ float musicVolume() {
 }
 
 FMOD::ChannelGroup* videoAudioGroup(FMOD::System* system) {
+    static FMOD::System* groupSystem = nullptr;
     static FMOD::ChannelGroup* group = nullptr;
     if (!system) return nullptr;
-    if (group) {
+    if (group && groupSystem == system) {
         bool muted = false;
         if (group->getMute(&muted) == FMOD_OK) return group;
+        group->release();
         group = nullptr;
     }
+    if (groupSystem != system) {
+        group = nullptr;
+    }
+    groupSystem = system;
 
     if (system->createChannelGroup("PaimonVideoAudio", &group) != FMOD_OK || !group) {
+        groupSystem = nullptr;
         return nullptr;
     }
     FMOD::ChannelGroup* master = nullptr;

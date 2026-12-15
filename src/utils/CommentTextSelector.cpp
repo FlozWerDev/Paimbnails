@@ -12,8 +12,8 @@ using namespace cocos2d;
 using namespace paimon;
 
 namespace {
-// Heap-leaked so WeakRef<CommentTextSelector> never runs in atexit after WeakRefPool teardown.
-WeakRef<CommentTextSelector>& g_activeSelector = *new WeakRef<CommentTextSelector>();
+// Heap-leaked so SafeNodeHandle never runs destructors in atexit.
+paimon::SafeNodeHandle<CommentTextSelector>& g_activeSelector = *new paimon::SafeNodeHandle<CommentTextSelector>();
 constexpr float kMinSelectionDistance = 6.f;
 #ifndef GEODE_IS_DESKTOP
 constexpr float kLongPressDelay = 0.35f;
@@ -150,7 +150,7 @@ void CommentTextSelector::unlockParentScroll() {
     if (auto scroll = m_parentScroll.lock()) {
         scroll->m_disableMovement = m_parentScrollWasDisabled;
     }
-    m_parentScroll = {};
+    m_parentScroll.reset();
 }
 
 bool CommentTextSelector::isVisibleAt(CCPoint const& worldPoint) {

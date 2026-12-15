@@ -80,10 +80,19 @@ private:
         Vec2 lastPos{};
     };
 
+    // A foreground popup/panel drawn above the tracked menu buttons. Snow caps
+    // whose surface points fall inside the rect are masked out for as long as
+    // the covering node is in front (its own descendants stay exempt).
+    struct ForegroundOccluder {
+        Rect rect{};
+        cocos2d::CCNode* root = nullptr;
+    };
+
     SnowConfig m_config{};
     bool m_loaded = false;
     bool m_rescanNeeded = true;
     float m_scanCooldown = 0.f;
+    float m_ledgeCooldown = 0.f;
     cocos2d::CCScene* m_lastScene = nullptr;
 
     SnowSimulation m_sim;
@@ -91,6 +100,9 @@ private:
     std::vector<PendingSpriteSample> m_pendingSamples;
     std::vector<ButtonLedge> m_ledges;
     std::vector<Rect> m_occluders;
+    std::vector<ForegroundOccluder> m_foregroundOccluders;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_statusDock;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_statusDockPanel;
     std::vector<BrushStroke> m_pendingStrokes;
     std::vector<Vertex> m_simVerts;
     std::vector<cocos2d::ccV2F_C4B_T2F> m_glVerts;
@@ -106,6 +118,7 @@ private:
     bool shouldShowInCurrentScene(cocos2d::CCScene* scene, bool& outScanTargets) const;
     void scanSceneTargets(cocos2d::CCScene* scene);
     void collectLiveLedges(cocos2d::CCSize const& winSize);
+    void collectForegroundOccluders(cocos2d::CCSize const& winSize);
     void collectDesktopMouseStroke(float dt);
     void rebuildGLVertices();
 };

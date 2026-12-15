@@ -9,6 +9,12 @@
 #include "RuntimeLifecycle.hpp"
 #include "../features/thumbnails/services/ThumbnailLoader.hpp"
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
+#if defined(GEODE_IS_DESKTOP)
+#include "../features/cursor/services/CursorManager.hpp"
+#endif
+#include "../features/pet/services/PetManager.hpp"
+#include "../features/profiles/services/ProfilePicCustomizer.hpp"
+#include "../features/profiles/services/ProfilePicRenderer.hpp"
 #include "../features/global-icon/services/GlobalIconStorage.hpp"
 #include "../features/badges/services/RoleService.hpp"
 #include "../features/achievements/services/AchievementService.hpp"
@@ -69,6 +75,18 @@ void schedulePrefetchMainLevels() {
 } // namespace
 
 namespace paimon::preload {
+
+void preloadMenuAssets() {
+    if (paimon::isRuntimeShuttingDown()) return;
+    LayerBackgroundManager::get().preloadConfiguredStaticBackgrounds();
+    paimon::profile_pic::preloadProfilePhoto(ProfilePicCustomizer::get().getConfig());
+    PetManager::get().preloadForMenu();
+#if defined(GEODE_IS_DESKTOP)
+    CursorManager::get().preloadForMenu();
+#endif
+    // hidden Paimon and the guide share this cached texture.
+    (void)cocos2d::CCSprite::create("paim_Paimon.png"_spr);
+}
 
 void startFullPreload() {
     // geode is still loading: publish the total now for the menu label, nothing else.

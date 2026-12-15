@@ -5,6 +5,7 @@
 #include <Geode/Geode.hpp>
 #include "../../core/modules/ModuleRegistry.hpp"
 #include "../../framework/compat/ModCompat.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 
 namespace paimon::separate_dual {
 
@@ -159,8 +160,8 @@ public:
     KitSnapshot const& storedCache() const { return m_storedCache; }
     void setStoredCache(KitSnapshot const& s) { m_storedCache = s; }
 
-    geode::WeakRef<cocos2d::CCMotionStreak> m_exhaustMain = nullptr;
-    geode::WeakRef<cocos2d::CCMotionStreak> m_exhaustSecond = nullptr;
+    paimon::SafeNodeHandle<cocos2d::CCMotionStreak> m_exhaustMain;
+    paimon::SafeNodeHandle<cocos2d::CCMotionStreak> m_exhaustSecond;
 
 private:
     DualKitVault() = default;

@@ -2,6 +2,7 @@
 
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 
@@ -53,7 +54,7 @@ bool IconNamePopup::init(std::string title, std::string placeholder,
     menu->setPosition({0.f, 0.f});
     m_mainLayer->addChild(menu);
 
-    if (auto* spr = ButtonSprite::create("Guardar", "bigFont.fnt", "GJ_button_01.png", 0.6f)) {
+    if (auto* spr = ButtonSprite::create(paimon::loc::tx("Guardar", "Save"), "bigFont.fnt", "GJ_button_01.png", 0.6f)) {
         spr->setScale(0.7f);
         WeakRef<IconNamePopup> weakSelf = this;
         auto* btn = CCMenuItemExt::createSpriteExtra(spr, [weakSelf](CCMenuItemSpriteExtra*) {
@@ -63,7 +64,8 @@ bool IconNamePopup::init(std::string title, std::string placeholder,
             while (!value.empty() && value.front() == ' ') value.erase(value.begin());
             while (!value.empty() && value.back() == ' ') value.pop_back();
             if (value.empty()) {
-                Notification::create("Escribe un nombre.", NotificationIcon::Warning, 2.f)->show();
+                Notification::create(paimon::loc::tx("Escribe un nombre.", "Enter a name."),
+                    NotificationIcon::Warning, 2.f)->show();
                 return;
             }
             auto callback = self->m_onConfirm;

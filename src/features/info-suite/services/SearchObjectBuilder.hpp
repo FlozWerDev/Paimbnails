@@ -93,9 +93,12 @@ inline std::string searchKey(GJSearchObject* obj) {
         obj->m_customSongFilter ? "a" : "");
 }
 
+void clearRefine();
+
 // pushes the level browser for a search object, with the usual gd fade.
-inline void pushBrowser(GJSearchObject* obj) {
+inline void pushBrowser(GJSearchObject* obj, bool preserveRefine = false) {
     if (!obj) return;
+    if (!preserveRefine) clearRefine();
     auto* scene = LevelBrowserLayer::scene(obj);
     if (!scene) return;
     cocos2d::CCDirector::get()->pushScene(

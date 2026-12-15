@@ -5,6 +5,7 @@
 
 #include "../../../ui/PaimonPopup.hpp"
 #include "../../../ui/PaimonUI.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <Geode/binding/CreatorLayer.hpp>
@@ -26,6 +27,14 @@ namespace paimon::mods {
 
 namespace {
 
+using paimon::loc::tx;
+
+struct PairDef {
+    char const* key;
+    char const* es;
+    char const* en;
+};
+
 constexpr std::array<char const*, 5> kLiveLayers = {
     "MenuLayer",
     "CreatorLayer",
@@ -34,33 +43,33 @@ constexpr std::array<char const*, 5> kLiveLayers = {
     "LevelSelectLayer"
 };
 
-constexpr std::array<std::pair<char const*, char const*>, 7> kColorPresets = {{
-    {"#FFFFFF", "Blanco"},
-    {"#FFD84D", "Oro"},
-    {"#55F2FF", "Cian"},
-    {"#FF6BCE", "Rosa"},
-    {"#66FF99", "Verde"},
-    {"#FF6666", "Rojo"},
-    {"#B980FF", "Violeta"},
+constexpr std::array<PairDef, 7> kColorPresets = {{
+    {"#FFFFFF", "Blanco", "White"},
+    {"#FFD84D", "Oro", "Gold"},
+    {"#55F2FF", "Cian", "Cyan"},
+    {"#FF6BCE", "Rosa", "Pink"},
+    {"#66FF99", "Verde", "Green"},
+    {"#FF6666", "Rojo", "Red"},
+    {"#B980FF", "Violeta", "Violet"},
 }};
 
-constexpr std::array<std::pair<char const*, char const*>, 7> kConditions = {{
-    {"always", "Siempre visible"},
-    {"has_account", "Con cuenta GD"},
-    {"fps_60", "Si FPS >= 60"},
-    {"var_active", "Si var 'activo'=1"},
-    {"only_practice", "Nivel: Practica"},
-    {"pct_50", "Nivel: % >= 50"},
-    {"hidden", "Oculto al iniciar"},
+constexpr std::array<PairDef, 7> kConditions = {{
+    {"always", "Siempre visible", "Always visible"},
+    {"has_account", "Con cuenta GD", "With GD account"},
+    {"fps_60", "Si FPS >= 60", "If FPS >= 60"},
+    {"var_active", "Si var 'activo'=1", "If var 'activo'=1"},
+    {"only_practice", "Nivel: Practica", "Level: Practice"},
+    {"pct_50", "Nivel: % >= 50", "Level: % >= 50"},
+    {"hidden", "Oculto al iniciar", "Hidden on start"},
 }};
 
-constexpr std::array<std::pair<char const*, char const*>, 6> kButtonActions = {{
-    {"notify", "Notificar"},
-    {"goto_garage", "Ir a Garage"},
-    {"goto_creator", "Ir a Creator"},
-    {"open_mods", "Abrir Paimon Mods"},
-    {"sfx", "Reproducir SFX"},
-    {"signal", "Emitir Senal"},
+constexpr std::array<PairDef, 6> kButtonActions = {{
+    {"notify", "Notificar", "Notify"},
+    {"goto_garage", "Ir a Garage", "Go to Garage"},
+    {"goto_creator", "Ir a Creator", "Go to Creator"},
+    {"open_mods", "Abrir Paimon Mods", "Open Paimon Mods"},
+    {"sfx", "Reproducir SFX", "Play SFX"},
+    {"signal", "Emitir Senal", "Emit Signal"},
 }};
 
 constexpr std::array<char const*, 6> kLoopAnims = {
@@ -76,20 +85,20 @@ std::string eventKindForLayer(std::string const& layer) {
 }
 
 std::string labelForPair(
-    auto const& arr, std::string const& key, char const* fallback) {
-    for (auto const& [k, v] : arr) {
-        if (key == k) return v;
+    auto const& arr, std::string const& key, char const* fallbackEs, char const* fallbackEn) {
+    for (auto const& e : arr) {
+        if (key == e.key) return tx(e.es, e.en);
     }
-    return fallback;
+    return tx(fallbackEs, fallbackEn);
 }
 
 std::string nextKeyInPairArray(auto const& arr, std::string const& cur) {
     for (size_t i = 0; i < arr.size(); ++i) {
-        if (cur == arr[i].first) {
-            return arr[(i + 1) % arr.size()].first;
+        if (cur == arr[i].key) {
+            return arr[(i + 1) % arr.size()].key;
         }
     }
-    return arr[0].first;
+    return arr[0].key;
 }
 
 float parseFloatOr(std::string const& s, float fb) {
@@ -122,7 +131,7 @@ private:
     bool init(std::string const& layerName, std::vector<std::string> nodeIds,
               std::function<void(std::string const&)> onPicked) {
         if (!PaimonPopup::init(310.f, 250.f)) return false;
-        setTitle(fmt::format("Nodos reales en {}", layerName), "goldFont.fnt", 0.56f, 16.f);
+        setTitle(fmt::format(fmt::runtime(tx("Nodos reales en {}", "Real nodes in {}")), layerName), "goldFont.fnt", 0.56f, 16.f);
 
         auto sz = m_mainLayer->getContentSize();
         CCSize listSz{sz.width - 28.f, sz.height - 54.f};
@@ -308,6 +317,7 @@ void PaiSceneVisualizer::loadFromDoc() {
     };
 
     for (auto const& hat : m_doc.scripts) {
+        if (hat.id.rfind("studio_", 0) != 0) continue;
         if (hat.kind == "event.button_clicked") {
             std::string btnId;
             if (auto it = hat.inputs.find("button_id"); it != hat.inputs.end()) {
@@ -425,23 +435,11 @@ void PaiSceneVisualizer::loadFromDoc() {
 }
 
 void PaiSceneVisualizer::applyToDoc() {
-    // Strip previous studio-generated scripts AND any asset.spawn / scene.modify_node
-    // blocks that we loaded and are now re-emitting cleanly.
+    // Only studio-generated scripts are rebuilt; user scripts are preserved verbatim.
     std::vector<BlockNode> kept;
     for (auto& hat : m_doc.scripts) {
         if (hat.id.rfind("studio_", 0) == 0) continue;
-        // Filter out old asset.spawn / asset.animate_loop / scene.modify_node from non-studio scripts
-        // only if we have studio items replacing them
-        bool hadBlocks = !hat.body.empty();
-        std::vector<BlockNode> cleanBody;
-        for (auto& b : hat.body) {
-            if (b.kind == "asset.spawn" || b.kind == "scene.modify_node") continue;
-            cleanBody.push_back(std::move(b));
-        }
-        hat.body = std::move(cleanBody);
-        // Keep the user's own events, including ones that were empty to begin with;
-        // only drop events that the studio emptied out.
-        if (!hat.body.empty() || !hadBlocks) kept.push_back(std::move(hat));
+        kept.push_back(std::move(hat));
     }
     m_doc.scripts = std::move(kept);
 
@@ -598,7 +596,7 @@ void PaiSceneVisualizer::applyToDoc() {
             act.inputs["signal"] = ExprNode::makeLiteral("click_" + a.id, ValueKind::Text);
         } else {
             act.kind = "ui.notify";
-            act.inputs["text"] = ExprNode::makeLiteral("Boton '" + a.id + "' activado!", ValueKind::Text);
+            act.inputs["text"] = ExprNode::makeLiteral(fmt::format(fmt::runtime(tx("Boton '{}' activado!", "Button '{}' triggered!")), a.id), ValueKind::Text);
             act.inputs["style"] = ExprNode::makeLiteral("success", ValueKind::Choice);
         }
         btnHat.body.push_back(std::move(act));
@@ -797,7 +795,7 @@ void PaiSceneVisualizer::rebuildOverlayAssets() {
                 m_overlayAssetsRoot->addChild(frame, 920);
             }
             if (hiddenByMenuCond) {
-                auto* hTag = paimon::ui::makeLabel("OCULTO", 44.f, 0.22f, paimon::ui::palette::danger);
+                auto* hTag = paimon::ui::makeLabel(tx("OCULTO", "HIDDEN"), 44.f, 0.22f, paimon::ui::palette::danger);
                 hTag->setPosition({sp->getContentSize().width * 0.5f, -6.f});
                 sp->addChild(hTag, 5);
             }
@@ -816,22 +814,25 @@ void PaiSceneVisualizer::rebuildOverlayAssets() {
         if (m_previewClean) {
             if (hiddenInRealCount > 0) {
                 m_statusLabel->setString(fmt::format(
-                    "Vista Real: {} asset(s) oculto(s) por su condicion! Cambia 'Cond:' a 'Siempre visible'",
+                    fmt::runtime(tx("Vista Real: {} asset(s) oculto(s) por su condicion! Cambia 'Cond:' a 'Siempre visible'",
+                                    "Live View: {} asset(s) hidden by condition! Change 'Cond:' to 'Always visible'")),
                     hiddenInRealCount).c_str());
             } else {
-                m_statusLabel->setString("Vista previa limpia: toca tus assets-boton para probarlos");
+                m_statusLabel->setString(tx("Vista previa limpia: toca tus assets-boton para probarlos",
+                                            "Clean preview: tap your button assets to test them"));
             }
         } else if (m_selectedAssetIdx >= 0 && m_selectedAssetIdx < static_cast<int>(m_assets.size())) {
             auto const& a = m_assets[m_selectedAssetIdx];
             bool warnsHiddenInMenu = (a.condition == "only_practice" || a.condition == "pct_50" || a.condition == "hidden");
             m_statusLabel->setString(fmt::format(
                 "{} '{}' ({}) | X:{:.0f} Y:{:.0f}{}",
-                m_groupMode ? "GRUPO" : "Asset",
+                m_groupMode ? tx("GRUPO", "GROUP") : "Asset",
                 a.id, a.group, a.x, a.y,
-                warnsHiddenInMenu ? " | AVISO: Condicion lo oculta en menus!" : "").c_str());
+                warnsHiddenInMenu ? tx(" | AVISO: Condicion lo oculta en menus!", " | WARN: Condition hides it in menus!") : "").c_str());
         } else {
             m_statusLabel->setString(fmt::format(
-                "Escena en vivo: {} | Toca un asset para seleccionarlo o pulsa '+ Asset'",
+                fmt::runtime(tx("Escena en vivo: {} | Toca un asset para seleccionarlo o pulsa '+ Asset'",
+                                "Live scene: {} | Tap an asset to select or press '+ Asset'")),
                 m_activeLayerName).c_str());
         }
     }
@@ -867,13 +868,13 @@ void PaiSceneVisualizer::rebuildTopBar() {
         menu->addChild(addAssetBtn);
         x += 72.f;
 
-        auto* addVanillaBtn = paimon::ui::makeButton("+ Nodo GD", [this] { onPickVanillaNode(); }, paimon::ui::Btn::Cyan, 74.f, 0.36f);
+        auto* addVanillaBtn = paimon::ui::makeButton(tx("+ Nodo GD", "+ GD Node"), [this] { onPickVanillaNode(); }, paimon::ui::Btn::Cyan, 74.f, 0.36f);
         addVanillaBtn->setPosition({x + 37.f, 14.f});
         menu->addChild(addVanillaBtn);
         x += 78.f;
 
         auto* modeBtn = paimon::ui::makeButton(
-            m_groupMode ? "Mover: GRUPO" : "Mover: 1 Asset",
+            m_groupMode ? tx("Mover: GRUPO", "Move: GROUP") : tx("Mover: 1 Asset", "Move: 1 Asset"),
             [this] {
                 m_groupMode = !m_groupMode;
                 deferRefresh(true, false, true, false);
@@ -884,7 +885,7 @@ void PaiSceneVisualizer::rebuildTopBar() {
     }
 
     auto* previewBtn = paimon::ui::makeButton(
-        m_previewClean ? "Editar" : "Vista Real",
+        m_previewClean ? tx("Editar", "Edit") : tx("Vista Real", "Live View"),
         [this] {
             m_previewClean = !m_previewClean;
             deferRefresh(true, false, true, true);
@@ -892,7 +893,7 @@ void PaiSceneVisualizer::rebuildTopBar() {
     previewBtn->setPosition({win.width - 116.f, 14.f});
     menu->addChild(previewBtn);
 
-    auto* saveBtn = paimon::ui::makeButton("Guardar", [this] { onSaveAndApply(); }, paimon::ui::Btn::Green, 68.f, 0.38f);
+    auto* saveBtn = paimon::ui::makeButton(tx("Guardar", "Save"), [this] { onSaveAndApply(); }, paimon::ui::Btn::Green, 68.f, 0.38f);
     saveBtn->setPosition({win.width - 42.f, 14.f});
     menu->addChild(saveBtn);
 }
@@ -968,7 +969,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         addTitle(fmt::format("Asset: {}", a.id));
 
         // Sprite change button
-        auto* spBtn = paimon::ui::makeButton("Cambiar Sprite / PNG", [this, idx] {
+        auto* spBtn = paimon::ui::makeButton(tx("Cambiar Sprite / PNG", "Change Sprite / PNG"), [this, idx] {
             if (auto* pop = PaiAssetPickerPopup::create(&m_doc, [this, idx](std::string const& spec) {
                 if (idx < m_assets.size()) {
                     m_assets[idx].sprite = spec;
@@ -983,7 +984,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         y -= 24.f;
 
         // ID & Group inputs
-        auto* idLbl = paimon::ui::makeLabel("ID del Asset:", w - 10.f, 0.26f, paimon::ui::palette::muted);
+        auto* idLbl = paimon::ui::makeLabel(tx("ID del Asset:", "Asset ID:"), w - 10.f, 0.26f, paimon::ui::palette::muted);
         idLbl->setAnchorPoint({0.f, 0.5f});
         idLbl->setPosition({6.f, y});
         content->addChild(idLbl, 2);
@@ -999,7 +1000,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         content->addChild(idIn, 3);
         y -= 20.f;
 
-        auto* grpLbl = paimon::ui::makeLabel("Grupo (para mover juntos):", w - 10.f, 0.25f, paimon::ui::palette::muted);
+        auto* grpLbl = paimon::ui::makeLabel(tx("Grupo (para mover juntos):", "Group (move together):"), w - 10.f, 0.25f, paimon::ui::palette::muted);
         grpLbl->setAnchorPoint({0.f, 0.5f});
         grpLbl->setPosition({6.f, y});
         content->addChild(grpLbl, 2);
@@ -1037,7 +1038,7 @@ void PaiSceneVisualizer::rebuildInspector() {
             y -= 20.f;
         };
 
-        addStepper("Escala", fmt::format("{:.2f}", a.scale), [this, idx] {
+        addStepper(tx("Escala", "Scale"), fmt::format("{:.2f}", a.scale), [this, idx] {
             m_assets[idx].scale = std::max(0.1f, m_assets[idx].scale - 0.1f);
             m_dirty = true; deferRefresh(false, false, true, true);
         }, [this, idx] {
@@ -1061,7 +1062,7 @@ void PaiSceneVisualizer::rebuildInspector() {
             m_dirty = true; deferRefresh(false, false, true, true);
         });
 
-        addStepper("Capa Z", std::to_string(a.zOrder), [this, idx] {
+        addStepper(tx("Capa Z", "Z Layer"), std::to_string(a.zOrder), [this, idx] {
             m_assets[idx].zOrder = std::max(-20, m_assets[idx].zOrder - 5);
             m_dirty = true; deferRefresh(false, false, true, true);
         }, [this, idx] {
@@ -1071,7 +1072,7 @@ void PaiSceneVisualizer::rebuildInspector() {
 
         // Color cycle
         auto* colBtn = paimon::ui::makeButton(
-            fmt::format("Color: {}", labelForPair(kColorPresets, a.colorHex, a.colorHex.c_str())).c_str(),
+            fmt::format("Color: {}", labelForPair(kColorPresets, a.colorHex, a.colorHex.c_str(), a.colorHex.c_str())).c_str(),
             [this, idx] {
                 m_assets[idx].colorHex = nextKeyInPairArray(kColorPresets, m_assets[idx].colorHex);
                 m_dirty = true; deferRefresh(false, false, true, true);
@@ -1082,7 +1083,7 @@ void PaiSceneVisualizer::rebuildInspector() {
 
         // Act as button toggle
         auto* asBtn = paimon::ui::makeButton(
-            a.asButton ? "Actuar como Boton: SI" : "Actuar como Boton: NO",
+            a.asButton ? tx("Actuar como Boton: SI", "Act as Button: YES") : tx("Actuar como Boton: NO", "Act as Button: NO"),
             [this, idx] {
                 m_assets[idx].asButton = !m_assets[idx].asButton;
                 m_dirty = true; deferRefresh(false, false, true, true);
@@ -1093,7 +1094,7 @@ void PaiSceneVisualizer::rebuildInspector() {
 
         if (a.asButton) {
             auto* actBtn = paimon::ui::makeButton(
-                fmt::format("Clic -> {}", labelForPair(kButtonActions, a.buttonAction, "Notificar")).c_str(),
+                fmt::format(fmt::runtime(tx("Clic -> {}", "Click -> {}")), labelForPair(kButtonActions, a.buttonAction, "Notificar", "Notify")).c_str(),
                 [this, idx] {
                     m_assets[idx].buttonAction = nextKeyInPairArray(kButtonActions, m_assets[idx].buttonAction);
                     m_dirty = true; deferRefresh(false, false, false, true);
@@ -1105,7 +1106,7 @@ void PaiSceneVisualizer::rebuildInspector() {
 
         // Visibility Condition
         auto* condBtn = paimon::ui::makeButton(
-            fmt::format("Cond: {}", labelForPair(kConditions, a.condition, "Siempre")).c_str(),
+            fmt::format("Cond: {}", labelForPair(kConditions, a.condition, "Siempre", "Always")).c_str(),
             [this, idx] {
                 m_assets[idx].condition = nextKeyInPairArray(kConditions, m_assets[idx].condition);
                 m_dirty = true; deferRefresh(false, false, true, true);
@@ -1130,7 +1131,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         y -= 24.f;
 
         // Duplicate & Delete
-        auto* dupBtn = paimon::ui::makeButton("Duplicar", [this, idx] {
+        auto* dupBtn = paimon::ui::makeButton(tx("Duplicar", "Duplicate"), [this, idx] {
             if (idx >= m_assets.size()) return;
             StudioAssetItem copy = m_assets[idx];
             copy.id = nextUniqueAssetId();
@@ -1144,7 +1145,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         dupBtn->setPosition({w * 0.27f, y});
         menu->addChild(dupBtn);
 
-        auto* delBtn = paimon::ui::makeButton("Borrar", [this, idx] {
+        auto* delBtn = paimon::ui::makeButton(tx("Borrar", "Delete"), [this, idx] {
             if (idx >= m_assets.size()) return;
             m_assets.erase(m_assets.begin() + static_cast<ptrdiff_t>(idx));
             m_selectedAssetIdx = -1;
@@ -1175,7 +1176,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         content->addChild(menu, 2);
 
         float y = totalH - 14.f;
-        auto* t = paimon::ui::makeLabel(fmt::format("Nodo GD: {}", v.nodeId).c_str(), w - 10.f, 0.31f, paimon::ui::palette::info);
+        auto* t = paimon::ui::makeLabel(fmt::format(fmt::runtime(tx("Nodo GD: {}", "GD Node: {}")), v.nodeId).c_str(), w - 10.f, 0.31f, paimon::ui::palette::info);
         t->setPosition({w * 0.5f, y});
         content->addChild(t, 2);
         y -= 20.f;
@@ -1205,7 +1206,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         }, [this, idx] {
             m_vanillaEdits[idx].dy += 10.f; m_dirty = true; applyVanillaEditsToStage(); deferRefresh(false, false, false, true);
         });
-        addStep("Escala", fmt::format("{:.2f}", v.scale), [this, idx] {
+        addStep(tx("Escala", "Scale"), fmt::format("{:.2f}", v.scale), [this, idx] {
             m_vanillaEdits[idx].scale = std::max(0.2f, m_vanillaEdits[idx].scale - 0.1f);
             m_dirty = true; applyVanillaEditsToStage(); deferRefresh(false, false, false, true);
         }, [this, idx] {
@@ -1221,7 +1222,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         });
 
         auto* visBtn = paimon::ui::makeButton(
-            v.visible ? "Visible: SI" : "Visible: OCULTO",
+            v.visible ? tx("Visible: SI", "Visible: YES") : tx("Visible: OCULTO", "Visible: HIDDEN"),
             [this, idx] {
                 m_vanillaEdits[idx].visible = !m_vanillaEdits[idx].visible;
                 m_dirty = true; applyVanillaEditsToStage(); deferRefresh(false, false, false, true);
@@ -1231,7 +1232,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         y -= 24.f;
 
         auto* colBtn = paimon::ui::makeButton(
-            fmt::format("Color: {}", labelForPair(kColorPresets, v.colorHex, v.colorHex.c_str())).c_str(),
+            fmt::format("Color: {}", labelForPair(kColorPresets, v.colorHex, v.colorHex.c_str(), v.colorHex.c_str())).c_str(),
             [this, idx] {
                 m_vanillaEdits[idx].colorHex = nextKeyInPairArray(kColorPresets, m_vanillaEdits[idx].colorHex);
                 m_dirty = true; applyVanillaEditsToStage(); deferRefresh(false, false, false, true);
@@ -1240,7 +1241,7 @@ void PaiSceneVisualizer::rebuildInspector() {
         menu->addChild(colBtn);
         y -= 24.f;
 
-        auto* rmBtn = paimon::ui::makeButton("Restaurar Nodo", [this, idx] {
+        auto* rmBtn = paimon::ui::makeButton(tx("Restaurar Nodo", "Restore Node"), [this, idx] {
             m_vanillaEdits.erase(m_vanillaEdits.begin() + static_cast<ptrdiff_t>(idx));
             m_selectedVanillaIdx = -1;
             m_dirty = true;
@@ -1269,14 +1270,15 @@ void PaiSceneVisualizer::rebuildInspector() {
     content->addChild(menu, 2);
 
     float y = totalH - 12.f;
-    auto* hdr = paimon::ui::makeLabel("Elementos del Mod", w - 8.f, 0.32f, paimon::ui::palette::gold);
+    auto* hdr = paimon::ui::makeLabel(tx("Elementos del Mod", "Mod Elements"), w - 8.f, 0.32f, paimon::ui::palette::gold);
     hdr->setPosition({w * 0.5f, y});
     content->addChild(hdr, 2);
     y -= 18.f;
 
     if (count == 0) {
         auto* hint = CCLabelBMFont::create(
-            "Pulsa '+ Asset' arriba\npara anadir sprites de GD,\nGeode o PNGs propios.\n\nO '+ Nodo GD' para\nmover, escalar u ocultar\nelementos reales de\nesta pantalla.",
+            tx("Pulsa '+ Asset' arriba\npara anadir sprites de GD,\nGeode o PNGs propios.\n\nO '+ Nodo GD' para\nmover, escalar u ocultar\nelementos reales de\nesta pantalla.",
+               "Press '+ Asset' above\nto add GD, Geode or\ncustom PNG sprites.\n\nOr '+ GD Node' to\nmove, scale or hide\nreal elements on\nthis screen."),
             "chatFont.fnt");
         hint->setAlignment(kCCTextAlignmentCenter);
         hint->setScale(0.46f);
@@ -1389,9 +1391,9 @@ bool PaiSceneVisualizer::ccTouchBegan(CCTouch* touch, CCEvent*) {
     if (m_previewClean) {
         if (hit >= 0 && m_assets[hit].asButton) {
             PaimonNotify::show(
-                fmt::format("[Vista Real] Boton '{}' activado ({})",
+                fmt::format(fmt::runtime(tx("[Vista Real] Boton '{}' activado ({})", "[Live View] Button '{}' triggered ({})")),
                     m_assets[hit].id,
-                    labelForPair(kButtonActions, m_assets[hit].buttonAction, "Notificar")),
+                    labelForPair(kButtonActions, m_assets[hit].buttonAction, "Notificar", "Notify")),
                 NotificationIcon::Success);
             for (auto& la : m_liveAssets) {
                 if (static_cast<int>(la.itemIndex) == hit && la.sprite) {
@@ -1456,7 +1458,7 @@ void PaiSceneVisualizer::ccTouchMoved(CCTouch* touch, CCEvent*) {
         auto const& a = m_assets[m_selectedAssetIdx];
         m_statusLabel->setString(fmt::format(
             "{} '{}' ({}) | X:{:.0f} Y:{:.0f}",
-            m_groupMode ? "Moviendo GRUPO" : "Moviendo",
+            m_groupMode ? tx("Moviendo GRUPO", "Moving GROUP") : tx("Moviendo", "Moving"),
             a.id, a.group, a.x, a.y).c_str());
     }
 }
@@ -1512,7 +1514,7 @@ std::vector<std::string> PaiSceneVisualizer::collectLiveNodeIds() const {
 void PaiSceneVisualizer::onPickVanillaNode() {
     auto ids = collectLiveNodeIds();
     if (ids.empty()) {
-        PaimonNotify::show("No se encontraron Node-IDs en esta pantalla.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("No se encontraron Node-IDs en esta pantalla.", "No Node-IDs found on this screen."), NotificationIcon::Warning);
         return;
     }
     auto* pop = VanillaNodePickerPopup::create(m_activeLayerName, std::move(ids), [this](std::string const& nodeId) {
@@ -1557,7 +1559,7 @@ void PaiSceneVisualizer::onSaveAndApply() {
     auto res = PaimonKernel::get().hotReload(m_doc);
     if (res.ok) {
         PaimonKernel::get().setEnabled(res.modId, true);
-        PaimonNotify::show("Escena guardada y activada en caliente!", NotificationIcon::Success);
+        PaimonNotify::show(tx("Escena guardada y activada en caliente!", "Scene saved and hot-activated!"), NotificationIcon::Success);
     } else {
         PaimonNotify::show(res.error, NotificationIcon::Error);
     }

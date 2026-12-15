@@ -285,7 +285,7 @@ void finishDownload(int songId, NewgroundsDownloadCallback& callback, Newgrounds
     downloadingSet().erase(songId);
     if (result.success) {
         MenuMusicLibrary::get().load();
-        MenuMusicLibrary::get().syncDownloadedSongs();
+        MenuMusicLibrary::get().syncDownloadedSongsAsync();
     }
     if (callback) callback(std::move(result));
 }

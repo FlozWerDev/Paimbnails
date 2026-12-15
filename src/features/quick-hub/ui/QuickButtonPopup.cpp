@@ -8,6 +8,7 @@
 #include "../services/QuickButtonSfx.hpp"
 #include "../services/QuickHubManager.hpp"
 #include "../../../ui/PaimonUI.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
@@ -25,6 +26,8 @@ using namespace geode::prelude;
 
 namespace paimon::quickhub {
 namespace {
+
+using paimon::loc::tx;
 
 constexpr float kPopupW = 400.f;
 constexpr float kPopupH = 312.f;
@@ -79,7 +82,7 @@ protected:
     bool init() {
         if (!PaimonPopup::init(360.f, 250.f)) return false;
         paimon::markDynamicPopup(this);
-        this->setTitle("Elegir icono");
+        this->setTitle(tx("Elegir icono", "Choose icon"));
         this->addCorners();
 
         auto size = m_mainLayer->getContentSize();
@@ -186,14 +189,19 @@ bool QuickButtonPopup::init() {
     s_instance = this;
 
     m_editing = QuickHubManager::get().getCustomButton(m_candidate.id).has_value();
-    this->setTitle(m_editing ? "Editar boton rapido" : "Añadir al Quick Hub");
+    this->setTitle(m_editing ? tx("Editar boton rapido", "Edit quick button") : tx("Añadir al Quick Hub", "Add to Quick Hub"));
     this->addCorners();
-    this->addInfoButton(m_editing ? "Editar boton rapido" : "Añadir al Quick Hub",
-        "Define como se ve y suena un acceso del Quick Hub.\n\n"
-        "Elige <cy>icono</c>, <cj>forma</c> y <co>color</c>; opcionalmente una <cg>imagen</c> "
-        "propia y un <cg>sonido</c>. La tarjeta de abajo muestra a que boton del juego "
-        "apunta el acceso.\n\n"
-        "<cg>Guardar</c> lo añade a la rueda si cabe.");
+    this->addInfoButton(
+        m_editing ? tx("Editar boton rapido", "Edit quick button") : tx("Añadir al Quick Hub", "Add to Quick Hub"),
+        tx("Define como se ve y suena un acceso del Quick Hub.\n\n"
+           "Elige <cy>icono</c>, <cj>forma</c> y <co>color</c>; opcionalmente una <cg>imagen</c> "
+           "propia y un <cg>sonido</c>. La tarjeta de abajo muestra a que boton del juego "
+           "apunta el acceso.\n\n"
+           "<cg>Guardar</c> lo añade a la rueda si cabe.",
+           "Customize how a Quick Hub shortcut looks and sounds.\n\n"
+           "Choose <cy>icon</c>, <cj>shape</c>, and <co>color</c>; optionally add a custom <cg>image</c> "
+           "and <cg>sound</c>. The card below shows which game button the shortcut targets.\n\n"
+           "<cg>Save</c> adds it to the wheel if there is room."));
 
     namespace ui = paimon::ui;
 
@@ -209,7 +217,7 @@ bool QuickButtonPopup::init() {
     m_preview->setPosition({kPreviewCx, kPreviewCy});
     m_mainLayer->addChild(m_preview, 2);
 
-    auto* iconButton = ui::makeButton("Icono", [this] { this->onChangeIcon(nullptr); },
+    auto* iconButton = ui::makeButton(tx("Icono", "Icon"), [this] { this->onChangeIcon(nullptr); },
         ui::Btn::Cyan, 0.f, 0.5f, "bigFont.fnt");
     iconButton->setPosition({kPreviewCx, kPreviewCy - 68.f});
     m_buttonMenu->addChild(iconButton);
@@ -224,9 +232,9 @@ bool QuickButtonPopup::init() {
         m_mainLayer->addChild(label, 2);
     };
 
-    addFieldLabel("Nombre", 267.f);
+    addFieldLabel(tx("Nombre", "Name"), 267.f);
 
-    m_nameInput = TextInput::create(kFieldW / 0.8f, "Nombre del acceso", "chatFont.fnt");
+    m_nameInput = TextInput::create(kFieldW / 0.8f, tx("Nombre del acceso", "Shortcut name"), "chatFont.fnt");
     m_nameInput->setCommonFilter(CommonFilter::TextEmojis);
     m_nameInput->setMaxCharCount(32);
     m_nameInput->setString(m_candidate.name);
@@ -234,7 +242,7 @@ bool QuickButtonPopup::init() {
     m_nameInput->setPosition({kFieldX + kFieldW / 2.f, 247.f});
     m_mainLayer->addChild(m_nameInput, 2);
 
-    addFieldLabel("Forma", 219.f);
+    addFieldLabel(tx("Forma", "Shape"), 219.f);
 
     // menus center children on their own y: offset just enough to clear the label.
     m_shapeMenu = CCMenu::create();
@@ -242,7 +250,7 @@ bool QuickButtonPopup::init() {
     m_shapeMenu->setContentSize({kFieldW, 26.f});
     m_mainLayer->addChild(m_shapeMenu, 2);
 
-    addFieldLabel("Color", 167.f);
+    addFieldLabel(tx("Color", "Color"), 167.f);
 
     m_colorMenu = CCMenu::create();
     m_colorMenu->setPosition({kFieldX, 146.f});
@@ -254,11 +262,11 @@ bool QuickButtonPopup::init() {
     metaMenu->setContentSize({kFieldW, 26.f});
     m_mainLayer->addChild(metaMenu, 2);
 
-    auto* imageButton = makeMiniButton("Imagen", false, [this] { this->onPickImage(nullptr); });
+    auto* imageButton = makeMiniButton(tx("Imagen", "Image"), false, [this] { this->onPickImage(nullptr); });
     imageButton->setPosition({55.f, 0.f});
     metaMenu->addChild(imageButton);
 
-    auto* sfxButton = makeMiniButton("Sonido", false, [this] { this->onEditSfx(nullptr); });
+    auto* sfxButton = makeMiniButton(tx("Sonido", "Sound"), false, [this] { this->onEditSfx(nullptr); });
     sfxButton->setPosition({165.f, 0.f});
     metaMenu->addChild(sfxButton);
 
@@ -273,7 +281,7 @@ bool QuickButtonPopup::init() {
 
     buildTargetInfo();
 
-    auto* saveButton = paimon::ui::makeButton("Guardar", [this] { this->onSave(nullptr); },
+    auto* saveButton = paimon::ui::makeButton(tx("Guardar", "Save"), [this] { this->onSave(nullptr); },
         paimon::ui::Btn::Green, 0.f, 0.66f);
     m_buttonMenu->addChildAtPosition(saveButton, Anchor::BottomRight, ccp(-58.f, 22.f));
 
@@ -305,8 +313,8 @@ void QuickButtonPopup::buildTargetInfo() {
     std::string target = !m_candidate.targetNodeId.empty() ? m_candidate.targetNodeId
                        : !m_candidate.labelText.empty()    ? m_candidate.labelText
                        : !m_candidate.listenerClass.empty()
-                            ? fmt::format("{} (sin id)", m_candidate.listenerClass)
-                            : "sin identificador";
+                            ? fmt::format(fmt::runtime(tx("{} (sin id)", "{} (no id)")), m_candidate.listenerClass)
+                            : std::string(tx("sin identificador", "no identifier"));
 
     bool navigable = isNavigableScreen(m_candidate.sceneClass);
 
@@ -322,10 +330,10 @@ void QuickButtonPopup::buildTargetInfo() {
     std::string screen = friendlyScreenName(
         m_candidate.ownerClass.empty() ? m_candidate.sceneClass : m_candidate.ownerClass);
 
-    addLine(fmt::format("Pantalla: {}", screen), {190, 200, 220}, navigable ? 56.f : 50.f, 0.42f);
-    addLine(fmt::format("Boton: {}", target), {150, 160, 185}, navigable ? 42.f : 34.f, 0.42f);
+    addLine(fmt::format(fmt::runtime(tx("Pantalla: {}", "Screen: {}")), screen), {190, 200, 220}, navigable ? 56.f : 50.f, 0.42f);
+    addLine(fmt::format(fmt::runtime(tx("Boton: {}", "Button: {}")), target), {150, 160, 185}, navigable ? 42.f : 34.f, 0.42f);
     if (navigable) {
-        addLine("El radial ira a esa pantalla si no estas en ella.", {140, 220, 160}, 27.f, 0.36f);
+        addLine(tx("El radial ira a esa pantalla si no estas en ella.", "The radial will open that screen if you are not on it."), {140, 220, 160}, 27.f, 0.36f);
     }
 }
 
@@ -375,10 +383,10 @@ void QuickButtonPopup::refreshMetaLabels() {
     if (m_imageStatus) {
         std::string text;
         if (m_candidate.imagePath.empty()) {
-            text = "Imagen: frame del juego";
+            text = tx("Imagen: frame del juego", "Image: game frame");
         } else {
             text = fmt::format(
-                "Imagen: {} ({}%, {} deg)",
+                fmt::runtime(tx("Imagen: {} ({}%, {} deg)", "Image: {} ({}%, {} deg)")),
                 fileNameOf(m_candidate.imagePath),
                 static_cast<int>(std::round(m_candidate.imageScale * 100.f)),
                 static_cast<int>(std::round(m_candidate.imageRotation)));
@@ -387,13 +395,13 @@ void QuickButtonPopup::refreshMetaLabels() {
         m_imageStatus->limitLabelWidth(226.f, 0.36f, 0.16f);
     }
     if (m_sfxStatus) {
-        std::string text = "Sonido: original";
+        std::string text = tx("Sonido: original", "Sound: original");
         auto kind = static_cast<QuickButtonSfxKind>(m_candidate.sfxKind);
         if (kind != QuickButtonSfxKind::None) {
             std::string src = m_candidate.sfxPath;
             if (kind == QuickButtonSfxKind::File) src = fileNameOf(m_candidate.sfxPath);
             if (kind == QuickButtonSfxKind::Online) src = fmt::format("#{}", m_candidate.sfxId);
-            text = fmt::format("Sonido: {} {}", sfxKindName(m_candidate.sfxKind), src);
+            text = fmt::format(fmt::runtime(tx("Sonido: {} {}", "Sound: {} {}")), sfxKindName(m_candidate.sfxKind), src);
         }
         m_sfxStatus->setString(text.c_str());
         m_sfxStatus->limitLabelWidth(226.f, 0.36f, 0.16f);
@@ -404,18 +412,18 @@ void QuickButtonPopup::rebuildShapeButtons() {
     if (!m_shapeMenu) return;
     m_shapeMenu->removeAllChildren();
 
-    struct Option { char const* label; RadialButtonShape shape; };
+    struct Option { char const* es; char const* en; RadialButtonShape shape; };
     static const Option options[] = {
-        {"Circulo",  RadialButtonShape::Circle},
-        {"Cuadrado", RadialButtonShape::Square},
-        {"Suelto",   RadialButtonShape::Icon},
+        {"Circulo",  "Circle", RadialButtonShape::Circle},
+        {"Cuadrado", "Square", RadialButtonShape::Square},
+        {"Suelto",   "Icon",   RadialButtonShape::Icon},
     };
 
     float x = 0.f;
     for (auto const& option : options) {
         bool selected = m_candidate.shape == option.shape;
         auto* spr = ButtonSprite::create(
-            option.label, "bigFont.fnt",
+            tx(option.es, option.en), "bigFont.fnt",
             selected ? "GJ_button_02.png" : "GJ_button_04.png", .8f);
         spr->setScale(0.46f);
 
@@ -482,7 +490,7 @@ void QuickButtonPopup::rebuildPreview() {
 void QuickButtonPopup::onSave(CCObject*) {
     std::string name = m_nameInput ? std::string(m_nameInput->getString()) : std::string();
     if (name.empty()) {
-        PaimonNotify::show("Ponle un nombre al acceso.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Ponle un nombre al acceso.", "Give the shortcut a name."), NotificationIcon::Warning);
         return;
     }
 
@@ -494,7 +502,8 @@ void QuickButtonPopup::onSave(CCObject*) {
         if (!std::filesystem::is_regular_file(m_candidate.imagePath, ec) || ec) {
             m_candidate.imagePath.clear();
             PaimonNotify::show(
-                "La imagen ya no existe: se usa el frame del juego.", NotificationIcon::Warning);
+                tx("La imagen ya no existe: se usa el frame del juego.", "Image no longer exists: using game frame."),
+                NotificationIcon::Warning);
         }
     }
     if (m_candidate.sfxKind < 0 || m_candidate.sfxKind > 3) m_candidate.sfxKind = 0;
@@ -507,7 +516,8 @@ void QuickButtonPopup::onSave(CCObject*) {
     if (m_candidate.sfxEndMs != 0 && m_candidate.sfxEndMs <= m_candidate.sfxStartMs) {
         m_candidate.sfxEndMs = 0;
         PaimonNotify::show(
-            "El fin era menor que el inicio: suena entero.", NotificationIcon::Warning);
+            tx("El fin era menor que el inicio: suena entero.", "End was before start: playing full audio."),
+            NotificationIcon::Warning);
     }
 
     // id derives from the name at creation only; edits keep it so saved order and wheel slots survive.
@@ -518,15 +528,16 @@ void QuickButtonPopup::onSave(CCObject*) {
     auto activeOptions = QuickHubManager::get().getActiveOptions();
     bool const isActive = std::ranges::find(activeOptions, m_candidate.id) != activeOptions.end();
     if (!isActive && static_cast<int>(activeOptions.size()) >= MAX_RADIAL_OPTIONS) {
-        std::string message =
-            fmt::format("El Quick Hub admite hasta {} botones.", MAX_RADIAL_OPTIONS);
+        std::string message = fmt::format(
+            fmt::runtime(tx("El Quick Hub admite hasta {} botones.", "Quick Hub supports up to {} buttons.")),
+            MAX_RADIAL_OPTIONS);
         PaimonNotify::show(message.c_str(), NotificationIcon::Warning);
         return;
     }
 
     m_candidate.name = std::move(name);
     if (!QuickHubManager::get().saveCustomButton(m_candidate)) {
-        PaimonNotify::show("No se pudo guardar el boton.", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudo guardar el boton.", "Could not save button."), NotificationIcon::Error);
         return;
     }
 
@@ -538,7 +549,8 @@ void QuickButtonPopup::onSave(CCObject*) {
     if (m_onSaved) m_onSaved(m_candidate.id);
 
     PaimonNotify::show(
-        m_editing ? "Boton actualizado!" : "Boton añadido al Quick Hub!",
+        m_editing ? tx("Boton actualizado!", "Button updated!")
+                  : tx("Boton añadido al Quick Hub!", "Button added to Quick Hub!"),
         NotificationIcon::Success);
     this->keyBackClicked();
 }

@@ -7,8 +7,9 @@
 namespace paimon::volscroll {
 
 enum class VolumeKind {
-    Music,  // ctrl + scroll
-    SFX     // shift + scroll
+    Music,   // ctrl + scroll
+    SFX,     // shift + scroll
+    System   // alt + scroll: OS master, or this game's session under Wine/Proton
 };
 
 // Classic GD volume HUD overlay anchored to the bottom-right corner.
@@ -51,9 +52,10 @@ private:
     float m_targetVolume = 0.f;     // authoritative target volume
     float m_kindBlend = 0.f;        // 0 = Music palette, 1 = SFX palette
 
-    // Smooth icon cross-fade weights (Music, SFX, Mute).
+    // Smooth icon cross-fade weights (Music, SFX, System, Mute).
     float m_musicIconAlpha = 1.f;
     float m_sfxIconAlpha = 0.f;
+    float m_systemIconAlpha = 0.f;
     float m_muteIconAlpha = 0.f;
     float m_muteBlend = 0.f;
 
@@ -72,6 +74,7 @@ private:
     float m_thumbBaseScale = 0.5f;
     float m_musicIconBaseScale = 0.5f;
     float m_sfxIconBaseScale = 0.5f;
+    float m_systemIconBaseScale = 0.5f;
     float m_muteIconBaseScale = 0.5f;
 
     geode::Ref<cocos2d::CCNode> m_overlay;
@@ -89,6 +92,7 @@ private:
     geode::Ref<geode::NineSlice> m_iconFrame;
     geode::Ref<cocos2d::CCSprite> m_musicIcon;
     geode::Ref<cocos2d::CCSprite> m_sfxIcon;
+    geode::Ref<cocos2d::CCSprite> m_systemIcon;
     geode::Ref<cocos2d::CCSprite> m_muteIcon;
 
     std::array<geode::Ref<cocos2d::CCSprite>, 2> m_sparkles;

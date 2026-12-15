@@ -204,7 +204,11 @@ void main() {
         vec3 neutralPainted = luminanceTint(neutralTone, hsl.z, 0.58);
 
         float roleScale = isPanel ? 0.90 : (isAsset ? 0.46 : (isOverlay ? 0.22 : 1.00));
-        float paintW = palAmt * roleScale * inkMask * (1.0 - whiteKeep);
+        // Saturated artwork keeps its own hue on buttons/assets/overlays:
+        // semantic skins, difficulty faces and colored own glyphs are identity,
+        // not chrome. Panels stay adaptive; white/gray chrome repaints everywhere.
+        float satKeep = isPanel ? 0.0 : smoothstep(0.20, 0.42, hsl.y);
+        float paintW = palAmt * roleScale * inkMask * (1.0 - whiteKeep) * (1.0 - satKeep);
         vec3 targetRgb = mix(baseRgb, chromaPainted, clamp(paintW * chromaMask, 0.0, 1.0));
         targetRgb = mix(targetRgb, neutralPainted, clamp(paintW * neutralMid * 0.38, 0.0, 1.0));
         baseRgb = targetRgb;

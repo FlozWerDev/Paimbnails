@@ -1,5 +1,6 @@
 #include "PaimonHubLayer.hpp"
 #include "PaimonHubData.hpp"
+#include "../features/obs/ui/ObsStudioPopup.hpp"
 #include "../features/quick-hub/ui/RadialConfigPopup.hpp"
 #include "../features/guide/services/PaimonGuideService.hpp"
 #include "../features/guide/GuideEvents.hpp"
@@ -174,7 +175,7 @@ void PaimonHubLayer::buildGDShell() {
     }
     tabBar->updateLayout();
 
-    auto uiSpr = ButtonSprite::create(tr("pai.hub.style.classic", "UI: Clasica").c_str(), "bigFont.fnt", "GJ_button_06.png", .8f);
+    auto uiSpr = ButtonSprite::create(tr("pai.hub.style.classic", paimon::loc::tx("UI: Clasica", "UI: Classic")).c_str(), "bigFont.fnt", "GJ_button_06.png", .8f);
     auto uiBtn = CCMenuItemSpriteExtra::create(uiSpr, this, menu_selector(PaimonHubLayer::onToggleUIStyle));
     setItemScale(uiBtn, 0.32f);
     uiBtn->setID("ui-style-btn"_spr);
@@ -253,23 +254,25 @@ void PaimonHubLayer::gdBuildHome() {
         m_homeTab->addChild(panel, 0);
     }
 
-    m_searchInput = TextInput::create(120.f, tr("pai.hub.search", "Buscar...").c_str(), "chatFont.fnt");
-    m_searchInput->setCommonFilter(CommonFilter::Text);
-    m_searchInput->setMaxCharCount(20);
-    m_searchInput->setPosition({winSize.width - 88.f, 243.f});
-    m_searchInput->setScale(0.62f);
     WeakRef<PaimonHubLayer> hubRef = this;
-    m_searchInput->setCallback([hubRef](std::string const& q) {
-        auto selfRef = hubRef.lock();
-        auto* hub = selfRef.data();
-        if (!hub || !hub->getParent()) return;
-        if (q.empty()) {
-            if (hub->m_gdHomeState == 2) hub->gdShowCategories();
-        } else {
-            hub->gdShowSearchResults(q);
-        }
-    });
-    m_homeTab->addChild(m_searchInput, 10);
+    m_searchInput = TextInput::create(120.f, tr("pai.hub.search", paimon::loc::tx("Buscar...", "Search...")).c_str(), "chatFont.fnt");
+    if (m_searchInput) {
+        m_searchInput->setCommonFilter(CommonFilter::Text);
+        m_searchInput->setMaxCharCount(20);
+        m_searchInput->setPosition({winSize.width - 88.f, 243.f});
+        m_searchInput->setScale(0.62f);
+        m_searchInput->setCallback([hubRef](std::string const& q) {
+            auto selfRef = hubRef.lock();
+            auto* hub = selfRef.data();
+            if (!hub || !hub->getParent()) return;
+            if (q.empty()) {
+                if (hub->m_gdHomeState == 2) hub->gdShowCategories();
+            } else {
+                hub->gdShowSearchResults(q);
+            }
+        });
+        m_homeTab->addChild(m_searchInput, 10);
+    }
 
     float hintBarW = panelW - 24.f - 76.f;
     auto hintBg = CCScale9Sprite::create("GJ_square02.png");
@@ -292,7 +295,7 @@ void PaimonHubLayer::gdBuildHome() {
     m_gdHintLabel->setColor({235, 235, 245});
     m_homeTab->addChild(m_gdHintLabel, 3);
 
-    auto tourSpr = ButtonSprite::create(tr("pai.hub.gd.tour", "Guia").c_str(), "goldFont.fnt", "GJ_button_06.png", .8f);
+    auto tourSpr = ButtonSprite::create(tr("pai.hub.gd.tour", paimon::loc::tx("Guia", "Guide")).c_str(), "goldFont.fnt", "GJ_button_06.png", .8f);
     auto tourBtn = CCMenuItemExt::createSpriteExtra(tourSpr, [hubRef](CCMenuItemSpriteExtra*) {
         auto selfRef = hubRef.lock();
         auto* hub = selfRef.data();
@@ -336,6 +339,7 @@ void PaimonHubLayer::gdSetHint(std::string const& text) {
 
 void PaimonHubLayer::gdShowCategories(bool animate) {
     if (!m_gdContent || !m_gdContentMenu) return;
+    paimon::obs::markHubObsNoticeAcknowledged(false);
     gdClearContent();
     m_gdHomeState = 0;
     if (m_searchInput && !m_searchInput->getString().empty()) {
@@ -347,14 +351,14 @@ void PaimonHubLayer::gdShowCategories(bool animate) {
     auto categories = getHubCategories();
 
     auto header = CCLabelBMFont::create(
-        tr("pai.hub.gd.step1", "Paso 1: Elige que personalizar").c_str(), "goldFont.fnt");
+        tr("pai.hub.gd.step1", paimon::loc::tx("Paso 1: Elige que personalizar", "Step 1: Choose what to customize")).c_str(), "goldFont.fnt");
     header->setAnchorPoint({0.f, 0.5f});
     header->setPosition({30.f, 247.f});
     header->setScale(0.4f);
     m_gdContent->addChild(header);
 
     auto sub = CCLabelBMFont::create(
-        tr("pai.hub.gd.step1.sub", "Toca una categoria para ver sus opciones").c_str(), "bigFont.fnt");
+        tr("pai.hub.gd.step1.sub", paimon::loc::tx("Toca una categoria para ver sus opciones", "Tap a category to see its options")).c_str(), "bigFont.fnt");
     sub->setAnchorPoint({0.f, 0.5f});
     sub->setPosition({30.f, 230.f});
     sub->setScale(0.195f);
@@ -382,7 +386,15 @@ void PaimonHubLayer::gdShowCategories(bool animate) {
         auto btn = CCMenuItemExt::createSpriteExtra(tile, [self, catIdx](CCMenuItemSpriteExtra*) {
             auto selfRef = self.lock();
             auto* hub = selfRef.data();
-            if (hub && hub->getParent()) hub->gdShowCategory(catIdx);
+            if (hub && hub->getParent()) {
+                hub->gdShowCategory(catIdx);
+                if (catIdx == 6) {
+                    paimon::obs::markHubObsNoticeAcknowledged(true);
+                    paimon::obs::showExperimentalNoticeIfNeeded();
+                } else {
+                    paimon::obs::markHubObsNoticeAcknowledged(false);
+                }
+            }
         });
         m_gdContentMenu->addChild(btn);
 
@@ -391,7 +403,10 @@ void PaimonHubLayer::gdShowCategories(bool animate) {
     }
 
     gdSetHint(tr("pai.hub.gd.hint.cats",
-        "Toca una categoria. Con la lupa de arriba buscas cualquier ajuste por nombre."));
+        paimon::loc::tx(
+            "Toca una categoria. Con la lupa de arriba buscas cualquier ajuste por nombre.",
+            "Tap a category. Use the search bar above to find any setting by name."
+        )));
 }
 
 void PaimonHubLayer::gdShowCategory(int idx) {
@@ -419,7 +434,7 @@ void PaimonHubLayer::gdShowCategory(int idx) {
     backBtn->setPosition({34.f, 241.f});
     m_gdContentMenu->addChild(backBtn);
 
-    auto crumbHome = CCLabelBMFont::create(tr("pai.hub.gd.home", "Inicio >").c_str(), "bigFont.fnt");
+    auto crumbHome = CCLabelBMFont::create(tr("pai.hub.gd.home", paimon::loc::tx("Inicio >", "Home >")).c_str(), "bigFont.fnt");
     crumbHome->setAnchorPoint({0.f, 0.5f});
     crumbHome->setScale(0.26f);
     crumbHome->setColor({170, 180, 205});
@@ -456,7 +471,7 @@ void PaimonHubLayer::gdShowCategory(int idx) {
     m_gdContentMenu->addChild(infoBtn);
 
     auto step = CCLabelBMFont::create(
-        tr("pai.hub.gd.step2", "Paso 2: Elige una accion").c_str(), "bigFont.fnt");
+        tr("pai.hub.gd.step2", paimon::loc::tx("Paso 2: Elige una accion", "Step 2: Choose an action")).c_str(), "bigFont.fnt");
     step->setAnchorPoint({0.f, 0.5f});
     step->setScale(0.2f);
     step->setColor({255, 222, 120});
@@ -480,13 +495,13 @@ void PaimonHubLayer::gdShowCategory(int idx) {
             [](PaimonHubLayer*) {
                 if (auto popup = paimon::quickhub::RadialConfigPopup::create()) popup->show();
             },
-            5, "Menu radial rapido"
+            5, paimon::loc::tx("Menu radial rapido", "Quick radial menu")
         });
     }
     if (idx == 0) {
         bool guideOn = paimon::guide::PaimonGuideService::get().isEnabled();
         actions.push_back({
-            guideOn ? "Guia: ON" : "Guia: OFF",
+            guideOn ? paimon::loc::tx("Guia: ON", "Guide: ON") : paimon::loc::tx("Guia: OFF", "Guide: OFF"),
             guideOn ? "GJ_button_01.png" : "GJ_button_03.png",
             [](PaimonHubLayer* hub) {
                 using namespace paimon::guide;
@@ -501,7 +516,7 @@ void PaimonHubLayer::gdShowCategory(int idx) {
                 );
                 hub->gdShowCategory(0); // refresh the on/off label
             },
-            0, "Asistente Paimon en el menu"
+            0, paimon::loc::tx("Asistente Paimon en el menu", "Paimon assistant in the menu")
         });
     }
 
@@ -547,7 +562,7 @@ void PaimonHubLayer::gdShowCategory(int idx) {
                 )));
             }
             auto tag = CCLabelBMFont::create(
-                tr("pai.hub.gd.recommended", "EMPIEZA AQUI").c_str(), "goldFont.fnt");
+                tr("pai.hub.gd.recommended", paimon::loc::tx("EMPIEZA AQUI", "START HERE")).c_str(), "goldFont.fnt");
             tag->setScale(0.24f);
             tag->setPosition({x, y + kTileH / 2.f + 12.f});
             m_gdContent->addChild(tag, 2);
@@ -561,7 +576,10 @@ void PaimonHubLayer::gdShowCategory(int idx) {
 
     gdSetHint(fmt::format(
         fmt::runtime(tr("pai.hub.gd.hint.cat",
-            "Estas en {}. El boton con borde dorado es el punto de partida recomendado.")),
+            paimon::loc::tx(
+                "Estas en {}. El boton con borde dorado es el punto de partida recomendado.",
+                "You are in {}. The gold-bordered button is the recommended starting point."
+            ))),
         cat.title
     ));
 }
@@ -606,14 +624,14 @@ void PaimonHubLayer::gdShowSearchResults(std::string const& query) {
     }
 
     auto header = CCLabelBMFont::create(
-        tr("pai.hub.search_results", "Resultados").c_str(), "goldFont.fnt");
+        tr("pai.hub.search_results", paimon::loc::tx("Resultados", "Search results")).c_str(), "goldFont.fnt");
     header->setAnchorPoint({0.f, 0.5f});
     header->setPosition({30.f, 247.f});
     header->setScale(0.4f);
     m_gdContent->addChild(header);
 
     auto sub = CCLabelBMFont::create(
-        fmt::format(fmt::runtime(tr("pai.hub.gd.search.count", "{} coincidencias")), results.size()).c_str(),
+        fmt::format(fmt::runtime(tr("pai.hub.gd.search.count", paimon::loc::tx("{} coincidencias", "{} matches"))), results.size()).c_str(),
         "bigFont.fnt");
     sub->setAnchorPoint({0.f, 0.5f});
     sub->setPosition({30.f, 230.f});
@@ -623,14 +641,14 @@ void PaimonHubLayer::gdShowSearchResults(std::string const& query) {
 
     if (results.empty()) {
         auto none = CCLabelBMFont::create(
-            tr("pai.hub.gd.search.none", "Sin resultados. Prueba con otra palabra.").c_str(),
+            tr("pai.hub.gd.search.none", paimon::loc::tx("Sin resultados. Prueba con otra palabra.", "No results. Try another word.")).c_str(),
             "bigFont.fnt");
         none->setPosition({winSize.width / 2.f, 135.f});
         none->setScale(0.3f);
         none->setColor({190, 195, 215});
         m_gdContent->addChild(none);
         gdSetHint(tr("pai.hub.gd.hint.search",
-            "Toca un resultado para abrir su configuracion directamente."));
+            paimon::loc::tx("Toca un resultado para abrir su configuracion directamente.", "Tap a result to open its settings directly.")));
         return;
     }
 
@@ -678,7 +696,7 @@ void PaimonHubLayer::gdShowSearchResults(std::string const& query) {
     m_gdScroll->scrollToTop();
 
     gdSetHint(tr("pai.hub.gd.hint.search",
-        "Toca un resultado para abrir su configuracion directamente."));
+        paimon::loc::tx("Toca un resultado para abrir su configuracion directamente.", "Tap a result to open its settings directly.")));
 }
 
 namespace {
@@ -693,20 +711,20 @@ std::vector<GDTourStep> makeTourSteps(CCSize winSize) {
     float panelW = winSize.width - 30.f;
     return {
         {{kPanelL, kPanelB, panelW, kPanelH},
-         tr("pai.hub.gd.tour1.title", "Nuevo Paimon Hub"),
-         tr("pai.hub.gd.tour1.body", "Este es el hub con estilo GD.\nTe enseño lo basico en 5 pasos.")},
+         tr("pai.hub.gd.tour1.title", paimon::loc::tx("Nuevo Paimon Hub", "New Paimon Hub")),
+         tr("pai.hub.gd.tour1.body", paimon::loc::tx("Este es el hub con estilo GD.\nTe enseño lo basico en 5 pasos.", "This is the GD-style hub.\nI'll show you the basics in 5 steps."))},
         {{cx - 187.f, 62.f, 374.f, 152.f},
-         tr("pai.hub.gd.tour2.title", "Categorias"),
-         tr("pai.hub.gd.tour2.body", "Todas las funciones del mod,\nagrupadas en tarjetas.\nToca una y elige la accion.")},
+         tr("pai.hub.gd.tour2.title", paimon::loc::tx("Categorias", "Categories")),
+         tr("pai.hub.gd.tour2.body", paimon::loc::tx("Todas las funciones del mod,\nagrupadas en tarjetas.\nToca una y elige la accion.", "All mod features,\ngrouped into cards.\nTap one and choose an action."))},
         {{winSize.width - 130.f, 230.f, 92.f, 26.f},
-         tr("pai.hub.gd.tour3.title", "Busqueda total"),
-         tr("pai.hub.gd.tour3.body", "Escribe cualquier ajuste y\nabrelo directo, sin navegar\npor menus.")},
+         tr("pai.hub.gd.tour3.title", paimon::loc::tx("Busqueda total", "Full search")),
+         tr("pai.hub.gd.tour3.body", paimon::loc::tx("Escribe cualquier ajuste y\nabrelo directo, sin navegar\npor menus.", "Type any setting and\nopen it directly, without\nbrowsing menus."))},
         {{cx - 40.f, winSize.height - 32.f, 150.f, 24.f},
-         tr("pai.hub.gd.tour4.title", "Foro Comunitario"),
-         tr("pai.hub.gd.tour4.body", "Explora el foro de la comunidad\ny publica ideas desde la pestaña superior.")},
+         tr("pai.hub.gd.tour4.title", paimon::loc::tx("Foro Comunitario", "Community Forum")),
+         tr("pai.hub.gd.tour4.body", paimon::loc::tx("Explora el foro de la comunidad\ny publica ideas desde la pestaña superior.", "Browse the community forum\nand post ideas from the top tab."))},
         {{kPanelL + 9.f, kHintBarY - 3.f, winSize.width - 30.f - 21.f - 76.f + 6.f, kHintBarH + 6.f},
-         tr("pai.hub.gd.tour5.title", "Barra de ayuda"),
-         tr("pai.hub.gd.tour5.body", "Aqui salen consejos segun donde\nestes. Con 'UI: Clasica' arriba\nvuelves al estilo original.")},
+         tr("pai.hub.gd.tour5.title", paimon::loc::tx("Barra de ayuda", "Help bar")),
+         tr("pai.hub.gd.tour5.body", paimon::loc::tx("Aqui salen consejos segun donde\nestes. Con 'UI: Clasica' arriba\nvuelves al estilo original.", "Tips appear here based on where\nyou are. Use 'UI: Classic' above\nto return to the original style."))},
     };
 }
 } // namespace
@@ -834,8 +852,8 @@ void PaimonHubLayer::gdShowTourStep(int step) {
     }
 
     auto nextSpr = ButtonSprite::create(
-        isLast ? tr("pai.hub.gd.tour.done", "Listo!").c_str()
-               : tr("pai.hub.gd.tour.next", "Siguiente").c_str(),
+        isLast ? tr("pai.hub.gd.tour.done", paimon::loc::tx("Listo!", "Done!")).c_str()
+               : tr("pai.hub.gd.tour.next", paimon::loc::tx("Siguiente", "Next")).c_str(),
         "goldFont.fnt", "GJ_button_01.png", .8f);
     auto nextBtn = CCMenuItemExt::createSpriteExtra(nextSpr, [self, step, isLast](CCMenuItemSpriteExtra*) {
         auto selfRef = self.lock();
@@ -873,5 +891,8 @@ void PaimonHubLayer::gdEndTour() {
     }
     Mod::get()->setSavedValue<bool>("hub-gd-tour-done", true);
     gdSetHint(tr("pai.hub.gd.hint.tourdone",
-        "Tour completado! Puedes repetirlo con el boton Guia de abajo."));
+        paimon::loc::tx(
+            "Tour completado! Puedes repetirlo con el boton Guia de abajo.",
+            "Tour completed! You can replay it with the Guide button below."
+        )));
 }

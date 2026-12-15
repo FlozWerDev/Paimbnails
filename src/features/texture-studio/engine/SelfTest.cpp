@@ -220,15 +220,15 @@ bool engineSelfTest() {
         TintColors otc;
         otc.color1 = {160, 80, 40};
         TinterOptions topts;
-        topts.brightness = 160;  // factor = 200/160 = 1.25
+        topts.brightness = 160;  // grey 200 is above the pivot: white rolloff applies
 
         auto out = OverlayTinter::apply(base, ov, otc, topts);
 
-        // packgen: tinted = color * 1.25 → (200, 100, 50), hard replace at a=255.
+        // packgen: grey 200 rolls off toward white → (196, 147, 122), hard replace at a=255.
         auto covered = out.at(0, 0);
-        if (covered.r != 200 || covered.g != 100 || covered.b != 50) {
+        if (covered.r != 196 || covered.g != 147 || covered.b != 122) {
             log::error("[texture-studio] selfTest FAIL: overlay tint = ({},{},{}), "
-                       "expected (200,100,50)", covered.r, covered.g, covered.b);
+                       "expected (196,147,122)", covered.r, covered.g, covered.b);
             ok = false;
         }
         // no ink at x=1: packgen leaves the base pixel untouched.

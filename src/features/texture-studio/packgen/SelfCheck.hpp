@@ -24,22 +24,23 @@ struct SelfCheckResult {
 inline SelfCheckResult runSelfCheck() {
     SelfCheckResult r;
 
-    // 1. tint kernel: grey 200 at brightness 160 (factor 1.25) through pure red gives (255,0,0).
+    // 1. tint kernel: grey 200 at brightness 160 rolls off toward white:
+    // pure red gives (255,98,98), tint (160,80,40) gives (196,147,122).
     {
         PrecomputedTint spec = PrecomputedTint::make(255, 0, 0, 160.0f, 1.0f, 0.0f);
         std::uint8_t oR, oG, oB;
         tintPixelFast(200, 200, 200, spec, oR, oG, oB);
-        if (oR != 255 || oG != 0 || oB != 0) {
+        if (oR != 255 || oG != 98 || oB != 98) {
             r.failedStep = "tint-red";
-            r.detail = "expected (255,0,0)";
+            r.detail = "expected (255,98,98)";
             return r;
         }
         // same numbers as the selftest overlay case: cross-validates the kernel with tintmath.
         PrecomputedTint scaled = PrecomputedTint::make(160, 80, 40, 160.0f, 1.0f, 0.0f);
         tintPixelFast(200, 200, 200, scaled, oR, oG, oB);
-        if (oR != 200 || oG != 100 || oB != 50) {
+        if (oR != 196 || oG != 147 || oB != 122) {
             r.failedStep = "tint-scale";
-            r.detail = "expected (200,100,50)";
+            r.detail = "expected (196,147,122)";
             return r;
         }
     }

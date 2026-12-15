@@ -1004,7 +1004,7 @@ int FramebufferCapture::getMaxTextureSize() {
 
 CaptureValidation FramebufferCapture::validateCaptureConditions() {
     CaptureValidation result;
-#if !defined(GEODE_IS_WINDOWS) && !defined(GEODE_IS_ANDROID)
+#if !defined(GEODE_IS_WINDOWS) && !defined(GEODE_IS_ANDROID) && !defined(GEODE_IS_MACOS) && !defined(GEODE_IS_IOS)
     // no swapbuffers hook pumps the state machine here; fail so callers
     // show a reason instead of hanging with the busy flag set.
     result.canCapture = false;
@@ -1101,7 +1101,7 @@ void FramebufferCapture::requestCapture(
 {
     if (paimon::isRuntimeShuttingDown()) return;
 
-#if !defined(GEODE_IS_WINDOWS) && !defined(GEODE_IS_ANDROID)
+#if !defined(GEODE_IS_WINDOWS) && !defined(GEODE_IS_ANDROID) && !defined(GEODE_IS_MACOS) && !defined(GEODE_IS_IOS)
     // same: fail synchronously so callers release busy flags instead of hanging.
     if (callback) callback(false, nullptr, nullptr, 0, 0);
     return;

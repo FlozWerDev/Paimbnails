@@ -1093,3 +1093,8 @@ void TransitionManager::warmMedia() {
         }
     }
 }
+
+void TransitionManager::onGLContextReload() {
+    ++m_mediaGeneration;
+    m_preloadedMedia.clear();
+}

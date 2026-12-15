@@ -8,6 +8,7 @@
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/UnicodeLabel.hpp"
 
@@ -29,6 +30,8 @@ namespace paimon::twitch {
 
 namespace {
 
+using paimon::loc::tx;
+
 constexpr float kWidth = 420.f;
 constexpr float kHeight = 290.f;
 constexpr float kPad = 16.f;
@@ -38,10 +41,10 @@ std::string ageText(int64_t timestamp) {
     auto const now = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     auto const diff = std::max<int64_t>(0, now - timestamp);
-    if (diff < 60) return "ahora";
-    if (diff < 3600) return fmt::format("hace {}m", diff / 60);
-    if (diff < 86400) return fmt::format("hace {}h", diff / 3600);
-    return fmt::format("hace {}d", diff / 86400);
+    if (diff < 60) return tx("ahora", "now");
+    if (diff < 3600) return fmt::format(fmt::runtime(tx("hace {}m", "{}m ago")), diff / 60);
+    if (diff < 86400) return fmt::format(fmt::runtime(tx("hace {}h", "{}h ago")), diff / 3600);
+    return fmt::format(fmt::runtime(tx("hace {}d", "{}d ago")), diff / 86400);
 }
 
 class MoveQueuePopup final : public PaimonPopup {
@@ -59,7 +62,7 @@ public:
 private:
     bool init(std::string currentQueue, std::function<void(std::string)> onPick) {
         if (!PaimonPopup::init(310.f, 230.f)) return false;
-        setTitle("Mover a otra cola");
+        setTitle(tx("Mover a otra cola", "Move to another queue"));
         addCorners();
         paimon::markDynamicPopup(this);
 
@@ -70,8 +73,8 @@ private:
             rows.push_back(kit::makeButtonRow(
                 286.f,
                 name.c_str(),
-                isCurrent ? "Cola actual" : "Mover este pedido aqui",
-                isCurrent ? "Actual" : "Mover",
+                isCurrent ? tx("Cola actual", "Current queue") : tx("Mover este pedido aqui", "Move this request here"),
+                isCurrent ? tx("Actual", "Current") : tx("Mover", "Move"),
                 [this, name, onPick, isCurrent] {
                     if (isCurrent) return;
                     Ref<MoveQueuePopup> self = this;
@@ -128,7 +131,7 @@ bool TwitchMessagePopup::init(
     std::string author
 ) {
     if (!PaimonPopup::init(kWidth, kHeight)) return false;
-    setTitle("Detalles del pedido");
+    setTitle(tx("Detalles del pedido", "Request Details"));
     addCorners();
     paimon::markDynamicPopup(this);
 
@@ -167,7 +170,9 @@ bool TwitchMessagePopup::init(
     float const textRight = content.width - kPad - 10.f;
     float const textMaxW = std::max(80.f, textRight - textLeft);
 
-    std::string titleStr = levelName.empty() ? fmt::format("Nivel #{}", request.levelID) : levelName;
+    std::string titleStr = levelName.empty()
+        ? fmt::format(fmt::runtime(tx("Nivel #{}", "Level #{}")), request.levelID)
+        : levelName;
     if (auto* nameLbl = ui::createUnicodeLabel(titleStr, "bigFont.fnt")) {
         nameLbl->setAnchorPoint({0.f, 0.5f});
         nameLbl->setLimitLabelWidth(textMaxW - 76.f, 0.44f, 0.22f);
@@ -183,15 +188,15 @@ bool TwitchMessagePopup::init(
     m_mainLayer->addChild(idLbl, 2);
 
     std::string subStr;
-    if (!author.empty()) subStr = "por " + author;
+    if (!author.empty()) subStr = std::string(tx("por ", "by ")) + author;
     if (brief && brief->found) {
         if (!subStr.empty()) subStr += "  |  ";
         if (brief->stars > 0) subStr += fmt::format("{}*", brief->stars);
-        else subStr += "Sin rate";
-        if (brief->platformer) subStr += "  |  Plataformas";
+        else subStr += tx("Sin rate", "Unrated");
+        if (brief->platformer) subStr += tx("  |  Plataformas", "  |  Platformer");
         else subStr += fmt::format("  |  {}", lengthSlotName(brief->length));
     }
-    if (subStr.empty()) subStr = "Cargando datos del nivel...";
+    if (subStr.empty()) subStr = tx("Cargando datos del nivel...", "Loading level data...");
     if (auto* subLbl = ui::createUnicodeLabel(subStr, "goldFont.fnt")) {
         subLbl->setAnchorPoint({0.f, 0.5f});
         subLbl->setLimitLabelWidth(textMaxW, 0.38f, 0.2f);
@@ -202,13 +207,13 @@ bool TwitchMessagePopup::init(
     std::vector<std::string> metaParts;
     std::string who = "@" + request.requester;
     if (request.platform == Platform::Web) {
-        who += request.requesterVerified ? " (Verif.)" : " (Sin verif.)";
+        who += request.requesterVerified ? tx(" (Verif.)", " (Verified)") : tx(" (Sin verif.)", " (Unverified)");
     }
     metaParts.push_back(std::move(who));
     metaParts.push_back(platformName(request.platform));
     std::string const src = request.sourceName.empty() ? request.command : request.sourceName;
     if (!src.empty()) metaParts.push_back(src);
-    metaParts.push_back("Cola: " + request.queue);
+    metaParts.push_back(std::string(tx("Cola: ", "Queue: ")) + request.queue);
     if (auto age = ageText(request.receivedAt); !age.empty()) metaParts.push_back(std::move(age));
     if (request.percent > 0) metaParts.push_back(fmt::format("{}%", request.percent));
 
@@ -241,7 +246,7 @@ bool TwitchMessagePopup::init(
         bodyText = request.message;
     }
     if (bodyText.empty()) {
-        bodyText = "El espectador no incluyo texto adicional.";
+        bodyText = tx("El espectador no incluyo texto adicional.", "The viewer did not include extra text.");
     }
     if (!m_videoUrl.empty()) {
         bodyText += "\n\nVideo: " + m_videoUrl;
@@ -271,10 +276,10 @@ bool TwitchMessagePopup::init(
     m_mainLayer->addChild(menu, 5);
 
     std::vector<CCMenuItem*> row1;
-    auto* playBtn = ui::makeButton("Jugar", [this] { onPlay(); }, ui::Btn::Green, 0.f, 0.54f);
+    auto* playBtn = ui::makeButton(tx("Jugar", "Play"), [this] { onPlay(); }, ui::Btn::Green, 0.f, 0.54f);
     if (playBtn) { menu->addChild(playBtn); row1.push_back(playBtn); }
 
-    auto* copyBtn = ui::makeButton("Copiar ID", [this] { onCopyID(); }, ui::Btn::Cyan, 0.f, 0.54f);
+    auto* copyBtn = ui::makeButton(tx("Copiar ID", "Copy ID"), [this] { onCopyID(); }, ui::Btn::Cyan, 0.f, 0.54f);
     if (copyBtn) { menu->addChild(copyBtn); row1.push_back(copyBtn); }
 
     if (!m_videoUrl.empty()) {
@@ -282,25 +287,25 @@ bool TwitchMessagePopup::init(
         if (vidBtn) { menu->addChild(vidBtn); row1.push_back(vidBtn); }
     }
 
-    m_pinBtn = ui::makeButton(m_pinned ? "Desfijar" : "Fijar", [this] { onTogglePin(); },
+    m_pinBtn = ui::makeButton(m_pinned ? tx("Desfijar", "Unpin") : tx("Fijar", "Pin"), [this] { onTogglePin(); },
         m_pinned ? ui::Btn::Cyan : ui::Btn::Gray, 0.f, 0.54f);
     if (m_pinBtn) { menu->addChild(m_pinBtn); row1.push_back(m_pinBtn); }
 
-    auto* moveBtn = ui::makeButton("Mover cola", [this] { onMoveQueue(); }, ui::Btn::Gray, 0.f, 0.54f);
+    auto* moveBtn = ui::makeButton(tx("Mover cola", "Move queue"), [this] { onMoveQueue(); }, ui::Btn::Gray, 0.f, 0.54f);
     if (moveBtn) { menu->addChild(moveBtn); row1.push_back(moveBtn); }
 
     std::vector<CCMenuItem*> row2;
-    m_reviewedBtn = ui::makeButton(m_played ? "Marcar pendiente" : "Marcar revisado",
+    m_reviewedBtn = ui::makeButton(m_played ? tx("Marcar pendiente", "Mark pending") : tx("Marcar revisado", "Mark reviewed"),
         [this] { onToggleReviewed(); }, m_played ? ui::Btn::Gray : ui::Btn::Green, 0.f, 0.50f);
     if (m_reviewedBtn) { menu->addChild(m_reviewedBtn); row2.push_back(m_reviewedBtn); }
 
-    auto* banUserBtn = ui::makeButton("Bloquear usuario", [this] { onBlockUser(); }, ui::Btn::Red, 0.f, 0.50f);
+    auto* banUserBtn = ui::makeButton(tx("Bloquear usuario", "Block user"), [this] { onBlockUser(); }, ui::Btn::Red, 0.f, 0.50f);
     if (banUserBtn) { menu->addChild(banUserBtn); row2.push_back(banUserBtn); }
 
-    auto* banLvlBtn = ui::makeButton("Bloquear ID", [this] { onBlockLevel(); }, ui::Btn::Red, 0.f, 0.50f);
+    auto* banLvlBtn = ui::makeButton(tx("Bloquear ID", "Block ID"), [this] { onBlockLevel(); }, ui::Btn::Red, 0.f, 0.50f);
     if (banLvlBtn) { menu->addChild(banLvlBtn); row2.push_back(banLvlBtn); }
 
-    auto* delBtn = ui::makeButton("Eliminar", [this] { onDelete(); }, ui::Btn::Red, 0.f, 0.50f);
+    auto* delBtn = ui::makeButton(tx("Eliminar", "Delete"), [this] { onDelete(); }, ui::Btn::Red, 0.f, 0.50f);
     if (delBtn) { menu->addChild(delBtn); row2.push_back(delBtn); }
 
     ui::layoutButtonRow(row1, kPad, content.width - kPad, kActionsBottom + 42.f, 6.f, ui::RowAlign::Center);
@@ -328,13 +333,13 @@ void TwitchMessagePopup::onPlay() {
         onClose(nullptr);
         playRequestAt(*idx, false);
     } else {
-        PaimonNotify::show("Este pedido ya no esta en la cola", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Este pedido ya no esta en la cola", "This request is no longer in the queue"), NotificationIcon::Warning);
     }
 }
 
 void TwitchMessagePopup::onCopyID() {
     if (geode::utils::clipboard::write(std::to_string(m_levelID))) {
-        PaimonNotify::show(fmt::format("ID {} copiada", m_levelID), NotificationIcon::Success);
+        PaimonNotify::show(fmt::format(fmt::runtime(tx("ID {} copiada", "Copied ID {}")), m_levelID), NotificationIcon::Success);
     }
 }
 
@@ -347,7 +352,7 @@ void TwitchMessagePopup::onOpenVideo() {
 void TwitchMessagePopup::refreshPinButton() {
     if (!m_pinBtn) return;
     if (auto* sprite = typeinfo_cast<ButtonSprite*>(m_pinBtn->getNormalImage())) {
-        sprite->setString(m_pinned ? "Desfijar" : "Fijar");
+        sprite->setString(m_pinned ? tx("Desfijar", "Unpin") : tx("Fijar", "Pin"));
         ui::setButtonSkin(m_pinBtn, m_pinned ? ui::Btn::Cyan : ui::Btn::Gray);
     }
 }
@@ -355,7 +360,7 @@ void TwitchMessagePopup::refreshPinButton() {
 void TwitchMessagePopup::refreshReviewedButton() {
     if (!m_reviewedBtn) return;
     if (auto* sprite = typeinfo_cast<ButtonSprite*>(m_reviewedBtn->getNormalImage())) {
-        sprite->setString(m_played ? "Marcar pendiente" : "Marcar revisado");
+        sprite->setString(m_played ? tx("Marcar pendiente", "Mark pending") : tx("Marcar revisado", "Mark reviewed"));
         ui::setButtonSkin(m_reviewedBtn, m_played ? ui::Btn::Gray : ui::Btn::Green);
     }
 }
@@ -364,13 +369,13 @@ void TwitchMessagePopup::onTogglePin() {
     auto& mgr = TwitchRequestManager::get();
     auto idx = mgr.indexForEntry(m_entryID);
     if (!idx) {
-        PaimonNotify::show("Este pedido ya no esta en la cola", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Este pedido ya no esta en la cola", "This request is no longer in the queue"), NotificationIcon::Warning);
         return;
     }
     mgr.togglePinned(*idx);
     m_pinned = !m_pinned;
     refreshPinButton();
-    PaimonNotify::show(m_pinned ? "Pedido fijado arriba" : "Pedido desfijado", NotificationIcon::Success);
+    PaimonNotify::show(m_pinned ? tx("Pedido fijado arriba", "Request pinned to top") : tx("Pedido desfijado", "Request unpinned"), NotificationIcon::Success);
 }
 
 void TwitchMessagePopup::onMoveQueue() {
@@ -382,11 +387,11 @@ void TwitchMessagePopup::onMoveQueue() {
         if (!idx) return;
         auto err = mgr.moveToQueue(*idx, target);
         if (err == "duplicate") {
-            PaimonNotify::show("Ese nivel ya esta en " + target, NotificationIcon::Warning);
+            PaimonNotify::show(std::string(tx("Ese nivel ya esta en ", "That level is already in ")) + target, NotificationIcon::Warning);
             return;
         }
         self->m_queue = target;
-        PaimonNotify::show("Movido a " + target, NotificationIcon::Success);
+        PaimonNotify::show(std::string(tx("Movido a ", "Moved to ")) + target, NotificationIcon::Success);
     });
     kit::showAbove(popup, this);
 }
@@ -395,29 +400,29 @@ void TwitchMessagePopup::onToggleReviewed() {
     auto& mgr = TwitchRequestManager::get();
     auto idx = mgr.indexForEntry(m_entryID);
     if (!idx) {
-        PaimonNotify::show("Este pedido ya no esta en la cola", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Este pedido ya no esta en la cola", "This request is no longer in the queue"), NotificationIcon::Warning);
         return;
     }
     m_played = !m_played;
     mgr.setReviewed(*idx, m_played);
     refreshReviewedButton();
-    PaimonNotify::show(m_played ? "Marcado como revisado" : "Marcado como pendiente",
+    PaimonNotify::show(m_played ? tx("Marcado como revisado", "Marked as reviewed") : tx("Marcado como pendiente", "Marked as pending"),
         NotificationIcon::Success);
 }
 
 void TwitchMessagePopup::onBlockUser() {
     Ref<TwitchMessagePopup> self = this;
     auto* confirm = geode::createQuickPopup(
-        "Bloquear usuario",
-        fmt::format("Bloquear a <cr>@{}</c> en {} y quitar este pedido?",
+        tx("Bloquear usuario", "Block user"),
+        fmt::format(fmt::runtime(tx("Bloquear a <cr>@{}</c> en {} y quitar este pedido?", "Block <cr>@{}</c> on {} and remove this request?")),
             m_requester, platformName(m_platform)),
-        "Cancelar", "Bloquear",
+        tx("Cancelar", "Cancel"), tx("Bloquear", "Block"),
         [self](auto*, bool confirmed) {
             if (!confirmed || !self || !self->getParent()) return;
             auto& mgr = TwitchRequestManager::get();
             mgr.blockUser(self->m_platform, self->m_requester, self->m_userID);
             if (auto idx = mgr.indexForEntry(self->m_entryID)) mgr.remove(*idx);
-            PaimonNotify::show("Usuario bloqueado", NotificationIcon::Success);
+            PaimonNotify::show(tx("Usuario bloqueado", "User blocked"), NotificationIcon::Success);
             self->onClose(nullptr);
         },
         false
@@ -428,16 +433,16 @@ void TwitchMessagePopup::onBlockUser() {
 void TwitchMessagePopup::onBlockLevel() {
     Ref<TwitchMessagePopup> self = this;
     auto* confirm = geode::createQuickPopup(
-        "Bloquear nivel",
-        fmt::format("Bloquear el nivel <cr>ID {}</c> para que no vuelva a entrar y quitarlo?",
+        tx("Bloquear nivel", "Block level"),
+        fmt::format(fmt::runtime(tx("Bloquear el nivel <cr>ID {}</c> para que no vuelva a entrar y quitarlo?", "Block level <cr>ID {}</c> permanently and remove it?")),
             m_levelID),
-        "Cancelar", "Bloquear",
+        tx("Cancelar", "Cancel"), tx("Bloquear", "Block"),
         [self](auto*, bool confirmed) {
             if (!confirmed || !self || !self->getParent()) return;
             auto& mgr = TwitchRequestManager::get();
             mgr.blockLevel(self->m_levelID);
             if (auto idx = mgr.indexForEntry(self->m_entryID)) mgr.remove(*idx);
-            PaimonNotify::show("Nivel bloqueado", NotificationIcon::Success);
+            PaimonNotify::show(tx("Nivel bloqueado", "Level blocked"), NotificationIcon::Success);
             self->onClose(nullptr);
         },
         false
@@ -449,7 +454,7 @@ void TwitchMessagePopup::onDelete() {
     auto& mgr = TwitchRequestManager::get();
     if (auto idx = mgr.indexForEntry(m_entryID)) {
         mgr.remove(*idx);
-        PaimonNotify::show("Pedido eliminado", NotificationIcon::Info);
+        PaimonNotify::show(tx("Pedido eliminado", "Request removed"), NotificationIcon::Info);
     }
     onClose(nullptr);
 }

@@ -417,7 +417,7 @@ class $modify(PaimonMessagesPage, MessagesProfilePage) {
         if (!m_fields->m_selectLatch) {
             int selected = 0;
             for (auto* msg : CCArrayExt<GJUserMessage*>(entries)) {
-                if (!msg || !msg->m_read) continue;
+                if (!msg || msg->m_read) continue;
                 msg->m_toggled = true;
                 ++selected;
             }

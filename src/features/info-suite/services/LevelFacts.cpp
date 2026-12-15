@@ -1,4 +1,5 @@
 #include "../../../framework/compat/NativeUI.hpp"
+#include "../../../utils/Localization.hpp"
 #include "LevelFacts.hpp"
 #include "ProgressTracker.hpp"
 #include <Geode/Geode.hpp>
@@ -8,6 +9,8 @@
 using namespace geode::prelude;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -35,14 +38,14 @@ void addNumber(std::vector<Fact>& out, FactTab tab, std::string label, int64_t v
 
 void addFlag(std::vector<Fact>& out, FactTab tab, std::string label, bool value) {
     if (!value) return;
-    add(out, tab, std::move(label), "Si");
+    add(out, tab, std::move(label), tx("Si", "Yes"));
 }
 
 char const* coinStateName(int verified) {
     switch (verified) {
-        case 0:  return "Sin verificar";
-        case 1:  return "Verificadas";
-        default: return "Desconocido";
+        case 0:  return tx("Sin verificar", "Unverified");
+        case 1:  return tx("Verificadas", "Verified");
+        default: return tx("Desconocido", "Unknown");
     }
 }
 
@@ -50,11 +53,11 @@ char const* coinStateName(int verified) {
 
 char const* tabName(FactTab tab) {
     switch (tab) {
-        case FactTab::Level:    return "Nivel";
+        case FactTab::Level:    return tx("Nivel", "Level");
         case FactTab::Song:     return "Audio";
         case FactTab::Stats:    return "Stats";
         case FactTab::Raw:      return "Raw";
-        default:                return "Nivel";
+        default:                return tx("Nivel", "Level");
     }
 }
 
@@ -123,17 +126,17 @@ int requestedDifficultyValue(GJGameLevel* level) {
 std::string difficultyFaceName(int face) {
     switch (face) {
         case -1: return "Auto";
-        case 1:  return "Facil";
+        case 1:  return tx("Facil", "Easy");
         case 2:  return "Normal";
-        case 3:  return "Dificil";
-        case 4:  return "Muy dificil";
-        case 5:  return "Insano";
+        case 3:  return tx("Dificil", "Hard");
+        case 4:  return tx("Muy dificil", "Harder");
+        case 5:  return tx("Insano", "Insane");
         case 6:  return "Demon";
-        case 7:  return "Demon Facil";
-        case 8:  return "Demon Medio";
-        case 9:  return "Demon Insano";
-        case 10: return "Demon Extremo";
-        default: return "Sin calificar";
+        case 7:  return tx("Demon Facil", "Easy Demon");
+        case 8:  return tx("Demon Medio", "Medium Demon");
+        case 9:  return tx("Demon Insano", "Insane Demon");
+        case 10: return tx("Demon Extremo", "Extreme Demon");
+        default: return tx("Sin calificar", "Unrated");
     }
 }
 
@@ -142,7 +145,7 @@ std::string difficultyName(GJGameLevel* level) {
 
     // an unsubtyped demon is a hard demon; the generic face only shows when
     // difficulty came from stars.
-    if (level->m_demon.value() > 0 && difficultyValue(level) == 6) return "Demon Duro";
+    if (level->m_demon.value() > 0 && difficultyValue(level) == 6) return tx("Demon Duro", "Hard Demon");
     return difficultyFaceName(difficultyValue(level));
 }
 
@@ -153,7 +156,7 @@ std::string lengthName(int length) {
         case 2:  return "Medium";
         case 3:  return "Long";
         case 4:  return "XL";
-        case 5:  return "Plataformas";
+        case 5:  return tx("Plataformas", "Platformer");
         default: return "";
     }
 }
@@ -176,12 +179,12 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
     out.reserve(72);
 
     int levelID = level->m_levelID.value();
-    addNumber(out, FactTab::Level, "ID del nivel", levelID, true, true);
-    add(out, FactTab::Level, "Nombre", s(level->m_levelName));
+    addNumber(out, FactTab::Level, tx("ID del nivel", "Level ID"), levelID, true, true);
+    add(out, FactTab::Level, tx("Nombre", "Name"), s(level->m_levelName));
 
     int original = level->m_originalLevel.value();
     if (original > 0) {
-        addAction(out, FactTab::Level, "Copia de", fmt::format("#{}", original),
+        addAction(out, FactTab::Level, tx("Copia de", "Copy of"), fmt::format("#{}", original),
                   FactAction::OpenOriginal, original);
     }
 
@@ -189,9 +192,9 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
     int accountID = level->m_accountID.value();
     if (!creator.empty()) {
         if (accountID > 0) {
-            addAction(out, FactTab::Level, "Creador", creator, FactAction::OpenCreator, accountID);
+            addAction(out, FactTab::Level, tx("Creador", "Creator"), creator, FactAction::OpenCreator, accountID);
         } else {
-            add(out, FactTab::Level, "Creador", creator);
+            add(out, FactTab::Level, tx("Creador", "Creator"), creator);
         }
     }
     addNumber(out, FactTab::Level, "User ID", level->m_userID.value());
@@ -199,11 +202,11 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
 
     auto desc = s(level->getUnpackedLevelDescription());
     if (desc.empty()) desc = s(level->m_levelDesc);
-    add(out, FactTab::Level, "Descripcion", desc);
+    add(out, FactTab::Level, tx("Descripcion", "Description"), desc);
 
-    addNumber(out, FactTab::Level, "Objetos", level->m_objectCount.value(), true);
-    add(out, FactTab::Level, "Duracion", lengthName(level->m_levelLength));
-    addNumber(out, FactTab::Level, "Version del nivel", level->m_levelVersion, true);
+    addNumber(out, FactTab::Level, tx("Objetos", "Objects"), level->m_objectCount.value(), true);
+    add(out, FactTab::Level, tx("Duracion", "Length"), lengthName(level->m_levelLength));
+    addNumber(out, FactTab::Level, tx("Version del nivel", "Level version"), level->m_levelVersion, true);
 
     if (level->m_gameVersion > 0) {
         // robtop stores 2.0 as 20, 2.1 as 21… anything below 10 is a 1.x build.
@@ -211,106 +214,106 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
         std::string pretty = gv < 10
             ? fmt::format("1.{}", gv)
             : fmt::format("{}.{}", gv / 10, gv % 10);
-        add(out, FactTab::Level, "Version del juego", fmt::format("{} ({})", pretty, gv));
+        add(out, FactTab::Level, tx("Version del juego", "Game version"), fmt::format("{} ({})", pretty, gv));
     }
 
-    add(out, FactTab::Level, "Tiempo de edicion", formatDuration(level->m_workingTime));
-    add(out, FactTab::Level, "Tiempo de edicion (copia)", formatDuration(level->m_workingTime2));
+    add(out, FactTab::Level, tx("Tiempo de edicion", "Working time"), formatDuration(level->m_workingTime));
+    add(out, FactTab::Level, tx("Tiempo de edicion (copia)", "Working time (copy)"), formatDuration(level->m_workingTime2));
 
-    add(out, FactTab::Level, "Subido", s(level->m_uploadDate));
-    add(out, FactTab::Level, "Actualizado", s(level->m_updateDate));
+    add(out, FactTab::Level, tx("Subido", "Uploaded"), s(level->m_uploadDate));
+    add(out, FactTab::Level, tx("Actualizado", "Updated"), s(level->m_updateDate));
 
-    addFlag(out, FactTab::Level, "Dos jugadores", level->m_twoPlayerMode);
+    addFlag(out, FactTab::Level, tx("Dos jugadores", "Two player"), level->m_twoPlayerMode);
     addFlag(out, FactTab::Level, "Low detail", level->m_lowDetailMode);
-    addFlag(out, FactTab::Level, "No listado", level->m_unlisted);
-    addFlag(out, FactTab::Level, "Solo amigos", level->m_friendsOnly);
-    addFlag(out, FactTab::Level, "Favorito", level->m_levelFavorited);
-    addFlag(out, FactTab::Level, "Verificado", level->m_isVerifiedRaw);
-    addFlag(out, FactTab::Level, "Subido por ti", level->m_isUploaded);
+    addFlag(out, FactTab::Level, tx("No listado", "Unlisted"), level->m_unlisted);
+    addFlag(out, FactTab::Level, tx("Solo amigos", "Friends only"), level->m_friendsOnly);
+    addFlag(out, FactTab::Level, tx("Favorito", "Favorited"), level->m_levelFavorited);
+    addFlag(out, FactTab::Level, tx("Verificado", "Verified"), level->m_isVerifiedRaw);
+    addFlag(out, FactTab::Level, tx("Subido por ti", "Uploaded by you"), level->m_isUploaded);
     addFlag(out, FactTab::Level, "Editable", level->m_isEditable);
-    addFlag(out, FactTab::Level, "Objetos altos", level->m_highObjectsEnabled);
-    addFlag(out, FactTab::Level, "Objetos ilimitados", level->m_unlimitedObjectsEnabled);
+    addFlag(out, FactTab::Level, tx("Objetos altos", "High object"), level->m_highObjectsEnabled);
+    addFlag(out, FactTab::Level, tx("Objetos ilimitados", "Unlimited objects"), level->m_unlimitedObjectsEnabled);
 
     int password = level->m_password.value();
     if (password > 0) {
         // 1 means "free copy"; anything else is the 6 digit code with a leading 1.
-        add(out, FactTab::Level, "Contraseña",
-            password == 1 ? "Copia libre" : fmt::format("{}", password % 1000000), true);
+        add(out, FactTab::Level, tx("Contraseña", "Password"),
+            password == 1 ? tx("Copia libre", "Free copy") : fmt::format("{}", password % 1000000), true);
     }
 
-    addNumber(out, FactTab::Level, "Carpeta", level->m_levelFolder);
+    addNumber(out, FactTab::Level, tx("Carpeta", "Folder"), level->m_levelFolder);
     addNumber(out, FactTab::Level, "Daily ID", level->m_dailyID.value());
-    addFlag(out, FactTab::Level, "En gauntlet", level->m_gauntletLevel || level->m_gauntletLevelUnlocked);
-    addNumber(out, FactTab::Level, "Posicion en lista", level->m_listPosition);
+    addFlag(out, FactTab::Level, tx("En gauntlet", "In gauntlet"), level->m_gauntletLevel || level->m_gauntletLevelUnlocked);
+    addNumber(out, FactTab::Level, tx("Posicion en lista", "List position"), level->m_listPosition);
 
     if (level->m_songID > 0) {
         addAction(out, FactTab::Song, "Song ID", fmt::format("{}", level->m_songID),
                   FactAction::OpenSong, level->m_songID);
     } else {
-        addNumber(out, FactTab::Song, "Track oficial", level->m_audioTrack, true);
+        addNumber(out, FactTab::Song, tx("Track oficial", "Official track"), level->m_audioTrack, true);
     }
-    add(out, FactTab::Song, "Cancion", s(level->getSongName()));
-    add(out, FactTab::Song, "Archivo", s(level->getAudioFileName()));
-    addNumber(out, FactTab::Song, "Tamaño (KB)", level->m_songSize);
-    add(out, FactTab::Song, "Canciones extra", s(level->m_songIDs));
+    add(out, FactTab::Song, tx("Cancion", "Song"), s(level->getSongName()));
+    add(out, FactTab::Song, tx("Archivo", "File"), s(level->getAudioFileName()));
+    addNumber(out, FactTab::Song, tx("Tamaño (KB)", "Size (KB)"), level->m_songSize);
+    add(out, FactTab::Song, tx("Canciones extra", "Extra songs"), s(level->m_songIDs));
     add(out, FactTab::Song, "SFX", s(level->m_sfxIDs));
 
-    add(out, FactTab::Stats, "Dificultad", difficultyName(level), true);
-    addNumber(out, FactTab::Stats, "Estrellas", level->m_stars.value(), false, true);
-    addNumber(out, FactTab::Stats, "Estrellas pedidas", level->m_starsRequested);
-    add(out, FactTab::Stats, "Estado", featureName(level->m_featured, level->m_isEpic), true);
+    add(out, FactTab::Stats, tx("Dificultad", "Difficulty"), difficultyName(level), true);
+    addNumber(out, FactTab::Stats, tx("Estrellas", "Stars"), level->m_stars.value(), false, true);
+    addNumber(out, FactTab::Stats, tx("Estrellas pedidas", "Requested stars"), level->m_starsRequested);
+    add(out, FactTab::Stats, tx("Estado", "Status"), featureName(level->m_featured, level->m_isEpic), true);
 
-    addNumber(out, FactTab::Stats, "Descargas", level->m_downloads, true);
+    addNumber(out, FactTab::Stats, tx("Descargas", "Downloads"), level->m_downloads, true);
     addNumber(out, FactTab::Stats, "Likes", level->m_likes, true);
     addNumber(out, FactTab::Stats, "Dislikes", level->m_dislikes);
 
     int votes = level->m_likes + level->m_dislikes;
     if (votes > 0) {
         double ratio = 100.0 * static_cast<double>(level->m_likes) / static_cast<double>(votes);
-        add(out, FactTab::Stats, "Aprobacion", fmt::format("{:.1f}%", ratio));
+        add(out, FactTab::Stats, tx("Aprobacion", "Approval"), fmt::format("{:.1f}%", ratio));
     }
 
     if (level->m_coins > 0) {
-        add(out, FactTab::Stats, "Monedas",
+        add(out, FactTab::Stats, tx("Monedas", "Coins"),
             fmt::format("{} ({})", level->m_coins, coinStateName(level->m_coinsVerified.value())));
     }
-    addNumber(out, FactTab::Stats, "Monedas requeridas", level->m_requiredCoins);
+    addNumber(out, FactTab::Stats, tx("Monedas requeridas", "Required coins"), level->m_requiredCoins);
 
-    addNumber(out, FactTab::Stats, "Votos de dificultad", level->m_ratings);
-    addNumber(out, FactTab::Stats, "Suma de votos", level->m_ratingsSum);
-    addNumber(out, FactTab::Stats, "Votos de estrellas", level->m_starRatings);
-    addNumber(out, FactTab::Stats, "Suma de estrellas", level->m_starRatingsSum);
-    addNumber(out, FactTab::Stats, "Estrellas minimas", level->m_minStarRatings);
-    addNumber(out, FactTab::Stats, "Estrellas maximas", level->m_maxStarRatings);
-    addNumber(out, FactTab::Stats, "Votos de demon", level->m_demonVotes);
+    addNumber(out, FactTab::Stats, tx("Votos de dificultad", "Difficulty votes"), level->m_ratings);
+    addNumber(out, FactTab::Stats, tx("Suma de votos", "Vote sum"), level->m_ratingsSum);
+    addNumber(out, FactTab::Stats, tx("Votos de estrellas", "Star votes"), level->m_starRatings);
+    addNumber(out, FactTab::Stats, tx("Suma de estrellas", "Star sum"), level->m_starRatingsSum);
+    addNumber(out, FactTab::Stats, tx("Estrellas minimas", "Min stars"), level->m_minStarRatings);
+    addNumber(out, FactTab::Stats, tx("Estrellas maximas", "Max stars"), level->m_maxStarRatings);
+    addNumber(out, FactTab::Stats, tx("Votos de demon", "Demon votes"), level->m_demonVotes);
 
     if (level->m_ratings > 0) {
         double avgVote = static_cast<double>(level->m_ratingsSum) / level->m_ratings;
-        add(out, FactTab::Stats, "Voto medio de dificultad", fmt::format("{:.2f}", avgVote));
+        add(out, FactTab::Stats, tx("Voto medio de dificultad", "Avg difficulty vote"), fmt::format("{:.2f}", avgVote));
     }
 
-    addNumber(out, FactTab::Stats, "Rate sugerido", level->m_rateStars);
-    addFlag(out, FactTab::Stats, "Feature sugerido", level->m_rateFeature);
-    add(out, FactTab::Stats, "Sugerido por", s(level->m_rateUser));
+    addNumber(out, FactTab::Stats, tx("Rate sugerido", "Suggested rate"), level->m_rateStars);
+    addFlag(out, FactTab::Stats, tx("Feature sugerido", "Suggested feature"), level->m_rateFeature);
+    add(out, FactTab::Stats, tx("Sugerido por", "Suggested by"), s(level->m_rateUser));
 
     // personal records the game keeps per level. attempts, jumps and the two
     // best percentages are not here: levelstatspopup owns those, with charts.
-    addNumber(out, FactTab::Stats, "Clics", level->m_clicks.value());
-    add(out, FactTab::Stats, "Tiempo jugado", formatDuration(level->m_attemptTime.value()));
-    addNumber(out, FactTab::Stats, "Orbes obtenidos", level->m_orbCompletion.value());
+    addNumber(out, FactTab::Stats, tx("Clics", "Clicks"), level->m_clicks.value());
+    add(out, FactTab::Stats, tx("Tiempo jugado", "Time played"), formatDuration(level->m_attemptTime.value()));
+    addNumber(out, FactTab::Stats, tx("Orbes obtenidos", "Orbs earned"), level->m_orbCompletion.value());
 
     if (level->isPlatformer()) {
         if (level->m_bestTime > 0) {
-            add(out, FactTab::Stats, "Mejor tiempo",
+            add(out, FactTab::Stats, tx("Mejor tiempo", "Best time"),
                 fmt::format("{:.3f}s", static_cast<double>(level->m_bestTime) / 1000.0), true);
         }
-        addNumber(out, FactTab::Stats, "Mejores puntos", level->m_bestPoints);
+        addNumber(out, FactTab::Stats, tx("Mejores puntos", "Best points"), level->m_bestPoints);
     }
-    addFlag(out, FactTab::Stats, "Completado legitimo", level->m_isCompletionLegitimate);
+    addFlag(out, FactTab::Stats, tx("Completado legitimo", "Legitimate completion"), level->m_isCompletionLegitimate);
 
     if (auto const* tracked = ProgressTracker::get().find(levelID)) {
-        addNumber(out, FactTab::Stats, "Veces completado", tracked->completions);
-        add(out, FactTab::Stats, "Tiempo registrado",
+        addNumber(out, FactTab::Stats, tx("Veces completado", "Completions"), tracked->completions);
+        add(out, FactTab::Stats, tx("Tiempo registrado", "Tracked time"),
             formatDuration(tracked->playSeconds));
     }
 
@@ -319,7 +322,7 @@ std::vector<Fact> collectFacts(GJGameLevel* level) {
     addNumber(out, FactTab::Raw, "Level rev", level->m_levelRev);
     addNumber(out, FactTab::Raw, "Level index", level->m_levelIndex);
     addNumber(out, FactTab::Raw, "Timestamp", level->m_timestamp);
-    addNumber(out, FactTab::Raw, "Tipo de nivel", static_cast<int>(level->m_levelType), true);
+    addNumber(out, FactTab::Raw, tx("Tipo de nivel", "Level type"), static_cast<int>(level->m_levelType), true);
     addNumber(out, FactTab::Raw, "M_ID", level->m_M_ID);
     addNumber(out, FactTab::Raw, "CHK", level->m_chk);
     add(out, FactTab::Raw, "Capacity string", s(level->m_capacityString));

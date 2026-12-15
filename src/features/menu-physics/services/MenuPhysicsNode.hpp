@@ -11,6 +11,7 @@ public:
     static MenuPhysicsNode* create();
 
     void detach();
+    bool isDetaching() const { return m_detaching; }
 
 protected:
     bool init() override;

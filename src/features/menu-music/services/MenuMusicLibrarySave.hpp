@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 
@@ -27,6 +28,8 @@ struct MusicLibrarySnapshot {
     // one distinct failed read; callers increment it for every new failure.
     std::uint64_t loadFailureGeneration = 0;
 };
+
+std::string serializeMusicLibrary(MusicLibrarySnapshot const& snapshot);
 
 class MenuMusicLibrarySaveQueue {
 public:

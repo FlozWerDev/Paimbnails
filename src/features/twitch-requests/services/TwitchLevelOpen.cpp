@@ -5,6 +5,7 @@
 #include "../TwitchRequestManager.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../transitions/services/TransitionManager.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
@@ -20,6 +21,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 bool g_opening = false;
 uint64_t g_openGeneration = 0;
@@ -44,7 +47,7 @@ void pushLevelInfo(GJGameLevel* level, bool replaceScene, int64_t entryID) {
     auto* layer = paimon::compat::createLevelInfoLayer(level, false);
     if (!layer) {
         g_currentEntryID = previousEntryID;
-        PaimonNotify::show("No se pudo abrir el nivel", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudo abrir el nivel", "Could not open the level"), NotificationIcon::Error);
         return;
     }
     if (entryID > 0) {
@@ -81,13 +84,13 @@ void beginOpen(int levelID, bool replaceScene, int64_t entryID) {
     }
 
     g_opening = true;
-    PaimonNotify::show("Buscando el nivel...", NotificationIcon::Loading);
+    PaimonNotify::show(tx("Buscando el nivel...", "Searching for level..."), NotificationIcon::Loading);
     TwitchLevelBriefCache::get().fetch(levelID, [replaceScene, entryID, generation](GJGameLevel* level) {
         if (generation != g_openGeneration) return;
         g_opening = false;
         if (paimon::isRuntimeShuttingDown()) return;
         if (!level) {
-            PaimonNotify::show("Ese nivel ya no existe", NotificationIcon::Error);
+            PaimonNotify::show(tx("Ese nivel ya no existe", "That level no longer exists"), NotificationIcon::Error);
             return;
         }
         pushLevelInfo(level, replaceScene, entryID);
@@ -102,7 +105,7 @@ void beginOpen(int levelID, bool replaceScene, int64_t entryID) {
         if (g_opening) {
             ++g_openGeneration;
             g_opening = false;
-            PaimonNotify::show("No se pudo abrir el nivel a tiempo", NotificationIcon::Warning);
+            PaimonNotify::show(tx("No se pudo abrir el nivel a tiempo", "Could not open the level in time"), NotificationIcon::Warning);
         }
     });
 }

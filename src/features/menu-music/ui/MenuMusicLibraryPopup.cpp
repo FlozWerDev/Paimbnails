@@ -14,6 +14,7 @@
 #include "../../../utils/TextureBudget.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../ui/PaimonUI.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -57,14 +58,14 @@ namespace {
     bool isTrackAvailable(const MusicTrack& track) {
         std::error_code ec;
         return !track.audioPath.empty()
-            && std::filesystem::is_regular_file(track.audioPath, ec) && !ec;
+            && std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(track.audioPath), ec) && !ec;
     }
 
     int geometryDashSongId(const MusicTrack& track) {
         if (track.source != TrackSource::GeometryDash) return 0;
 
         auto stem = paimon::paths::toUtf8(
-            std::filesystem::path(track.audioPath).stem());
+            paimon::assets::pathFromUtf8(track.audioPath).stem());
         if (auto songId = parseNewgroundsSongId(stem); songId > 0) return songId;
 
         constexpr std::string_view prefix = "gd_";
@@ -82,14 +83,14 @@ namespace {
     std::string coverPathForTrack(const MusicTrack& track) {
         std::error_code ec;
         if (!track.coverPath.empty()
-            && std::filesystem::is_regular_file(track.coverPath, ec) && !ec) {
+            && std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(track.coverPath), ec) && !ec) {
             return track.coverPath;
         }
 
         const int songId = geometryDashSongId(track);
         if (songId <= 0) return {};
 
-        auto covers = SongCoverCache::get().getCachedCoverPaths(songId);
+        auto covers = SongCoverCache::get().peekCachedCoverPaths(songId);
         return covers.empty() ? std::string{} : covers.front();
     }
 
@@ -487,6 +488,12 @@ cocos2d::CCNode* MenuMusicLibraryPopup::buildTrackCard(
 
     LazySprite* pendingCover = nullptr;
     auto coverPath = coverPathForTrack(*track);
+    if (coverPath.empty() && gdSongId > 0 && m_coverLookupRequested.insert(gdSongId).second) {
+        WeakRef<MenuMusicLibraryPopup> weak = this;
+        SongCoverCache::get().requestCachedCoversAsync(gdSongId, [weak](std::vector<std::string> const&, bool) {
+            if (auto self = weak.lock()) self->rebuildList();
+        });
+    }
     if (!coverPath.empty()) {
         if (auto* cover = LazySprite::create({1.f, 1.f}, false)) {
             const float inset = 3.f;
@@ -729,7 +736,9 @@ void MenuMusicLibraryPopup::onDownloadTrack(CCObject* sender) {
 
 #if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
     Notification::create(
-        "Re-descargar desde URL (yt-dlp) solo esta disponible en PC.",
+        paimon::loc::tx(
+            "Re-descargar desde URL (yt-dlp) solo esta disponible en PC.",
+            "Re-downloading from URL (yt-dlp) is only available on PC."),
         NotificationIcon::Warning, 3.5f)->show();
     return;
 #endif
@@ -862,10 +871,13 @@ void MenuMusicLibraryPopup::onImportFolder(CCObject*) {
 }
 
 void MenuMusicLibraryPopup::onSyncGeometryDash(CCObject*) {
-    const auto added = MenuMusicLibrary::get().syncDownloadedSongs();
-    Notification::create(
-        fmt::format("Synced {} Geometry Dash song{}.", added, added == 1 ? "" : "s"),
-        added ? NotificationIcon::Success : NotificationIcon::Info)->show();
+    auto& library = MenuMusicLibrary::get();
+    library.syncDownloadedSongsAsync();
+    if (library.isSyncingDownloadedSongs()) {
+        Notification::create("Syncing Geometry Dash songs...", NotificationIcon::Info)->show();
+    } else {
+        Notification::create("Library is already up to date.", NotificationIcon::Info)->show();
+    }
 }
 
 void MenuMusicLibraryPopup::onCycleSort(CCObject*) {

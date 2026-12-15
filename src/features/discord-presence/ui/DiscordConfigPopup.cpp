@@ -296,14 +296,14 @@ void uploadToCatbox(std::vector<uint8_t> const& data, std::string const& filenam
         WebHelper::dispatch(std::move(req2), "POST", "https://0x0.st",
             [sharedCb, extractError](geode::utils::web::WebResponse res) mutable {
                 if (!res.ok()) {
-                    if (sharedCb && *sharedCb) (*sharedCb)(false, extractError(res) + " (catbox + fallback fallaron)");
+                    if (sharedCb && *sharedCb) (*sharedCb)(false, extractError(res) + paimon::loc::tx(" (catbox + fallback fallaron)", " (catbox + fallback failed)"));
                     return;
                 }
                 std::string url = res.string().unwrapOr("");
                 while (!url.empty() && std::isspace(static_cast<unsigned char>(url.front()))) url.erase(url.begin());
                 while (!url.empty() && std::isspace(static_cast<unsigned char>(url.back()))) url.pop_back();
                 if (url.rfind("https://", 0) != 0) {
-                    if (sharedCb && *sharedCb) (*sharedCb)(false, url.empty() ? "Respuesta vacia del fallback (0x0.st)" : url);
+                    if (sharedCb && *sharedCb) (*sharedCb)(false, url.empty() ? paimon::loc::tx("Respuesta vacia del fallback (0x0.st)", "Empty fallback response (0x0.st)") : url);
                     return;
                 }
                 if (sharedCb && *sharedCb) (*sharedCb)(true, url);

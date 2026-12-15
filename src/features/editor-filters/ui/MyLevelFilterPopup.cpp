@@ -804,6 +804,7 @@ void MyLevelFilterPopup::rebuildPreviewList() {
     m_previewPage = std::clamp(m_previewPage, 0, maxPage);
 
     if (kept.empty()) {
+        if (m_previewViewport && m_previewViewport->getParent()) m_previewViewport->removeFromParent();
         m_previewViewport = CCNode::create();
     m_previewViewport->setAnchorPoint({0.f, 0.f});
     m_previewViewport->setContentSize({kListW, kListH});

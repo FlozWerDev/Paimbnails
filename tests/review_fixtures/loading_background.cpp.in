@@ -5,7 +5,11 @@
 namespace geode::prelude {}
 namespace paimon {
     int mainThreadCaptures = 0;
+    int menuAssetPreloads = 0;
     void captureMainThread() { ++mainThreadCaptures; }
+    namespace preload {
+        void preloadMenuAssets() { ++menuAssetPreloads; }
+    }
 }
 
 struct LoadingLayer {

@@ -28,6 +28,7 @@ public:
     struct UserRoleFlags {
         bool isMod = false;
         bool isAdmin = false;
+        bool isDev = false;
         bool isVip = false;
         bool isHelper = false;
         bool isIdea = false;
@@ -38,6 +39,7 @@ public:
     struct RoleDirectory {
         std::vector<std::string> admin;
         std::vector<std::string> mod;
+        std::vector<std::string> dev;
         std::vector<std::string> vip;
         std::vector<std::string> helper;
         std::vector<std::string> idea;
@@ -347,6 +349,9 @@ private:
 
     std::unordered_map<int, ManifestEntry> m_manifestCache;
     std::mutex m_manifestMutex;
+    // disk parse finishes off the main thread. saves wait so they cannot
+    // replace manifest_cache.json with the still-empty in-memory map.
+    std::atomic<bool> m_manifestDiskReady{false};
     static constexpr size_t MAX_MANIFEST_ENTRIES = 5000;
     static constexpr int64_t MANIFEST_ENTRY_TTL = 48 * 60 * 60;
     std::shared_ptr<std::atomic<bool>> m_callbackGate;

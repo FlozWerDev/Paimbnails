@@ -185,6 +185,6 @@ std::string generateBlockId();
 // scripts, settings and manifest metadata. `base` (optional) supplies the fields the
 // code does not carry (assets, workspace, ids) so blocks keep their canvas positions.
 std::string formatPaiLang(PmodDocument const& doc, bool spanish = true);
-PmodParseResult parsePaiLang(std::string_view source, PmodDocument const* base = nullptr);
+PmodParseResult parsePaiLang(std::string_view source, PmodDocument const* base = nullptr, bool spanish = true);
 
 } // namespace paimon::mods

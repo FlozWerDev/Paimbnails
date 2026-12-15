@@ -169,25 +169,25 @@ void setEnabled(Module const& mod, bool enabled) {
         enabled = true;
     }
 
-    // hot-path caches (cell height, video quality, …) snapshot settings, so any
-    // module flip has to invalidate them or the change lands only on restart.
-    settings::internal::invalidateSettingsCache();
-
     switch (mod.backing) {
         case Backing::Setting:
             if (geodeMod->hasSetting(mod.key)) {
                 geodeMod->setSettingValue<bool>(mod.key, enabled);
             }
-            return;
+            break;
         case Backing::Saved:
             geodeMod->setSavedValue<bool>(mod.key, enabled);
-            return;
+            break;
         case Backing::Custom: {
             auto it = accessors().find(mod.id);
             if (it != accessors().end() && it->second.set) it->second.set(enabled);
-            return;
+            break;
         }
     }
+
+    // hot-path caches (cell height, video quality, …) snapshot settings, so any
+    // module flip has to invalidate them after the write lands.
+    settings::internal::invalidateSettingsCache();
 }
 
 void setEnabled(std::string_view id, bool enabled) {

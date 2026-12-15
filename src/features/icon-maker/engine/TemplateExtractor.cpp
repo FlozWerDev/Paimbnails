@@ -3,6 +3,7 @@
 #include "../data/IconAnatomy.hpp"
 #include "../../texture-studio/data/GdResourcesLocator.hpp"
 #include "../../texture-studio/data/SpritesheetReader.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <fmt/format.h>
 
@@ -49,7 +50,9 @@ geode::Result<SheetPick> pickSheet(std::string const& base) {
             return Ok(std::move(pick));
         }
     }
-    return Err("No se encontro la hoja de '{}' en los recursos de GD", base);
+    return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+        "No se encontro la hoja de '{}' en los recursos de GD",
+        "Could not find spritesheet '{}' in GD resources")), base));
 }
 
 // embed `logical` centered into a canvassize square, upscaling low-quality
@@ -106,18 +109,29 @@ geode::Result<std::vector<TemplateFrame>> TemplateExtractor::extract(
     }
 
     if (out.empty()) {
-        return Err("La hoja de '{}' no tiene frames utilizables", base);
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "La hoja de '{}' no tiene frames utilizables",
+            "Spritesheet '{}' has no usable frames")), base));
     }
     return Ok(std::move(out));
 }
 
 geode::Result<ts::ImageBuffer> TemplateExtractor::extractFrame(
         IconType type, int iconId, std::string_view suffix, int canvasSize) {
-    GEODE_UNWRAP_INTO(auto frames, extract(type, iconId, canvasSize));
-    for (auto& frame : frames) {
-        if (frame.suffix == suffix) return Ok(std::move(frame.pixels));
+    auto base = sheetBase(type, iconId);
+    GEODE_UNWRAP_INTO(auto pick, pickSheet(base));
+    GEODE_UNWRAP_INTO(auto sheet, ts::SpritesheetReader::loadFromPaths(pick.plist, pick.png));
+    for (auto const& frame : sheet.frames) {
+        auto const& name = frame.info.name;
+        if (name.size() <= base.size() + 4 || name.rfind(base, 0) != 0) continue;
+        std::string frameSuffix = name.substr(base.size(), name.size() - base.size() - 4);
+        if (frameSuffix != suffix) continue;
+        auto logical = ts::SpritesheetReader::composeLogicalFrame(frame.pixels, frame.info);
+        return Ok(embedCentered(std::move(logical), pick.upscale, canvasSize));
     }
-    return Err("Frame '{}' no encontrado en {}", suffix, sheetBase(type, iconId));
+    return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+        "Frame '{}' no encontrado en {}",
+        "Frame '{}' not found in {}")), suffix, base));
 }
 
 }  // namespace paimon::icon_maker

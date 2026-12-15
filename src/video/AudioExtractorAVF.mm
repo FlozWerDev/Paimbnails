@@ -102,6 +102,7 @@ AudioPcm extractAudioToPcm(const std::string& videoPath) {
             return {};
         }
 
+        constexpr size_t kMaxPcmBytes = 256ull * 1024 * 1024;
         pcm.reserve(1u << 20);
         while (true) {
             CMSampleBufferRef sb = [output copyNextSampleBuffer];
@@ -112,6 +113,11 @@ AudioPcm extractAudioToPcm(const std::string& videoPath) {
                 size_t len = CMBlockBufferGetDataLength(block);
                 if (len > 0) {
                     size_t oldSize = pcm.size();
+                    if (oldSize + len > kMaxPcmBytes) {
+                        geode::log::warn("[AudioExtract] PCM track exceeded 256 MB; truncating");
+                        CFRelease(sb);
+                        break;
+                    }
                     pcm.resize(oldSize + len);
                     if (CMBlockBufferCopyDataBytes(block, 0, len, pcm.data() + oldSize) != kCMBlockBufferNoErr) {
                         pcm.resize(oldSize);

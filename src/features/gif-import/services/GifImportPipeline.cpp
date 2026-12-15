@@ -17,6 +17,10 @@
 #include "GifVertXVectorizer.hpp"
 #include "ImageWatermark.hpp"
 
+#ifdef PAIM_USE_GEODE
+#include "../../../utils/Localization.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -36,10 +40,40 @@ namespace paimon::gifimport {
 
 namespace {
 
+bool isSpanishLoc() {
+#ifdef PAIM_USE_GEODE
+    return paimon::loc::isSpanish();
+#else
+    return false;
+#endif
+}
+
+char const* tx(char const* es, char const* en) {
+    return isSpanishLoc() ? es : en;
+}
+
+} // namespace
+
+namespace {
+
 constexpr std::size_t kPlaybackTriggerLimit = 512;
 constexpr std::size_t kTriggerRuntimeWeight = 8;
 constexpr float kPaintReviewGate = 95.f;
 constexpr float kRenderQualityTarget = 97.f;
+
+thread_local std::atomic<bool> const* t_activeCancel = nullptr;
+
+bool isBuildCancelled() {
+    return t_activeCancel && t_activeCancel->load(std::memory_order_relaxed);
+}
+
+struct BuildCancelScope {
+    std::atomic<bool> const* previous = nullptr;
+    explicit BuildCancelScope(std::atomic<bool> const* cancel) : previous(t_activeCancel) {
+        t_activeCancel = cancel;
+    }
+    ~BuildCancelScope() { t_activeCancel = previous; }
+};
 
 using StageProgress = std::function<void(BuildStage, float)>;
 
@@ -2378,6 +2412,7 @@ BuildResult buildAt(
     bool allowTrim = true,
     AbsoluteReference const* absoluteReference = nullptr
 ) {
+    if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
     report(progress, BuildStage::Preparing, 0.f);
     int width = dimension;
     int height = dimension;
@@ -2391,8 +2426,11 @@ BuildResult buildAt(
 
     auto selected = selectFrames(source, frameLimit);
     report(progress, BuildStage::Preparing, 0.08f);
+    if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
     auto const masks = backgroundMasks(source, selected, options);
+    if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
     auto reduced = reduceFrames(source, selected, masks, width, height, options);
+    if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
     report(progress, BuildStage::Resizing, 0.28f);
 
     if (usesGradientMesh(options.mode)) {
@@ -2420,7 +2458,8 @@ BuildResult buildAt(
         report(progress, BuildStage::Geometry, 0.55f);
         auto vx = buildVertXGeometry(vxInput);
         if (vx.patches.empty()) {
-            return {{}, "El GIF quedo completamente transparente con estos ajustes."};
+            return {{}, tx("El GIF quedo completamente transparente con estos ajustes.",
+                           "The GIF became completely transparent with these settings.")};
         }
 
         ImportPlan plan;
@@ -2468,14 +2507,16 @@ BuildResult buildAt(
     auto palette = buildPalette(
         source, selected, masks, options, paletteRequest, width, height,
         usesPaintGeometry(options.mode));
-    if (palette.empty()) return {{}, "El GIF quedo completamente transparente con estos ajustes."};
+    if (palette.empty()) return {{}, tx("El GIF quedo completamente transparente con estos ajustes.",
+                                      "The GIF became completely transparent with these settings.")};
     report(progress, BuildStage::Palette, 0.4f);
     // dithered uses the reduced copy; plain decides from the original.
     auto frames = options.dither
         ? quantize(reduced, palette, width, height, true)
         : quantizeFromSource(
               source, selected, masks, palette, width, height, options);
-    if (frames.empty()) return {{}, "No quedaron frames validos despues de procesar el GIF."};
+    if (frames.empty()) return {{}, tx("No quedaron frames validos despues de procesar el GIF.",
+                                     "No valid frames remained after processing the GIF.")};
     report(progress, BuildStage::Geometry, 0.5f);
     if (options.mode != ImportMode::Blur) {
         mergeFaintSpecks(frames, palette, width, height,
@@ -2981,13 +3022,12 @@ BuildResult buildRenderPlan(
     AbsoluteReference absolute = makeAbsoluteReference(
         source, options, frameLimit, options.maxDimension);
 
-    // independent passes in parallel; ordered pick after.
-    std::vector<BuildResult> results(static_cast<std::size_t>(passes));
+    // evaluate passes sequentially so only the current candidate and the best
+    // plan stay in memory; each buildAt still parallelizes internally.
     std::vector<std::atomic<float>> shares(static_cast<std::size_t>(passes));
     std::atomic<int> done{0};
     std::mutex reporting;
     float published = 0.f;
-    // the bar never goes back: summed under lock.
     auto publish = [&] {
         if (!progress) return;
         std::lock_guard<std::mutex> lock(reporting);
@@ -3000,7 +3040,11 @@ BuildResult buildRenderPlan(
             BuildStage::Refining, value, done.load(std::memory_order_relaxed), passes});
     };
 
-    parallelFor(static_cast<std::size_t>(passes), [&](std::size_t index) {
+    ImportPlan best;
+    bool hasBest = false;
+    int attempted = 0;
+    for (std::size_t index = 0; index < static_cast<std::size_t>(passes); ++index) {
+        if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
         int const dimension = dimensions[index];
         auto share = [&, index](BuildStage, float value) {
             if (value <= shares[index].load(std::memory_order_relaxed)) return;
@@ -3009,6 +3053,7 @@ BuildResult buildRenderPlan(
         };
         auto result = buildAt(source, options, dimension, frameLimit, true, share, preview,
             true, &absolute);
+        if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
         if (result && result.plan.geometrySimilarity < kPaintReviewGate) {
             auto plain = buildAt(source, options, dimension, frameLimit, false, share, preview,
                 true, &absolute);
@@ -3021,19 +3066,8 @@ BuildResult buildRenderPlan(
         shares[index].store(1.f, std::memory_order_relaxed);
         done.fetch_add(1, std::memory_order_relaxed);
         publish();
-        results[index] = std::move(result);
-    });
-
-    ImportPlan best;
-    bool hasBest = false;
-    int attempted = 0;
-    for (auto& result : results) {
         ++attempted;
-        if (!result) {
-            finishProgress(progress, attempted, passes);
-            return std::move(result);
-        }
-        if (!planFits(result.plan, options)) continue;
+        if (!result || !planFits(result.plan, options)) continue;
         if (!hasBest || betterRenderPlan(result.plan, best, softLimit)) {
             best = std::move(result.plan);
             hasBest = true;
@@ -3042,7 +3076,8 @@ BuildResult buildRenderPlan(
 
     finishProgress(progress, attempted, passes);
     if (!hasBest) {
-        return {{}, "Render no encontro un resultado que entre en el presupuesto."};
+        return {{}, tx("Render no encontro un resultado que entre en el presupuesto.",
+                       "Render could not find a result that fits within the budget.")};
     }
     best.renderPasses = attempted;
     best.strategy = "render/" + best.strategy;
@@ -3081,6 +3116,7 @@ BuildResult buildRegularPlan(
 
     constexpr int attempts = 32;
     for (int attempt = 0; attempt < attempts; ++attempt) {
+        if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
         float const start = attempt == 0
             ? 0.01f
             : 0.75f + 0.23f * (attempt - 1) / (attempts - 1);
@@ -3093,6 +3129,7 @@ BuildResult buildRegularPlan(
             finishProgress(progress);
             return result;
         }
+        if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
         result.plan.requestedDimension = options.maxDimension;
         // reusing moving shapes can save the requested size before any fallback.
         if (allowMotion && !planFits(result.plan, options)) {
@@ -3168,10 +3205,16 @@ BuildResult buildRegularPlan(
                 continue;
             }
             finishProgress(progress);
-            return {{}, "No cabe a " + std::to_string(dimension) +
-                " px con el presupuesto de " + std::to_string(options.objectBudget) +
-                " objetos y los limites de animacion. Aumenta Presupuesto, "
-                "baja Resolucion o elige Auto."};
+            if (isSpanishLoc()) {
+                return {{}, "No cabe a " + std::to_string(dimension) +
+                    " px con el presupuesto de " + std::to_string(options.objectBudget) +
+                    " objetos y los limites de animacion. Aumenta Presupuesto, "
+                    "baja Resolucion o elige Auto."};
+            }
+            return {{}, "Does not fit at " + std::to_string(dimension) +
+                " px with a budget of " + std::to_string(options.objectBudget) +
+                " objects and the animation limits. Increase Budget, "
+                "lower Resolution, or choose Auto."};
         }
 
         if (dimension > options.minDimension) {
@@ -3199,7 +3242,8 @@ BuildResult buildRegularPlan(
     }
     finishProgress(progress);
     if (hasBest) return {std::move(best), {}};
-    return {{}, "No cabe en el presupuesto ni con la resolucion y frames minimos."};
+    return {{}, tx("No cabe en el presupuesto ni con la resolucion y frames minimos.",
+                   "Does not fit in the budget even at minimum resolution and frames.")};
 }
 
 // rebuild at the same sampling rate, including frames merged after quantization.
@@ -3238,22 +3282,28 @@ BuildResult buildPlan(
     SourceAnimation const& source,
     Options const& rawOptions,
     BuildProgressCallback progress,
-    BuildPreviewCallback preview
+    BuildPreviewCallback preview,
+    std::atomic<bool> const* cancel
 ) {
+    BuildCancelScope cancelScope(cancel);
     if (progress) progress({BuildStage::Preparing, 0.f, 0, 0});
+    if (isBuildCancelled()) return {{}, tx("Importacion cancelada.", "Import cancelled.")};
     if (source.width <= 0 || source.height <= 0 || source.frames.empty()) {
         finishProgress(progress);
-        return {{}, "El GIF no contiene una animacion valida."};
+        return {{}, tx("El GIF no contiene una animacion valida.",
+                       "The GIF does not contain a valid animation.")};
     }
     if (source.width > 4096 || source.height > 4096) {
         finishProgress(progress);
-        return {{}, "El GIF supera el limite de 4096 px por lado."};
+        return {{}, tx("El GIF supera el limite de 4096 px por lado.",
+                       "The GIF exceeds the 4096 px per side limit.")};
     }
     std::size_t const expected = static_cast<std::size_t>(source.width) * source.height * 4;
     for (auto const& frame : source.frames) {
         if (frame.rgba.size() < expected) {
             finishProgress(progress);
-            return {{}, "Uno de los frames del GIF esta incompleto."};
+            return {{}, tx("Uno de los frames del GIF esta incompleto.",
+                           "One of the GIF frames is incomplete.")};
         }
     }
 
@@ -3281,20 +3331,25 @@ BuildResult buildPlan(
                 }
             };
             if (options.softStamps.size() != 7) {
-                missing = "biblioteca vacia (toolbox no disponible)";
+                missing = tx("biblioteca vacia (toolbox no disponible)", "empty library (toolbox unavailable)");
             } else if (options.mode == ImportMode::Blur) {
                 if (options.softStamps[0].objectId > 0) flag(0, "0/radial");
                 else {
-                    flag(3, "3/cuarto-sup-izq"); flag(4, "4/cuarto-sup-der");
-                    flag(5, "5/cuarto-inf-der"); flag(6, "6/cuarto-inf-izq");
+                    flag(3, tx("3/cuarto-sup-izq", "3/quarter-top-left"));
+                    flag(4, tx("4/cuarto-sup-der", "4/quarter-top-right"));
+                    flag(5, tx("5/cuarto-inf-der", "5/quarter-bottom-right"));
+                    flag(6, tx("6/cuarto-inf-izq", "6/quarter-bottom-left"));
                 }
             } else {
-                flag(1, "1/rampa-desc"); flag(2, "2/rampa-asc");
+                flag(1, tx("1/rampa-desc", "1/ramp-desc"));
+                flag(2, tx("2/rampa-asc", "2/ramp-asc"));
             }
             char detail[256];
             std::snprintf(detail, sizeof(detail),
-                " (errores nativos radial=%.4f vertical=%.4f cuartos=%.4f; "
-                "ver 'Native soft shapes' en el log)",
+                tx(" (errores nativos radial=%.4f vertical=%.4f cuartos=%.4f; "
+                   "ver 'Native soft shapes' en el log)",
+                   " (native errors radial=%.4f vertical=%.4f quarters=%.4f; "
+                   "see 'Native soft shapes' in log)"),
                 options.softMatchErrors[0], options.softMatchErrors[1],
                 options.softMatchErrors[2]);
             finishProgress(progress);
@@ -3302,15 +3357,18 @@ BuildResult buildPlan(
                 options.softStamps.size() == 7 &&
                 (options.softStamps[1].analyticFallback || options.softStamps[2].analyticFallback)) {
                 // spare 3637 stretched to span x 1 paints discs, not ramps.
-                return {{}, "El modo " +
-                    std::string(options.mode == ImportMode::VertX ? "VertX" : "Vert") +
-                    " necesita rampas nativas (slots 1/2): esta instalacion "
-                    "solo ofrece el repuesto analitico" + std::string(detail)};
+                char const* modeName = options.mode == ImportMode::VertX ? "VertX" : "Vert";
+                return {{}, std::string(tx("El modo ", "Mode ")) + modeName +
+                    tx(" necesita rampas nativas (slots 1/2): esta instalacion "
+                       "solo ofrece el repuesto analitico",
+                       " needs native ramps (slots 1/2): this installation "
+                       "only provides the analytic fallback") + std::string(detail)};
             }
-            return {{}, "No se encontro ni glow/gradiente nativo ni repuesto para el modo " +
-                std::string(options.mode == ImportMode::Blur ? "Blur"
-                    : options.mode == ImportMode::VertX ? "VertX" : "Vert") +
-                ": faltan " + missing + detail};
+            char const* modeName = options.mode == ImportMode::Blur ? "Blur"
+                : options.mode == ImportMode::VertX ? "VertX" : "Vert";
+            return {{}, std::string(tx("No se encontro ni glow/gradiente nativo ni repuesto para el modo ",
+                                       "Neither native glow/gradient nor fallback was found for mode ")) +
+                modeName + tx(": faltan ", ": missing ") + missing + detail};
         }
     }
     int frameLimit = std::min(options.maxFrames, static_cast<int>(source.frames.size()));

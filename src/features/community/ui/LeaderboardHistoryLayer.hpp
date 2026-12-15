@@ -31,7 +31,9 @@ protected:
     void updatePageButtons();
 
     void loadLevelsFinished(cocos2d::CCArray* levels, char const* key) override;
+    void loadLevelsFinished(cocos2d::CCArray* levels, char const* key, int) override;
     void loadLevelsFailed(char const* key) override;
+    void loadLevelsFailed(char const* key, int) override;
     void setupPageInfo(std::string, char const*) override;
 
     PaimonLoadingOverlay* m_loadingSpinner = nullptr;

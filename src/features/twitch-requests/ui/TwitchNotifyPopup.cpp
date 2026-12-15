@@ -4,6 +4,7 @@
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/ScissorClipNode.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
@@ -23,6 +24,8 @@ namespace ui = paimon::ui;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr float kPopupWidth = 420.f;
 constexpr float kPopupHeight = 300.f;
@@ -75,13 +78,17 @@ TwitchNotifyPopup* TwitchNotifyPopup::create() {
 
 bool TwitchNotifyPopup::init() {
     if (!PaimonPopup::init(kPopupWidth, kPopupHeight)) return false;
-    setTitle("Avisos en juego");
+    setTitle(tx("Avisos en juego", "In-Game Alerts"));
     addCorners();
-    addInfoButton("Avisos en juego",
-        "Muestra una tarjeta flotante dentro de Geometry Dash cuando llega un pedido.\n\n"
+    addInfoButton(tx("Avisos en juego", "In-Game Alerts"),
+        tx("Muestra una tarjeta flotante dentro de Geometry Dash cuando llega un pedido.\n\n"
         "La <cy>vista previa</c> imita tu pantalla real: esquina, tamaño y duracion. "
         "<cg>Probar aviso</c> lanza una tarjeta de ejemplo encima del juego.\n\n"
-        "Esto es independiente de los avisos visuales dentro de OBS.");
+        "Esto es independiente de los avisos visuales dentro de OBS.",
+        "Shows a floating card inside Geometry Dash when a request arrives.\n\n"
+        "The <cy>preview</c> mirrors your real screen: corner, size, and duration. "
+        "<cg>Test alert</c> spawns a sample card over the game.\n\n"
+        "This is separate from visual alerts inside OBS."));
     paimon::markDynamicPopup(this);
 
     m_config = notifyConfig();
@@ -143,7 +150,7 @@ void TwitchNotifyPopup::buildPreview(CCPoint origin, CCSize size) {
     float const textLeft = screenWidth + 16.f;
     float const textWidth = std::max(60.f, size.width - textLeft - 10.f);
 
-    auto* caption = CCLabelBMFont::create("Vista previa", "bigFont.fnt");
+    auto* caption = CCLabelBMFont::create(tx("Vista previa", "Preview"), "bigFont.fnt");
     caption->setAnchorPoint({0.f, 0.5f});
     caption->setScale(0.42f);
     caption->setPosition({textLeft, size.height - 12.f});
@@ -166,7 +173,7 @@ void TwitchNotifyPopup::buildPreview(CCPoint origin, CCSize size) {
     menu->setTouchPriority(childTouchPrio());
     panel->addChild(menu, 5);
 
-    if (auto* button = ui::makeButton("Probar aviso", [this] { this->onTest(); },
+    if (auto* button = ui::makeButton(tx("Probar aviso", "Test alert"), [this] { this->onTest(); },
             ui::Btn::Green, std::min(textWidth, 160.f), 0.58f)) {
         button->setPosition({textLeft + textWidth / 2.f, 16.f});
         menu->addChild(button);
@@ -178,11 +185,11 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
 
     std::vector<CCNode*> items;
 
-    items.push_back(kit::makeCard(size.width, "Aviso de request nuevo", kAccent, {
+    items.push_back(kit::makeCard(size.width, tx("Aviso de request nuevo", "New Request Alert"), kAccent, {
         kit::makeHeroToggle(
             innerW,
-            "Avisar en pantalla",
-            "Cuando tu chat pide un nivel, estes donde estes.",
+            tx("Avisar en pantalla", "Show on screen"),
+            tx("Cuando tu chat pide un nivel, estes donde estes.", "When your chat requests a level, wherever you are."),
             m_config.enabled,
             [this](bool value) {
                 this->apply([value](NotifyConfig& config) { config.enabled = value; },
@@ -191,7 +198,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeToggleRow(
             innerW,
-            "Tambien con esta lista abierta", "Aqui la cola ya se ve sola.",
+            tx("Tambien con esta lista abierta", "Also with this list open"), tx("Aqui la cola ya se ve sola.", "Here the queue is already visible."),
             m_config.overLayer,
             [this](bool value) {
                 this->apply([value](NotifyConfig& config) { config.overLayer = value; },
@@ -200,10 +207,10 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
     }));
 
-    items.push_back(kit::makeCard(size.width, "Donde sale", {115, 215, 255}, {
+    items.push_back(kit::makeCard(size.width, tx("Donde sale", "Position"), {115, 215, 255}, {
         kit::makeSelectRow(
             innerW,
-            "Sitio", "Las nueve esquinas y lados de la pantalla.",
+            tx("Sitio", "Corner"), tx("Las nueve esquinas y lados de la pantalla.", "The nine corners and edges of the screen."),
             notifySpotNames(), static_cast<int>(m_config.spot),
             [this](int index) {
                 this->apply([index](NotifyConfig& config) {
@@ -214,7 +221,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeSliderRow(
             innerW,
-            "Ajuste horizontal", "Mueve la tarjeta sin cambiar de esquina.",
+            tx("Ajuste horizontal", "Horizontal offset"), tx("Mueve la tarjeta sin cambiar de esquina.", "Moves the card without changing corner."),
             m_config.offsetX, -kNotifyMaxOffsetX, kNotifyMaxOffsetX,
             [](double value) { return fmt::format("{:+.0f} px", value); },
             [this](double value) {
@@ -225,7 +232,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeSliderRow(
             innerW,
-            "Ajuste vertical", "",
+            tx("Ajuste vertical", "Vertical offset"), "",
             m_config.offsetY, -kNotifyMaxOffsetY, kNotifyMaxOffsetY,
             [](double value) { return fmt::format("{:+.0f} px", value); },
             [this](double value) {
@@ -236,10 +243,10 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
     }));
 
-    items.push_back(kit::makeCard(size.width, "Como se ve", {255, 205, 61}, {
+    items.push_back(kit::makeCard(size.width, tx("Como se ve", "Appearance"), {255, 205, 61}, {
         kit::makeSliderRow(
             innerW,
-            "Tamaño", "Lo grande que sale la tarjeta.",
+            tx("Tamaño", "Size"), tx("Lo grande que sale la tarjeta.", "How large the card appears."),
             m_config.scale, kNotifyMinScale, kNotifyMaxScale,
             [](double value) { return fmt::format("{:.0f}%", value * 100.0); },
             [this](double value) {
@@ -250,7 +257,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeSliderRow(
             innerW,
-            "Segundos en pantalla", "Sin contar la entrada ni la salida.",
+            tx("Segundos en pantalla", "Seconds on screen"), tx("Sin contar la entrada ni la salida.", "Excluding enter and exit animations."),
             m_config.seconds, kNotifyMinSeconds, kNotifyMaxSeconds,
             [](double value) { return fmt::format("{:.1f} s", value); },
             [this](double value) {
@@ -261,7 +268,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeToggleRow(
             innerW,
-            "Nombre del nivel", "Si todavia no se conoce, la tarjeta enseña la ID.",
+            tx("Nombre del nivel", "Level name"), tx("Si todavia no se conoce, la tarjeta enseña la ID.", "If unknown yet, the card shows the ID."),
             m_config.showLevel,
             [this](bool value) {
                 this->apply([value](NotifyConfig& config) { config.showLevel = value; },
@@ -270,7 +277,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeToggleRow(
             innerW,
-            "Quien lo pidio", "El nick del chat, con el color de su plataforma.",
+            tx("Quien lo pidio", "Requester"), tx("El nick del chat, con el color de su plataforma.", "Chat username, tinted by platform."),
             m_config.showRequester,
             [this](bool value) {
                 this->apply([value](NotifyConfig& config) { config.showRequester = value; },
@@ -279,10 +286,10 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
     }));
 
-    items.push_back(kit::makeCard(size.width, "Animacion y sonido", {120, 255, 140}, {
+    items.push_back(kit::makeCard(size.width, tx("Animacion y sonido", "Animation & Sound"), {120, 255, 140}, {
         kit::makeSelectRow(
             innerW,
-            "Entrada", "Como aparece la tarjeta.",
+            tx("Entrada", "Enter"), tx("Como aparece la tarjeta.", "How the card appears."),
             notifyEnterNames(), static_cast<int>(m_config.enter),
             [this](int index) {
                 this->apply([index](NotifyConfig& config) {
@@ -293,7 +300,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeSelectRow(
             innerW,
-            "Salida", "Como se va cuando se acaba el tiempo.",
+            tx("Salida", "Exit"), tx("Como se va cuando se acaba el tiempo.", "How it leaves when time is up."),
             notifyExitNames(), static_cast<int>(m_config.exit),
             [this](int index) {
                 this->apply([index](NotifyConfig& config) {
@@ -305,7 +312,7 @@ void TwitchNotifyPopup::buildOptions(CCPoint origin, CCSize size) {
         ),
         kit::makeSelectRow(
             innerW,
-            "Sonido", "Suena al aparecer, con el volumen de efectos del juego.",
+            tx("Sonido", "Sound"), tx("Suena al aparecer, con el volumen de efectos del juego.", "Plays on appear, using the game's SFX volume."),
             notifySoundNames(), static_cast<int>(m_config.sound),
             [this](int index) {
                 this->apply([index](NotifyConfig& config) {
@@ -351,7 +358,7 @@ void TwitchNotifyPopup::rebuildCard(bool replayEnter) {
     m_card = buildNotifyCard(
         m_config,
         TwitchRequestManager::get().selected(),
-        "Nivel de ejemplo", 12345, "tu_chat");
+        tx("Nivel de ejemplo", "Example level"), 12345, tx("tu_chat", "your_chat"));
     if (m_card) m_screen->addChild(m_card, 2);
     syncCard(replayEnter);
 }
@@ -367,9 +374,9 @@ void TwitchNotifyPopup::syncCard(bool replayEnter) {
         label->setString(text.c_str());
         label->limitLabelWidth(m_infoWidth, 0.42f, 0.22f);
     };
-    setInfo(m_spotLabel, fmt::format("Sitio: {}",
+    setInfo(m_spotLabel, fmt::format(fmt::runtime(tx("Sitio: {}", "Spot: {}")),
         optionName(notifySpotNames(), static_cast<int>(m_config.spot))));
-    setInfo(m_sizeLabel, fmt::format("Tamaño {:.0f}%  |  {:.1f}s",
+    setInfo(m_sizeLabel, fmt::format(fmt::runtime(tx("Tamaño {:.0f}%  |  {:.1f}s", "Size {:.0f}%  |  {:.1f}s")),
         m_config.scale * 100.f, m_config.seconds));
     setInfo(m_animLabel, fmt::format("{} -> {}",
         optionName(notifyEnterNames(), static_cast<int>(m_config.enter)),

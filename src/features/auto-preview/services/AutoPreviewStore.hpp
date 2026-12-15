@@ -42,7 +42,10 @@ private:
     cocos2d::CCTexture2D* cachedTexture(int32_t levelID);
 
     mutable std::mutex m_mutex;
-    bool m_scanned = false;
+    std::mutex m_publishMutex;
+    std::atomic<bool> m_scanned{false};
+    std::atomic<bool> m_scanStarted{false};
+    std::atomic<uint64_t> m_scanGeneration{0};
     std::unordered_set<int32_t> m_present;
     std::unordered_set<int32_t> m_staleTextures; // guarded by m_mutex; GL refs stay on main
     std::unordered_set<int32_t> m_attempted;

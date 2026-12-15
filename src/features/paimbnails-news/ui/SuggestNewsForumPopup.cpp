@@ -84,9 +84,9 @@ bool SuggestNewsForumPopup::init(SubmittedCallback onSubmitted) {
         tr("pai.news.suggest.info_title", "Cómo funciona"),
         tr("pai.news.suggest.info",
            "Cualquier usuario verificado puede sugerir un canal de Discord como foro de noticias.\n\n"
-           "<cg>Público</c>: aparece en las listas públicas y en el Top de noticias.\n"
-           "<cb>Privado</c>: queda oculto del Top/listas; al aprobarse se genera un código "
-           "vinculado al servidor (consúltalo con <cy>/code</c> en Discord).\n\n"
+           "<cg>Público</c>: un administrador debe aprobarlo. Después aparece en el Top y las listas.\n"
+           "<cb>Privado</c>: se activa al momento, oculto del Top/listas. El código "
+           "queda vinculado al servidor (consúltalo con <cy>/code</c> en Discord).\n\n"
            "El bot debe estar en el servidor con permiso de leer mensajes en ese canal.")
     );
 
@@ -116,7 +116,7 @@ bool SuggestNewsForumPopup::init(SubmittedCallback onSubmitted) {
     summary->addChild(sumTitle, 1);
 
     auto* sumSub = CCLabelBMFont::create(
-        tr("pai.news.suggest.banner_sub", "Requiere Paimbnails Bot en el servidor · Revisado por admins").c_str(),
+        tr("pai.news.suggest.banner_sub", "Privados al momento · Públicos con aprobación").c_str(),
         "goldFont.fnt"
     );
     sumSub->setAnchorPoint({0.f, 0.5f});
@@ -294,7 +294,7 @@ void SuggestNewsForumPopup::setPrivateSelected(bool isPrivate) {
 
     if (m_visHintLabel) {
         auto const text = isPrivate
-            ? tr("pai.news.suggest.hint_private", "Oculto del Top · código vía /code en Discord")
+            ? tr("pai.news.suggest.hint_private", "Se activa al momento · código vía /code")
             : tr("pai.news.suggest.hint_public", "Visible en el Top y listas públicas");
         m_visHintLabel->setString(text.c_str());
         m_visHintLabel->setColor(isPrivate ? kCPColor : paimon::ui::palette::gold);

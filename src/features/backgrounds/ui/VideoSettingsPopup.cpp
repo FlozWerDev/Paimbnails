@@ -419,7 +419,7 @@ void VideoSettingsPopup::updateRotationLabel() {
 
 
 void VideoSettingsPopup::onClearRAM(CCObject*) {
-    LayerBackgroundManager::get().releaseAllSharedVideos();
+    LayerBackgroundManager::get().clearCachedVideoMemory();
     updateRAMLabel();
     PopupManager::get().alert(
         "RAM Cleared",

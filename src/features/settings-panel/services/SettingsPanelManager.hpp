@@ -14,8 +14,11 @@ public:
     void showCategory(int initialCategory);
     void close();
 
-    // called on close animation end
-    void notifyPanelRemoved() { m_panel = nullptr; }
+    // called on close animation end or panel destruction
+    void notifyPanelRemoved(PaimonMultiSettingsPanel* panel = nullptr) {
+        if (panel && m_panel != panel) return;
+        m_panel = nullptr;
+    }
 
 private:
     SettingsPanelManager() = default;

@@ -1,5 +1,6 @@
 #include "ThumbnailSubmissionService.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../framework/HookInterceptor.hpp"
 #include "ThumbnailLoader.hpp"
 #include "ThumbnailTransportClient.hpp"
@@ -11,11 +12,12 @@ using namespace geode::prelude;
 void ThumbnailSubmissionService::uploadSuggestion(int levelId,
     std::vector<uint8_t> const& pngData, std::string const& username, UploadCallback callback,
     std::string const& levelMeta) {
+    using paimon::loc::tx;
     if (GJAccountManager::get()->m_accountID <= 0) {
-        callback(false, "Debes estar logueado para subir miniaturas.");
+        callback(false, tx("Debes estar logueado para subir miniaturas.", "You must be logged in to upload thumbnails."));
         return;
     }
-    if (!m_serverEnabled) { callback(false, "Funcionalidad de servidor desactivada"); return; }
+    if (!m_serverEnabled) { callback(false, tx("Funcionalidad de servidor desactivada", "Server functionality disabled")); return; }
 
     paimon::HookContext ctx{"upload", levelId, username, "png", pngData.size(), &pngData};
     auto hookRes = paimon::HookInterceptor::get().runPreHooks(
@@ -35,11 +37,12 @@ void ThumbnailSubmissionService::uploadSuggestion(int levelId,
 void ThumbnailSubmissionService::uploadUpdate(int levelId,
     std::vector<uint8_t> const& pngData, std::string const& username, UploadCallback callback,
     std::string const& levelMeta) {
+    using paimon::loc::tx;
     if (GJAccountManager::get()->m_accountID <= 0) {
-        callback(false, "Debes estar logueado para subir miniaturas.");
+        callback(false, tx("Debes estar logueado para subir miniaturas.", "You must be logged in to upload thumbnails."));
         return;
     }
-    if (!m_serverEnabled) { callback(false, "Funcionalidad de servidor desactivada"); return; }
+    if (!m_serverEnabled) { callback(false, tx("Funcionalidad de servidor desactivada", "Server functionality disabled")); return; }
 
     paimon::HookContext ctx{"upload", levelId, username, "png", pngData.size(), &pngData};
     auto hookRes = paimon::HookInterceptor::get().runPreHooks(
@@ -65,7 +68,10 @@ void ThumbnailSubmissionService::downloadSuggestion(int levelId, DownloadCallbac
     HttpClient::get().downloadSuggestion(levelId,
         [callback](bool success, std::vector<uint8_t> const& data, int, int) {
             if (!success || data.empty()) { callback(false, nullptr); return; }
-            callback(success, ThumbnailTransportClient::bytesToTexture(data));
+            ThumbnailTransportClient::decodeTextureAsync(data, [callback](cocos2d::CCTexture2D* texture) {
+                if (texture) callback(true, texture);
+                else callback(false, nullptr);
+            });
         });
 }
 
@@ -77,7 +83,10 @@ void ThumbnailSubmissionService::downloadSuggestionImage(std::string const& file
     HttpClient::get().downloadFromUrl(url,
         [callback](bool success, std::vector<uint8_t> const& data, int, int) {
             if (!success || data.empty()) { callback(false, nullptr); return; }
-            callback(success, ThumbnailTransportClient::bytesToTexture(data));
+            ThumbnailTransportClient::decodeTextureAsync(data, [callback](cocos2d::CCTexture2D* texture) {
+                if (texture) callback(true, texture);
+                else callback(false, nullptr);
+            });
         });
 }
 
@@ -87,7 +96,10 @@ void ThumbnailSubmissionService::downloadUpdate(int levelId, DownloadCallback ca
     HttpClient::get().downloadUpdate(levelId,
         [callback](bool success, std::vector<uint8_t> const& data, int, int) {
             if (!success || data.empty()) { callback(false, nullptr); return; }
-            callback(success, ThumbnailTransportClient::bytesToTexture(data));
+            ThumbnailTransportClient::decodeTextureAsync(data, [callback](cocos2d::CCTexture2D* texture) {
+                if (texture) callback(true, texture);
+                else callback(false, nullptr);
+            });
         });
 }
 
@@ -97,6 +109,9 @@ void ThumbnailSubmissionService::downloadReported(int levelId, DownloadCallback 
     HttpClient::get().downloadReported(levelId,
         [callback](bool success, std::vector<uint8_t> const& data, int, int) {
             if (!success || data.empty()) { callback(false, nullptr); return; }
-            callback(success, ThumbnailTransportClient::bytesToTexture(data));
+            ThumbnailTransportClient::decodeTextureAsync(data, [callback](cocos2d::CCTexture2D* texture) {
+                if (texture) callback(true, texture);
+                else callback(false, nullptr);
+            });
         });
 }

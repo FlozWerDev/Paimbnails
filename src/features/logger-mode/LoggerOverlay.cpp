@@ -1,6 +1,7 @@
 #include "LoggerOverlay.hpp"
 
 #include "../../core/RuntimeLifecycle.hpp"
+#include "../../utils/Localization.hpp"
 
 #include <Geode/ui/OverlayManager.hpp>
 #include <Geode/utils/Keyboard.hpp>
@@ -391,7 +392,7 @@ void LoggerOverlay::buildUI() {
     if (m_sizeBtn) m_headerMenu->addChild(m_sizeBtn);
 
     m_minBtn = makePillButton(
-        m_minimized ? "Ver" : "_", {44, 52, 68}, {255, 225, 135}, {18.f, 13.f}, &m_minLabel,
+        m_minimized ? paimon::loc::tx("Ver", "Show") : "_", {44, 52, 68}, {255, 225, 135}, {18.f, 13.f}, &m_minLabel,
         [this] {
             m_minimized = !m_minimized;
             if (auto* mod = Mod::get()) {
@@ -411,7 +412,7 @@ void LoggerOverlay::buildUI() {
     );
     if (m_closeBtn) m_headerMenu->addChild(m_closeBtn);
 
-    m_emptyLabel = CCLabelBMFont::create("Sin logs para este filtro...", "chatFont.fnt");
+    m_emptyLabel = CCLabelBMFont::create(paimon::loc::tx("Sin logs para este filtro...", "No logs for this filter..."), "chatFont.fnt");
     if (m_emptyLabel) {
         m_emptyLabel->setScale(0.46f);
         m_emptyLabel->setColor({140, 150, 170});
@@ -454,7 +455,7 @@ void LoggerOverlay::rebuildLayout() {
     placeRight(m_minBtn);
 
     if (m_minLabel) {
-        m_minLabel->setString(m_minimized ? "Ver" : "_");
+        m_minLabel->setString(m_minimized ? paimon::loc::tx("Ver", "Show") : "_");
         m_minLabel->limitLabelWidth(14.f, 0.25f, 0.12f);
     }
     if (m_sizeLabel) {
@@ -508,7 +509,7 @@ void LoggerOverlay::updateStatusLabels() {
 
     if (m_countLabel) {
         if (m_copyFlashTimer > 0.f) {
-            m_countLabel->setString("Copiado!");
+            m_countLabel->setString(paimon::loc::tx("Copiado!", "Copied!"));
             m_countLabel->setColor({120, 245, 160});
         } else {
             std::string txt;

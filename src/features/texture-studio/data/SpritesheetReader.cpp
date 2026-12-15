@@ -53,6 +53,11 @@ geode::Result<LoadedSpritesheet> SpritesheetReader::loadFromPaths(
     std::filesystem::path const& pngPath) {
 
     GEODE_UNWRAP_INTO(auto parsed, PlistParser::parseFile(plistPath));
+    std::error_code sizeEc;
+    auto pngSize = std::filesystem::file_size(pngPath, sizeEc);
+    if (sizeEc || pngSize > ImageBuffer::kMaxEncodedBytes) {
+        return Err("SpritesheetReader: invalid PNG file size for {}", paimon::paths::toUtf8(pngPath));
+    }
     auto pngBytes = geode::utils::file::readBinary(paimon::paths::toSdkPath(pngPath));
     if (!pngBytes) {
         return Err("SpritesheetReader: cannot read PNG {}: {}",

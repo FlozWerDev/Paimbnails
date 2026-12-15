@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <unordered_map>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +36,14 @@ struct Mod {
     fs::path getSaveDir()const{return saveDir;}
 };
 inline auto guiThread=std::this_thread::get_id();
+namespace paimon {
+inline bool isMainThread(){return std::this_thread::get_id()==guiThread;}
+inline bool isRuntimeShuttingDown(){return false;}
+struct ThreadTracker {
+    static ThreadTracker& get(){static ThreadTracker tracker;return tracker;}
+    bool spawn(std::function<void()> job){if(job)job();return true;}
+};
+}
 namespace cocos2d {struct CCTexture2D {int releases=0;void release(){assert(std::this_thread::get_id()==guiThread);++releases;}};}
 namespace paimon::autopreview {
 namespace log {
@@ -45,7 +54,8 @@ struct RGBHeader {uint32_t width,height;};
 constexpr uint64_t kMaxRgbPixels=16ull*1024*1024;
 using Texture=cocos2d::CCTexture2D;
 struct AutoPreviewStore {
-    std::mutex m_mutex;bool m_scanned=false;std::unordered_set<int32_t>m_present,m_staleTextures;
+    std::mutex m_mutex;std::mutex m_publishMutex;std::atomic<bool>m_scanned{false},m_scanStarted{false};
+    std::atomic<uint64_t>m_scanGeneration{0};std::unordered_set<int32_t>m_present,m_staleTextures;
     std::mutex m_texMutex;std::unordered_map<int32_t,Texture*>m_texCache;std::deque<int32_t>m_texLru;
     Texture* cachedTexture(int32_t);
     fs::path dir()const;

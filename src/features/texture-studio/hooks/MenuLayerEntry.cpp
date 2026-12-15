@@ -5,6 +5,7 @@
 
 #include "../ui/TextureStudioLayer.hpp"
 #include "../services/LiveSlotRuntime.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../framework/HookConventions.hpp"
 
 using namespace geode::prelude;
@@ -26,7 +27,9 @@ class $modify(PaimonTextureStudioMenuHook, MenuLayer) {
 
     bool init() {
         if (!MenuLayer::init()) return false;
-        paimon::texture_studio::LiveSlotRuntime::get().start();
+        // restoring a slot walks its folder and, when one is live, every UI
+        // sheet. that used to freeze the loading screen inside this init.
+        this->scheduleOnce(schedule_selector(PaimonTextureStudioMenuHook::deferredLiveSlot), 0.05f);
 
         if (!textureStudioEnabled()) return true;
 
@@ -55,5 +58,11 @@ class $modify(PaimonTextureStudioMenuHook, MenuLayer) {
         menu->addChild(btn);
         menu->updateLayout();
         return true;
+    }
+
+    void deferredLiveSlot(float) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (!textureStudioEnabled()) return;
+        paimon::texture_studio::LiveSlotRuntime::get().start();
     }
 };

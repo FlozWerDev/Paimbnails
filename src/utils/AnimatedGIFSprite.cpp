@@ -1052,13 +1052,17 @@ bool AnimatedGIFSprite::initFromCache(std::string const& cacheKey) {
 
     SharedGIFData cachedData;
     {
-        // shared read lock; concurrent hits don't serialize.
+        // shared read lock; retain while the cache entry is guaranteed alive
+        // so a concurrent eviction cannot release the textures first.
         std::shared_lock<std::shared_mutex> rlock(s_cacheMutex);
         auto it = s_gifCache.find(cacheKey);
         if (it == s_gifCache.end()) {
             return false;
         }
         cachedData = it->second;
+        for (auto* texture : cachedData.textures) {
+            if (texture) texture->retain();
+        }
     }
 
     {
@@ -1081,7 +1085,10 @@ bool AnimatedGIFSprite::initFromCache(std::string const& cacheKey) {
     for (size_t i = 0; i < cachedData.textures.size(); ++i) {
         auto* gifFrame = new GIFFrame();
         gifFrame->texture = cachedData.textures[i];
-        gifFrame->texture->retain();
+        if (!gifFrame->texture) {
+            delete gifFrame;
+            continue;
+        }
         gifFrame->delay = (i < cachedData.delays.size()) ? cachedData.delays[i] : 0.1f;
         gifFrame->rect = (i < cachedData.frameRects.size()) ? cachedData.frameRects[i] : CCRect(0, 0, m_canvasWidth, m_canvasHeight);
         m_frames.push_back(gifFrame);

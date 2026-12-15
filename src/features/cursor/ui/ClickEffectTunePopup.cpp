@@ -2,6 +2,7 @@
 #include "../services/CursorClickFX.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <fmt/format.h>
 #include <algorithm>
@@ -12,6 +13,7 @@ using namespace cocos2d;
 namespace {
 namespace kit = paimon::configkit;
 namespace fx = paimon::cursorfx;
+using paimon::loc::tx;
 
 std::string formatTune(double value) {
     return fmt::format("x{:.2f}", value);
@@ -49,11 +51,15 @@ bool ClickEffectTunePopup::init() {
     if (!PaimonPopup::init(320.f, 226.f)) return false;
 
     this->setTitle(m_titleText);
-    this->addInfoButton("Ajuste del efecto",
-        "Afina <cy>solo este efecto</c> de click.\n\n"
-        "<cg>Tamaño</c>: multiplica su escala.\n"
-        "<cg>Velocidad</c>: que tan rapido y lejos sale.\n\n"
-        "Usa <cg>Probar</c> para ver los cambios sin cerrar.");
+    this->addInfoButton(tx("Ajuste del efecto", "Effect tuning"),
+        tx("Afina <cy>solo este efecto</c> de click.\n\n"
+           "<cg>Tamaño</c>: multiplica su escala.\n"
+           "<cg>Velocidad</c>: que tan rapido y lejos sale.\n\n"
+           "Usa <cg>Probar</c> para ver los cambios sin cerrar.",
+           "Fine-tune <cy>only this click effect</c>.\n\n"
+           "<cg>Size</c>: multiplies its scale.\n"
+           "<cg>Speed</c>: how fast and far it travels.\n\n"
+           "Use <cg>Test</c> to preview changes without closing."));
 
     auto content = m_mainLayer->getContentSize();
     float cardW = content.width - 30.f;
@@ -63,9 +69,9 @@ bool ClickEffectTunePopup::init() {
         if (m_onChange) m_onChange(m_size, m_speed);
     };
 
-    auto* card = kit::makeCard(cardW, "Este efecto", {150, 220, 255}, {
+    auto* card = kit::makeCard(cardW, tx("Este efecto", "This effect"), {150, 220, 255}, {
         kit::makeSliderRow(innerW,
-            "Tamaño", "Multiplica el tamaño solo de este efecto.",
+            tx("Tamaño", "Size"), tx("Multiplica el tamaño solo de este efecto.", "Multiplies the size of this effect only."),
             m_size, fx::kClickTuneMin, fx::kClickTuneMax,
             formatTune,
             [this, push](double value) {
@@ -74,7 +80,7 @@ bool ClickEffectTunePopup::init() {
             },
             &m_sizeSlider, &m_sizeLabel),
         kit::makeSliderRow(innerW,
-            "Velocidad", "Que tan rapido y lejos sale este efecto.",
+            tx("Velocidad", "Speed"), tx("Que tan rapido y lejos sale este efecto.", "How fast and far this effect travels."),
             m_speed, fx::kClickTuneMin, fx::kClickTuneMax,
             formatTune,
             [this, push](double value) {
@@ -83,7 +89,7 @@ bool ClickEffectTunePopup::init() {
             },
             &m_speedSlider, &m_speedLabel),
         kit::makeButtonRow(innerW,
-            "Restablecer", "Vuelve a x1.00 en los dos.", "Reset",
+            tx("Restablecer", "Reset"), tx("Vuelve a x1.00 en los dos.", "Resets both back to x1.00."), "Reset",
             [this] { resetToDefault(); }),
     });
 
@@ -98,7 +104,7 @@ bool ClickEffectTunePopup::init() {
     // footer test button: preview changes without closing.
     auto* menu = CCMenu::create();
     menu->setPosition({0.f, 0.f});
-    auto* testBtn = paimon::ui::makeButton("Probar",
+    auto* testBtn = paimon::ui::makeButton(tx("Probar", "Test"),
         [this] { if (m_onTest) m_onTest(); },
         paimon::ui::Btn::Green, 0.f, 0.7f);
     testBtn->setPosition({content.width / 2.f, 22.f});

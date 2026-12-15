@@ -74,7 +74,9 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
     static void onModify(auto& self) {
         paimon::hooks::afterNodeIdsOrLate(self, "GJGarageLayer::init");
         (void)self.setHookPriorityPre("GJGarageLayer::onSelect", Priority::VeryLate);
+#if !defined(GEODE_IS_IOS)
         (void)self.setHookPriorityPre("GJGarageLayer::onSpecial", Priority::VeryLate);
+#endif
     }
 
     CCMenu* iconPageMenu() {
@@ -231,6 +233,7 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
         refreshCursors();
     }
 
+#if !defined(GEODE_IS_IOS)
     void onSpecial(CCObject* sender) {
         if (!moduleEnabled()) return GJGarageLayer::onSpecial(sender);
         if (DualKitVault::get()->sideActiveIsSecondary()) {
@@ -239,6 +242,7 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
             GJGarageLayer::onSpecial(sender);
         }
     }
+#endif
 
     // stores a player-2 pick; false means vanilla already showed the unlock popup.
     bool storeSecondPick(IconType kind, int picked) {

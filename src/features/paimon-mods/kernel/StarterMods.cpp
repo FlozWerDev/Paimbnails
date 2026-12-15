@@ -2,15 +2,16 @@
 
 namespace paimon::mods {
 
-PmodDocument makeEmptyModTemplate(std::string const& name, std::string const& author, int accountId) {
+PmodDocument makeEmptyModTemplate(std::string const& name, std::string const& author, int accountId, bool es) {
     PmodDocument doc;
     doc.manifest.id = sanitizeModId((author.empty() ? "local" : author) + "." + (name.empty() ? "my-mod" : name));
-    doc.manifest.name = name.empty() ? "Mi Paimon Mod" : name;
+    doc.manifest.name = name.empty() ? (es ? "Mi Paimon Mod" : "My Paimon Mod") : name;
     doc.manifest.version = "1.0.0";
     doc.manifest.author = author.empty() ? "Local" : author;
     doc.manifest.accountId = accountId;
-    doc.manifest.tagline = "Creado con PaiForge";
-    doc.manifest.description = "Mod creado con bloques semanticos en Paimbnails.";
+    doc.manifest.tagline = es ? "Creado con PaiForge" : "Created with PaiForge";
+    doc.manifest.description = es ? "Mod creado con bloques semanticos en Paimbnails."
+                                : "Mod created with semantic blocks in Paimbnails.";
     doc.manifest.category = "visual";
     doc.manifest.tags = {"custom", "paiforge"};
 
@@ -20,14 +21,14 @@ PmodDocument makeEmptyModTemplate(std::string const& name, std::string const& au
     BlockNode notify;
     notify.id = "blk_hello";
     notify.kind = "ui.notify";
-    notify.inputs["text"] = ExprNode::makeLiteral("Mod cargado en caliente!", ValueKind::Text);
+    notify.inputs["text"] = ExprNode::makeLiteral(es ? "Mod cargado en caliente!" : "Mod hot-loaded!", ValueKind::Text);
     notify.inputs["style"] = ExprNode::makeLiteral("success", ValueKind::Choice);
     hat.body.push_back(std::move(notify));
     doc.scripts.push_back(std::move(hat));
     return doc;
 }
 
-std::vector<PmodDocument> getStarterModTemplates() {
+std::vector<PmodDocument> getStarterModTemplates(bool es) {
     std::vector<PmodDocument> list;
 
     // 1. Dramatic Fail FX (Fair Play)
@@ -37,13 +38,15 @@ std::vector<PmodDocument> getStarterModTemplates() {
         doc.manifest.name = "Dramatic Fail FX";
         doc.manifest.version = "1.0.0";
         doc.manifest.author = "Paimbnails";
-        doc.manifest.tagline = "Glitch, sacudida y alerta al morir en porcentajes altos";
-        doc.manifest.description = "Cuando mueres por encima del porcentaje configurado (fuera de practica), activa un pulso de glitch, sacude la camara, suena un SFX y hace reaccionar a tu mascota Paimon.";
+        doc.manifest.tagline = es ? "Glitch, sacudida y alerta al morir en porcentajes altos"
+                                    : "Glitch, shake & alert when dying at high percentages";
+        doc.manifest.description = es ? "Cuando mueres por encima del porcentaje configurado (fuera de practica), activa un pulso de glitch, sacude la camara, suena un SFX y hace reaccionar a tu mascota Paimon."
+                                        : "When you die above the configured percentage (outside practice), triggers a glitch pulse, camera shake, SFX and Paimon pet reaction.";
         doc.manifest.category = "visual";
         doc.manifest.tags = {"fx", "death", "fair-play"};
 
-        doc.settings.push_back({"umbral_pct", "Porcentaje minimo (%)", "number", "70", 0, 99});
-        doc.settings.push_back({"shake_power", "Fuerza de sacudida", "number", "8", 1, 20});
+        doc.settings.push_back({"umbral_pct", es ? "Porcentaje minimo (%)" : "Minimum percentage (%)", "number", "70", 0, 99});
+        doc.settings.push_back({"shake_power", es ? "Fuerza de sacudida" : "Shake strength", "number", "8", 1, 20});
 
         BlockNode hat;
         hat.id = "hat_die";
@@ -93,7 +96,7 @@ std::vector<PmodDocument> getStarterModTemplates() {
         note.id = "blk_notify";
         note.kind = "ui.notify";
         note.inputs["text"] = ExprNode::makeCall("text.concat", {
-            {"a", ExprNode::makeLiteral("Fail doloroso en ", ValueKind::Text)},
+            {"a", ExprNode::makeLiteral(es ? "Fail doloroso en " : "Painful fail at ", ValueKind::Text)},
             {"b", ExprNode::makeCall("text.concat", {
                 {"a", ExprNode::makeCall("sensor.percent")},
                 {"b", ExprNode::makeLiteral("%!", ValueKind::Text)}
@@ -119,8 +122,10 @@ std::vector<PmodDocument> getStarterModTemplates() {
         doc.manifest.name = "Live Session HUD";
         doc.manifest.version = "1.0.0";
         doc.manifest.author = "Paimbnails";
-        doc.manifest.tagline = "Muestra intentos y progreso en vivo + celebracion al 100%";
-        doc.manifest.description = "Anade un indicador HUD limpio en la esquina superior izquierda con tu intento actual y celebra al completar un nivel.";
+        doc.manifest.tagline = es ? "Muestra intentos y progreso en vivo + celebracion al 100%"
+                                    : "Shows live attempts & progress + celebration at 100%";
+        doc.manifest.description = es ? "Anade un indicador HUD limpio en la esquina superior izquierda con tu intento actual y celebra al completar un nivel."
+                                        : "Adds a clean top-left HUD indicator with your current attempt and celebrates on level completion.";
         doc.manifest.category = "hud";
         doc.manifest.tags = {"hud", "attempts", "fair-play"};
 
@@ -132,7 +137,7 @@ std::vector<PmodDocument> getStarterModTemplates() {
         hud.kind = "ui.hud_text";
         hud.inputs["id"] = ExprNode::makeLiteral("session_hud", ValueKind::Text);
         hud.inputs["text"] = ExprNode::makeCall("text.concat", {
-            {"a", ExprNode::makeLiteral("Intento #", ValueKind::Text)},
+            {"a", ExprNode::makeLiteral(es ? "Intento #" : "Attempt #", ValueKind::Text)},
             {"b", ExprNode::makeCall("sensor.attempts")}
         });
         hud.inputs["anchor"] = ExprNode::makeLiteral("top-left", ValueKind::Choice);
@@ -152,7 +157,7 @@ std::vector<PmodDocument> getStarterModTemplates() {
         winNote.id = "blk_win_note";
         winNote.kind = "ui.notify";
         winNote.inputs["text"] = ExprNode::makeCall("text.concat", {
-            {"a", ExprNode::makeLiteral("GG! Completado: ", ValueKind::Text)},
+            {"a", ExprNode::makeLiteral(es ? "GG! Completado: " : "GG! Completed: ", ValueKind::Text)},
             {"b", ExprNode::makeCall("sensor.level_name")}
         });
         winNote.inputs["style"] = ExprNode::makeLiteral("success", ValueKind::Choice);
@@ -175,8 +180,10 @@ std::vector<PmodDocument> getStarterModTemplates() {
         doc.manifest.name = "Menu Vibe Button";
         doc.manifest.version = "1.0.0";
         doc.manifest.author = "Paimbnails";
-        doc.manifest.tagline = "Anade un boton interactivo al Menu Principal en caliente";
-        doc.manifest.description = "Ejemplo oficial de botones inyectados por Paimon Mods en MenuLayer que desaparecen limpiamente al desactivar el mod.";
+        doc.manifest.tagline = es ? "Anade un boton interactivo al Menu Principal en caliente"
+                                    : "Adds a hot-reloaded interactive button to the Main Menu";
+        doc.manifest.description = es ? "Ejemplo oficial de botones inyectados por Paimon Mods en MenuLayer que desaparecen limpiamente al desactivar el mod."
+                                        : "Official example of buttons injected by Paimon Mods into MenuLayer that cleanly disappear when disabled.";
         doc.manifest.category = "menu";
         doc.manifest.tags = {"menu", "button", "starter"};
 
@@ -210,7 +217,7 @@ std::vector<PmodDocument> getStarterModTemplates() {
         BlockNode note;
         note.id = "blk_vibe_note";
         note.kind = "ui.notify";
-        note.inputs["text"] = ExprNode::makeLiteral("Paimon Kernel activo en caliente!", ValueKind::Text);
+        note.inputs["text"] = ExprNode::makeLiteral(es ? "Paimon Kernel activo en caliente!" : "Paimon Kernel hot-loaded!", ValueKind::Text);
         note.inputs["style"] = ExprNode::makeLiteral("info", ValueKind::Choice);
         onClick.body = {tint, sfx, note};
 
@@ -225,13 +232,15 @@ std::vector<PmodDocument> getStarterModTemplates() {
         doc.manifest.name = "Low-Gravity Sandbox";
         doc.manifest.version = "1.0.0";
         doc.manifest.author = "Paimbnails";
-        doc.manifest.tagline = "Modo divertido de baja gravedad con Safe Mode automatico";
-        doc.manifest.description = "Mod Sandbox seguro: reduce la velocidad/escala del jugador y activa Safe Mode automatico para que tus records y leaderboards queden 100% protegidos.";
+        doc.manifest.tagline = es ? "Modo divertido de baja gravedad con Safe Mode automatico"
+                                    : "Fun low-gravity mode with automatic Safe Mode";
+        doc.manifest.description = es ? "Mod Sandbox seguro: reduce la velocidad/escala del jugador y activa Safe Mode automatico para que tus records y leaderboards queden 100% protegidos."
+                                        : "Safe Sandbox mod: lowers player speed/scale and forces Safe Mode so your records and leaderboards stay 100% protected.";
         doc.manifest.category = "sandbox";
         doc.manifest.tags = {"sandbox", "safe-mode", "fun"};
 
-        doc.settings.push_back({"speed", "Velocidad (0.25..2.0)", "number", "0.8", 0.25, 2.0});
-        doc.settings.push_back({"scale", "Escala jugador", "number", "0.85", 0.4, 2.0});
+        doc.settings.push_back({"speed", es ? "Velocidad (0.25..2.0)" : "Speed (0.25..2.0)", "number", "0.8", 0.25, 2.0});
+        doc.settings.push_back({"scale", es ? "Escala jugador" : "Player scale", "number", "0.85", 0.4, 2.0});
 
         BlockNode onPlay;
         onPlay.id = "hat_sandbox";
@@ -251,7 +260,7 @@ std::vector<PmodDocument> getStarterModTemplates() {
         hud.id = "blk_sb_hud";
         hud.kind = "ui.hud_text";
         hud.inputs["id"] = ExprNode::makeLiteral("safe_badge", ValueKind::Text);
-        hud.inputs["text"] = ExprNode::makeLiteral("[SAFE MODE] Sandbox Activo", ValueKind::Text);
+        hud.inputs["text"] = ExprNode::makeLiteral(es ? "[SAFE MODE] Sandbox Activo" : "[SAFE MODE] Sandbox Active", ValueKind::Text);
         hud.inputs["anchor"] = ExprNode::makeLiteral("top-center", ValueKind::Choice);
         hud.inputs["color"] = ExprNode::makeLiteral("#FFB84D", ValueKind::Color);
         hud.inputs["scale"] = ExprNode::makeLiteral("0.42", ValueKind::Number);
@@ -268,8 +277,10 @@ std::vector<PmodDocument> getStarterModTemplates() {
         doc.manifest.name = "New Best Hype & Confetti";
         doc.manifest.version = "1.0.0";
         doc.manifest.author = "Paimbnails";
-        doc.manifest.tagline = "Banner NEW BEST, confeti, HUD arcoiris y animo de Paimon al superar tu record";
-        doc.manifest.description = "En cuanto superas tu mejor porcentaje normal, lanza un banner cinematografico, explosion de confeti, flash dorado, activa HUD arcoiris y hace que tu mascota Paimon te anime.";
+        doc.manifest.tagline = es ? "Banner NEW BEST, confeti, HUD arcoiris y animo de Paimon al superar tu record"
+                                    : "NEW BEST banner, confetti, rainbow HUD & Paimon cheer on new best";
+        doc.manifest.description = es ? "En cuanto superas tu mejor porcentaje normal, lanza un banner cinematografico, explosion de confeti, flash dorado, activa HUD arcoiris y hace que tu mascota Paimon te anime."
+                                        : "When you beat your normal best percentage, triggers a cinematic banner, confetti burst, gold flash, rainbow HUD and a Paimon pet cheer.";
         doc.manifest.category = "visual";
         doc.manifest.tags = {"new-best", "confetti", "rainbow", "fair-play"};
 
@@ -315,7 +326,7 @@ std::vector<PmodDocument> getStarterModTemplates() {
         BlockNode petSay;
         petSay.id = "blk_pet_say";
         petSay.kind = "paimon.pet_say";
-        petSay.inputs["text"] = ExprNode::makeLiteral("NEW BEST!! No te pongas nervioso!", ValueKind::Text);
+        petSay.inputs["text"] = ExprNode::makeLiteral(es ? "NEW BEST!! No te pongas nervioso!" : "NEW BEST!! Stay calm!", ValueKind::Text);
 
         onBest.body = {banner, burst, flash, rainbow, sfx, petSay};
 
@@ -340,8 +351,10 @@ std::vector<PmodDocument> getStarterModTemplates() {
         doc.manifest.name = "Telemetry HUD (FPS + Mode)";
         doc.manifest.version = "1.0.0";
         doc.manifest.author = "Paimbnails";
-        doc.manifest.tagline = "Barra visual de progreso + FPS y gamemode actualizados cada 0.25s";
-        doc.manifest.description = "Muestra una barra HUD en vivo con tu porcentaje y un indicador de FPS + gamemode actual que reacciona con un pulso al cambiar de vehiculo.";
+        doc.manifest.tagline = es ? "Barra visual de progreso + FPS y gamemode actualizados cada 0.25s"
+                                    : "Visual progress bar + FPS & gamemode updated every 0.25s";
+        doc.manifest.description = es ? "Muestra una barra HUD en vivo con tu porcentaje y un indicador de FPS + gamemode actual que reacciona con un pulso al cambiar de vehiculo."
+                                        : "Shows a live percentage HUD bar plus an FPS + gamemode readout that pulses whenever your gamemode changes.";
         doc.manifest.category = "hud";
         doc.manifest.tags = {"hud", "fps", "gamemode", "bar", "fair-play"};
 
@@ -424,8 +437,10 @@ std::vector<PmodDocument> getStarterModTemplates() {
         doc.manifest.name = "Menu Custom Studio Demo";
         doc.manifest.version = "1.0.0";
         doc.manifest.author = "Paimbnails";
-        doc.manifest.tagline = "Ejemplo visual con assets de GD, animacion por grupo y boton interactivo";
-        doc.manifest.description = "Abre este mod en el Visualizador en Vivo (boton 'Escena' en PaiForge) para mover los assets individualmente o en grupo, activar/desactivar el modo boton o anadir tus propios PNGs.";
+        doc.manifest.tagline = es ? "Ejemplo visual con assets de GD, animacion por grupo y boton interactivo"
+                                    : "Visual example with GD assets, group animation & interactive button";
+        doc.manifest.description = es ? "Abre este mod en el Visualizador en Vivo (boton 'Escena' en PaiForge) para mover los assets individualmente o en grupo, activar/desactivar el modo boton o anadir tus propios PNGs."
+                                        : "Open this mod in the Live Visualizer ('Scene' button in PaiForge) to move assets individually or by group, toggle button mode or add your own PNGs.";
         doc.manifest.category = "menu";
         doc.manifest.tags = {"scene", "assets", "studio", "button", "fair-play"};
 
@@ -489,7 +504,7 @@ std::vector<PmodDocument> getStarterModTemplates() {
         BlockNode note;
         note.id = "blk_studio_note";
         note.kind = "ui.notify";
-        note.inputs["text"] = ExprNode::makeLiteral("Asset interactivo activado desde el Visualizador!", ValueKind::Text);
+        note.inputs["text"] = ExprNode::makeLiteral(es ? "Asset interactivo activado desde el Visualizador!" : "Interactive asset triggered from the Visualizer!", ValueKind::Text);
         note.inputs["style"] = ExprNode::makeLiteral("success", ValueKind::Choice);
 
         onGemClick.body = {burst, note};

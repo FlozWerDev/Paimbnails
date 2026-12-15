@@ -1,5 +1,6 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "MenuMusicLibrary.hpp"
+#include "MenuMusicLibrarySave.hpp"
 #include "FfmpegBootstrap.hpp"
 #include "YtDlpDownloader.hpp"
 
@@ -66,6 +67,22 @@ void filterMissingDownloadedSongs(std::vector<MusicTrack>& candidates) {
         std::error_code ec;
         return !std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(track.audioPath), ec) || ec;
     });
+}
+
+std::unordered_set<int> songIdsFromTracks(std::vector<MusicTrack> const& tracks) {
+    std::unordered_set<int> ids;
+    ids.reserve(tracks.size());
+    for (auto const& track : tracks) {
+        auto const stem = paimon::paths::toUtf8(
+            paimon::assets::pathFromUtf8(track.audioPath).stem());
+        int songID = 0;
+        auto const [end, error] = std::from_chars(
+            stem.data(), stem.data() + stem.size(), songID);
+        if (error == std::errc{} && end == stem.data() + stem.size() && songID > 0) {
+            ids.insert(songID);
+        }
+    }
+    return ids;
 }
 
 } // namespace
@@ -289,13 +306,101 @@ std::size_t MenuMusicLibrary::syncDownloadedSongs(bool force) {
     // getDownloadedSongs() calls isSongDownloaded() for every known song,
     // including filesystem checks. Read metadata directly; validate files separately.
     const auto songCount = static_cast<std::size_t>(songs->count());
-    if (!force && m_syncedSongDictionary == songs && m_syncedSongCount == songCount) return 0;
-    m_syncedSongCount = songCount;
+    if (!force && m_syncedSongDictionary == songs &&
+        m_syncedSongCount.load(std::memory_order_relaxed) == songCount) return 0;
+    m_syncedSongCount.store(songCount, std::memory_order_relaxed);
     m_syncedSongDictionary = songs;
 
     auto candidates = downloadedSongCandidates(manager, songs);
+    auto knownIds = songIdsFromTracks(candidates);
     filterMissingDownloadedSongs(candidates);
+    publishDownloadedPresence(std::move(knownIds), candidates);
     return mergeDownloadedSongs(std::move(candidates));
+}
+
+void MenuMusicLibrary::publishDownloadedPresence(std::unordered_set<int> knownIds,
+        std::vector<MusicTrack> const& downloaded) {
+    auto downloadedIds = songIdsFromTracks(downloaded);
+
+    std::lock_guard lock(m_downloadedPresenceMutex);
+    m_knownSongIds = std::move(knownIds);
+    m_downloadedPresence = std::move(downloadedIds);
+    m_downloadedPresenceReady = true;
+    log::info("[MenuMusic] downloaded presence ready ({} known, {} downloaded)",
+        m_knownSongIds.size(), m_downloadedPresence.size());
+}
+
+void MenuMusicLibrary::seedDownloadedPresenceFromLibrary() {
+    {
+        std::lock_guard lock(m_downloadedPresenceMutex);
+        if (m_downloadedPresenceReady) return;
+    }
+
+    std::unordered_set<int> ids;
+    for (auto const& track : m_tracks) {
+        if (track.source != TrackSource::GeometryDash || track.audioPath.empty()) continue;
+        auto const stem = paimon::paths::toUtf8(
+            paimon::assets::pathFromUtf8(track.audioPath).stem());
+        int songID = 0;
+        auto const [end, error] = std::from_chars(
+            stem.data(), stem.data() + stem.size(), songID);
+        if (error == std::errc{} && end == stem.data() + stem.size() && songID > 0) {
+            ids.insert(songID);
+        }
+    }
+    if (ids.empty()) return;
+
+    std::lock_guard lock(m_downloadedPresenceMutex);
+    if (m_downloadedPresenceReady) return;
+    m_knownSongIds = ids;
+    m_downloadedPresence = std::move(ids);
+    m_downloadedPresenceReady = true;
+    log::info("[MenuMusic] seeded downloaded presence from library ({} ids)", m_knownSongIds.size());
+}
+
+std::optional<bool> MenuMusicLibrary::cachedDownloadedPresence(int songID) const {
+    if (songID <= 0) return std::nullopt;
+    std::lock_guard lock(m_downloadedPresenceMutex);
+    if (!m_downloadedPresenceReady) return std::nullopt;
+    if (m_downloadedPresence.contains(songID)) return true;
+    if (m_knownSongIds.contains(songID)) return false;
+    return std::nullopt;
+}
+
+bool MenuMusicLibrary::adoptDownloadedSong(int songID) {
+    auto* manager = MusicDownloadManager::sharedState();
+    if (!manager || songID <= 0) return false;
+
+    auto path = manager->pathForSong(songID);
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::is_regular_file(
+            paimon::assets::pathFromUtf8(path), ec) || ec) {
+        return false;
+    }
+
+    MusicTrack track;
+    track.id = fmt::format("gd_{}", songID);
+    track.audioPath = std::move(path);
+    track.source = TrackSource::GeometryDash;
+    track.addedUnixMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    if (auto* song = manager->getSongInfoObject(songID)) {
+        track.displayName = song->m_songName;
+        track.artist = song->m_artistName;
+    }
+
+    std::vector<MusicTrack> candidates;
+    candidates.push_back(std::move(track));
+    mergeDownloadedSongs(std::move(candidates));
+
+    {
+        std::lock_guard lock(m_downloadedPresenceMutex);
+        if (m_downloadedPresenceReady) {
+            m_knownSongIds.insert(songID);
+            m_downloadedPresence.insert(songID);
+        }
+    }
+    return true;
 }
 
 void MenuMusicLibrary::syncDownloadedSongsAsync() {
@@ -303,12 +408,13 @@ void MenuMusicLibrary::syncDownloadedSongsAsync() {
     auto* songs = manager ? manager->m_songObjects : nullptr;
     if (!songs || m_downloadSyncPending || paimon::isRuntimeShuttingDown()) return;
     auto const songCount = static_cast<std::size_t>(songs->count());
-    if (m_syncedSongDictionary == songs && m_syncedSongCount == songCount) return;
+    if (m_syncedSongDictionary == songs &&
+        m_syncedSongCount.load(std::memory_order_relaxed) == songCount) return;
 
     auto snapshot = std::make_shared<DownloadedSongSnapshot>();
     snapshot->dictionary = songs;
     snapshot->count = songCount;
-    snapshot->generation = m_downloadSyncGeneration;
+    snapshot->generation = m_downloadSyncGeneration.load(std::memory_order_relaxed);
     m_downloadSyncPending = true;
     // no enumeration or path resolution during popup construction. Geode swaps
     // its main-thread queue each frame, so every continuation runs later.
@@ -328,7 +434,7 @@ void MenuMusicLibrary::captureDownloadedSongBatch(std::shared_ptr<DownloadedSong
     auto* songs = manager ? manager->m_songObjects : nullptr;
     if (!songs) { m_downloadSyncPending = false; notifyChanged(); return; }
     if (songs != snapshot->dictionary || songs->count() != snapshot->count ||
-        snapshot->generation != m_downloadSyncGeneration) {
+        snapshot->generation != m_downloadSyncGeneration.load(std::memory_order_relaxed)) {
         restartDownloadedSongSync();
         return;
     }
@@ -365,7 +471,7 @@ void MenuMusicLibrary::captureDownloadedSongBatch(std::shared_ptr<DownloadedSong
         // re-find before following `next`: no native dictionary element survives
         // a yield or reentrant mutation. Hash lookup is O(1) on average.
         if (manager->m_songObjects != songs || songs->count() != snapshot->count ||
-            snapshot->generation != m_downloadSyncGeneration) {
+            snapshot->generation != m_downloadSyncGeneration.load(std::memory_order_relaxed)) {
             restartDownloadedSongSync();
             return;
         }
@@ -394,21 +500,27 @@ void MenuMusicLibrary::finishDownloadedSongCapture(std::shared_ptr<DownloadedSon
             std::vector<MusicTrack> candidates;
             candidates.reserve(captured.size());
             for (auto& track : captured) candidates.push_back(std::move(track));
+            auto knownIds = songIdsFromTracks(candidates);
             filterMissingDownloadedSongs(candidates);
-            Loader::get()->queueInMainThread([this, songCount, generation, dictionary, candidates = std::move(candidates)]() mutable {
+            Loader::get()->queueInMainThread([
+                this, songCount, generation, dictionary, knownIds = std::move(knownIds),
+                candidates = std::move(candidates)
+            ]() mutable {
                 if (paimon::isRuntimeShuttingDown()) return;
                 auto* manager = MusicDownloadManager::sharedState();
                 auto* songs = manager ? manager->m_songObjects : nullptr;
                 if (!songs) { m_downloadSyncPending = false; notifyChanged(); return; }
-                if (songs != dictionary || songs->count() != songCount || generation != m_downloadSyncGeneration) {
+                if (songs != dictionary || songs->count() != songCount ||
+                    generation != m_downloadSyncGeneration.load(std::memory_order_relaxed)) {
                     restartDownloadedSongSync();
                     return;
                 }
                 m_downloadSyncPending = false;
                 // a manual sync may have run meanwhile. Merge against the current
                 // library so user edits survive and no duplicate tracks are added.
-                m_syncedSongCount = songCount;
+                m_syncedSongCount.store(songCount, std::memory_order_relaxed);
                 m_syncedSongDictionary = songs;
+                publishDownloadedPresence(std::move(knownIds), candidates);
                 mergeDownloadedSongs(std::move(candidates), true);
             });
         });
@@ -465,10 +577,10 @@ bool MenuMusicLibrary::deleteLocalAudio(const std::string& id) {
 
     std::error_code ec;
     if (track->source == TrackSource::Downloaded) {
-        std::filesystem::remove(track->audioPath, ec);
+        std::filesystem::remove(paimon::assets::pathFromUtf8(track->audioPath), ec);
     } else if (track->source == TrackSource::GeometryDash) {
         auto stem = paimon::paths::toUtf8(
-            std::filesystem::path(track->audioPath).stem());
+            paimon::assets::pathFromUtf8(track->audioPath).stem());
         int songId = 0;
         auto [end, parseError] = std::from_chars(
             stem.data(), stem.data() + stem.size(), songId);
@@ -478,11 +590,11 @@ bool MenuMusicLibrary::deleteLocalAudio(const std::string& id) {
 
         if (auto* manager = MusicDownloadManager::sharedState()) {
             manager->deleteSong(songId);
-            if (std::filesystem::is_regular_file(track->audioPath, ec) && !ec) {
-                std::filesystem::remove(track->audioPath, ec);
+            if (std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(track->audioPath), ec) && !ec) {
+                std::filesystem::remove(paimon::assets::pathFromUtf8(track->audioPath), ec);
             }
         } else {
-            std::filesystem::remove(track->audioPath, ec);
+            std::filesystem::remove(paimon::assets::pathFromUtf8(track->audioPath), ec);
         }
     } else {
         return false;
@@ -654,11 +766,26 @@ void MenuMusicLibrary::backupLastValidLibrary() {
     if (!std::filesystem::is_regular_file(src, ec) || ec) return;
     auto bak = src;
     bak += ".bak";
-    std::filesystem::copy_file(
-        src, bak, std::filesystem::copy_options::overwrite_existing, ec);
-    if (ec) {
-        log::warn("[MenuMusic] failed to back up library.json: {}", ec.message());
+    auto copy = [src, bak]() {
+        std::error_code copyEc;
+        std::filesystem::copy_file(
+            src, bak, std::filesystem::copy_options::overwrite_existing, copyEc);
+        if (copyEc) {
+            log::warn("[MenuMusic] failed to back up library.json: {}", copyEc.message());
+        }
+    };
+    if (!paimon::ThreadTracker::get().spawn([copy]() {
+        geode::utils::thread::setName("PaimonMenuMusicBackup");
+        copy();
+    })) {
+        copy();
     }
+}
+
+void MenuMusicLibrary::flushPendingSave() {
+    if (!m_savePending || paimon::isRuntimeShuttingDown()) return;
+    m_savePending = false;
+    save();
 }
 
 void MenuMusicLibrary::save() {
@@ -686,46 +813,32 @@ void MenuMusicLibrary::save() {
     }
     ensureDirs();
 
-    auto root = matjson::Value::object();
-    root["version"] = 2;
-    root["mode"] = static_cast<int>(m_mode);
-    root["activePlaylistId"] = m_activePlaylistId;
-    root["lastTrackId"] = m_lastTrackId;
-    root["idCounter"] = static_cast<std::int64_t>(m_idCounter);
+    MusicLibrarySnapshot snapshot;
+    snapshot.path = getLibraryFile();
+    snapshot.tracks = m_tracks;
+    snapshot.playlists = m_playlists;
+    snapshot.mode = m_mode;
+    snapshot.activePlaylistId = m_activePlaylistId;
+    snapshot.lastTrackId = m_lastTrackId;
+    snapshot.idCounter = m_idCounter;
 
-    auto tracks = matjson::Value::array();
-    for (const auto& t : m_tracks) {
-        matjson::Value o = matjson::Value::object();
-        o["id"] = t.id;
-        o["audioPath"] = t.audioPath;
-        o["coverPath"] = t.coverPath;
-        o["displayName"] = t.displayName;
-        o["artist"] = t.artist;
-        o["sourceUrl"] = t.sourceUrl;
-        o["source"] = static_cast<int>(t.source);
-        o["addedUnixMs"] = t.addedUnixMs;
-        o["durationMs"] = t.durationMs;
-        o["favorite"] = t.favorite;
-        o["blacklisted"] = t.blacklisted;
-        tracks.push(o);
+    // Serialize and write on the background save queue; main only snapshots
+    // the small library state. Fall back to an inline write if the queue is
+    // closed (shutdown) so a pending change is never lost.
+    bool queued = false;
+    try {
+        queued = MenuMusicLibrarySaveQueue::get().enqueue(
+            snapshot,
+            [](bool ok, std::uint64_t) {
+                if (!ok) log::warn("[MenuMusic] failed to save library.json");
+            });
+    } catch (...) {
+        queued = false;
     }
-    root["tracks"] = tracks;
-
-    auto playlists = matjson::Value::array();
-    for (const auto& p : m_playlists) {
-        matjson::Value o = matjson::Value::object();
-        o["id"] = p.id;
-        o["name"] = p.name;
-        o["createdUnixMs"] = p.createdUnixMs;
-        auto ids = matjson::Value::array();
-        for (const auto& tid : p.trackIds) ids.push(tid);
-        o["trackIds"] = ids;
-        playlists.push(o);
-    }
-    root["playlists"] = playlists;
-
-    if (!paimon::file::writeAtomically(getLibraryFile(), root.dump())) {
-        log::warn("[MenuMusic] failed to save library.json");
+    if (!queued) {
+        if (!paimon::file::writeAtomically(snapshot.path, serializeMusicLibrary(snapshot))) {
+            log::warn("[MenuMusic] failed to save library.json");
+        }
     }
 }
 
@@ -808,6 +921,7 @@ void MenuMusicLibrary::load() {
     }
 
     rebuildTrackIndex();
+    seedDownloadedPresenceFromLibrary();
     m_loaded = true;
     m_loadFailed = false;
     backupLastValidLibrary();

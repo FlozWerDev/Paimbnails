@@ -3,6 +3,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../SearchHistory.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <ctime>
 
@@ -65,11 +66,17 @@ bool SearchHistoryPopup::init(std::function<void(int)> callback) {
     paimon::markDynamicPopup(this);
     m_callback = std::move(callback);
     this->setTitle("Search History", "goldFont.fnt", 0.75f);
-    this->addInfoButton("Historial de busqueda",
-        "Toca una fila para <cg>repetir</c> esa busqueda.\n\n"
-        "El icono muestra la dificultad filtrada; la fecha es cuando la hiciste.\n\n"
-        "Usa la <cr>papelera</c> de cada fila para borrarla, o <cr>Clear</c> para "
-        "vaciar todo el historial.");
+    this->addInfoButton(paimon::loc::tx("Historial de busqueda", "Search History"),
+        paimon::loc::tx(
+            "Toca una fila para <cg>repetir</c> esa busqueda.\n\n"
+            "El icono muestra la dificultad filtrada; la fecha es cuando la hiciste.\n\n"
+            "Usa la <cr>papelera</c> de cada fila para borrarla, o <cr>Clear</c> para "
+            "vaciar todo el historial.",
+            "Tap a row to <cg>repeat</c> that search.\n\n"
+            "The icon shows the filtered difficulty; the date is when you searched it.\n\n"
+            "Use the <cr>trash</c> icon on each row to remove it, or <cr>Clear</c> to "
+            "wipe the entire history."
+        ));
 
     // clocks flanking the title (same icon as the opener button).
     if (m_title) {
@@ -236,19 +243,31 @@ void SearchHistoryPopup::onSearchEntry(CCObject* sender) {
 
 void SearchHistoryPopup::onRemoveEntry(CCObject* sender) {
     sh::remove(sender->getTag());
-    this->rebuild();
+    queueRebuild();
+}
+
+void SearchHistoryPopup::queueRebuild() {
+    this->unschedule(schedule_selector(SearchHistoryPopup::onRebuildTick));
+    this->scheduleOnce(schedule_selector(SearchHistoryPopup::onRebuildTick), 0.f);
+}
+
+void SearchHistoryPopup::onRebuildTick(float) {
+    rebuild();
 }
 
 void SearchHistoryPopup::onClear(CCObject*) {
     if (sh::history.empty()) return;
+    WeakRef<SearchHistoryPopup> self = this;
     PopupManager::get().quickPopup(
         "Clear History",
         "Are you sure you want to <cr>clear</c> your entire search history?",
         "Cancel", "Clear",
-        [this](auto, bool confirmed) {
+        [self](auto, bool confirmed) {
             if (!confirmed) return;
+            auto popup = self.lock();
+            if (!popup) return;
             sh::clear();
-            this->rebuild();
+            static_cast<SearchHistoryPopup*>(popup.data())->queueRebuild();
         }
     ).showInstant();
 }

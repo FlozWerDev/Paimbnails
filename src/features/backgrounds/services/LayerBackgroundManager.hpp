@@ -154,6 +154,7 @@ public:
 
     // call during $on_game(exiting), before media foundation shuts down.
     void releaseAllSharedVideos();
+    void clearCachedVideoMemory();
 
     void forceReleaseSharedVideoByPath(std::string const& path);
 

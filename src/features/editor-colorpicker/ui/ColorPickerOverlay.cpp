@@ -6,6 +6,7 @@
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/GeodeTextInputSafe.hpp"
 
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/ui/OverlayManager.hpp>
@@ -941,6 +942,8 @@ void ColorPickerOverlay::doClose() {
 
     if (m_idInput) {
         Mod::get()->setSavedValue<std::string>(kSavedChannel, m_idInput->getString());
+        paimon::ui::detachGeodeTextInput(m_idInput);
+        m_idInput = nullptr;
     }
 
     this->unscheduleAllSelectors();

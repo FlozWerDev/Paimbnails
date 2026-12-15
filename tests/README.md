@@ -166,7 +166,7 @@ $env:PAIMBNAILS_BUILD_DIR = "build-clang"
 python tests/audit_dynamic_transition_bindings.py --write
 ```
 
-`hook_bindings_regression.py` audita los 442 hooks de todos los `$modify`: exige que cada método declarado en la clase base tenga `GEODE_APPLY_MODIFY_FOR_FUNCTION` en el header generado, que los `$override` existan en la jerarquía y que no haya dos métodos del mismo bloque compartiendo dirección Windows. Los overrides heredados que Geode no genera se migraron a `NodeEvent` (`addOnEnterCallback`, `addOnExitCallback`, `addCleanupCallback`); los 7 restantes son solo `ccTouch*` y `enterPressed`, que necesitan un delegate o un hook de la clase base. El test los lista en `KNOWN_INHERITED` y falla si aparece uno nuevo; el documento `docs/BINDINGS_AUDIT_2026-11-08.md` mantiene la deuda pendiente. `--report` imprime el inventario sin fallar y `--write` regenera `docs/HOOK_BINDINGS_AUDIT.md`.
+`hook_bindings_regression.py` audita los hooks de todos los `$modify`: exige que cada método declarado en la clase base tenga `GEODE_APPLY_MODIFY_FOR_FUNCTION` en el header generado, que los `$override` existan en la jerarquía y que no haya dos métodos del mismo bloque compartiendo dirección Windows. `--report` imprime el inventario sin fallar y `--write` regenera `docs/HOOK_BINDINGS_AUDIT.md`.
 
 ## Conversion con GPU (Windows)
 

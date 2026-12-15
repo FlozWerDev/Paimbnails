@@ -2,6 +2,7 @@
 
 #include "TwitchRequestManager.hpp"
 #include "services/TwitchLevelBriefCache.hpp"
+#include "../../utils/Localization.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -10,11 +11,13 @@ namespace paimon::twitch {
 
 namespace {
 
+using paimon::loc::tx;
+
 char const* modeName(ModeFilter mode) {
     switch (mode) {
-        case ModeFilter::Classic: return "Clasico";
-        case ModeFilter::Platformer: return "Plataformas";
-        default: return "Todos";
+        case ModeFilter::Classic: return tx("Clasico", "Classic");
+        case ModeFilter::Platformer: return tx("Plataformas", "Platformer");
+        default: return tx("Todos", "All");
     }
 }
 
@@ -44,14 +47,14 @@ std::vector<std::string> modeFilterNames() {
 
 char const* difficultySlotName(int slot) {
     switch (slot) {
-        case 1: return "Facil";
+        case 1: return tx("Facil", "Easy");
         case 2: return "Normal";
-        case 3: return "Dificil";
-        case 4: return "Muy dificil";
-        case 5: return "Insano";
+        case 3: return tx("Dificil", "Hard");
+        case 4: return tx("Muy dificil", "Harder");
+        case 5: return tx("Insano", "Insane");
         case 6: return "Demon";
         case 7: return "Auto";
-        default: return "Sin calificar";
+        default: return tx("Sin calificar", "Unrated");
     }
 }
 
@@ -75,7 +78,7 @@ std::string videoRuleSummary(VideoRequirementRule const& rule) {
     text += " - ";
     uint32_t const mask = rule.difficulties & kAllDifficulties;
     if (mask == 0 || mask == kAllDifficulties) {
-        text += "Todas las dif.";
+        text += tx("Todas las dif.", "All diffs");
     } else if (std::popcount(mask) == 1) {
         text += difficultySlotName(onlySlot(mask));
     } else {
@@ -105,7 +108,7 @@ std::string videoRuleSummary(VideoRequirementRule const& rule) {
                 text += difficultySlotName(i);
             }
         } else {
-            text += countLabel(mask, " dif");
+            text += countLabel(mask, tx(" dif", " diff"));
         }
     }
     return text;
@@ -124,26 +127,26 @@ std::string filterSummary(RequestFilters const& filters) {
         uint32_t const mask = filters.difficulties & kAllDifficulties;
         add(std::popcount(mask) == 1
             ? difficultySlotName(onlySlot(mask))
-            : countLabel(mask, " dif"));
+            : countLabel(mask, tx(" dif", " diff")));
     }
 
     if (!filters.allLengths()) {
         uint32_t const mask = filters.lengths & kAllLengths;
         add(std::popcount(mask) == 1
             ? lengthSlotName(onlySlot(mask))
-            : countLabel(mask, " long"));
+            : countLabel(mask, tx(" long", " len")));
     }
 
     if (!filters.videoRules.empty()) {
         add(std::to_string(filters.videoRules.size()) + " vid req");
     }
 
-    if (filters.verifiedOnly) add("Verificados");
+    if (filters.verifiedOnly) add(tx("Verificados", "Verified"));
     if (filters.maxPerUser > 0) add(std::to_string(filters.maxPerUser) + "/usr");
     if (filters.cooldownSeconds > 0) {
         add(std::to_string(filters.cooldownSeconds) + "s");
     }
-    if (!filters.blockDuplicates) add("Repetidos");
+    if (!filters.blockDuplicates) add(tx("Repetidos", "Duplicates"));
 
     return summary;
 }

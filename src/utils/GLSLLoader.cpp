@@ -72,6 +72,9 @@ std::string readShaderFile(std::string_view relName) {
     if (contents.empty()) {
         contents = readFileRaw(shadersDirFlat() / key);
     }
+    if (contents.empty()) {
+        return {};
+    }
 
     {
         std::unique_lock<std::shared_mutex> lock(sourceCache().mutex);

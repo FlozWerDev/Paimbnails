@@ -10,6 +10,13 @@
 namespace paimon::achievements {
 
 inline constexpr std::string_view kAchievementAttestSalt = "paimbnails-ach-2026-v1-9f3a7c1e5b8d2046";
+inline constexpr std::string_view kDiscordInviteCode = "5N5vpSfZwY";
+inline constexpr std::string_view kDiscordInviteUrl = "https://discord.gg/5N5vpSfZwY";
+inline constexpr std::string_view kGithubRepoUrl = "https://github.com/FlozWerDev/Paimbnails";
+inline constexpr std::string_view kWebsiteUrl = "https://flozwer.org";
+inline constexpr int kCreatorAccountID = 17046382;
+inline constexpr int kCreatorUserID = 163722605;
+inline constexpr std::string_view kCreatorUsername = "FlozWer";
 
 int expectedSnowmanSpawnXRatioBps(uint32_t serverSeed);
 float expectedSnowmanSpawnXRatio(uint32_t serverSeed);
@@ -34,6 +41,35 @@ std::string buildSnowSnowProofCanonical(
     std::string_view achievementId,
     uint32_t serverSeed,
     SnowSnowQuantizedTelemetry const& t
+);
+
+std::string buildJoinDiscordProofCanonical(
+    std::string_view challengeId,
+    std::string_view nonce,
+    int accountID,
+    uint32_t serverSeed,
+    std::string_view inviteCode,
+    std::string_view source
+);
+
+std::string buildFollowCreatorProofCanonical(
+    std::string_view challengeId,
+    std::string_view nonce,
+    int accountID,
+    uint32_t serverSeed,
+    int targetAccountID,
+    int targetUserID,
+    std::string_view trigger
+);
+
+std::string buildEventProofCanonical(
+    std::string_view challengeId,
+    std::string_view nonce,
+    int accountID,
+    std::string_view achievementId,
+    uint32_t serverSeed,
+    std::string_view action,
+    std::string_view detail
 );
 
 std::string computeProofDigestHex(std::string_view canonical);

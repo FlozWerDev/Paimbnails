@@ -15,6 +15,10 @@
 using namespace geode::prelude;
 using namespace cocos2d;
 
+namespace {
+constexpr size_t kMaxWhitelistUsers = 2000;
+}
+
 WhitelistPopup* WhitelistPopup::create() {
     auto ret = new WhitelistPopup();
     if (ret && ret->init()) {
@@ -104,7 +108,9 @@ void WhitelistPopup::fetchWhitelist() {
                     if (arrRes.isOk()) {
                         for (auto const& v : arrRes.unwrap()) {
                             if (v.isString()) {
-                                popup->m_users.push_back(v.asString().unwrapOr(""));
+                                auto name = v.asString().unwrapOr("");
+                                if (!name.empty()) popup->m_users.push_back(std::move(name));
+                                if (popup->m_users.size() >= kMaxWhitelistUsers) break;
                             }
                         }
                     }
@@ -203,7 +209,7 @@ void WhitelistPopup::onAdd(CCObject*) {
             PaimonNotify::show(
                 fmt::format("Added '{}' to whitelist", target).c_str(),
                 NotificationIcon::Success);
-            popup->m_input->setString("");
+            if (popup->m_input) popup->m_input->setString("");
             popup->fetchWhitelist();
         } else {
             PaimonNotify::show("Failed to add user", NotificationIcon::Error);

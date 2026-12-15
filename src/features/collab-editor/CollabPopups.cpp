@@ -4,7 +4,10 @@
 #include "CollabEmotes.hpp"
 #include "CollabManager.hpp"
 #include "CollabVoice.hpp"
+#include "../user-status/services/UserStatusService.hpp"
 #include "../../utils/AccountVerifier.hpp"
+#include "../../utils/Localization.hpp"
+#include "../../utils/PaimonDrawNode.hpp"
 #include "../emotes/ui/EmoteButton.hpp"
 
 #include <Geode/binding/CCMenuItemToggler.hpp>
@@ -27,6 +30,8 @@ using namespace geode::prelude;
 
 namespace paimon::collab {
 namespace {
+
+using paimon::loc::tx;
 
 std::string trim(std::string value) {
     geode::utils::string::trimIP(value);
@@ -238,9 +243,12 @@ bool CollabRoomPopup::init(GJGameLevel* hostLevel) {
     setID("collab-room"_spr);
     setTitle("Collab Editor");
     addInfoButton("Collab Editor",
-        "Edita niveles en tiempo real con tus amigos.\n"
-        "<cg>Crear sala</c> genera un codigo que compartes; <cy>Unirse</c> pide el "
-        "codigo del host.\nEl host controla los <co>permisos</c>, bloqueos y layers.");
+        tx("Edita niveles en tiempo real con tus amigos.\n"
+           "<cg>Crear sala</c> genera un codigo que compartes; <cy>Unirse</c> pide el "
+           "codigo del host.\nEl host controla los <co>permisos</c>, bloqueos y layers.",
+           "Edit levels in real time with your friends.\n"
+           "<cg>Create room</c> generates a code to share; <cy>Join</c> asks for the "
+           "host's code.\nThe host controls <co>permissions</c>, locks, and layers."));
 
     m_content = CCNode::create();
     m_content->setContentSize(m_mainLayer->getContentSize());
@@ -298,9 +306,9 @@ void CollabRoomPopup::scheduleRebuild() {
 
 void CollabRoomPopup::buildSetupView() {
     auto* tabs = CCMenu::create();
-    m_createTabSpr = ButtonSprite::create("Crear sala", 96, true, "bigFont.fnt",
+    m_createTabSpr = ButtonSprite::create(tx("Crear sala", "Create room"), 96, true, "bigFont.fnt",
         m_joinTab ? "GJ_button_04.png" : "GJ_button_01.png", 18.f, 0.45f);
-    m_joinTabSpr = ButtonSprite::create("Unirse", 72, true, "bigFont.fnt",
+    m_joinTabSpr = ButtonSprite::create(tx("Unirse", "Join"), 72, true, "bigFont.fnt",
         m_joinTab ? "GJ_button_01.png" : "GJ_button_04.png", 18.f, 0.45f);
     tabs->addChild(CCMenuItemSpriteExtra::create(m_createTabSpr, this, menu_selector(CollabRoomPopup::onTabCreate)));
     tabs->addChild(CCMenuItemSpriteExtra::create(m_joinTabSpr, this, menu_selector(CollabRoomPopup::onTabJoin)));
@@ -320,7 +328,7 @@ CCNode* CollabRoomPopup::buildSetupPanel() {
     panel->addChildAtPosition(makeCard(330.f, 114.f), Anchor::Center, {0.f, -2.f});
 
     if (!m_joinTab) {
-        panel->addChildAtPosition(makeCaption("Codigo de tu sala"), Anchor::Center, {0.f, 40.f});
+        panel->addChildAtPosition(makeCaption(tx("Codigo de tu sala", "Your room code")), Anchor::Center, {0.f, 40.f});
 
         m_codeLabel = CCLabelBMFont::create(m_createCode.c_str(), "bigFont.fnt");
         m_codeLabel->setScale(0.62f);
@@ -328,17 +336,18 @@ CCNode* CollabRoomPopup::buildSetupPanel() {
         panel->addChildAtPosition(m_codeLabel, Anchor::Center, {0.f, 16.f});
 
         auto* codeMenu = CCMenu::create();
-        codeMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onGenerate), "Nuevo", "GJ_button_05.png", 0.42f));
-        codeMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onCopy), "Copiar", "GJ_button_02.png", 0.42f));
+        codeMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onGenerate), tx("Nuevo", "New"), "GJ_button_05.png", 0.42f));
+        codeMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onCopy), tx("Copiar", "Copy"), "GJ_button_02.png", 0.42f));
         codeMenu->setLayout(RowLayout::create()->setGap(8.f));
         codeMenu->updateLayout();
         panel->addChildAtPosition(codeMenu, Anchor::Center, {0.f, -14.f});
 
-        auto* hint = makeHint("Comparte este codigo con tus amigos o invitalos dentro de la sala");
+        auto* hint = makeHint(tx("Comparte este codigo con tus amigos o invitalos dentro de la sala",
+                                 "Share this code with friends or invite them inside the room"));
         hint->limitLabelWidth(308.f, 0.42f, 0.2f);
         panel->addChildAtPosition(hint, Anchor::Center, {0.f, -42.f});
     } else {
-        panel->addChildAtPosition(makeCaption("Codigo del host"), Anchor::Center, {0.f, 40.f});
+        panel->addChildAtPosition(makeCaption(tx("Codigo del host", "Host code")), Anchor::Center, {0.f, 40.f});
 
         m_codeInput = TextInput::create(200.f, "PAIM-XXXX-XXXX-XXXX", "bigFont.fnt");
         m_codeInput->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ");
@@ -351,13 +360,13 @@ CCNode* CollabRoomPopup::buildSetupPanel() {
         panel->addChildAtPosition(m_codeInput, Anchor::Center, {-38.f, 14.f});
 
         auto* pasteMenu = CCMenu::create();
-        pasteMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onPaste), "Pegar", "GJ_button_05.png", 0.42f));
+        pasteMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onPaste), tx("Pegar", "Paste"), "GJ_button_05.png", 0.42f));
         pasteMenu->setLayout(RowLayout::create());
         pasteMenu->updateLayout();
         panel->addChildAtPosition(pasteMenu, Anchor::Center, {94.f, 14.f});
 
         if (!m_recentRooms.empty()) {
-            auto* recLbl = makeHint("Recientes:");
+            auto* recLbl = makeHint(tx("Recientes:", "Recent:"));
             recLbl->setScale(0.38f);
             panel->addChildAtPosition(recLbl, Anchor::Center, {-124.f, -18.f});
 
@@ -377,14 +386,15 @@ CCNode* CollabRoomPopup::buildSetupPanel() {
             panel->addChildAtPosition(recMenu, Anchor::Center, {24.f, -18.f});
         }
 
-        auto* hint = makeHint("Pega el codigo que te compartio el host de la sala");
+        auto* hint = makeHint(tx("Pega el codigo que te compartio el host de la sala",
+                                 "Paste the code shared by the room host"));
         hint->limitLabelWidth(308.f, 0.42f, 0.2f);
         panel->addChildAtPosition(hint, Anchor::Center, {0.f, -44.f});
     }
 
     auto* actionMenu = CCMenu::create();
     auto* actionSpr = ButtonSprite::create(
-        m_joinTab ? "Unirse a la sala" : "Crear la sala",
+        m_joinTab ? tx("Unirse a la sala", "Join room") : tx("Crear la sala", "Create room"),
         "goldFont.fnt", m_joinTab ? "GJ_button_02.png" : "GJ_button_01.png", 0.9f);
     actionSpr->setScale(0.76f);
     actionMenu->addChild(CCMenuItemSpriteExtra::create(actionSpr, this, menu_selector(CollabRoomPopup::onAction)));
@@ -405,7 +415,7 @@ void CollabRoomPopup::buildConnectingView() {
     m_content->addChildAtPosition(m_statusLabel, Anchor::Center, {0.f, -18.f});
 
     auto* menu = CCMenu::create();
-    menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onCancel), "Cancelar", "GJ_button_06.png", 0.6f));
+    menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onCancel), tx("Cancelar", "Cancel"), "GJ_button_06.png", 0.6f));
     menu->setLayout(RowLayout::create());
     menu->updateLayout();
     m_content->addChildAtPosition(menu, Anchor::Bottom, {0.f, 30.f});
@@ -415,7 +425,9 @@ void CollabRoomPopup::buildConnectedView() {
     auto& mgr = CollabManager::get();
 
     auto* header = CCLabelBMFont::create(
-        mgr.isHost() ? "Sala activa (eres el host)" : "Conectado a la sala", "goldFont.fnt");
+        mgr.isHost() ? tx("Sala activa (eres el host)", "Active room (you are host)")
+                     : tx("Conectado a la sala", "Connected to room"),
+        "goldFont.fnt");
     header->setScale(0.5f);
     header->setColor({120, 255, 140});
     m_content->addChildAtPosition(header, Anchor::Top, {8.f, -42.f});
@@ -427,7 +439,7 @@ void CollabRoomPopup::buildConnectedView() {
 
     m_content->addChildAtPosition(makeCard(332.f, 118.f), Anchor::Center, {0.f, 0.f});
 
-    m_content->addChildAtPosition(makeCaption("Codigo de la sala"), Anchor::Center, {-78.f, 44.f});
+    m_content->addChildAtPosition(makeCaption(tx("Codigo de la sala", "Room code")), Anchor::Center, {-78.f, 44.f});
 
     m_codeLabel = CCLabelBMFont::create(mgr.roomCode().c_str(), "bigFont.fnt");
     m_codeLabel->setScale(0.52f);
@@ -435,7 +447,7 @@ void CollabRoomPopup::buildConnectedView() {
     m_content->addChildAtPosition(m_codeLabel, Anchor::Center, {-62.f, 22.f});
 
     auto* topRightMenu = CCMenu::create();
-    topRightMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onCopy), "Copiar", "GJ_button_02.png", 0.4f));
+    topRightMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onCopy), tx("Copiar", "Copy"), "GJ_button_02.png", 0.4f));
     topRightMenu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onResync), "Resync", "GJ_button_05.png", 0.4f));
     topRightMenu->setLayout(RowLayout::create()->setGap(5.f));
     topRightMenu->updateLayout();
@@ -456,13 +468,13 @@ void CollabRoomPopup::buildConnectedView() {
     m_content->addChildAtPosition(m_statusLabel, Anchor::Center, {0.f, -42.f});
 
     auto* menu = CCMenu::create();
-    menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onPeers), "Editores", "GJ_button_05.png", 0.5f));
+    menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onPeers), tx("Editores", "Editors"), "GJ_button_05.png", 0.5f));
     if (mgr.isHost()) {
-        menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onInvite), "Invitar", "GJ_button_01.png", 0.5f));
-        menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onHostOptions), "Permisos", "GJ_button_04.png", 0.5f));
+        menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onInvite), tx("Invitar", "Invite"), "GJ_button_01.png", 0.5f));
+        menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onHostOptions), tx("Permisos", "Permissions"), "GJ_button_04.png", 0.5f));
     }
     menu->addChild(makeButton(this, menu_selector(CollabRoomPopup::onLeave),
-        mgr.isHost() ? "Cerrar sala" : "Salir", "GJ_button_06.png", 0.5f));
+        mgr.isHost() ? tx("Cerrar sala", "Close room") : tx("Salir", "Leave"), "GJ_button_06.png", 0.5f));
     menu->setLayout(RowLayout::create()->setGap(6.f));
     menu->updateLayout();
     m_content->addChildAtPosition(menu, Anchor::Bottom, {0.f, 28.f});
@@ -499,7 +511,8 @@ void CollabRoomPopup::refresh(float) {
             std::string rttStr = st.rttMs >= 0 ? fmt::format("{} ms", st.rttMs) : "...";
             std::string memStr = st.serverBytes > 0 ? formatBytes(st.serverBytes) : "-";
             std::string summary = fmt::format(
-                "Ping: {}  |  Objetos: {} (srv: {})  |  Mem: {}  |  Ops +{}/-{}",
+                fmt::runtime(tx("Ping: {}  |  Objetos: {} (srv: {})  |  Mem: {}  |  Ops +{}/-{}",
+                                "Ping: {}  |  Objects: {} (srv: {})  |  Mem: {}  |  Ops +{}/-{}")),
                 rttStr, mgr.localObjectCount(), st.serverObjects, memStr, st.opsSent, st.opsRecv
             );
             m_statsLabel->setString(summary.c_str());
@@ -511,14 +524,16 @@ void CollabRoomPopup::refresh(float) {
             for (auto const& peer : peers) {
                 if (!names.empty()) names += ",  ";
                 names += peer.username;
-                if (peer.clientId == mgr.clientId()) names += " (tu)";
+                if (peer.clientId == mgr.clientId()) names += tx(" (tu)", " (you)");
                 else if (peer.isHost) names += " (host)";
             }
             std::string flags;
-            if (mgr.isViewOnly()) flags += " [solo lectura]";
-            if (mgr.permissions().locked) flags += " [bloqueada]";
+            if (mgr.isViewOnly()) flags += tx(" [solo lectura]", " [view only]");
+            if (mgr.permissions().locked) flags += tx(" [bloqueada]", " [locked]");
             if (mgr.permissions().strictLayers) flags += " [layers]";
-            m_peersLabel->setString(fmt::format("Editores ({}): {}{}", peers.size(), names, flags).c_str());
+            m_peersLabel->setString(fmt::format(
+                fmt::runtime(tx("Editores ({}): {}{}", "Editors ({}): {}{}")),
+                peers.size(), names, flags).c_str());
             m_peersLabel->limitLabelWidth(312.f, 0.46f, 0.2f);
         }
         if (m_statusLabel) {
@@ -589,13 +604,13 @@ void CollabRoomPopup::onCopy(CCObject*) {
     std::string code = mgr.connected() ? mgr.roomCode() : m_createCode;
     if (code.empty()) return;
     geode::utils::clipboard::write(code);
-    Notification::create("Codigo copiado", NotificationIcon::Success)->show();
+    Notification::create(tx("Codigo copiado", "Code copied"), NotificationIcon::Success)->show();
 }
 
 void CollabRoomPopup::onPaste(CCObject*) {
     std::string clip = trim(geode::utils::clipboard::read());
     if (clip.empty() || clip.size() > 64 || normRoomCode(clip).empty()) {
-        Notification::create("No hay un codigo en el portapapeles", NotificationIcon::Warning)->show();
+        Notification::create(tx("No hay un codigo en el portapapeles", "No code in clipboard"), NotificationIcon::Warning)->show();
         return;
     }
     m_joinCode = clip;
@@ -616,7 +631,8 @@ void CollabRoomPopup::onAction(CCObject*) {
     if (m_joinTab) {
         std::string room = normRoomCode(m_joinCode);
         if (room.empty()) {
-            showAlert("Pega el codigo de la sala que te compartio el host.");
+            showAlert(tx("Pega el codigo de la sala que te compartio el host.",
+                         "Paste the room code shared by the host."));
             return;
         }
         CollabManager::get().connect(room, name, ConnectMode::Join);
@@ -650,11 +666,12 @@ void CollabRoomPopup::onResync(CCObject*) {
     auto& mgr = CollabManager::get();
     if (!mgr.connected()) return;
     if (!mgr.editor()) {
-        showAlert("Entra al editor de la sala para resincronizar objetos.");
+        showAlert(tx("Entra al editor de la sala para resincronizar objetos.",
+                     "Enter the room editor to resync objects."));
         return;
     }
     mgr.manualResync();
-    Notification::create("Resincronizacion iniciada", NotificationIcon::Info)->show();
+    Notification::create(tx("Resincronizacion iniciada", "Resync started"), NotificationIcon::Info)->show();
 }
 
 void CollabRoomPopup::onHostOptions(CCObject*) {
@@ -665,7 +682,8 @@ void CollabRoomPopup::onHostOptions(CCObject*) {
 void CollabRoomPopup::onInvite(CCObject*) {
     auto& mgr = CollabManager::get();
     if (!mgr.connected() || !mgr.isHost()) {
-        showAlert("Crea una sala como host para poder invitar.");
+        showAlert(tx("Crea una sala como host para poder invitar.",
+                     "Create a room as host to invite players."));
         return;
     }
     if (auto* popup = CollabInvitePopup::create()) popup->show();
@@ -691,15 +709,19 @@ bool HostOptionsPopup::init() {
     constexpr float kPopupW = 316.f, kPopupH = 314.f;
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
-    setTitle("Permisos de la sala");
-    addInfoButton("Permisos de la sala",
-        "Define que pueden hacer los demas editores. Los cambios se sincronizan en vivo.\n"
-        "<cy>Solo lectura</c>: los peers ven pero no editan.\n"
-        "<cg>Bloquear sala</c>: impide nuevos ingresos.\n"
-        "<co>Layers exclusivas</c>: cada editor reclama las capas que toca.");
+    setTitle(tx("Permisos de la sala", "Room permissions"));
+    addInfoButton(tx("Permisos de la sala", "Room permissions"),
+        tx("Define que pueden hacer los demas editores. Los cambios se sincronizan en vivo.\n"
+           "<cy>Solo lectura</c>: los peers ven pero no editan.\n"
+           "<cg>Bloquear sala</c>: impide nuevos ingresos.\n"
+           "<co>Layers exclusivas</c>: cada editor reclama las capas que toca.",
+           "Control what other editors can do. Changes sync live.\n"
+           "<cy>View only</c>: peers can watch but not edit.\n"
+           "<cg>Lock room</c>: blocks new joins.\n"
+           "<co>Exclusive layers</c>: each editor claims the layers they touch."));
     m_permissions = CollabManager::get().permissions();
 
-    auto* hint = makeHint("Que pueden hacer los demas editores");
+    auto* hint = makeHint(tx("Que pueden hacer los demas editores", "What other editors can do"));
     m_mainLayer->addChildAtPosition(hint, Anchor::Top, {0.f, -34.f});
 
     m_mainLayer->addChildAtPosition(makeCard(284.f, 186.f), Anchor::Center, {0.f, 12.f});
@@ -729,20 +751,21 @@ bool HostOptionsPopup::init() {
         menu->addChild(toggle);
     };
 
-    addRow(82.f,  "Solo lectura (viewers)",       &HostPermissions::viewOnly);
-    addRow(58.f,  "Bloquear sala (sin ingresos)", &HostPermissions::locked);
-    addRow(34.f,  "Layers exclusivas",            &HostPermissions::strictLayers);
-    addRow(10.f,  "Musica / cancion",             &HostPermissions::allowSong);
-    addRow(-14.f, "Colores de canales",           &HostPermissions::allowColors);
-    addRow(-38.f, "Ajustes del nivel (mode/BG)",  &HostPermissions::allowLevelSettings);
-    addRow(-62.f, "Abrir Options del editor",     &HostPermissions::allowOptions);
+    addRow(82.f,  tx("Solo lectura (viewers)", "View only (viewers)"),           &HostPermissions::viewOnly);
+    addRow(58.f,  tx("Bloquear sala (sin ingresos)", "Lock room (no joins)"),    &HostPermissions::locked);
+    addRow(34.f,  tx("Layers exclusivas", "Exclusive layers"),                   &HostPermissions::strictLayers);
+    addRow(10.f,  tx("Musica / cancion", "Music / song"),                        &HostPermissions::allowSong);
+    addRow(-14.f, tx("Colores de canales", "Channel colors"),                    &HostPermissions::allowColors);
+    addRow(-38.f, tx("Ajustes del nivel (mode/BG)", "Level settings (mode/BG)"), &HostPermissions::allowLevelSettings);
+    addRow(-62.f, tx("Abrir Options del editor", "Open editor Options"),         &HostPermissions::allowOptions);
 
     auto* relBtn = makeButton(this, menu_selector(HostOptionsPopup::onReleaseLayers),
-                              "Liberar todas las layers", "GJ_button_05.png", 0.46f);
+                              tx("Liberar todas las layers", "Release all layers"), "GJ_button_05.png", 0.46f);
     relBtn->setPosition({kPopupW / 2.f, 44.f});
     menu->addChild(relBtn);
 
-    auto* note = makeHint("Los cambios se aplican al instante en toda la sala.");
+    auto* note = makeHint(tx("Los cambios se aplican al instante en toda la sala.",
+                             "Changes apply immediately to the whole room."));
     note->setScale(0.4f);
     m_mainLayer->addChildAtPosition(note, Anchor::Bottom, {0.f, 16.f});
     return true;
@@ -755,7 +778,7 @@ void HostOptionsPopup::togglePermission(bool HostPermissions::*field, bool on) {
 
 void HostOptionsPopup::onReleaseLayers(CCObject*) {
     CollabManager::get().releaseLayers(-1);
-    Notification::create("Capas liberadas para toda la sala", NotificationIcon::Success)->show();
+    Notification::create(tx("Capas liberadas para toda la sala", "Layers released for the whole room"), NotificationIcon::Success)->show();
 }
 
 
@@ -772,10 +795,12 @@ CollabPeersPopup* CollabPeersPopup::create() {
 bool CollabPeersPopup::init() {
     if (!PaimonPopup::init(386.f, 286.f)) return false;
     paimon::markDynamicPopup(this);
-    setTitle("Editores en la sala");
-    addInfoButton("Editores en la sala",
-        "Lista de quien esta conectado. Toca un nombre para abrir su perfil de GD.\n"
-        "Usa <cg>Ir</c> para saltar a su camara o <cy>Seguir</c> para seguirlo en vivo.");
+    setTitle(tx("Editores en la sala", "Editors in room"));
+    addInfoButton(tx("Editores en la sala", "Editors in room"),
+        tx("Lista de quien esta conectado. Toca un nombre para abrir su perfil de GD.\n"
+           "Usa <cg>Ir</c> para saltar a su camara o <cy>Seguir</c> para seguirlo en vivo.",
+           "List of connected editors. Tap a name to open their GD profile.\n"
+           "Use <cg>Go</c> to jump to their camera or <cy>Follow</c> to follow live."));
 
     constexpr float kScrollW = 346.f, kScrollH = 180.f;
     constexpr float kScrollX = 20.f, kScrollY = 44.f;
@@ -794,15 +819,19 @@ bool CollabPeersPopup::init() {
     m_info->setPosition({kScrollX + kScrollW / 2.f, kScrollY + kScrollH / 2.f});
     m_mainLayer->addChild(m_info, 2);
 
-    auto* header = makeHint("Toca un nombre para ver su perfil  |  Ir / Seguir camara");
+    auto* header = makeHint(tx("Toca un nombre para ver su perfil  |  Ir / Seguir camara",
+                               "Tap a name to view profile  |  Go / Follow camera"));
     header->setScale(0.45f);
     m_mainLayer->addChildAtPosition(header, Anchor::Top, {0.f, -38.f});
 
     auto* hint = makeHint(CollabManager::get().isHost()
-        ? "Host: puedes expulsar editores o seguir su camara"
+        ? tx("Host: puedes expulsar editores o seguir su camara",
+             "Host: you can kick editors or follow their camera")
         : (CollabManager::get().isViewOnly()
-            ? "Estas en solo lectura - tus edits no se comparten"
-            : "Lista en vivo de colaboradores"));
+            ? tx("Estas en solo lectura - tus edits no se comparten",
+                 "You are in view-only - your edits are not shared")
+            : tx("Lista en vivo de colaboradores",
+                 "Live list of collaborators")));
     m_mainLayer->addChildAtPosition(hint, Anchor::Bottom, {0.f, 16.f});
 
     rebuildList();
@@ -839,7 +868,7 @@ void CollabPeersPopup::rebuildList() {
 
     if (peers.empty()) {
         if (m_info) {
-            m_info->setString("Nadie en la sala");
+            m_info->setString(tx("Nadie en la sala", "Nobody in room"));
             m_info->setVisible(true);
         }
         m_scroll->m_contentLayer->setContentSize(m_scroll->getContentSize());
@@ -938,16 +967,20 @@ void CollabPeersPopup::rebuildList() {
         std::string role;
         if (isSelf) {
             int l = mgr.currentLayer();
-            role = l >= 0 ? fmt::format("Tu cuenta  |  Layer {}", l) : "Tu cuenta";
+            role = l >= 0
+                ? fmt::format(fmt::runtime(tx("Tu cuenta  |  Layer {}", "Your account  |  Layer {}")), l)
+                : std::string(tx("Tu cuenta", "Your account"));
         } else {
             std::string layerTxt = (camIt != cams.end() && camIt->second.layer >= 0)
                 ? fmt::format("L{}", camIt->second.layer)
                 : "";
             std::string ptTxt = (camIt != cams.end() && camIt->second.playtesting) ? "Playtest" : "";
             if (!layerTxt.empty() && !ptTxt.empty()) role = layerTxt + " | " + ptTxt;
-            else if (!layerTxt.empty()) role = layerTxt + (peer.appearance.accountID > 0 ? " | Perfil" : "");
+            else if (!layerTxt.empty()) role = layerTxt + (peer.appearance.accountID > 0 ? tx(" | Perfil", " | Profile") : "");
             else if (!ptTxt.empty()) role = ptTxt;
-            else role = peer.appearance.accountID > 0 ? "Toca para ver perfil" : "Sin cuenta GD";
+            else role = peer.appearance.accountID > 0
+                ? tx("Toca para ver perfil", "Tap to view profile")
+                : tx("Sin cuenta GD", "No GD account");
         }
         auto* roleLabel = CCLabelBMFont::create(role.c_str(), "chatFont.fnt");
         roleLabel->setScale(0.4f);
@@ -975,13 +1008,13 @@ void CollabPeersPopup::rebuildList() {
         if (!isSelf) {
             auto* actions = CCMenu::create();
             if (hasLoc) {
-                auto* jumpBtn = makeButton(this, menu_selector(CollabPeersPopup::onJump), "Ir", "GJ_button_02.png", 0.36f);
+                auto* jumpBtn = makeButton(this, menu_selector(CollabPeersPopup::onJump), tx("Ir", "Go"), "GJ_button_02.png", 0.36f);
                 jumpBtn->setTag(peer.clientId);
                 actions->addChild(jumpBtn);
             }
             auto* folBtn = makeButton(
                 this, menu_selector(CollabPeersPopup::onFollow),
-                isFollowing ? "Sig." : "Seguir",
+                isFollowing ? tx("Sig.", "Fol.") : tx("Seguir", "Follow"),
                 isFollowing ? "GJ_button_01.png" : "GJ_button_04.png",
                 0.35f
             );
@@ -1022,7 +1055,7 @@ void CollabPeersPopup::onProfile(CCObject* sender) {
         accountID = AccountVerifier::get().getAccountID();
     }
     if (accountID <= 0) {
-        Notification::create("Este editor no compartio una cuenta de GD", NotificationIcon::Warning)->show();
+        Notification::create(tx("Este editor no compartio una cuenta de GD", "This editor did not share a GD account"), NotificationIcon::Warning)->show();
         return;
     }
 
@@ -1056,7 +1089,8 @@ void CollabPeersPopup::onKick(CCObject* sender) {
     std::string name = mgr.peerName(id);
     mgr.kickPeer(id);
     Notification::create(
-        fmt::format("Expulsando a {}", name.empty() ? fmt::format("#{}", id) : name),
+        fmt::format(fmt::runtime(tx("Expulsando a {}", "Kicking {}")),
+                    name.empty() ? fmt::format("#{}", id) : name),
         NotificationIcon::Info
     )->show();
     rebuildList();
@@ -1083,10 +1117,12 @@ bool CollabInvitePopup::init() {
     constexpr float kPopupW = 386.f, kPopupH = 286.f;
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
-    setTitle("Invitar Amigos");
-    addInfoButton("Invitar Amigos",
-        "Invita a tus amigos de GD a la sala. Usa el buscador para filtrar por nombre.\n"
-        "<cg>Invitar</c> envia la invitacion; el amigo debe estar en linea para recibirla.");
+    setTitle(tx("Invitar Amigos", "Invite Friends"));
+    addInfoButton(tx("Invitar Amigos", "Invite Friends"),
+        tx("Invita a tus amigos de GD a la sala. Usa el buscador para filtrar por nombre.\n"
+           "<cg>Invitar</c> envia la invitacion; el amigo debe estar en linea para recibirla.",
+           "Invite your GD friends to the room. Use search to filter by name.\n"
+           "<cg>Invite</c> sends the invite; your friend must be online to receive it."));
 
     constexpr float kScrollW = 338.f, kScrollH = 156.f;
     constexpr float kScrollX = (kPopupW - kScrollW) / 2.f;
@@ -1105,14 +1141,14 @@ bool CollabInvitePopup::init() {
     lupaBtn->setPosition({kScrollX + 14.f, searchY});
     searchMenu->addChild(lupaBtn);
 
-    m_search = TextInput::create(kScrollW - 96.f, "Buscar amigo...", "chatFont.fnt");
+    m_search = TextInput::create(kScrollW - 96.f, tx("Buscar amigo...", "Search friend..."), "chatFont.fnt");
     m_search->setMaxCharCount(20);
     m_search->setAlignment(Label::Alignment::Left);
     m_search->setPosition({kScrollX + 32.f + (kScrollW - 96.f) / 2.f, searchY});
     m_search->setCallback([this](std::string const&) { rebuildRows(); });
     m_mainLayer->addChild(m_search, 5);
 
-    auto* refBtn = makeButton(this, menu_selector(CollabInvitePopup::onRefresh), "Refrescar", "GJ_button_05.png", 0.36f);
+    auto* refBtn = makeButton(this, menu_selector(CollabInvitePopup::onRefresh), tx("Refrescar", "Refresh"), "GJ_button_05.png", 0.36f);
     refBtn->setPosition({kScrollX + kScrollW - 28.f, searchY});
     searchMenu->addChild(refBtn);
 
@@ -1159,10 +1195,10 @@ void CollabInvitePopup::setInfo(std::string const& text) {
 void CollabInvitePopup::loadFriends() {
     auto* glm = GameLevelManager::get();
     if (!glm) {
-        setInfo("No disponible");
+        setInfo(tx("No disponible", "Unavailable"));
         return;
     }
-    setInfo("Cargando amigos...");
+    setInfo(tx("Cargando amigos...", "Loading friends..."));
     glm->m_userListDelegate = this;
     glm->getUserList(UserListType::Friends);
 }
@@ -1172,7 +1208,7 @@ void CollabInvitePopup::getUserListFinished(CCArray* scores, UserListType) {
 }
 
 void CollabInvitePopup::getUserListFailed(UserListType, GJErrorCode) {
-    setInfo("No se pudieron cargar tus amigos.");
+    setInfo(tx("No se pudieron cargar tus amigos.", "Could not load your friends."));
 }
 
 void CollabInvitePopup::buildList(CCArray* scores) {
@@ -1216,6 +1252,66 @@ void CollabInvitePopup::buildList(CCArray* scores) {
         [](FriendEntry const& a, FriendEntry const& b) { return a.nameLower < b.nameLower; });
 
     rebuildRows();
+
+    if (!m_friends.empty()) {
+        std::vector<int> ids;
+        ids.reserve(m_friends.size());
+        for (auto const& f : m_friends) ids.push_back(f.accountID);
+
+        WeakRef<CollabInvitePopup> selfRef = this;
+        for (size_t offset = 0; offset < ids.size(); offset += 100) {
+            size_t count = std::min<size_t>(100, ids.size() - offset);
+            std::vector<int> chunk(ids.begin() + static_cast<ptrdiff_t>(offset),
+                                   ids.begin() + static_cast<ptrdiff_t>(offset + count));
+            paimon::status::UserStatusService::get().getBatchStatuses(
+                chunk,
+                [selfRef](bool ok,
+                          std::unordered_map<int, paimon::status::UserStatusInfo> const& statuses,
+                          paimon::status::ServerStatusSummary const&) {
+                    auto self = selfRef.lock();
+                    if (!self || !self->getParent() || !ok) return;
+
+                    bool const es = paimon::loc::isSpanish();
+                    for (auto& f : self->m_friends) {
+                        auto it = statuses.find(f.accountID);
+                        if (it == statuses.end()) continue;
+                        auto const& st = it->second;
+                        f.statusState = st.state;
+                        f.acceptsInvites = st.acceptsInvites;
+                        if (st.online) {
+                            if (auto act = st.activity.formatLine(es); !act.empty()) {
+                                f.statusSubtitle = act;
+                            } else if (!st.customText.empty()) {
+                                f.statusSubtitle = st.customText;
+                            } else {
+                                f.statusSubtitle = paimon::status::stateLabel(st.state, es);
+                            }
+                        } else if (st.lastSeen > 0) {
+                            f.statusSubtitle = paimon::status::formatRelativeTime(st.lastSeen, es);
+                        } else {
+                            f.statusSubtitle.clear();
+                        }
+                    }
+
+                    auto rankOf = [](paimon::status::PresenceState st) {
+                        switch (st) {
+                            case paimon::status::PresenceState::Online: return 0;
+                            case paimon::status::PresenceState::Away: return 1;
+                            case paimon::status::PresenceState::Dnd: return 2;
+                            default: return 3;
+                        }
+                    };
+                    std::sort(self->m_friends.begin(), self->m_friends.end(),
+                        [&](FriendEntry const& a, FriendEntry const& b) {
+                            int ra = rankOf(a.statusState);
+                            int rb = rankOf(b.statusState);
+                            if (ra != rb) return ra < rb;
+                            return a.nameLower < b.nameLower;
+                        });
+                    self->rebuildRows();
+                });
+        }
+    }
 }
 
 void CollabInvitePopup::rebuildRows() {
@@ -1232,7 +1328,12 @@ void CollabInvitePopup::rebuildRows() {
 
     std::vector<FriendEntry const*> shown;
     shown.reserve(m_friends.size());
+    int onlineCount = 0;
     for (auto const& e : m_friends) {
+        if (e.statusState != paimon::status::PresenceState::Offline &&
+            e.statusState != paimon::status::PresenceState::Invisible) {
+            ++onlineCount;
+        }
         if (filter.empty() || e.nameLower.find(filter) != std::string::npos) {
             shown.push_back(&e);
         }
@@ -1240,14 +1341,27 @@ void CollabInvitePopup::rebuildRows() {
 
     if (m_count) {
         if (m_friends.empty()) m_count->setString("");
-        else if (filter.empty()) m_count->setString(fmt::format("{} amigos", m_friends.size()).c_str());
-        else m_count->setString(fmt::format("{} de {} amigos", shown.size(), m_friends.size()).c_str());
+        else if (filter.empty()) {
+            if (onlineCount > 0) {
+                m_count->setString(fmt::format(
+                    fmt::runtime(tx("{} amigos ({} en linea)", "{} friends ({} online)")),
+                    m_friends.size(), onlineCount).c_str());
+            } else {
+                m_count->setString(fmt::format(
+                    fmt::runtime(tx("{} amigos", "{} friends")),
+                    m_friends.size()).c_str());
+            }
+        } else {
+            m_count->setString(fmt::format(
+                fmt::runtime(tx("{} de {} amigos", "{} of {} friends")),
+                shown.size(), m_friends.size()).c_str());
+        }
     }
 
     if (shown.empty()) {
         setInfo(m_friends.empty()
-            ? "No tienes amigos en tu lista de GD."
-            : "Sin resultados para tu busqueda.");
+            ? tx("No tienes amigos en tu lista de GD.", "You have no friends on your GD list.")
+            : tx("Sin resultados para tu busqueda.", "No results for your search."));
         m_scroll->m_contentLayer->setContentSize({kWidth, kScrollH});
         m_scroll->moveToTop();
         return;
@@ -1288,16 +1402,45 @@ void CollabInvitePopup::rebuildRows() {
             row->addChild(player, 1);
         }
 
+        auto* dot = PaimonDrawNode::create();
+        if (dot) {
+            dot->setContentSize({9.f, 9.f});
+            dot->setAnchorPoint({0.5f, 0.5f});
+            dot->ignoreAnchorPointForPosition(false);
+            paimon::status::paintStatusBadge(dot, e->statusState, 3.5f);
+            dot->setPosition({36.f, 9.f});
+            row->addChild(dot, 2);
+        }
+
+        bool hasSubtitle = !e->statusSubtitle.empty();
         auto* label = CCLabelBMFont::create(e->name.c_str(), "chatFont.fnt");
         label->setAnchorPoint({0.f, 0.5f});
         label->setScale(0.75f);
-        label->limitLabelWidth(196.f, 0.75f, 0.2f);
-        label->setPosition({44.f, kRowH / 2.f});
+        label->limitLabelWidth(190.f, 0.75f, 0.2f);
+        label->setPosition({46.f, hasSubtitle ? (kRowH * 0.64f) : (kRowH / 2.f)});
         row->addChild(label);
+
+        if (hasSubtitle) {
+            auto* sub = CCLabelBMFont::create(e->statusSubtitle.c_str(), "chatFont.fnt");
+            sub->setAnchorPoint({0.f, 0.5f});
+            sub->setScale(0.52f);
+            sub->setColor(
+                e->statusState == paimon::status::PresenceState::Offline
+                    ? ccColor3B{175, 175, 185}
+                    : paimon::status::stateColor3B(e->statusState)
+            );
+            sub->limitLabelWidth(190.f, 0.52f, 0.2f);
+            sub->setPosition({46.f, kRowH * 0.28f});
+            row->addChild(sub);
+        }
 
         auto* menu = CCMenu::create();
         menu->setPosition({0.f, 0.f});
-        auto* btn = makeButton(this, menu_selector(CollabInvitePopup::onInvite), "Invitar", "GJ_button_02.png", 0.4f);
+        bool isDnd = e->statusState == paimon::status::PresenceState::Dnd;
+        char const* btnTex = isDnd
+            ? "GJ_button_06.png"
+            : (e->statusState == paimon::status::PresenceState::Offline ? "GJ_button_04.png" : "GJ_button_02.png");
+        auto* btn = makeButton(this, menu_selector(CollabInvitePopup::onInvite), tx("Invitar", "Invite"), btnTex, 0.4f);
         btn->setTag(e->accountID);
         btn->setPosition({kWidth - 42.f, kRowH / 2.f});
         menu->addChild(btn);
@@ -1320,15 +1463,23 @@ void CollabInvitePopup::onInvite(CCObject* sender) {
         auto icon = (ok && online) ? NotificationIcon::Success : NotificationIcon::Warning;
         std::string text = message;
         if (ok && online) {
-            text = fmt::format("Invitacion enviada a {}", name.empty() ? "el usuario" : name);
+            text = fmt::format(
+                fmt::runtime(tx("Invitacion enviada a {}", "Invite sent to {}")),
+                name.empty() ? std::string(tx("el usuario", "the user")) : name);
             if (auto btn = weakBtn.lock()) {
                 if (auto* spr = typeinfo_cast<ButtonSprite*>(btn->getNormalImage())) {
-                    spr->setString("Enviada");
+                    spr->setString(tx("Enviada", "Sent"));
                     spr->updateBGImage("GJ_button_01.png");
                 }
             }
         } else if (ok && !online) {
-            text = fmt::format("{} no esta en linea", name.empty() ? "El usuario" : name);
+            if (!message.empty()) {
+                text = message;
+            } else {
+                text = fmt::format(
+                    fmt::runtime(tx("{} no esta en linea", "{} is offline")),
+                    name.empty() ? std::string(tx("El usuario", "The user")) : name);
+            }
         }
         Notification::create(text, icon)->show();
     });
@@ -1356,11 +1507,14 @@ bool CollabChatPopup::init() {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
     setID("collab-chat"_spr);
-    setTitle("Chat de sala");
-    addInfoButton("Chat de sala",
-        "Habla con los demas editores de la sala.\n"
-        "Pulsa <cg>Enter</c> para enviar rapido. Escribe <cy>@pos</c> para compartir tu posicion.\n"
-        "<co>Mic</c> activa tu microfono y <cr>Voz</c> silencia el audio entrante.");
+    setTitle(tx("Chat de sala", "Room chat"));
+    addInfoButton(tx("Chat de sala", "Room chat"),
+        tx("Habla con los demas editores de la sala.\n"
+           "Pulsa <cg>Enter</c> para enviar rapido. Escribe <cy>@pos</c> para compartir tu posicion.\n"
+           "<co>Mic</c> activa tu microfono y <cr>Voz</c> silencia el audio entrante.",
+           "Talk with other editors in the room.\n"
+           "Press <cg>Enter</c> for quick send. Type <cy>@pos</c> to share your position.\n"
+           "<co>Mic</c> toggles your microphone and <cr>Voice</c> mutes incoming audio."));
 
     CollabManager::get().setChatOpen(true);
 
@@ -1378,7 +1532,7 @@ bool CollabChatPopup::init() {
     m_scroll->setPosition({(kPopupW - kChatW) / 2.f, 84.f});
     m_mainLayer->addChild(m_scroll, 1);
 
-    m_emptyLabel = makeHint("Aun no hay mensajes. Saluda o comparte @pos!");
+    m_emptyLabel = makeHint(tx("Aun no hay mensajes. Saluda o comparte @pos!", "No messages yet. Say hi or share @pos!"));
     m_emptyLabel->setVisible(false);
     m_mainLayer->addChildAtPosition(m_emptyLabel, Anchor::Center, {0.f, 16.f});
     m_emptyLabel->setZOrder(5);
@@ -1412,7 +1566,7 @@ bool CollabChatPopup::init() {
     m_micBarFill->setVisible(false);
     m_mainLayer->addChild(m_micBarFill, 2);
 
-    m_input = TextInput::create(200.f, "Mensaje (@pos = coord)", "chatFont.fnt");
+    m_input = TextInput::create(200.f, tx("Mensaje (@pos = coord)", "Message (@pos = coord)"), "chatFont.fnt");
     m_input->setMaxCharCount(200);
     m_input->setPosition({120.f, 34.f});
     m_input->setCallback([](std::string const& val) {
@@ -1439,14 +1593,14 @@ bool CollabChatPopup::init() {
         menu->addChild(emoteBtn);
     }
 
-    auto* sendBtn = makeButton(this, menu_selector(CollabChatPopup::onSend), "Enviar", "GJ_button_01.png", 0.44f);
+    auto* sendBtn = makeButton(this, menu_selector(CollabChatPopup::onSend), tx("Enviar", "Send"), "GJ_button_01.png", 0.44f);
     menu->addChild(sendBtn);
 
     m_micSprite = ButtonSprite::create("Mic", "bigFont.fnt", "GJ_button_06.png", 0.44f);
     m_micSprite->setScale(0.76f);
     menu->addChild(CCMenuItemSpriteExtra::create(m_micSprite, this, menu_selector(CollabChatPopup::onMic)));
 
-    m_deafenSprite = ButtonSprite::create("Voz", "bigFont.fnt", "GJ_button_02.png", 0.44f);
+    m_deafenSprite = ButtonSprite::create(tx("Voz", "Voice"), "bigFont.fnt", "GJ_button_02.png", 0.44f);
     m_deafenSprite->setScale(0.76f);
     menu->addChild(CCMenuItemSpriteExtra::create(m_deafenSprite, this, menu_selector(CollabChatPopup::onDeafen)));
 
@@ -1466,7 +1620,7 @@ void CollabChatPopup::onSend(CCObject*) {
     std::string text = trim(std::string(m_input->getString()));
     if (text.empty()) return;
     if (!CollabManager::get().connected()) {
-        showAlert("No estas conectado a ninguna sala.");
+        showAlert(tx("No estas conectado a ninguna sala.", "You are not connected to any room."));
         return;
     }
     CollabManager::get().sendChat(text);
@@ -1475,7 +1629,9 @@ void CollabChatPopup::onSend(CCObject*) {
 
 void CollabChatPopup::onMic(CCObject*) {
     if (!Mod::get()->getSettingValue<bool>("collab-voice")) {
-        Notification::create("El chat de voz esta desactivado en los ajustes", NotificationIcon::Warning)->show();
+        Notification::create(
+            tx("El chat de voz esta desactivado en los ajustes", "Voice chat is disabled in settings"),
+            NotificationIcon::Warning)->show();
         return;
     }
     auto& voice = CollabVoice::get();
@@ -1512,9 +1668,12 @@ void CollabChatPopup::refresh(float) {
         std::string header;
         if (connected) {
             int n = mgr.peerCount();
-            header = fmt::format("Sala {}  -  {} {}", mgr.roomCode(), n, n == 1 ? "editor" : "editores");
+            header = fmt::format(
+                fmt::runtime(tx("Sala {}  -  {} {}", "Room {}  -  {} {}")),
+                mgr.roomCode(), n,
+                n == 1 ? "editor" : tx("editores", "editors"));
         } else {
-            header = "Sin conexion a ninguna sala";
+            header = tx("Sin conexion a ninguna sala", "Not connected to any room");
         }
         m_headerLabel->setString(header.c_str());
         m_headerLabel->limitLabelWidth(310.f, 0.45f, 0.2f);
@@ -1531,8 +1690,8 @@ void CollabChatPopup::refresh(float) {
             m_typingLabel->setString("");
         } else {
             std::string who = typers.size() == 1
-                ? fmt::format("{} escribe...", typers[0])
-                : fmt::format("{} escriben...", typers.size());
+                ? fmt::format(fmt::runtime(tx("{} escribe...", "{} is typing...")), typers[0])
+                : fmt::format(fmt::runtime(tx("{} escriben...", "{} typing...")), typers.size());
             m_typingLabel->setString(who.c_str());
             m_typingLabel->limitLabelWidth(130.f, 0.38f, 0.2f);
         }
@@ -1540,12 +1699,14 @@ void CollabChatPopup::refresh(float) {
 
     if (m_speakingLabel) {
         std::string speaking;
-        if (voice.transmitting()) speaking = "Tu";
+        if (voice.transmitting()) speaking = tx("Tu", "You");
         for (auto const& s : voice.speakingNow()) {
             if (!speaking.empty()) speaking += ", ";
             speaking += s.name;
         }
-        m_speakingLabel->setString(speaking.empty() ? "" : fmt::format("Hablando: {}", speaking).c_str());
+        m_speakingLabel->setString(
+            speaking.empty() ? ""
+                             : fmt::format(fmt::runtime(tx("Hablando: {}", "Speaking: {}")), speaking).c_str());
         m_speakingLabel->limitLabelWidth(160.f, 0.38f, 0.15f);
     }
 
@@ -1596,7 +1757,7 @@ void CollabChatPopup::rebuildMessages() {
             auto* menu = CCMenu::create();
             menu->setPosition({0.f, 0.f});
             auto* jumpBtn = makeButton(this, menu_selector(CollabChatPopup::onJumpCoord),
-                                       "Ir", "GJ_button_02.png", 0.3f);
+                                       tx("Ir", "Go"), "GJ_button_02.png", 0.3f);
             jumpBtn->setTag(static_cast<int>(m_jumpCoords.size()));
             m_jumpCoords.emplace_back(msg.jumpX, msg.jumpY);
             jumpBtn->setPosition({width - kPadX * 2.f - 14.f, rowWrap->getContentHeight() * 0.5f});

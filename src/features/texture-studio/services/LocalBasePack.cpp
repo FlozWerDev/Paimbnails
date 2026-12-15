@@ -237,7 +237,9 @@ geode::Result<std::filesystem::path> LocalBasePack::ensureFile(
     if (GdResourcesLocator::readBundledAsset(lookupName, bytes) && !bytes.empty()) {
         auto cachePath = SlotPaths::rootDir() / "android-vanilla-cache" / relativePath;
         std::filesystem::create_directories(cachePath.parent_path(), ec);
-        if (std::filesystem::is_regular_file(cachePath, ec) && !ec) {
+        std::error_code sizeEc;
+        auto cacheSize = std::filesystem::file_size(cachePath, sizeEc);
+        if (!sizeEc && cacheSize == bytes.size() && cacheSize > 0) {
             std::lock_guard lock(m_mutex);
             m_index[relativePath] = cachePath;
             return geode::Ok(cachePath);
@@ -258,8 +260,14 @@ geode::Result<std::filesystem::path> LocalBasePack::ensureFile(
 }
 
 geode::Result<std::optional<std::filesystem::path>> LocalBasePack::ensureOptionalFile(
-    std::string const&) {
-    return geode::Ok(std::optional<std::filesystem::path>{std::nullopt});
+    std::string const& relativePath) {
+    if (!isSafeRelativePath(relativePath)) return geode::Ok(std::nullopt);
+    if (!isManifestLoaded()) {
+        if (!ensureManifest()) return geode::Ok(std::nullopt);
+    }
+    if (!manifest().contains(relativePath)) return geode::Ok(std::nullopt);
+    GEODE_UNWRAP_INTO(auto path, ensureFile(relativePath));
+    return geode::Ok(std::optional<std::filesystem::path>{path});
 }
 
 bool LocalBasePack::snapshotTexture(cocos2d::CCTexture2D* tex, std::filesystem::path const& dst) {

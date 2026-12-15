@@ -6,6 +6,7 @@
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/GIFDecoder.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/WebPDecoder.hpp"
 #include "../../../utils/PaimonLoadingOverlay.hpp"
 #include "../../../utils/PaimonNotification.hpp"
@@ -46,6 +47,8 @@ using namespace geode::prelude;
 
 namespace paimon::gifimport {
 
+using paimon::loc::tx;
+
 namespace kit = paimon::editor::kit;
 
 // workers fill mailboxes; tick applies them on cocos thread.
@@ -55,6 +58,7 @@ struct ProcessingProgress {
     std::atomic<int> pass = 0;
     std::atomic<int> passes = 0;
     std::atomic<bool> vectorizing = false;
+    std::atomic<bool> cancelled = false;
     std::atomic<int> vectorizeDone = 0;
     std::atomic<int> vectorizeTotal = 0;
     int vectorizeQuality = 2;
@@ -131,15 +135,15 @@ bool renderEnabled() {
 
 char const* buildStageText(BuildStage stage) {
     switch (stage) {
-        case BuildStage::Preparing: return "Preparando";
-        case BuildStage::Resizing: return "Revisando imagen";
-        case BuildStage::Palette: return "Ajustando colores";
-        case BuildStage::Geometry: return "Trazando curvas";
-        case BuildStage::Reviewing: return "Comparando resultado";
-        case BuildStage::Refining: return "Refinando";
-        case BuildStage::Done: return "Listo";
+        case BuildStage::Preparing: return tx("Preparando", "Preparing");
+        case BuildStage::Resizing: return tx("Revisando imagen", "Checking image");
+        case BuildStage::Palette: return tx("Ajustando colores", "Adjusting colors");
+        case BuildStage::Geometry: return tx("Trazando curvas", "Tracing curves");
+        case BuildStage::Reviewing: return tx("Comparando resultado", "Comparing result");
+        case BuildStage::Refining: return tx("Refinando", "Refining");
+        case BuildStage::Done: return tx("Listo", "Done");
     }
-    return "Procesando";
+    return tx("Procesando", "Processing");
 }
 
 char const* svgQualityName(int quality) {
@@ -152,22 +156,23 @@ char const* svgQualityName(int quality) {
 
 struct ModeInfo {
     ImportMode mode;
-    char const* name;
+    char const* es;
+    char const* en;
     char const* icon;
 };
 
 // cycle order of the mode arrows.
 constexpr std::array<ModeInfo, 10> kModes{{
-    {ImportMode::Blocks, "Bloques", "paim_gif_modeBlocks.png"},
-    {ImportMode::Art, "Art", "paim_gif_modeArt.png"},
-    {ImportMode::Paint, "Pintura", "paim_gif_modePaint.png"},
-    {ImportMode::Render, "Render", "paim_gif_modeRender.png"},
-    {ImportMode::Free, "Libre", "paim_gif_modeFree.png"},
-    {ImportMode::Circles, "Circulos", "paim_gif_modeCircles.png"},
-    {ImportMode::Blur, "Blur", "paim_gif_modeBlur.png"},
-    {ImportMode::Vert, "Vert", "paim_gif_modeVert.png"},
-    {ImportMode::VertX, "VertX", "paim_gif_modeVertX.png"},
-    {ImportMode::Svg, "SVG", "paim_gif_modePaint.png"},
+    {ImportMode::Blocks, "Bloques", "Blocks", "paim_gif_modeBlocks.png"},
+    {ImportMode::Art, "Art", "Art", "paim_gif_modeArt.png"},
+    {ImportMode::Paint, "Pintura", "Paint", "paim_gif_modePaint.png"},
+    {ImportMode::Render, "Render", "Render", "paim_gif_modeRender.png"},
+    {ImportMode::Free, "Libre", "Free", "paim_gif_modeFree.png"},
+    {ImportMode::Circles, "Circulos", "Circles", "paim_gif_modeCircles.png"},
+    {ImportMode::Blur, "Blur", "Blur", "paim_gif_modeBlur.png"},
+    {ImportMode::Vert, "Vert", "Vert", "paim_gif_modeVert.png"},
+    {ImportMode::VertX, "VertX", "VertX", "paim_gif_modeVertX.png"},
+    {ImportMode::Svg, "SVG", "SVG", "paim_gif_modePaint.png"},
 }};
 
 ModeInfo const& modeInfo(ImportMode mode) {
@@ -193,20 +198,28 @@ GifImportPopup* GifImportPopup::create() {
 bool GifImportPopup::init() {
     if (!PaimonPopup::init(kPopupWidth, kPopupHeight)) return false;
     setID("gif-import-popup"_spr);
-    setTitle("GIF, Video, SVG o Imagen a Objetos");
+    setTitle(tx("GIF, Video, SVG o Imagen a Objetos", "GIF, Video, SVG or Image to Objects"));
     if (m_title) {
         m_title->setLimitLabelWidth(kPopupWidth - 118.f, 0.7f, 0.2f);
     }
     WeakRef<GifImportPopup> self = this;
-    addInfoButton("GIF a objetos",
-        "Convierte un GIF, video, SVG, WebP o imagen en objetos de GD dentro del editor. "
-        "Elige el archivo con <cg>Elegir archivo</c> o recupera uno anterior desde <cb>Historial</c>. "
-        "Los archivos <cy>SVG</c> se trazan directo desde vectores; las imagenes, <cy>WebP</c> y "
-        "<cy>GIF</c> pasan por el conversor <cg>img -> SVG</c> (OpenVector) en todos los "
-        "modos salvo <cy>Bloques</c> (pixel), <cy>Blur</c>, <cy>Circulos</c> y <cy>VertX</c> (triggers 2903), repartiendo "
-        "los frames de GIF en paralelo antes de generar los objetos. <cy>Resolucion</c>, "
-        "<cy>Colores</c> y <cy>Presupuesto</c> controlan detalle y limite de objetos. "
-        "<cg>Importar</c> coloca los objetos en el editor.");
+    addInfoButton(tx("GIF a objetos", "GIF to objects"),
+        tx("Convierte un GIF, video, SVG, WebP o imagen en objetos de GD dentro del editor. "
+           "Elige el archivo con <cg>Elegir archivo</c> o recupera uno anterior desde <cb>Historial</c>. "
+           "Los archivos <cy>SVG</c> se trazan directo desde vectores; las imagenes, <cy>WebP</c> y "
+           "<cy>GIF</c> pasan por el conversor <cg>img -> SVG</c> (OpenVector) en todos los "
+           "modos salvo <cy>Bloques</c> (pixel), <cy>Blur</c>, <cy>Circulos</c> y <cy>VertX</c> (triggers 2903), repartiendo "
+           "los frames de GIF en paralelo antes de generar los objetos. <cy>Resolucion</c>, "
+           "<cy>Colores</c> y <cy>Presupuesto</c> controlan detalle y limite de objetos. "
+           "<cg>Importar</c> coloca los objetos en el editor.",
+           "Converts a GIF, video, SVG, WebP, or image into GD objects inside the editor. "
+           "Pick a file with <cg>Choose file</c> or recover a previous one from <cb>History</c>. "
+           "<cy>SVG</c> files are traced directly from vectors; images, <cy>WebP</c>, and "
+           "<cy>GIF</c> go through the <cg>img -> SVG</c> converter (OpenVector) in all "
+           "modes except <cy>Blocks</c> (pixel), <cy>Blur</c>, <cy>Circles</c>, and <cy>VertX</c> (2903 triggers), splitting "
+           "GIF frames in parallel before generating objects. <cy>Resolution</c>, "
+           "<cy>Colors</c>, and <cy>Budget</c> control detail and object limit. "
+           "<cg>Import</c> places the objects in the editor."));
     {
         float githubScale = 20.f / 30.f;
         if (auto* probe = paimon::SpriteHelper::safeCreateWithFrameName("geode.loader/github.png")) {
@@ -215,7 +228,7 @@ bool GifImportPopup::init() {
             }
         }
         if (auto* githubBtn = paimon::ui::makeFrameButton("geode.loader/github.png", githubScale, [self] {
-                if (auto* popup = self.lock().data()) popup->openSvgCreditsPopup();
+                if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->openSvgCreditsPopup();
             })) {
             githubBtn->setID("openvector-github-button"_spr);
             m_buttonMenu->addChildAtPosition(githubBtn, Anchor::TopRight, {-44.f, -18.f});
@@ -240,14 +253,14 @@ bool GifImportPopup::init() {
         void (GifImportPopup::*run)();
     };
     std::vector<Action> actions{
-        {"paim_ui_folder.png", "folderIcon_001.png", "Elegir archivo", "GJ_button_02.png",
+        {"paim_ui_folder.png", "folderIcon_001.png", tx("Elegir archivo", "Choose file"), "GJ_button_02.png",
             &GifImportPopup::pickSource},
         {"paim_ui_import.png", "GJ_downloadBtn_001.png",
-            hasRender ? "Importar" : "Importar objetos", "GJ_button_01.png",
+            hasRender ? tx("Importar", "Import") : tx("Importar objetos", "Import objects"), "GJ_button_01.png",
             &GifImportPopup::importObjects},
     };
     if (hasRender) {
-        actions.push_back({"paim_ui_clock.png", "GJ_timeIcon_001.png", "Segundo plano",
+        actions.push_back({"paim_ui_clock.png", "GJ_timeIcon_001.png", tx("Segundo plano", "Background"),
             "GJ_button_04.png", &GifImportPopup::runBackground});
     }
     float const actionWidth = hasRender ? 150.f : 200.f;
@@ -257,7 +270,7 @@ bool GifImportPopup::init() {
         auto const run = actions[i].run;
         auto button = kit::pill(actions[i].icon, actions[i].fallback, actions[i].text,
             actions[i].texture, {actionWidth, kActionHeight}, [self, run] {
-                if (auto* popup = self.lock().data()) (popup->*run)();
+                if (auto popupRef = self.lock(); auto* popup = popupRef.data()) (popup->*run)();
             });
         float const x = hasRender
             ? 14.f + actionWidth * 0.5f + spacing * static_cast<float>(i)
@@ -277,17 +290,17 @@ void GifImportPopup::buildSourcePanel(CCMenu* menu) {
     auto* folder = kit::glyph("paim_ui_folder.png", "folderIcon_001.png", 13.f, kit::tint::gold);
     folder->setPosition({kLeftX + 13.f, kBarY + kBarHeight * 0.5f});
     m_mainLayer->addChild(folder);
-    m_fileLabel = kit::label("Ningun archivo seleccionado", "goldFont.fnt", 0.42f);
+    m_fileLabel = kit::label(tx("Ningun archivo seleccionado", "No file selected"), "goldFont.fnt", 0.42f);
     m_fileLabel->setAnchorPoint({0.f, 0.5f});
     m_fileLabel->setPosition({kLeftX + 24.f, kBarY + kBarHeight * 0.5f + 1.7f});
     m_fileLabel->limitLabelWidth(kFileLabelWidth, 0.42f, 0.2f);
     m_mainLayer->addChild(m_fileLabel);
 
     auto historyBtn = kit::pill(
-        "paim_ui_clock.png", "GJ_timeIcon_001.png", "Historial", "GJ_button_05.png",
+        "paim_ui_clock.png", "GJ_timeIcon_001.png", tx("Historial", "History"), "GJ_button_05.png",
         {64.f, 18.f},
         [self] {
-            if (auto* popup = self.lock().data()) popup->openHistory();
+            if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->openHistory();
         },
         "goldFont.fnt");
     historyBtn.button->setID("gif-history-button"_spr);
@@ -308,7 +321,7 @@ void GifImportPopup::buildSourcePanel(CCMenu* menu) {
     hintIcon->setOpacity(110);
     hintIcon->setPosition({0.f, 12.f});
     m_previewHint->addChild(hintIcon);
-    auto* hintText = kit::label("Elige un GIF, video, SVG o imagen", "bigFont.fnt", 0.32f,
+    auto* hintText = kit::label(tx("Elige un GIF, video, SVG o imagen", "Choose a GIF, video, SVG or image"), "bigFont.fnt", 0.32f,
         {125, 135, 160});
     hintText->limitLabelWidth(kColumnWidth - 22.f, 0.32f, 0.2f);
     hintText->setPosition({0.f, -17.4f});
@@ -337,7 +350,7 @@ void GifImportPopup::buildSourcePanel(CCMenu* menu) {
     m_statsLabel->setAlignment(kCCTextAlignmentCenter);
     m_statsLabel->setPosition({kPreviewCenterX, kStatsY + kStatsHeight * 0.5f + 0.5f});
     m_mainLayer->addChild(m_statsLabel);
-    setStats("La vista previa usa objetos reales de GD", kit::tint::muted);
+    setStats(tx("La vista previa usa objetos reales de GD", "Preview uses real GD objects"), kit::tint::muted);
 }
 
 void GifImportPopup::buildOptionsPanel(CCMenu* menu) {
@@ -347,14 +360,14 @@ void GifImportPopup::buildOptionsPanel(CCMenu* menu) {
     float const barY = kBarY + kBarHeight * 0.5f;
     for (int direction : {-1, 1}) {
         auto* arrow = kit::arrowButton(direction > 0, 12.f, [self, direction] {
-            if (auto* popup = self.lock().data()) popup->cycleMode(direction);
+            if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->cycleMode(direction);
         });
         arrow->setPosition({direction < 0 ? kRightX + 13.f : kRightX + kColumnWidth - 13.f, barY});
         menu->addChild(arrow);
     }
-    m_modePill = kit::pill("paim_gif_modeBlocks.png", "GJ_colorBtn_001.png", "Modo: Bloques",
+    m_modePill = kit::pill("paim_gif_modeBlocks.png", "GJ_colorBtn_001.png", tx("Modo: Bloques", "Mode: Blocks"),
         nullptr, {kModeWidth, 20.f}, [self] {
-            if (auto* popup = self.lock().data()) popup->cycleMode(1);
+            if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->cycleMode(1);
         });
     m_modePill.button->setPosition({kRightX + kColumnWidth * 0.5f, barY});
     menu->addChild(m_modePill.button);
@@ -367,19 +380,19 @@ void GifImportPopup::buildOptionsPanel(CCMenu* menu) {
         Adjust adjust;
     };
     std::array<Row, 7> const rows{{
-        {{"paim_gif_resolution.png", "GJ_colorBtn_001.png", "Resolucion", kit::tint::cyan},
+        {{"paim_gif_resolution.png", "GJ_colorBtn_001.png", tx("Resolucion", "Resolution"), kit::tint::cyan},
             &m_resolutionValue, &GifImportPopup::adjustResolution},
-        {{"paim_gif_colors.png", "GJ_colorBtn_001.png", "Colores", kit::tint::pink},
+        {{"paim_gif_colors.png", "GJ_colorBtn_001.png", tx("Colores", "Colors"), kit::tint::pink},
             &m_colorsValue, &GifImportPopup::adjustColors},
-        {{"paim_gif_budget.png", "GJ_colorBtn_001.png", "Presupuesto", kit::tint::yellow},
+        {{"paim_gif_budget.png", "GJ_colorBtn_001.png", tx("Presupuesto", "Budget"), kit::tint::yellow},
             &m_budgetValue, &GifImportPopup::adjustBudget},
-        {{"paim_anim_film.png", "GJ_colorBtn_001.png", "Frames max.", kit::tint::violet},
+        {{"paim_anim_film.png", "GJ_colorBtn_001.png", tx("Frames max.", "Max frames"), kit::tint::violet},
             &m_framesValue, &GifImportPopup::adjustFrames},
-        {{"paim_gif_pixel.png", "GJ_colorBtn_001.png", "Tamaño pixel", kit::tint::green},
+        {{"paim_gif_pixel.png", "GJ_colorBtn_001.png", tx("Tamaño pixel", "Pixel size"), kit::tint::green},
             &m_pixelSizeValue, &GifImportPopup::adjustPixelSize},
-        {{"paim_gif_background.png", "GJ_colorBtn_001.png", "Fondo", kit::tint::silver},
+        {{"paim_gif_background.png", "GJ_colorBtn_001.png", tx("Fondo", "Background"), kit::tint::silver},
             &m_backgroundValue, &GifImportPopup::stepBackground},
-        {{"paim_gif_tolerance.png", "GJ_colorBtn_001.png", "Tolerancia", kit::tint::red},
+        {{"paim_gif_tolerance.png", "GJ_colorBtn_001.png", tx("Tolerancia", "Tolerance"), kit::tint::red},
             &m_toleranceValue, &GifImportPopup::adjustTolerance},
     }};
     float const top = kPreviewY + kPreviewHeight - 3.f;
@@ -393,7 +406,7 @@ void GifImportPopup::buildOptionsPanel(CCMenu* menu) {
         auto const adjust = rows[i].adjust;
         *rows[i].output = kit::stepper(m_mainLayer, menu, rows[i].spec, area, i % 2 == 0,
             [self, adjust](int direction) {
-                if (auto* popup = self.lock().data()) (popup->*adjust)(direction);
+                if (auto popupRef = self.lock(); auto* popup = popupRef.data()) (popup->*adjust)(direction);
             });
     }
 
@@ -413,7 +426,7 @@ void GifImportPopup::buildOptionsPanel(CCMenu* menu) {
         auto const run = toggles[i].run;
         *toggles[i].pill = kit::pill(toggles[i].icon, "GJ_colorBtn_001.png", "-",
             "GJ_button_04.png", {toggleWidth, kToggleHeight}, [self, run] {
-                if (auto* popup = self.lock().data()) (popup->*run)();
+                if (auto popupRef = self.lock(); auto* popup = popupRef.data()) (popup->*run)();
             }, "bigFont.fnt");
         float const x = kRightX + toggleWidth * 0.5f + (i % 2 == 0 ? 0.f : toggleWidth + 6.f);
         toggles[i].pill->button->setPosition({x, i < 2 ? kToggleTopY : kToggleBottomY});
@@ -498,7 +511,7 @@ void GifImportPopup::pickSource() {
         auto popup = self.lock();
         if (!popup || !popup->getParent()) return;
         if (result.isErr()) {
-            PaimonNotify::show("No se pudo abrir el selector de archivos.", NotificationIcon::Error);
+            PaimonNotify::show(tx("No se pudo abrir el selector de archivos.", "Could not open file picker."), NotificationIcon::Error);
             return;
         }
         auto path = result.unwrap();
@@ -516,7 +529,7 @@ void GifImportPopup::openHistory() {
     WeakRef<GifImportPopup> self = this;
     if (auto* popup = GifHistoryPopup::create(
             [self](HistoryEntry const& entry, bool restoreOptions) {
-                if (auto* parent = self.lock().data()) {
+                if (auto parentRef = self.lock(); auto* parent = parentRef.data()) {
                     parent->loadFromHistory(entry, restoreOptions);
                 }
             })) {
@@ -529,7 +542,7 @@ void GifImportPopup::loadFromHistory(HistoryEntry const& entry, bool restoreOpti
     auto const resolved = historyStore().resolveLoadPath(entry);
     if (resolved.empty()) {
         PaimonNotify::show(
-            "El archivo ya no esta disponible en disco.", NotificationIcon::Warning);
+            tx("El archivo ya no esta disponible en disco.", "The file is no longer available on disk."), NotificationIcon::Warning);
         return;
     }
     if (restoreOptions) {
@@ -556,12 +569,21 @@ void GifImportPopup::loadSource(std::filesystem::path const& path) {
         loadVideo(path);
         return;
     }
+    std::error_code sizeEc;
+    auto fileSize = std::filesystem::file_size(path, sizeEc);
+    if (sizeEc || fileSize == 0 || fileSize > kMaxFileBytes) {
+        m_pendingHistoryId.clear();
+        m_pendingHistoryName.clear();
+        m_pendingHistoryOriginalPath.clear();
+        PaimonNotify::show(tx("El archivo esta vacio o es demasiado grande.", "The file is empty or too large."), NotificationIcon::Warning);
+        return;
+    }
     auto bytesResult = utils::file::readBinary(paimon::paths::toSdkPath(path));
     if (bytesResult.isErr()) {
         m_pendingHistoryId.clear();
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
-        PaimonNotify::show("No se pudo leer el archivo.", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudo leer el archivo.", "Could not read the file."), NotificationIcon::Error);
         return;
     }
     auto bytes = std::make_shared<std::vector<std::uint8_t>>(bytesResult.unwrap());
@@ -569,7 +591,7 @@ void GifImportPopup::loadSource(std::filesystem::path const& path) {
         m_pendingHistoryId.clear();
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
-        PaimonNotify::show("El archivo esta vacio o es demasiado grande.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("El archivo esta vacio o es demasiado grande.", "The file is empty or too large."), NotificationIcon::Warning);
         return;
     }
     if (isSvgFile(path) || isSvgBytes(bytes->data(), bytes->size())) {
@@ -593,7 +615,7 @@ void GifImportPopup::onSpawnFailed() {
     m_pendingHistoryName.clear();
     m_pendingHistoryOriginalPath.clear();
     hideBusy();
-    PaimonNotify::show("El juego se esta cerrando.", NotificationIcon::Warning);
+    PaimonNotify::show(tx("El juego se esta cerrando.", "The game is closing."), NotificationIcon::Warning);
 }
 
 void GifImportPopup::loadAnimated(
@@ -606,14 +628,14 @@ void GifImportPopup::loadAnimated(
         m_pendingHistoryId.clear();
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
-        PaimonNotify::show("No se pudieron leer las dimensiones del GIF.", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudieron leer las dimensiones del GIF.", "Could not read GIF dimensions."), NotificationIcon::Error);
         return;
     }
     std::size_t const frameBytes = static_cast<std::size_t>(width) * height * 4;
     int const safeFrames = static_cast<int>(std::clamp<std::size_t>(
         kDecodeMemory / std::max<std::size_t>(frameBytes, 1), 1, 120));
 
-    showBusy("Decodificando GIF");
+    showBusy(tx("Decodificando GIF", "Decoding GIF"));
     cancelSourceLoad();
     m_sourceLoad = std::make_shared<SourceLoadState>();
     auto state = m_sourceLoad;
@@ -628,7 +650,7 @@ void GifImportPopup::loadAnimated(
             source->frames.push_back({frame.delayMs, std::move(frame.pixels)});
         }
         LoadedSource loaded{path, source, bytes, "GIF", {}};
-        if (source->frames.empty()) loaded.error = "No se pudo decodificar ningun frame.";
+        if (source->frames.empty()) loaded.error = tx("No se pudo decodificar ningun frame.", "Could not decode any frames.");
         std::lock_guard lock(state->mutex);
         state->result = std::move(loaded);
     });
@@ -648,7 +670,7 @@ void GifImportPopup::loadWebP(
         m_pendingHistoryId.clear();
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
-        PaimonNotify::show("No se pudieron leer las dimensiones del WebP.", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudieron leer las dimensiones del WebP.", "Could not read WebP dimensions."), NotificationIcon::Error);
         return;
     }
     if (width > kMaxImageDimension || height > kMaxImageDimension) {
@@ -656,7 +678,7 @@ void GifImportPopup::loadWebP(
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
         PaimonNotify::show(
-            fmt::format("La imagen WebP es demasiado grande (max {} px).", kMaxImageDimension),
+            fmt::format(fmt::runtime(tx("La imagen WebP es demasiado grande (max {} px).", "The WebP image is too large (max {} px).")), kMaxImageDimension),
             NotificationIcon::Warning);
         return;
     }
@@ -666,7 +688,7 @@ void GifImportPopup::loadWebP(
             kDecodeMemory / std::max<std::size_t>(frameBytes, 1), 1, 120))
         : 1;
 
-    showBusy(animated ? "Decodificando WebP animado" : "Decodificando WebP");
+    showBusy(animated ? tx("Decodificando WebP animado", "Decoding animated WebP") : tx("Decodificando WebP", "Decoding WebP"));
     cancelSourceLoad();
     m_sourceLoad = std::make_shared<SourceLoadState>();
     auto state = m_sourceLoad;
@@ -681,7 +703,7 @@ void GifImportPopup::loadWebP(
             source->frames.push_back({frame.delayMs, std::move(frame.pixels)});
         }
         LoadedSource loaded{path, source, bytes, "WEBP", {}};
-        if (source->frames.empty()) loaded.error = "No se pudo decodificar la imagen WebP.";
+        if (source->frames.empty()) loaded.error = tx("No se pudo decodificar la imagen WebP.", "Could not decode the WebP image.");
         std::lock_guard lock(state->mutex);
         state->result = std::move(loaded);
     });
@@ -698,10 +720,10 @@ void GifImportPopup::loadSvg(
         m_pendingHistoryId.clear();
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
-        PaimonNotify::show("El archivo SVG es demasiado grande (max 32 MB).", NotificationIcon::Warning);
+        PaimonNotify::show(tx("El archivo SVG es demasiado grande (max 32 MB).", "The SVG file is too large (max 32 MB)."), NotificationIcon::Warning);
         return;
     }
-    showBusy("Leyendo SVG");
+    showBusy(tx("Leyendo SVG", "Reading SVG"));
     cancelSourceLoad();
     m_sourceLoad = std::make_shared<SourceLoadState>();
     auto state = m_sourceLoad;
@@ -712,7 +734,7 @@ void GifImportPopup::loadSvg(
         int height = 0;
         LoadedSource loaded{path, nullptr, bytes, "SVG", {}};
         if (!probeSvgDimensions(content, width, height)) {
-            loaded.error = "El archivo SVG no contiene geometria rellena valida.";
+            loaded.error = tx("El archivo SVG no contiene geometria rellena valida.", "The SVG file contains no valid filled geometry.");
         } else {
             auto source = std::make_shared<SourceAnimation>();
             source->width = width;
@@ -740,7 +762,7 @@ void GifImportPopup::loadStill(
         m_pendingHistoryId.clear();
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
-        PaimonNotify::show("El archivo no es una imagen valida.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("El archivo no es una imagen valida.", "The file is not a valid image."), NotificationIcon::Warning);
         return;
     }
     if (width > kMaxImageDimension || height > kMaxImageDimension) {
@@ -748,12 +770,12 @@ void GifImportPopup::loadStill(
         m_pendingHistoryName.clear();
         m_pendingHistoryOriginalPath.clear();
         PaimonNotify::show(
-            fmt::format("La imagen es demasiado grande (max {} px).", kMaxImageDimension),
+            fmt::format(fmt::runtime(tx("La imagen es demasiado grande (max {} px).", "The image is too large (max {} px).")), kMaxImageDimension),
             NotificationIcon::Warning);
         return;
     }
 
-    showBusy("Decodificando imagen");
+    showBusy(tx("Decodificando imagen", "Decoding image"));
     cancelSourceLoad();
     m_sourceLoad = std::make_shared<SourceLoadState>();
     auto state = m_sourceLoad;
@@ -778,7 +800,7 @@ void GifImportPopup::loadStill(
             stbi_image_free(pixels);
         }
         LoadedSource loaded{path, source, bytes, "IMG", {}};
-        if (source->frames.empty()) loaded.error = "No se pudo decodificar la imagen.";
+        if (source->frames.empty()) loaded.error = tx("No se pudo decodificar la imagen.", "Could not decode the image.");
         std::lock_guard lock(state->mutex);
         state->result = std::move(loaded);
     });
@@ -787,7 +809,7 @@ void GifImportPopup::loadStill(
 }
 
 void GifImportPopup::loadVideo(std::filesystem::path const& path) {
-    showBusy("Decodificando video");
+    showBusy(tx("Decodificando video", "Decoding video"));
     cancelSourceLoad();
     m_sourceLoad = std::make_shared<SourceLoadState>();
     m_sourceLoad->progress = std::make_shared<VideoProgress>();
@@ -819,6 +841,7 @@ void GifImportPopup::applySource(
     std::string mediaType
 ) {
     cancelVectorize();
+    if (m_progress) m_progress->cancelled.store(true, std::memory_order_relaxed);
     m_vectorizedFrames.clear();
     m_vectorizedQuality = -1;
     m_vectorizedMaxFrames = -1;
@@ -948,6 +971,7 @@ void GifImportPopup::requestProcess() {
 
 void GifImportPopup::startProcess() {
     if (!m_source) return;
+    if (m_progress) m_progress->cancelled.store(true, std::memory_order_relaxed);
     m_processing = true;
     m_reprocess = false;
     m_previewVersion = 0;
@@ -955,7 +979,7 @@ void GifImportPopup::startProcess() {
     m_progressTrack->setVisible(true);
     m_progressFill->setScaleX(0.f);
     m_progressFill->setVisible(true);
-    setStats("Procesando y optimizando...", {255, 205, 105});
+    setStats(tx("Procesando y optimizando...", "Processing and optimizing..."), {255, 205, 105});
 
     if (m_source->isSvg()) {
         auto source = m_source;
@@ -979,7 +1003,7 @@ void GifImportPopup::startProcess() {
         m_progress.reset();
         m_progressTrack->setVisible(false);
         m_progressFill->setVisible(false);
-        setStats("El juego se esta cerrando.", {255, 190, 100});
+        setStats(tx("El juego se esta cerrando.", "The game is closing."), {255, 190, 100});
         return;
     }
 
@@ -1046,7 +1070,8 @@ void GifImportPopup::startProcess() {
                     promptInstallOpenVector();
                 } else {
                     setStats(
-                        "OpenVector no instalado. Usa Bloques/Blur/Circulos o instala OpenVector.",
+                        tx("OpenVector no instalado. Usa Bloques/Blur/Circulos o instala OpenVector.",
+                           "OpenVector not installed. Use Blocks/Blur/Circles or install OpenVector."),
                         {255, 205, 105});
                 }
                 return;
@@ -1160,7 +1185,7 @@ void GifImportPopup::startProcess() {
             std::lock_guard lock(progress->previewMutex);
             progress->preview = std::move(image);
             ++progress->previewVersion;
-        });
+        }, &progress->cancelled);
         std::lock_guard lock(progress->mutex);
         progress->result = std::move(result);
     });
@@ -1220,14 +1245,14 @@ void GifImportPopup::refreshControls() {
     kit::setValue(m_framesValue, std::to_string(m_options.maxFrames));
     kit::setValue(m_pixelSizeValue, fmt::format("{:.0f} u", m_options.pixelSize));
     kit::setValue(m_backgroundValue,
-        m_options.background == BackgroundMode::AutoBorder ? "Auto" : "Conservar");
+        m_options.background == BackgroundMode::AutoBorder ? "Auto" : tx("Conservar", "Keep"));
     kit::setValue(m_toleranceValue, std::to_string(m_options.backgroundTolerance));
 
     bool const svgSource = m_source && m_source->isSvg();
     bool const svgConverted = !svgSource && modeUsesSvgConversion(m_options.mode) &&
         (!OpenVectorBootstrap::releaseUrl().empty() || OpenVectorBootstrap::get().exists());
     auto const& mode = modeInfo(m_options.mode);
-    kit::setPillText(m_modePill, svgSource ? "Modo: SVG Vector" : fmt::format("Modo: {}", mode.name));
+    kit::setPillText(m_modePill, svgSource ? tx("Modo: SVG Vector", "Mode: SVG Vector") : fmt::format(fmt::runtime(tx("Modo: {}", "Mode: {}")), tx(mode.es, mode.en)));
     kit::setPillIcon(m_modePill, svgSource ? "paim_gif_modePaint.png" : mode.icon, "GJ_colorBtn_001.png");
 
     auto setToggle = [](kit::Pill& pill, std::string const& text, bool on, char const* icon) {
@@ -1243,41 +1268,41 @@ void GifImportPopup::refreshControls() {
         m_options.mode == ImportMode::Free || vertX);
     bool const smooth = m_options.sampling == SamplingMode::Smooth;
     if (svgSource) {
-        setToggle(m_samplingPill, "Vector: exacto", true, "paim_gif_sampling.png");
+        setToggle(m_samplingPill, tx("Vector: exacto", "Vector: exact"), true, "paim_gif_sampling.png");
     } else if (svgConverted) {
-        setToggle(m_samplingPill, fmt::format("Calidad: {}", svgQualityName(m_options.svgQuality)),
+        setToggle(m_samplingPill, fmt::format(fmt::runtime(tx("Calidad: {}", "Quality: {}")), svgQualityName(m_options.svgQuality)),
             true, "paim_gif_sampling.png");
     } else if (vertX) {
-        setToggle(m_samplingPill, smooth ? "Suave" : "Nitido", smooth, "paim_gif_sampling.png");
+        setToggle(m_samplingPill, smooth ? tx("Suave", "Smooth") : tx("Nitido", "Sharp"), smooth, "paim_gif_sampling.png");
     } else if (samples) {
-        setToggle(m_samplingPill, smooth ? "Suave" : "Pixel", smooth, "paim_gif_sampling.png");
+        setToggle(m_samplingPill, smooth ? tx("Suave", "Smooth") : "Pixel", smooth, "paim_gif_sampling.png");
     } else if (blur) {
         float const radius = m_options.blurRadius;
         setToggle(m_samplingPill,
-            radius == 0.f ? "Filtro: no"
-            : radius < 0.8f ? "Blur: fino"
-            : radius < 1.3f ? "Blur: suave" : "Blur: alto",
+            radius == 0.f ? tx("Filtro: no", "Filter: off")
+            : radius < 0.8f ? tx("Blur: fino", "Blur: fine")
+            : radius < 1.3f ? tx("Blur: suave", "Blur: soft") : tx("Blur: alto", "Blur: high"),
             radius > 0.f, "paim_gif_modeBlur.png");
     } else {
-        setToggle(m_samplingPill, "Suave: fijo", false, "paim_gif_sampling.png");
+        setToggle(m_samplingPill, tx("Suave: fijo", "Smooth: fixed"), false, "paim_gif_sampling.png");
     }
 
     if (svgSource || svgConverted || m_options.mode == ImportMode::Paint) {
-        setToggle(m_ditherPill, m_options.optimize ? "Optimiz: si" : "Optimiz: no",
+        setToggle(m_ditherPill, m_options.optimize ? tx("Optimiz: si", "Optimiz: on") : tx("Optimiz: no", "Optimiz: off"),
             m_options.optimize, "paim_gif_optimize.png");
     } else if (vertX) {
-        setToggle(m_ditherPill, m_options.softBackdrop ? "Fondo: grad" : "Fondo: no",
+        setToggle(m_ditherPill, m_options.softBackdrop ? tx("Fondo: grad", "BG: grad") : tx("Fondo: no", "BG: off"),
             m_options.softBackdrop, "paim_gif_background.png");
     } else if (usesSoftGeometry(m_options.mode)) {
-        setToggle(m_ditherPill, m_options.softBackdrop ? "Base: negra" : "Base: nivel",
+        setToggle(m_ditherPill, m_options.softBackdrop ? tx("Base: negra", "Base: black") : tx("Base: nivel", "Base: level"),
             m_options.softBackdrop, "paim_gif_background.png");
     } else {
         bool const dither = m_options.mode == ImportMode::Blocks && m_options.dither;
-        setToggle(m_ditherPill, dither ? "Dither: si" : "Dither: no", dither,
+        setToggle(m_ditherPill, dither ? tx("Dither: si", "Dither: on") : tx("Dither: no", "Dither: off"), dither,
             "paim_gif_dither.png");
     }
 
-    setToggle(m_loopPill, m_options.loop ? "Loop: si" : "Loop: no", m_options.loop,
+    setToggle(m_loopPill, m_options.loop ? tx("Loop: si", "Loop: on") : tx("Loop: no", "Loop: off"), m_options.loop,
         m_options.loop ? "paim_anim_loop.png" : "paim_anim_once.png");
 
     if (svgConverted) {
@@ -1287,14 +1312,14 @@ void GifImportPopup::refreshControls() {
             fmt::format("Glow: {}x", static_cast<int>(m_options.blurGlowDiameter)), true,
             "paim_gif_glow.png");
     } else if (m_options.mode == ImportMode::Vert) {
-        setToggle(m_glowPill, "Grad. vertical", false, "paim_gif_modeVert.png");
+        setToggle(m_glowPill, tx("Grad. vertical", "Vert. grad"), false, "paim_gif_modeVert.png");
     } else if (m_options.mode == ImportMode::VertX) {
         setToggle(m_glowPill, m_options.gradientWash ? "2903: 2D+Add" : "2903: 1D",
             m_options.gradientWash, "paim_gif_modeVertX.png");
     } else {
         setToggle(m_glowPill,
-            m_options.glow == GlowMode::Strong ? "Glow: alto"
-            : m_options.glow == GlowMode::Soft ? "Glow: suave" : "Glow: no",
+            m_options.glow == GlowMode::Strong ? tx("Glow: alto", "Glow: high")
+            : m_options.glow == GlowMode::Soft ? tx("Glow: suave", "Glow: soft") : tx("Glow: no", "Glow: off"),
             m_options.glow != GlowMode::Off, "paim_gif_glow.png");
     }
 
@@ -1308,41 +1333,44 @@ void GifImportPopup::refreshControls() {
     }
     std::string review;
     if (svgSource) {
-        review = " | vector directo";
+        review = tx(" | vector directo", " | direct vector");
     } else if (svgConverted) {
         review = fmt::format(" | OpenVector ({})", svgQualityName(m_options.svgQuality));
     } else if (m_plan->mode == ImportMode::Render) {
         review = fmt::format(
-            "\nfid {:.1f}% | detalle {:.1f}% | {} pasadas",
+            fmt::runtime(tx("\nfid {:.1f}% | detalle {:.1f}% | {} pasadas", "\nfid {:.1f}% | detail {:.1f}% | {} passes")),
             m_plan->similarity, m_plan->detailSimilarity, m_plan->renderPasses);
     } else if (usesPaintGeometry(m_plan->mode) || m_plan->mode == ImportMode::Blur ||
                m_plan->mode == ImportMode::VertX) {
-        review = fmt::format(" | fidelidad {:.1f}%", m_plan->similarity);
+        review = fmt::format(fmt::runtime(tx(" | fidelidad {:.1f}%", " | fidelity {:.1f}%")), m_plan->similarity);
     }
     std::string extra;
     if (m_plan->stampObjects > 0) {
-        extra += fmt::format(", {} deco de {} moldes",
+        extra += fmt::format(fmt::runtime(tx(", {} deco de {} moldes", ", {} deco from {} templates")),
                              m_plan->stampObjects, m_plan->stamps.size());
     }
     if (m_plan->glowObjects > 0) extra += fmt::format(", {} glow", m_plan->glowObjects);
     if (m_plan->moveTriggers > 0) {
-        extra += fmt::format(", {} moves en {} pistas",
+        extra += fmt::format(fmt::runtime(tx(", {} moves en {} pistas", ", {} moves on {} tracks")),
                              m_plan->moveTriggers, m_plan->motionTracks.size());
     }
     std::string adjustments;
     if (m_plan->actualDimension < m_plan->requestedDimension) {
-        adjustments += fmt::format(" | Auto: de {} px", m_plan->requestedDimension);
+        adjustments += fmt::format(fmt::runtime(tx(" | Auto: de {} px", " | Auto: from {} px")), m_plan->requestedDimension);
     }
     if (m_plan->sampledFrames < std::min(m_options.maxFrames, m_plan->sourceFrames)) {
-        adjustments += fmt::format(" | muestreo {}/{} frames",
+        adjustments += fmt::format(fmt::runtime(tx(" | muestreo {}/{} frames", " | sampled {}/{} frames")),
             m_plan->sampledFrames, m_plan->sourceFrames);
     }
     if (m_plan->gradientObjects > 0) {
         std::size_t const animTrigs = m_plan->triggerObjects >= m_plan->gradientObjects
             ? m_plan->triggerObjects - m_plan->gradientObjects : 0;
         setStats(fmt::format(
-            "{}x{} | {} frames{} | {} colores | {}{}\n"
-            "{} grad 2903 + {} anclas{} = {} obj{}",
+            fmt::runtime(tx(
+                "{}x{} | {} frames{} | {} colores | {}{}\n"
+                "{} grad 2903 + {} anclas{} = {} obj{}",
+                "{}x{} | {} frames{} | {} colors | {}{}\n"
+                "{} grad 2903 + {} anchors{} = {} obj{}")),
             m_plan->width, m_plan->height, m_plan->frames.size(),
             fps > 0.0 ? fmt::format(" ({:.1f} fps)", fps) : "",
             m_plan->sourceColorCount > 0
@@ -1356,8 +1384,11 @@ void GifImportPopup::refreshControls() {
         return;
     }
     setStats(fmt::format(
-        "{}x{} | {} frames{} | {} colores | {}{}\n"
-        "{} formas ({} blq, {} traz, {} circ, {} tri{}) + {} triggers = {}{}",
+        fmt::runtime(tx(
+            "{}x{} | {} frames{} | {} colores | {}{}\n"
+            "{} formas ({} blq, {} traz, {} circ, {} tri{}) + {} triggers = {}{}",
+            "{}x{} | {} frames{} | {} colors | {}{}\n"
+            "{} shapes ({} blk, {} strk, {} circ, {} tri{}) + {} triggers = {}{}")),
         m_plan->width, m_plan->height, m_plan->frames.size(),
         fps > 0.0 ? fmt::format(" ({:.1f} fps)", fps) : "",
         m_plan->sourceColorCount > 0
@@ -1405,7 +1436,7 @@ void GifImportPopup::pollSourceLoad() {
         std::move(loaded->sourceBytes), std::move(loaded->mediaType));
     if (loaded->partial) {
         PaimonNotify::show(
-            fmt::format("El video se corto al decodificar: solo {} frames.", kept),
+            fmt::format(fmt::runtime(tx("El video se corto al decodificar: solo {} frames.", "Video cut short while decoding: only {} frames.")), kept),
             NotificationIcon::Warning);
     }
 }
@@ -1446,10 +1477,10 @@ void GifImportPopup::refreshProgress() {
         int const done = m_progress->vectorizeDone.load(std::memory_order_relaxed);
         int const total = m_progress->vectorizeTotal.load(std::memory_order_relaxed);
         if (total > 1) {
-            setStats(fmt::format("Vectorizando frames ({}/{}) | OpenVector ({})...",
+            setStats(fmt::format(fmt::runtime(tx("Vectorizando frames ({}/{}) | OpenVector ({})...", "Vectorizing frames ({}/{}) | OpenVector ({})...")),
                 done, total, svgQualityName(m_progress->vectorizeQuality)), {255, 205, 105});
         } else {
-            setStats(fmt::format("Vectorizando con OpenVector ({})...",
+            setStats(fmt::format(fmt::runtime(tx("Vectorizando con OpenVector ({})...", "Vectorizing with OpenVector ({})...")),
                 svgQualityName(m_progress->vectorizeQuality)), {255, 205, 105});
         }
         return;
@@ -1521,7 +1552,7 @@ void GifImportPopup::displaySource() {
 void GifImportPopup::refreshPreview() {
     if (!m_plan || m_plan->frames.empty()) return;
     m_previewFrame = std::clamp(m_previewFrame, 0, static_cast<int>(m_plan->frames.size()) - 1);
-    int const previewScale = m_plan->mode == ImportMode::Blocks ? 1 : 4;
+    int const previewScale = m_plan->mode == ImportMode::Blocks ? 1 : 2;
     int const previewWidth = m_plan->width * previewScale;
     int const previewHeight = m_plan->height * previewScale;
     auto pixels = renderPlanFrame(*m_plan, m_previewFrame, previewScale, true);
@@ -1552,6 +1583,7 @@ void GifImportPopup::tick(float dt) {
     if (!m_plan || m_plan->frames.size() < 2) return;
     m_previewElapsed += dt * 1000.f;
     int guard = 0;
+    bool changed = false;
     while (guard++ < static_cast<int>(m_plan->frames.size())) {
         int const delay = std::max(m_plan->frames[static_cast<std::size_t>(m_previewFrame)].delayMs, 10);
         if (m_previewElapsed < delay) break;
@@ -1565,19 +1597,20 @@ void GifImportPopup::tick(float dt) {
             }
             m_previewFrame = 0;
         }
-        refreshPreview();
+        changed = true;
     }
+    if (changed) refreshPreview();
 }
 
 void GifImportPopup::runBackground() {
     if (!m_source) {
-        PaimonNotify::show("Primero elige un GIF, un video o una imagen.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Primero elige un GIF, un video o una imagen.", "Choose a GIF, video, or image first."), NotificationIcon::Warning);
         return;
     }
     auto* editor = LevelEditorLayer::get();
     auto* ui = editor ? editor->m_editorUI : nullptr;
     if (!ui || !editor->m_objectLayer) {
-        PaimonNotify::show("El editor ya no esta disponible.", NotificationIcon::Error);
+        PaimonNotify::show(tx("El editor ya no esta disponible.", "The editor is no longer available."), NotificationIcon::Error);
         return;
     }
 
@@ -1634,7 +1667,7 @@ void GifImportPopup::runBackground() {
     }
     markActiveHistoryImported();
     PaimonNotify::show(
-        "Dibujo ejecutandose en segundo plano.", NotificationIcon::Info);
+        tx("Dibujo ejecutandose en segundo plano.", "Drawing running in background."), NotificationIcon::Info);
     onClose(nullptr);
 }
 
@@ -1663,17 +1696,17 @@ void GifImportPopup::markActiveHistoryImported() {
 
 void GifImportPopup::importObjects() {
     if (m_processing) {
-        PaimonNotify::show("Espera a que termine la optimizacion.", NotificationIcon::Info);
+        PaimonNotify::show(tx("Espera a que termine la optimizacion.", "Wait for optimization to finish."), NotificationIcon::Info);
         return;
     }
     if (!m_plan) {
-        PaimonNotify::show("Primero elige y procesa un archivo.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Primero elige y procesa un archivo.", "Choose and process a file first."), NotificationIcon::Warning);
         return;
     }
     auto* editor = LevelEditorLayer::get();
     auto* ui = editor ? editor->m_editorUI : nullptr;
     if (!ui || !editor->m_objectLayer) {
-        PaimonNotify::show("El editor ya no esta disponible.", NotificationIcon::Error);
+        PaimonNotify::show(tx("El editor ya no esta disponible.", "The editor is no longer available."), NotificationIcon::Error);
         return;
     }
 
@@ -1685,7 +1718,7 @@ void GifImportPopup::importObjects() {
         center.x - (m_plan->width * m_options.pixelSize + margin) * 0.5f,
         center.y - (m_plan->height * m_options.pixelSize + margin) * 0.5f
     };
-    showBusy("Creando objetos");
+    showBusy(tx("Creando objetos", "Creating objects"));
     WeakRef<GifImportPopup> self = this;
     WeakRef<EditorUI> targetUI = ui;
     Loader::get()->queueInMainThread([self, targetUI, origin] {
@@ -1697,7 +1730,7 @@ void GifImportPopup::importObjects() {
         if (!popup) return;
         if (!target || !currentEditor || currentEditor->m_editorUI != target) {
             popup->hideBusy();
-            PaimonNotify::show("El editor ya no esta disponible.", NotificationIcon::Error);
+            PaimonNotify::show(tx("El editor ya no esta disponible.", "The editor is no longer available."), NotificationIcon::Error);
             return;
         }
         if (!popup->m_plan) {
@@ -1713,7 +1746,7 @@ void GifImportPopup::importObjects() {
         auto const report = result.unwrap();
         popup->markActiveHistoryImported();
         PaimonNotify::show(
-            fmt::format("Importado: {} objetos, {} colores, {} grupos",
+            fmt::format(fmt::runtime(tx("Importado: {} objetos, {} colores, {} grupos", "Imported: {} objects, {} colors, {} groups")),
                         report.objects, report.colors, report.groups),
             NotificationIcon::Success
         );
@@ -1777,7 +1810,7 @@ void GifImportPopup::adjustTolerance(int direction) {
 
 void GifImportPopup::cycleMode(int direction) {
     if (m_source && m_source->isSvg()) {
-        PaimonNotify::show("Los archivos SVG usan conversion vectorial directa.", NotificationIcon::Info);
+        PaimonNotify::show(tx("Los archivos SVG usan conversion vectorial directa.", "SVG files use direct vector conversion."), NotificationIcon::Info);
         return;
     }
     int const count = static_cast<int>(kModes.size());
@@ -1799,7 +1832,7 @@ void GifImportPopup::cycleMode(int direction) {
         OpenVectorBootstrap::releaseUrl().empty() && !OpenVectorBootstrap::get().exists();
     if (needsNativeFree && !stampLibraryReady() && !m_processing) {
         refreshControls();
-        showBusy("Leyendo la decoracion de GD");
+        showBusy(tx("Leyendo la decoracion de GD", "Reading GD decoration"));
         WeakRef<GifImportPopup> self = this;
         Loader::get()->queueInMainThread([self] {
             if (paimon::isRuntimeShuttingDown()) return;
@@ -1919,6 +1952,7 @@ void GifImportPopup::hideBusy() {
 GifImportPopup::~GifImportPopup() {
     cancelSourceLoad();
     cancelVectorize();
+    if (m_progress) m_progress->cancelled.store(true, std::memory_order_relaxed);
 }
 
 void GifImportPopup::cancelSourceLoad() {
@@ -1937,20 +1971,26 @@ void GifImportPopup::cancelVectorize() {
 void GifImportPopup::openSvgCreditsPopup() {
     bool const installed = OpenVectorBootstrap::get().exists();
     std::string const status = installed
-        ? "<cg>Instalado localmente</c>"
-        : "<cy>No instalado aun</c> (se descarga al usar modo SVG)";
+        ? tx("<cg>Instalado localmente</c>", "<cg>Installed locally</c>")
+        : tx("<cy>No instalado aun</c> (se descarga al usar modo SVG)", "<cy>Not installed yet</c> (downloaded when using SVG mode)");
     std::string const body = fmt::format(
-        "El motor complementario que convierte imagenes a <cy>SVG</c> en local "
-        "fue sacado de <cg>OpenVector</c> por <cy>Microck</c> (licencia MIT).\n\n"
-        "Repositorio oficial:\n<cb>github.com/Microck/openvector</c>\n\n"
-        "Estado: {}\n"
-        "Calidad por defecto: <cg>Low</c> (mejor eficiencia y limpieza en GD).",
+        fmt::runtime(tx(
+            "El motor complementario que convierte imagenes a <cy>SVG</c> en local "
+            "fue sacado de <cg>OpenVector</c> por <cy>Microck</c> (licencia MIT).\n\n"
+            "Repositorio oficial:\n<cb>github.com/Microck/openvector</c>\n\n"
+            "Estado: {}\n"
+            "Calidad por defecto: <cg>Low</c> (mejor eficiencia y limpieza en GD).",
+            "The companion engine that converts images to <cy>SVG</c> locally "
+            "comes from <cg>OpenVector</c> by <cy>Microck</c> (MIT license).\n\n"
+            "Official repository:\n<cb>github.com/Microck/openvector</c>\n\n"
+            "Status: {}\n"
+            "Default quality: <cg>Low</c> (best efficiency and cleanliness in GD).")),
         status);
     geode::createQuickPopup(
-        "Creditos - Motor SVG",
+        tx("Creditos - Motor SVG", "Credits - SVG Engine"),
         body,
-        "Cerrar",
-        "Abrir GitHub",
+        tx("Cerrar", "Close"),
+        tx("Abrir GitHub", "Open GitHub"),
         [](auto*, bool openRepo) {
             if (openRepo) {
                 geode::utils::web::openLinkInBrowser(OpenVectorBootstrap::kRepoUrl);
@@ -1961,12 +2001,13 @@ void GifImportPopup::openSvgCreditsPopup() {
 
 void GifImportPopup::promptInstallOpenVector() {
     if (OpenVectorBootstrap::get().isDownloading()) {
-        PaimonNotify::show("OpenVector ya se esta descargando...", NotificationIcon::Info);
+        PaimonNotify::show(tx("OpenVector ya se esta descargando...", "OpenVector is already downloading..."), NotificationIcon::Info);
         return;
     }
     if (OpenVectorBootstrap::releaseUrl().empty()) {
         PaimonNotify::show(
-            "OpenVector solo esta disponible en PC. Usa archivos .svg o los modos nativos.",
+            tx("OpenVector solo esta disponible en PC. Usa archivos .svg o los modos nativos.",
+               "OpenVector is only available on PC. Use .svg files or native modes."),
             NotificationIcon::Warning);
         m_options.mode = ImportMode::Blocks;
         requestProcess();
@@ -1974,14 +2015,19 @@ void GifImportPopup::promptInstallOpenVector() {
     }
     WeakRef<GifImportPopup> self = this;
     geode::createQuickPopup(
-        "Motor complementario OpenVector",
-        "Todos los modos excepto <cy>Bloques</c>, <cy>Blur</c> y <cy>Circulos</c> usan el "
-        "motor local <cg>OpenVector</c> (<cb>Microck/openvector</c>, licencia MIT) para "
-        "convertir imagenes y frames de GIF a <cy>SVG</c> antes de crear los objetos.\n\n"
-        "Calidad predeterminada: <cg>Low</c> (~23 MB de descarga unica).\n"
-        "Deseas descargarlo e instalarlo ahora?",
-        "Cancelar",
-        "Instalar",
+        tx("Motor complementario OpenVector", "OpenVector Companion Engine"),
+        tx("Todos los modos excepto <cy>Bloques</c>, <cy>Blur</c> y <cy>Circulos</c> usan el "
+           "motor local <cg>OpenVector</c> (<cb>Microck/openvector</c>, licencia MIT) para "
+           "convertir imagenes y frames de GIF a <cy>SVG</c> antes de crear los objetos.\n\n"
+           "Calidad predeterminada: <cg>Low</c> (~23 MB de descarga unica).\n"
+           "Deseas descargarlo e instalarlo ahora?",
+           "All modes except <cy>Blocks</c>, <cy>Blur</c>, and <cy>Circles</c> use the "
+           "local <cg>OpenVector</c> engine (<cb>Microck/openvector</c>, MIT license) to "
+           "convert images and GIF frames to <cy>SVG</c> before creating objects.\n\n"
+           "Default quality: <cg>Low</c> (~23 MB one-time download).\n"
+           "Do you want to download and install it now?"),
+        tx("Cancelar", "Cancel"),
+        tx("Instalar", "Install"),
         [self](auto*, bool install) {
             auto popupRef = self.lock();
             auto* popup = popupRef.data();
@@ -1989,17 +2035,18 @@ void GifImportPopup::promptInstallOpenVector() {
             if (!install) {
                 popup->m_openVectorPromptDeclined = true;
                 popup->setStats(
-                    "OpenVector no instalado. Usa Bloques/Blur/Circulos o instala OpenVector.",
+                    tx("OpenVector no instalado. Usa Bloques/Blur/Circulos o instala OpenVector.",
+                       "OpenVector not installed. Use Blocks/Blur/Circles or install OpenVector."),
                     {255, 205, 105});
                 return;
             }
-            popup->showBusy("Instalando OpenVector...");
+            popup->showBusy(tx("Instalando OpenVector...", "Installing OpenVector..."));
             if (popup->m_progressTrack && popup->m_progressFill) {
                 popup->m_progressTrack->setVisible(true);
                 popup->m_progressFill->setVisible(true);
                 popup->m_progressFill->setScaleX(0.f);
             }
-            popup->setStats("Descargando motor complementario OpenVector...", {255, 205, 105});
+            popup->setStats(tx("Descargando motor complementario OpenVector...", "Downloading OpenVector companion engine..."), {255, 205, 105});
             OpenVectorBootstrap::get().ensureInstalled(
                 [self](OpenVectorBootstrapProgress const& p) {
                     auto ref = self.lock();
@@ -2026,7 +2073,7 @@ void GifImportPopup::promptInstallOpenVector() {
                         pop->setStats(pathOrErr, {255, 120, 120});
                         return;
                     }
-                    PaimonNotify::show("Motor SVG OpenVector instalado.", NotificationIcon::Success);
+                    PaimonNotify::show(tx("Motor SVG OpenVector instalado.", "OpenVector SVG engine installed."), NotificationIcon::Success);
                     pop->requestProcess();
                 }
             );

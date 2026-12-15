@@ -87,7 +87,11 @@ private:
     AmbientLightState m_defaultState;
     std::unordered_map<cocos2d::CCScene const*, SceneAmbientEntry> m_scenes;
     std::unordered_map<cocos2d::CCLayer const*, AmbientLightState> m_pendingLayerSeeds;
-    std::unordered_map<cocos2d::CCTexture2D const*, AmbientLightState> m_texturePaletteCache;
+    struct PaletteCacheEntry {
+        GLuint textureName = 0;
+        AmbientLightState state;
+    };
+    std::unordered_map<cocos2d::CCTexture2D const*, PaletteCacheEntry> m_texturePaletteCache;
 
     void const* m_contextToken = nullptr;
     cocos2d::CCScene const* m_activeScene = nullptr;

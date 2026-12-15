@@ -9,6 +9,7 @@
 #include "../../../../core/ModAuthFlow.hpp"
 #include "../../../../ui/PaimonUI.hpp"
 #include "../../../../utils/FileDialog.hpp"
+#include "../../../../utils/Localization.hpp"
 #include "../../../../utils/PaimonNotification.hpp"
 
 #include <Geode/binding/GJAccountManager.hpp>
@@ -19,6 +20,8 @@ using namespace geode::prelude;
 namespace paimon::mods {
 
 namespace {
+
+using paimon::loc::tx;
 
 float getScrollFromTop(ScrollLayer* s) {
     if (!s || !s->m_contentLayer) return 0.f;
@@ -90,13 +93,13 @@ void PaimonModsPanel::buildUI() {
     addChild(m_topMenu, 6);
 
     float topY = H - 15.f;
-    m_tabStoreBtn = paimon::ui::makeButton("Tienda", [this] { switchSubTab(SubTab::Store); },
+    m_tabStoreBtn = paimon::ui::makeButton(tx("Tienda", "Store"), [this] { switchSubTab(SubTab::Store); },
         paimon::ui::Btn::Green, 62.f, 0.44f);
-    m_tabInstBtn = paimon::ui::makeButton("Instalados", [this] { switchSubTab(SubTab::Installed); },
+    m_tabInstBtn = paimon::ui::makeButton(tx("Instalados", "Installed"), [this] { switchSubTab(SubTab::Installed); },
         paimon::ui::Btn::Gray, 78.f, 0.44f);
-    m_tabMineBtn = paimon::ui::makeButton("Mis Mods", [this] { switchSubTab(SubTab::Mine); },
+    m_tabMineBtn = paimon::ui::makeButton(tx("Mis Mods", "My Mods"), [this] { switchSubTab(SubTab::Mine); },
         paimon::ui::Btn::Gray, 70.f, 0.44f);
-    m_tabModBtn = paimon::ui::makeButton("Pendientes", [this] { switchSubTab(SubTab::Moderation); },
+    m_tabModBtn = paimon::ui::makeButton(tx("Pendientes", "Pending"), [this] { switchSubTab(SubTab::Moderation); },
         paimon::ui::Btn::Pink, 78.f, 0.44f);
     m_tabModBtn->setVisible(false);
 
@@ -121,7 +124,7 @@ void PaimonModsPanel::buildUI() {
 
     // Filter bar (search + sort + FairPlay)
     float filterY = H - 41.f;
-    m_searchInput = TextInput::create(180.f, "Buscar mods...", "chatFont.fnt");
+    m_searchInput = TextInput::create(180.f, tx("Buscar mods...", "Search mods..."), "chatFont.fnt");
     m_searchInput->setScale(0.78f);
     m_searchInput->setPosition({78.f, filterY});
     m_searchInput->setCallback([this](std::string const& txt) {
@@ -134,7 +137,7 @@ void PaimonModsPanel::buildUI() {
     m_filterMenu = paimon::ui::makeZeroMenu("paimon-mods-filter-menu"_spr);
     addChild(m_filterMenu, 6);
 
-    m_sortBtn = paimon::ui::makeButton("Destacados", [this] { onCycleSort(); },
+    m_sortBtn = paimon::ui::makeButton(tx("Destacados", "Featured"), [this] { onCycleSort(); },
         paimon::ui::Btn::Gray, 82.f, 0.40f);
     m_sortBtn->setPosition({205.f, filterY});
     m_filterMenu->addChild(m_sortBtn);
@@ -147,7 +150,7 @@ void PaimonModsPanel::buildUI() {
     m_fairBtn->setPosition({285.f, filterY});
     m_filterMenu->addChild(m_fairBtn);
 
-    auto* refreshBtn = paimon::ui::makeButton("Actualizar", [this] { refreshCurrentTab(false, true); },
+    auto* refreshBtn = paimon::ui::makeButton(tx("Actualizar", "Refresh"), [this] { refreshCurrentTab(false, true); },
         paimon::ui::Btn::Cyan, 74.f, 0.40f);
     refreshBtn->setPosition({W - 44.f, filterY});
     m_filterMenu->addChild(refreshBtn);
@@ -202,10 +205,10 @@ void PaimonModsPanel::onCycleSort() {
     else if (m_sort == "new") { m_sort = "downloads"; }
     else { m_sort = "featured"; }
 
-    char const* label = "Destacados";
+    char const* label = tx("Destacados", "Featured");
     if (m_sort == "top") label = "Top *";
-    else if (m_sort == "new") label = "Nuevos";
-    else if (m_sort == "downloads") label = "Descargas";
+    else if (m_sort == "new") label = tx("Nuevos", "New");
+    else if (m_sort == "downloads") label = tx("Descargas", "Downloads");
     if (auto* sp = typeinfo_cast<ButtonSprite*>(m_sortBtn->getNormalImage())) {
         sp->setString(label);
     }
@@ -216,10 +219,10 @@ void PaimonModsPanel::fetchStore(bool resetScroll, bool forceRefresh) {
     float savedScroll = getScrollFromTop(m_scroll);
     bool hasCached = !m_storeMods.empty() && m_query.empty();
     if (hasCached) {
-        rebuildStoreList(m_storeMods, "Aun no hay mods aprobados. Crea uno en PaiForge!", resetScroll);
+        rebuildStoreList(m_storeMods, tx("Aun no hay mods aprobados. Crea uno en PaiForge!", "No approved mods yet. Create one in PaiForge!"), resetScroll);
     } else {
         m_statusLbl->setVisible(true);
-        m_statusLbl->setString("Cargando tienda de Paimon Mods...");
+        m_statusLbl->setString(tx("Cargando tienda de Paimon Mods...", "Loading Paimon Mods store..."));
         m_scroll->m_contentLayer->removeAllChildren();
     }
 
@@ -241,7 +244,7 @@ void PaimonModsPanel::fetchStore(bool resetScroll, bool forceRefresh) {
             }
             p->m_storeMods = res.mods;
             if (p->m_subTab == SubTab::Store) {
-                p->rebuildStoreList(p->m_storeMods, "Aun no hay mods aprobados. Crea uno en PaiForge!", resetScroll);
+                p->rebuildStoreList(p->m_storeMods, tx("Aun no hay mods aprobados. Crea uno en PaiForge!", "No approved mods yet. Create one in PaiForge!"), resetScroll);
                 if (!resetScroll) restoreScrollFromTop(p->m_scroll, savedScroll, false);
             }
         }, forceRefresh);
@@ -251,10 +254,10 @@ void PaimonModsPanel::fetchMine(bool resetScroll, bool forceRefresh) {
     float savedScroll = getScrollFromTop(m_scroll);
     bool hasCached = !m_myMods.empty();
     if (hasCached) {
-        rebuildStoreList(m_myMods, "No has publicado mods aun. Usa + PaiForge!", resetScroll);
+        rebuildStoreList(m_myMods, tx("No has publicado mods aun. Usa + PaiForge!", "You haven't published any mods yet. Use + PaiForge!"), resetScroll);
     } else {
         m_statusLbl->setVisible(true);
-        m_statusLbl->setString("Cargando tus mods enviados...");
+        m_statusLbl->setString(tx("Cargando tus mods enviados...", "Loading your submitted mods..."));
         m_scroll->m_contentLayer->removeAllChildren();
     }
 
@@ -273,7 +276,7 @@ void PaimonModsPanel::fetchMine(bool resetScroll, bool forceRefresh) {
         }
         p->m_myMods = res.mods;
         if (p->m_subTab == SubTab::Mine) {
-            p->rebuildStoreList(p->m_myMods, "No has publicado mods aun. Usa + PaiForge!", resetScroll);
+            p->rebuildStoreList(p->m_myMods, tx("No has publicado mods aun. Usa + PaiForge!", "You haven't published any mods yet. Use + PaiForge!"), resetScroll);
             if (!resetScroll) restoreScrollFromTop(p->m_scroll, savedScroll, false);
         }
     }, forceRefresh);
@@ -283,10 +286,10 @@ void PaimonModsPanel::fetchQueue(bool resetScroll, bool forceRefresh) {
     float savedScroll = getScrollFromTop(m_scroll);
     bool hasCached = !m_queueMods.empty();
     if (hasCached) {
-        rebuildStoreList(m_queueMods, "Cola de pendientes limpia!", resetScroll);
+        rebuildStoreList(m_queueMods, tx("Cola de pendientes limpia!", "Pending queue is clear!"), resetScroll);
     } else {
         m_statusLbl->setVisible(true);
-        m_statusLbl->setString("Cargando cola de pendientes...");
+        m_statusLbl->setString(tx("Cargando cola de pendientes...", "Loading pending queue..."));
         m_scroll->m_contentLayer->removeAllChildren();
     }
 
@@ -305,7 +308,7 @@ void PaimonModsPanel::fetchQueue(bool resetScroll, bool forceRefresh) {
         }
         p->m_queueMods = res.mods;
         if (p->m_subTab == SubTab::Moderation) {
-            p->rebuildStoreList(p->m_queueMods, "Cola de pendientes limpia!", resetScroll);
+            p->rebuildStoreList(p->m_queueMods, tx("Cola de pendientes limpia!", "Pending queue is clear!"), resetScroll);
             if (!resetScroll) restoreScrollFromTop(p->m_scroll, savedScroll, false);
         }
     }, forceRefresh);
@@ -342,15 +345,17 @@ void PaimonModsPanel::rebuildStoreList(std::vector<StoreModSummary> const& items
 
         std::string head = m.title;
         if (m.status == "featured") head = "[*] " + head;
-        else if (m.status == "pending") head = "[Pendiente] " + head;
-        else if (m.status == "rejected") head = "[Rechazado] " + head;
+        else if (m.status == "pending") head = tx("[Pendiente] ", "[Pending] ") + head;
+        else if (m.status == "rejected") head = tx("[Rechazado] ", "[Rejected] ") + head;
 
         auto* titleLbl = paimon::ui::makeLabel(head.c_str(), W - 180.f, 0.36f, paimon::ui::palette::text);
         titleLbl->setAnchorPoint({0.f, 0.5f});
         titleLbl->setPosition({12.f, y - 13.f});
         content->addChild(titleLbl, 2);
 
-        std::string sub = fmt::format("por {} | v{} | {:.1f}* ({}) | {} desc | {} com",
+        std::string sub = fmt::format(
+            fmt::runtime(tx("por {} | v{} | {:.1f}* ({}) | {} desc | {} com",
+                            "by {} | v{} | {:.1f}* ({}) | {} dl | {} com")),
             m.username, m.version, m.ratingAvg, m.ratingCount, m.downloads, m.commentCount);
         auto* subLbl = paimon::ui::makeLabel(sub.c_str(), W - 180.f, 0.27f, paimon::ui::palette::muted);
         subLbl->setAnchorPoint({0.f, 0.5f});
@@ -366,7 +371,7 @@ void PaimonModsPanel::rebuildStoreList(std::vector<StoreModSummary> const& items
         content->addChild(tagLbl, 2);
 
         std::string mid = m.id;
-        auto* openBtn = paimon::ui::makeButton("Ver / Comentar", [this, mid] {
+        auto* openBtn = paimon::ui::makeButton(tx("Ver / Comentar", "View / Comment"), [this, mid] {
             WeakRef<PaimonModsPanel> self = this;
             if (auto* pop = ModDetailPopup::create(mid, [self] {
                 if (auto p = self.lock()) p->refreshCurrentTab();
@@ -378,11 +383,11 @@ void PaimonModsPanel::rebuildStoreList(std::vector<StoreModSummary> const& items
         menu->addChild(openBtn);
 
         bool alreadyInstalled = PaimonKernel::get().findByStoreId(mid) != nullptr;
-        auto* instBtn = paimon::ui::makeButton(alreadyInstalled ? "Instalado" : "Instalar", [this, mid] {
+        auto* instBtn = paimon::ui::makeButton(alreadyInstalled ? tx("Instalado", "Installed") : tx("Instalar", "Install"), [this, mid] {
             WeakRef<PaimonModsPanel> self = this;
             PaimonModsClient::get().fetchBundle(mid, [self, mid](StoreOpResult const& r) {
                 if (!r.ok || r.bundleJson.empty()) {
-                    PaimonNotify::show(r.error.empty() ? "No se pudo descargar el mod" : r.error, NotificationIcon::Error);
+                    PaimonNotify::show(r.error.empty() ? tx("No se pudo descargar el mod", "Could not download mod") : r.error, NotificationIcon::Error);
                     return;
                 }
                 auto kr = PaimonKernel::get().installFromJson(r.bundleJson, true, mid);
@@ -391,7 +396,7 @@ void PaimonModsPanel::rebuildStoreList(std::vector<StoreModSummary> const& items
                     return;
                 }
                 PaimonModsClient::get().pingInstall(mid);
-                PaimonNotify::show("Mod instalado y activo en caliente!", NotificationIcon::Success);
+                PaimonNotify::show(tx("Mod instalado y activo en caliente!", "Mod installed and hot-activated!"), NotificationIcon::Success);
                 if (auto p = self.lock()) p->refreshCurrentTab();
             });
         }, alreadyInstalled ? paimon::ui::Btn::Gray : paimon::ui::Btn::Green, 102.f, 0.40f);
@@ -423,7 +428,8 @@ void PaimonModsPanel::rebuildInstalledList(bool resetScroll) {
 
     if (filtered.empty()) {
         m_statusLbl->setVisible(true);
-        m_statusLbl->setString("No hay mods locales. Importa un .pmod o crea uno en PaiForge!");
+        m_statusLbl->setString(tx("No hay mods locales. Importa un .pmod o crea uno en PaiForge!",
+                                  "No local mods. Import a .pmod or create one in PaiForge!"));
         return;
     }
     m_statusLbl->setVisible(false);
@@ -445,17 +451,18 @@ void PaimonModsPanel::rebuildInstalledList(bool resetScroll) {
         card->setPosition({3.f, y - cardH});
         content->addChild(card, 1);
 
-        std::string title = m->document.manifest.name + (m->isBuiltIn ? " [Ejemplo]" : "");
+        std::string title = m->document.manifest.name + (m->isBuiltIn ? tx(" [Ejemplo]", " [Sample]") : "");
         auto* titleLbl = paimon::ui::makeLabel(title.c_str(), W - 250.f, 0.36f, paimon::ui::palette::text);
         titleLbl->setAnchorPoint({0.f, 0.5f});
         titleLbl->setPosition({12.f, y - 14.f});
         content->addChild(titleLbl, 2);
 
-        std::string meta = fmt::format("v{} | {} | {} bloques{}",
+        std::string meta = fmt::format(
+            fmt::runtime(tx("v{} | {} | {} bloques{}", "v{} | {} | {} blocks{}")),
             m->document.manifest.version,
             m->isFairPlay ? "Fair Play" : "Safe Mode",
             m->document.scripts.size(),
-            (m->vm && m->vm->isFaulted()) ? " | DETENIDO" : "");
+            (m->vm && m->vm->isFaulted()) ? tx(" | DETENIDO", " | STOPPED") : "");
         auto* subLbl = paimon::ui::makeLabel(meta.c_str(), W - 250.f, 0.27f,
             m->isFairPlay ? paimon::ui::palette::success : paimon::ui::palette::warning);
         subLbl->setAnchorPoint({0.f, 0.5f});
@@ -469,7 +476,7 @@ void PaimonModsPanel::rebuildInstalledList(bool resetScroll) {
             if (!r.ok) {
                 PaimonNotify::show(r.error, NotificationIcon::Error);
             } else {
-                PaimonNotify::show(on ? "Mod activado en caliente!" : "Mod desactivado limpiamente.", NotificationIcon::Info);
+                PaimonNotify::show(on ? tx("Mod activado en caliente!", "Mod hot-enabled!") : tx("Mod desactivado limpiamente.", "Mod cleanly disabled."), NotificationIcon::Info);
             }
             Ref<PaimonModsPanel> self = this;
             geode::queueInMainThread([self] {
@@ -479,7 +486,7 @@ void PaimonModsPanel::rebuildInstalledList(bool resetScroll) {
         tog->setPosition({W - 22.f, y - 27.f});
         menu->addChild(tog);
 
-        auto* editBtn = paimon::ui::makeButton("Bloques", [this, modId] {
+        auto* editBtn = paimon::ui::makeButton(tx("Bloques", "Blocks"), [this, modId] {
             if (auto const* e = PaimonKernel::get().findMod(modId)) {
                 WeakRef<PaimonModsPanel> self = this;
                 PaiForgeLayer::open(e->document, [self] {
@@ -490,13 +497,13 @@ void PaimonModsPanel::rebuildInstalledList(bool resetScroll) {
         editBtn->setPosition({W - 76.f, y - 15.f});
         menu->addChild(editBtn);
 
-        auto* cfgBtn = paimon::ui::makeButton("Ajustes", [modId] {
+        auto* cfgBtn = paimon::ui::makeButton(tx("Ajustes", "Settings"), [modId] {
             if (auto* pop = ModSettingsPopup::create(modId)) pop->show();
         }, paimon::ui::Btn::Gray, 58.f, 0.38f);
         cfgBtn->setPosition({W - 76.f, y - 38.f});
         menu->addChild(cfgBtn);
 
-        auto* pubBtn = paimon::ui::makeButton("Subir", [this, modId] {
+        auto* pubBtn = paimon::ui::makeButton(tx("Subir", "Upload"), [this, modId] {
             if (auto const* e = PaimonKernel::get().findMod(modId)) {
                 WeakRef<PaimonModsPanel> self = this;
                 if (auto* pop = ModPublishPopup::create(e->document, [self] {
@@ -511,7 +518,7 @@ void PaimonModsPanel::rebuildInstalledList(bool resetScroll) {
             pt::savePmod(modId + ".pmod", [modId](Result<std::optional<std::filesystem::path>> res) {
                 if (res.isErr() || !res.unwrap().has_value()) return;
                 auto r = PaimonKernel::get().exportToFile(modId, *res.unwrap());
-                PaimonNotify::show(r.ok ? "Archivo .pmod exportado!" : r.error,
+                PaimonNotify::show(r.ok ? tx("Archivo .pmod exportado!", ".pmod file exported!") : r.error,
                     r.ok ? NotificationIcon::Success : NotificationIcon::Error);
             });
         }, paimon::ui::Btn::Cyan, 52.f, 0.38f);
@@ -521,7 +528,7 @@ void PaimonModsPanel::rebuildInstalledList(bool resetScroll) {
         if (!m->isBuiltIn) {
             auto* delBtn = paimon::ui::makeButton("X", [this, modId] {
                 PaimonKernel::get().uninstall(modId);
-                PaimonNotify::show("Mod desinstalado en caliente.", NotificationIcon::Info);
+                PaimonNotify::show(tx("Mod desinstalado en caliente.", "Mod hot-uninstalled."), NotificationIcon::Info);
                 Ref<PaimonModsPanel> self = this;
                 geode::queueInMainThread([self] {
                     if (self && self->getParent()) self->rebuildInstalledList(false);
@@ -542,10 +549,10 @@ void PaimonModsPanel::onImportLocalPmod() {
         if (res.isErr() || !res.unwrap().has_value()) return;
         auto kr = PaimonKernel::get().importLocalFile(*res.unwrap(), true);
         if (!kr.ok) {
-            PaimonNotify::show("Error al importar .pmod: " + kr.error, NotificationIcon::Error);
+            PaimonNotify::show(std::string(tx("Error al importar .pmod: ", "Error importing .pmod: ")) + kr.error, NotificationIcon::Error);
             return;
         }
-        PaimonNotify::show("Mod local .pmod cargado en caliente!", NotificationIcon::Success);
+        PaimonNotify::show(tx("Mod local .pmod cargado en caliente!", "Local .pmod mod hot-loaded!"), NotificationIcon::Success);
         if (auto p = self.lock()) {
             p->switchSubTab(SubTab::Installed);
         }
@@ -559,7 +566,7 @@ void PaimonModsPanel::onNewModForge() {
         if (!acc->m_username.empty()) author = acc->m_username;
         accId = acc->m_accountID;
     }
-    auto doc = makeEmptyModTemplate("Mi Mod en Bloques", author, accId);
+    auto doc = makeEmptyModTemplate(tx("Mi Mod en Bloques", "My Block Mod"), author, accId, paimon::loc::isSpanish());
     WeakRef<PaimonModsPanel> self = this;
     PaiForgeLayer::open(std::move(doc), [self] {
         if (auto p = self.lock()) p->switchSubTab(SubTab::Installed);

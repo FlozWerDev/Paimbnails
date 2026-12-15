@@ -16,6 +16,7 @@ public:
 
 protected:
     bool init() override;
+    void onEnter() override;
     void onExit() override;
     void update(float dt) override;
 
@@ -49,6 +50,7 @@ private:
     float m_badgeSize = 46.f;
     float m_deadZone = 40.f;  // center radius: no selection inside
     int m_hoveredIndex = -1;
+    bool m_closing = false;
 
     void buildBackdrop();
     void buildRadialItems();

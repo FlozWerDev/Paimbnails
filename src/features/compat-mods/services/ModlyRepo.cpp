@@ -30,22 +30,59 @@ namespace {
         if (!v.isObject()) return {};
         ModlyMod mod;
         mod.id = jsonStr(v["id"]);
+        mod.geodeId = jsonStr(v["geodeId"], mod.id);
         mod.name = jsonStr(v["name"]);
         mod.description = jsonStr(v["description"]);
+        mod.aboutMd = jsonStr(v["aboutMd"]);
+        mod.changelogMd = jsonStr(v["changelogMd"]);
         mod.version = jsonStr(v["version"]);
+        mod.geodeVersion = jsonStr(v["geodeVersion"]);
+        mod.developer = jsonStr(v["developer"]);
         mod.link = jsonStr(v["link"]);
         mod.gdps = jsonStr(v["gdps"]);
         mod.discord = jsonStr(v["discord"]);
         mod.kofi = jsonStr(v["kofi"]);
-        mod.repo = jsonStr(v["repo"]);
+        mod.repo = jsonStr(v["repo"], jsonStr(v["repoUrl"]));
         mod.type = jsonStr(v["type"], "mod");
-        mod.state = jsonStr(v["state"]);
+        mod.state = jsonStr(v["state"], jsonStr(v["releaseState"]));
+        mod.status = jsonStr(v["status"], "approved");
+        mod.fileSha256 = jsonStr(v["fileSha256"]);
+        mod.fileSize = std::max<int64_t>(0, paimon::json::integerOr<int64_t>(v["fileSize"]));
+        mod.authorAccountID = std::max(0, paimon::json::integerOr<int>(v["authorAccountID"]));
         mod.authorUid = jsonStr(v["authorUid"]);
+        if (mod.authorUid.empty() && mod.authorAccountID > 0) {
+            mod.authorUid = std::to_string(mod.authorAccountID);
+        }
         mod.authorName = jsonStr(v["authorName"]);
+        mod.isPrivateRepo = jsonBool(v["isPrivateRepo"]);
+        mod.reviewNote = jsonStr(v["reviewNote"]);
+        mod.reviewedBy = jsonStr(v["reviewedBy"]);
         mod.downloads = std::max(0, paimon::json::integerOr<int>(v["downloads"]));
         mod.date = paimon::json::integerOr<int64_t>(v["date"]);
         mod.previewCount = std::max(0, paimon::json::integerOr<int>(v["previewCount"]));
         mod.hasLogo = jsonBool(v["hasLogo"]);
+
+        paimon::json::forEachInArray(v["platforms"], [&](auto const& item) {
+            auto p = jsonStr(item);
+            if (!p.empty()) mod.platforms.push_back(std::move(p));
+        });
+        paimon::json::forEachInArray(v["tags"], [&](auto const& item) {
+            auto t = jsonStr(item);
+            if (!t.empty()) mod.tags.push_back(std::move(t));
+        });
+        paimon::json::forEachInArray(v["platformWarnings"], [&](auto const& item) {
+            auto w = jsonStr(item);
+            if (!w.empty()) mod.platformWarnings.push_back(std::move(w));
+        });
+        paimon::json::forEachInArray(v["binaryEntries"], [&](auto const& item) {
+            if (item.isObject()) {
+                auto bname = jsonStr(item["name"]);
+                if (!bname.empty()) mod.binaryEntries.push_back(std::move(bname));
+            } else if (item.isString()) {
+                auto bname = jsonStr(item);
+                if (!bname.empty()) mod.binaryEntries.push_back(std::move(bname));
+            }
+        });
         return mod;
     }
 
@@ -83,7 +120,7 @@ ModlyRepo& ModlyRepo::get() {
 }
 
 std::string ModlyRepo::apiBase() const {
-    return HttpClient::get().getServerURL() + "/api/modly";
+    return HttpClient::get().getServerURL() + "/api/compat-mods";
 }
 
 std::vector<ModlyMod> ModlyRepo::modsByAuthor(std::string const& uid) const {
@@ -118,19 +155,19 @@ void ModlyRepo::fetchCatalog(bool force, CatalogCallback callback) {
     if (m_catalogInFlight) return;
     m_catalogInFlight = true;
 
-    HttpClient::get().get("/api/modly/catalog", [](bool success, std::string const& response) {
+    auto onCatalogResponse = [](bool success, std::string const& response) {
         if (paimon::isRuntimeShuttingDown()) return;
         auto& repo = ModlyRepo::get();
 
         if (!success) {
-            log::warn("[Modly] catalog request failed: {}", response);
+            log::warn("[CompatMods] catalog request failed: {}", response);
             repo.deliverCatalog(false);
             return;
         }
 
         auto parsed = matjson::parse(response);
         if (!parsed.isOk()) {
-            log::warn("[Modly] catalog is not valid JSON");
+            log::warn("[CompatMods] catalog is not valid JSON");
             repo.deliverCatalog(false);
             return;
         }
@@ -144,22 +181,106 @@ void ModlyRepo::fetchCatalog(bool force, CatalogCallback callback) {
         std::vector<ModlyMod> mods;
         std::unordered_map<std::string, ModlyUser> users;
 
-        paimon::json::forEachInArray(json["mods"], [&](auto const& item) {
-            auto mod = parseMod(item);
-            if (!mod.id.empty() && !mod.name.empty()) mods.push_back(std::move(mod));
-        });
         paimon::json::forEachInArray(json["users"], [&](auto const& item) {
             auto user = parseUser(item);
             if (!user.uid.empty()) users.emplace(user.uid, std::move(user));
+        });
+        paimon::json::forEachInArray(json["mods"], [&](auto const& item) {
+            auto mod = parseMod(item);
+            if (!mod.id.empty() && !mod.name.empty()) {
+                if (!mod.authorUid.empty() && users.find(mod.authorUid) == users.end()) {
+                    ModlyUser synth;
+                    synth.uid = mod.authorUid;
+                    synth.name = mod.authorName.empty() ? mod.developer : mod.authorName;
+                    synth.verified = true;
+                    users.emplace(synth.uid, std::move(synth));
+                }
+                mods.push_back(std::move(mod));
+            }
         });
 
         repo.m_mods = std::move(mods);
         repo.m_users = std::move(users);
         repo.m_hasCatalog = true;
         repo.m_catalogFetchedAt = std::chrono::steady_clock::now();
-        log::info("[Modly] catalog loaded: {} mods, {} profiles", repo.m_mods.size(), repo.m_users.size());
+        log::info("[CompatMods] catalog loaded: {} mods, {} profiles", repo.m_mods.size(), repo.m_users.size());
         repo.deliverCatalog(true);
+    };
+
+    if (force) {
+        HttpClient::get().getFresh("/api/compat-mods/catalog", std::move(onCatalogResponse));
+    } else {
+        HttpClient::get().get("/api/compat-mods/catalog", std::move(onCatalogResponse));
+    }
+}
+
+void ModlyRepo::fetchPending(PendingCallback callback) {
+    if (!callback || paimon::isRuntimeShuttingDown()) return;
+    HttpClient::get().getFresh("/api/compat-mods/pending",
+        [callback = std::move(callback)](bool success, std::string const& response) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            if (!success) {
+                callback(false, {}, response.empty() ? "Network error" : response);
+                return;
+            }
+            auto parsed = matjson::parse(response);
+            if (!parsed.isOk() || !parsed.unwrap().isObject()) {
+                callback(false, {}, "Invalid JSON");
+                return;
+            }
+            auto const& json = parsed.unwrap();
+            if (!json["mods"].isArray()) {
+                callback(false, {}, jsonStr(json["error"], "Forbidden"));
+                return;
+            }
+            std::vector<ModlyMod> pending;
+            paimon::json::forEachInArray(json["mods"], [&](auto const& item) {
+                auto mod = parseMod(item);
+                if (!mod.id.empty() && !mod.name.empty()) pending.push_back(std::move(mod));
+            });
+            callback(true, pending, "");
+        });
+}
+
+void ModlyRepo::reviewMod(std::string const& modId, std::string const& action, std::string const& note, ActionCallback callback) {
+    if (paimon::isRuntimeShuttingDown()) return;
+    if (modId.empty()) {
+        if (callback) callback(false, "Missing mod ID");
+        return;
+    }
+    matjson::Value payload = matjson::makeObject({
+        {"action", action},
+        {"note", note}
     });
+    HttpClient::get().postWithAuth(
+        "/api/compat-mods/mod/" + HttpClient::encodeQueryParam(modId) + "/review",
+        payload.dump(),
+        [callback = std::move(callback), action](bool success, std::string const& response) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto parsed = matjson::parse(response);
+            if (!success) {
+                std::string msg = parsed.isOk() ? jsonStr(parsed.unwrap()["error"], response) : response;
+                if (callback) callback(false, msg);
+                return;
+            }
+            if (action == "approve") ModlyRepo::get().invalidateCatalog();
+            if (callback) callback(true, "");
+        });
+}
+
+void ModlyRepo::postComment(std::string const& modId, std::string const& text, ActionCallback callback) {
+    if (paimon::isRuntimeShuttingDown()) return;
+    matjson::Value payload = matjson::makeObject({{"text", text}});
+    HttpClient::get().postWithAuth(
+        "/api/compat-mods/mod/" + HttpClient::encodeQueryParam(modId) + "/comments",
+        payload.dump(),
+        [this, modId, callback = std::move(callback)](bool success, std::string const& response) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            if (success) m_comments.erase(modId);
+            auto parsed = matjson::parse(response);
+            std::string msg = !success && parsed.isOk() ? jsonStr(parsed.unwrap()["error"], response) : "";
+            if (callback) callback(success, msg);
+        });
 }
 
 void ModlyRepo::fetchComments(std::string const& modId, bool force, CommentsCallback callback) {
@@ -177,7 +298,7 @@ void ModlyRepo::fetchComments(std::string const& modId, bool force, CommentsCall
         }
     }
 
-    HttpClient::get().get("/api/modly/comments/" + HttpClient::encodeQueryParam(modId),
+    HttpClient::get().get("/api/compat-mods/mod/" + HttpClient::encodeQueryParam(modId) + "/comments",
         [modId, callback = std::move(callback)](bool success, std::string const& response) {
         if (paimon::isRuntimeShuttingDown()) return;
 
@@ -219,7 +340,7 @@ void ModlyRepo::fetchComments(std::string const& modId, bool force, CommentsCall
 }
 
 std::string ModlyRepo::logoUrl(ModlyMod const& mod) const {
-    return apiBase() + "/img/mod/" + HttpClient::encodeQueryParam(mod.id) + "/logo.png";
+    return apiBase() + "/mod/" + HttpClient::encodeQueryParam(mod.id) + "/logo";
 }
 
 std::string ModlyRepo::previewUrl(ModlyMod const& mod, int index) const {
@@ -227,15 +348,21 @@ std::string ModlyRepo::previewUrl(ModlyMod const& mod, int index) const {
 }
 
 std::string ModlyRepo::previewUrlBase(ModlyMod const& mod) const {
-    return apiBase() + "/img/mod/" + HttpClient::encodeQueryParam(mod.id) + "/preview/";
+    return apiBase() + "/mod/" + HttpClient::encodeQueryParam(mod.id) + "/screenshot/";
+}
+
+std::string ModlyRepo::downloadUrl(ModlyMod const& mod) const {
+    if (mod.link.starts_with("http://") || mod.link.starts_with("https://")) return mod.link;
+    if (mod.link.starts_with("/")) return HttpClient::get().getServerURL() + mod.link;
+    return apiBase() + "/mod/" + HttpClient::encodeQueryParam(mod.id) + "/download";
 }
 
 std::string ModlyRepo::photoUrl(ModlyUser const& user) const {
-    return apiBase() + "/img/user/" + HttpClient::encodeQueryParam(user.uid) + "/photo.png";
+    return HttpClient::get().getServerURL() + "/api/modly/img/user/" + HttpClient::encodeQueryParam(user.uid) + "/photo.png";
 }
 
 std::string ModlyRepo::bannerUrl(ModlyUser const& user) const {
-    return apiBase() + "/img/user/" + HttpClient::encodeQueryParam(user.uid) + "/banner.png";
+    return HttpClient::get().getServerURL() + "/api/modly/img/user/" + HttpClient::encodeQueryParam(user.uid) + "/banner.png";
 }
 
 std::string formatModlyDate(int64_t epoch) {

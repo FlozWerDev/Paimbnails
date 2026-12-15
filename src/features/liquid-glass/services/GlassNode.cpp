@@ -4,6 +4,7 @@
 #include "GlassGeometry.hpp"
 #include "../../transitions/services/DynamicPanelTransitions.hpp"
 #include "../../../utils/GLSLLoader.hpp"
+#include "../../../core/GLContextReload.hpp"
 
 #include <Geode/binding/CCScrollLayerExt.hpp>
 #include <Geode/binding/DialogLayer.hpp>
@@ -997,6 +998,13 @@ void GlassNode::draw() {
 
 void GlassNode::onGLContextReloadAll(bool deleteHandles) {
     GlassCapture::get().releaseGL(deleteHandles);
+    if (!deleteHandles) {
+        if (auto* program = plateProgram().program.data()) {
+            program->m_uProgram = 0;
+            program->m_uVertShader = 0;
+            program->m_uFragShader = 0;
+        }
+    }
     plateProgram() = PlateProgram{};
     invalidateSkinCache();
 }
@@ -1005,5 +1013,6 @@ void GlassNode::onGLContextReloadAll(bool deleteHandles) {
 
 // also covers texture reloads initiated without GameManager::reloadAll.
 $on_game(TexturesUnloaded) {
-    paimon::glass::GlassNode::onGLContextReloadAll();
+    paimon::glass::GlassNode::onGLContextReloadAll(
+        paimon::glreload::lastContextReloadKeptContext());
 }

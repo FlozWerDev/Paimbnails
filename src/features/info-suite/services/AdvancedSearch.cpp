@@ -3,6 +3,7 @@
 #include "../../../utils/AtomicFileWrite.hpp"
 #include "SearchObjectBuilder.hpp"
 #include "../../../utils/JsonHelper.hpp"
+#include "../../../utils/Localization.hpp"
 #include <Geode/Geode.hpp>
 #include <algorithm>
 #include <climits>
@@ -11,6 +12,8 @@
 using namespace geode::prelude;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -272,7 +275,7 @@ void runSearch(AdvancedQuery const& query) {
         clearRefine();
     }
 
-    pushBrowser(obj);
+    pushBrowser(obj, true);
 }
 
 std::vector<SearchPreset> const& presets() {
@@ -315,20 +318,20 @@ std::string describeQuery(AdvancedQuery const& q) {
     std::vector<std::string> parts;
 
     if (!q.query.empty()) parts.push_back(fmt::format("\"{}\"", q.query));
-    if (!q.difficulties.empty()) parts.push_back(fmt::format("dif {}", joinInts(q.difficulties, "-")));
+    if (!q.difficulties.empty()) parts.push_back(fmt::format(fmt::runtime(tx("dif {}", "diff {}")), joinInts(q.difficulties, "-")));
     if (!q.lengths.empty()) parts.push_back(fmt::format("len {}", joinInts(q.lengths, "-")));
     if (q.platformer) parts.push_back("plat");
     if (q.star) parts.push_back("rated");
-    if (q.noStar) parts.push_back("sin estrellas");
+    if (q.noStar) parts.push_back(tx("sin estrellas", "unrated"));
     if (q.featured) parts.push_back("featured");
     if (q.epic) parts.push_back("epic");
     if (q.legendary) parts.push_back("legendary");
     if (q.mythic) parts.push_back("mythic");
     if (q.original) parts.push_back("original");
     if (q.twoPlayer) parts.push_back("2p");
-    if (q.coins) parts.push_back("monedas");
-    if (q.completed) parts.push_back("completados");
-    if (q.uncompleted) parts.push_back("sin completar");
+    if (q.coins) parts.push_back(tx("monedas", "coins"));
+    if (q.completed) parts.push_back(tx("completados", "completed"));
+    if (q.uncompleted) parts.push_back(tx("sin completar", "uncompleted"));
     if (q.songFilter && q.songID > 0) parts.push_back(fmt::format("song {}", q.songID));
 
     if (q.minID > 0 || q.maxID > 0) {
@@ -347,7 +350,7 @@ std::string describeQuery(AdvancedQuery const& q) {
             q.maxObjects > 0 ? std::to_string(q.maxObjects) : ""));
     }
 
-    if (parts.empty()) return "Sin filtros";
+    if (parts.empty()) return tx("Sin filtros", "No filters");
 
     std::string out;
     for (size_t i = 0; i < parts.size(); i++) {

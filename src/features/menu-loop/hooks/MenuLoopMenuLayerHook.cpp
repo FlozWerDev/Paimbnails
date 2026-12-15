@@ -5,6 +5,7 @@
 #include <Geode/ui/PopupManager.hpp>
 #include <chrono>
 #include "../services/MenuLoopManager.hpp"
+#include "../../../utils/LocalAssetStore.hpp"
 #include "../../menu-music/services/MenuMusicLibrary.hpp"
 
 using namespace geode::prelude;
@@ -38,7 +39,7 @@ class $modify(PaimonMenuLoopGameManager, GameManager) {
         }
 
         std::error_code ec;
-        bool exists = std::filesystem::is_regular_file(song, ec);
+        bool exists = std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(song), ec);
         s_cachedPath = song;
         s_cachedValid = exists;
         s_cachedAt = now;
@@ -53,11 +54,13 @@ class $modify(PaimonMenuLoopGameManager, GameManager) {
     void fadeInMenuMusic() {
         GameManager::fadeInMenuMusic();
         auto& sm = MenuLoopManager::get();
-        if (sm.isOriginalMenuLoop() || sm.isOverride() || !sm.getShouldRestoreMenuLoopPoint()) {
+        if (sm.isOriginalMenuLoop() || sm.isOverride()) {
+            sm.setPauseSongPositionTracking(false);
             return;
         }
         auto* fmod = FMODAudioEngine::get();
-        if (fmod && !sm.getPauseSongPositionTracking() && fmod->getActiveMusic(0) == sm.getCurrentSong()) {
+        if (!sm.getShouldRestoreMenuLoopPoint() ||
+            (fmod && fmod->getActiveMusic(0) == sm.getCurrentSong())) {
             sm.setPauseSongPositionTracking(false);
             return;
         }
@@ -67,7 +70,9 @@ class $modify(PaimonMenuLoopGameManager, GameManager) {
     $override
     void encodeDataTo(DS_Dictionary* dict) {
         MenuLoopManager::get().saveLastMenuLoop();
-        paimon::menumusic::MenuMusicLibrary::get().save();
+        // a clean library must not be rewritten on every GD save, including
+        // the one the game fires while the first menu is still coming up.
+        paimon::menumusic::MenuMusicLibrary::get().flushPendingSave();
         GameManager::encodeDataTo(dict);
     }
 };

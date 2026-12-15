@@ -6,6 +6,7 @@
 #include "../framework/HookConventions.hpp"
 #include "../utils/FluidReveal.hpp"
 #include "../utils/MainThreadDelay.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/SpriteHelper.hpp"
 
 #include <Geode/Geode.hpp>
@@ -39,6 +40,51 @@ constexpr char const* kChromeId = "paimon-level-comment-chrome"_spr;
 constexpr char const* kAvatarBgId = "paimon-level-comment-avatar-bg"_spr;
 constexpr char const* kBaseScaleKey = "paimon-lc-base-scale"_spr;
 constexpr char const* kChromeSizeKey = "paimon-lc-chrome-size"_spr;
+
+bool hasValidChildren(CCNode* node) {
+    auto* children = node ? node->m_pChildren : nullptr;
+    return children && children->data && children->data->arr && children->data->num > 0;
+}
+
+bool containsLiveNode(CCNode* root, CCNode const* target) {
+    if (!root || !target) return false;
+    if (root == target) return true;
+    if (!hasValidChildren(root)) return false;
+    auto* children = root->getChildren();
+    auto const count = children->count();
+    for (unsigned int i = 0; i < count; ++i) {
+        auto* raw = children->objectAtIndex(i);
+        if (raw == static_cast<CCObject const*>(target)) return true;
+        if (auto* child = typeinfo_cast<CCNode*>(raw)) {
+            if (containsLiveNode(child, target)) return true;
+        }
+    }
+    return false;
+}
+
+CCLabelBMFont* findLikeLabel(CommentCell* cell) {
+    if (!cell || !cell->m_mainLayer) return nullptr;
+    if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(cell->m_mainLayer->getChildByIDRecursive("likes-label"))) {
+        return lbl;
+    }
+    if (cell->m_likeLabel && containsLiveNode(cell->m_mainLayer, cell->m_likeLabel)) {
+        return typeinfo_cast<CCLabelBMFont*>(cell->m_likeLabel);
+    }
+    return nullptr;
+}
+
+CCNode* findBulkSelectToggler(CommentCell* cell) {
+    if (!cell) return nullptr;
+    if (cell->m_mainLayer) {
+        if (auto* toggler = cell->m_mainLayer->getChildByIDRecursive("bulk-select-toggler")) {
+            return toggler;
+        }
+    }
+    if (cell->m_bulkSelectToggler && containsLiveNode(cell, cell->m_bulkSelectToggler)) {
+        return typeinfo_cast<CCNode*>(cell->m_bulkSelectToggler);
+    }
+    return nullptr;
+}
 
 float getBaseScale(CCNode* node) {
     if (!node) return 1.f;
@@ -91,10 +137,15 @@ bool tightChildrenBoundsInSpace(CCNode* container, CCNode* space, CCRect& out) {
 CCRect visualBoundsInSpace(CCNode* node, CCNode* space) {
     if (!node || !space) return CCRectZero;
     if (auto* area = typeinfo_cast<TextArea*>(node)) {
-        if (area->m_label && area->m_label->m_lines && area->m_label->m_lines->count() > 0) {
+        if (area->m_label && area->m_label->m_lines &&
+            area->m_label->m_lines->data && area->m_label->m_lines->data->arr &&
+            area->m_label->m_lines->data->num > 0) {
             bool found = false;
             CCRect acc = CCRectZero;
-            for (auto* line : CCArrayExt<CCLabelBMFont*>(area->m_label->m_lines)) {
+            auto* lines = area->m_label->m_lines;
+            auto const count = lines->count();
+            for (unsigned int i = 0; i < count; ++i) {
+                auto* line = typeinfo_cast<CCLabelBMFont*>(lines->objectAtIndex(i));
                 if (!line || !line->isVisible()) continue;
                 auto b = boundsInSpace(line, space);
                 if (b.size.width <= 0.1f && b.size.height <= 0.1f) continue;
@@ -282,12 +333,13 @@ CCLabelBMFont* findPercentageLabel(CommentCell* cell, CCNode* textNode) {
     if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(cell->m_mainLayer->getChildByIDRecursive("percentage-label"))) {
         return lbl;
     }
+    auto* likeLabel = findLikeLabel(cell);
     CCLabelBMFont* found = nullptr;
     std::function<void(CCNode*)> walk = [&](CCNode* n) {
         if (!n || found) return;
         if (n == textNode || isInsideButtonSprite(n)) return;
         if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(n)) {
-            if (lbl != cell->m_likeLabel && lbl->getString() && isChatFont(lbl) &&
+            if (lbl != likeLabel && lbl->getString() && isChatFont(lbl) &&
                 isPercentageText(lbl->getString())) {
                 found = lbl;
                 return;
@@ -306,6 +358,7 @@ CCLabelBMFont* findDateLabel(CommentCell* cell, CCNode* textNode) {
     if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(cell->m_mainLayer->getChildByIDRecursive("date-label"))) {
         return lbl;
     }
+    auto* likeLabel = findLikeLabel(cell);
     std::string uploadDate = cell->m_comment ? std::string(cell->m_comment->m_uploadDate) : std::string{};
     std::string uploadDateAgo = uploadDate.empty() ? std::string{} : (uploadDate + " ago");
     CCLabelBMFont* found = nullptr;
@@ -313,7 +366,7 @@ CCLabelBMFont* findDateLabel(CommentCell* cell, CCNode* textNode) {
         if (!n || found) return;
         if (n == textNode || isInsideButtonSprite(n)) return;
         if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(n)) {
-            if (lbl != cell->m_likeLabel && lbl->getString() && isChatFont(lbl)) {
+            if (lbl != likeLabel && lbl->getString() && isChatFont(lbl)) {
                 std::string_view s(lbl->getString());
                 if ((!uploadDate.empty() && (s == uploadDate || s == uploadDateAgo)) ||
                     s.find(" ago") != std::string_view::npos) {
@@ -333,9 +386,11 @@ CCLabelBMFont* findDateLabel(CommentCell* cell, CCNode* textNode) {
 CCNode* findLikeButton(CommentCell* cell) {
     if (!cell || !cell->m_mainLayer) return nullptr;
     if (auto* btn = cell->m_mainLayer->getChildByIDRecursive("like-button")) return btn;
-    if (cell->m_iconSprite) {
-        for (auto* p = cell->m_iconSprite->getParent(); p && p != cell->m_mainLayer; p = p->getParent()) {
-            if (typeinfo_cast<CCMenuItem*>(p)) return p;
+    if (cell->m_iconSprite && containsLiveNode(cell->m_mainLayer, cell->m_iconSprite)) {
+        if (auto* iconNode = typeinfo_cast<CCNode*>(cell->m_iconSprite)) {
+            for (auto* p = iconNode->getParent(); p && p != cell->m_mainLayer; p = p->getParent()) {
+                if (auto* item = typeinfo_cast<CCMenuItem*>(p)) return item;
+            }
         }
     }
     return nullptr;
@@ -382,12 +437,13 @@ void applyAdaptiveToAllSmallDarkLabels(
 
     if (!cell || !cell->m_mainLayer) return;
 
+    auto* likeLabel = findLikeLabel(cell);
     std::function<void(CCNode*)> walk = [&](CCNode* node) {
         if (!node) return;
         if (node == commentTextArea || node == commentTextLabel || node == emoteOverlay) return;
         if (isInsideButtonSprite(node)) return;
         if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(node)) {
-            if (lbl == cell->m_likeLabel || lbl == dateLabel || lbl == pctLabel ||
+            if (lbl == likeLabel || lbl == dateLabel || lbl == pctLabel ||
                 lbl == idBadge || lbl == estDateBadge) {
                 return;
             }
@@ -484,7 +540,7 @@ void layoutRightHeaderCluster(
     float const gap = compact ? 4.5f : 5.5f;
 
     auto placeRight = [&](CCNode* node, float maxH, float trailingGap) {
-        if (!node || !node->isVisible()) return;
+        if (!node || !node->getParent() || !node->isVisible()) return;
         capItemHeight(node, maxH);
         CCRect b = visualBoundsInSpace(node, cell);
         placeNodeByBounds(node, cell, {cursorR, rowY}, {1.f, 0.5f});
@@ -507,7 +563,7 @@ void layoutRightHeaderCluster(
             if (n == usernameMenu || n == levelIdBtn || n == likeBtn || n == deleteBtn ||
                 n == moreOptionsBtn || n == bulkToggler || n == translateBtn) return;
             if (auto* item = typeinfo_cast<CCMenuItem*>(n)) {
-                if (item->isVisible()) {
+                if (item->getParent() && item->isVisible()) {
                     auto* sprItem = typeinfo_cast<CCMenuItemSprite*>(item);
                     bool const isLabelItem = sprItem &&
                         (typeinfo_cast<CCLabelBMFont*>(sprItem->getNormalImage()) != nullptr ||
@@ -523,8 +579,14 @@ void layoutRightHeaderCluster(
                 }
                 return;
             }
-            if (auto* ch = n->getChildren()) {
-                for (auto* c : CCArrayExt<CCNode*>(ch)) walk(c);
+            if (hasValidChildren(n)) {
+                auto* ch = n->getChildren();
+                auto const count = ch->count();
+                for (unsigned int i = 0; i < count; ++i) {
+                    if (auto* c = typeinfo_cast<CCNode*>(ch->objectAtIndex(i))) {
+                        walk(c);
+                    }
+                }
             }
         };
         walk(cell->m_mainLayer);
@@ -585,7 +647,8 @@ void layoutNormalCell(CommentCell* cell, paimon::commentcards::CardLayout const&
     auto* likeBtn = findLikeButton(cell);
     auto* deleteBtn = findDeleteButton(cell);
     auto* moreOptionsBtn = findMoreOptionsButton(cell);
-    auto* bulkToggler = cell->m_bulkSelectToggler;
+    auto* bulkToggler = findBulkSelectToggler(cell);
+    auto* likeLabel = findLikeLabel(cell);
     auto* translateBtn = cell->getChildByIDRecursive("paimon-comment-translator"_spr);
 
     auto* emoteOverlay = mainLayer->getChildByID("paimon-emote-overlay"_spr);
@@ -615,7 +678,7 @@ void layoutNormalCell(CommentCell* cell, paimon::commentcards::CardLayout const&
     float cursorR = cardRight - padR;
     layoutRightHeaderCluster(
         cell, cursorR, headerY, false,
-        moreOptionsBtn, cell->m_likeLabel, likeBtn, deleteBtn, bulkToggler, translateBtn,
+        moreOptionsBtn, likeLabel, likeBtn, deleteBtn, bulkToggler, translateBtn,
         usernameMenu, levelIdBtn
     );
     float const rightLimitX = cursorR - 2.f;
@@ -764,7 +827,8 @@ void layoutCompactCell(CommentCell* cell, paimon::commentcards::CardLayout const
     auto* likeBtn = findLikeButton(cell);
     auto* deleteBtn = findDeleteButton(cell);
     auto* moreOptionsBtn = findMoreOptionsButton(cell);
-    auto* bulkToggler = cell->m_bulkSelectToggler;
+    auto* bulkToggler = findBulkSelectToggler(cell);
+    auto* likeLabel = findLikeLabel(cell);
     auto* translateBtn = cell->getChildByIDRecursive("paimon-comment-translator"_spr);
 
     auto* emoteOverlay = mainLayer->getChildByID("paimon-emote-overlay"_spr);
@@ -790,7 +854,7 @@ void layoutCompactCell(CommentCell* cell, paimon::commentcards::CardLayout const
     float cursorR = cardRight - padR;
     layoutRightHeaderCluster(
         cell, cursorR, topRowY, true,
-        moreOptionsBtn, cell->m_likeLabel, likeBtn, deleteBtn, bulkToggler, translateBtn,
+        moreOptionsBtn, likeLabel, likeBtn, deleteBtn, bulkToggler, translateBtn,
         usernameMenu, levelIdBtn
     );
 
@@ -847,15 +911,24 @@ void layoutCompactCell(CommentCell* cell, paimon::commentcards::CardLayout const
 
 void applyLayoutInternal(CommentCell* cell, int retries) {
     if (!cell || isProfileComment(cell) || !cell->m_comment || !cell->m_mainLayer) return;
+    if (cell->m_comment->m_commentDeleted) {
+        if (auto* chrome = cell->getChildByID(kChromeId)) {
+            chrome->removeFromParent();
+        }
+        return;
+    }
     if (paimon::isRuntimeShuttingDown()) return;
 
     auto size = cell->getContentSize();
     if (size.width < 40.f || size.height < 18.f) {
         if (retries <= 0) return;
-        WeakRef<CommentCell> weak = cell;
+        paimon::SafeNodeHandle<CommentCell> weak(cell);
         paimon::scheduleMainThreadDelay(0.05f, [weak, retries] {
+            if (paimon::isRuntimeShuttingDown()) return;
             if (auto ref = weak.lock()) {
-                applyLayoutInternal(ref.data(), retries - 1);
+                if (ref->getParent()) {
+                    applyLayoutInternal(ref.data(), retries - 1);
+                }
             }
         });
         return;
@@ -927,14 +1000,16 @@ void applyLayout(CommentCell* cell) {
 class $modify(PaimonLevelCommentCell, CommentCell) {
     static void onModify(auto& self) {
         // Run after geode.node-ids, BadgeHooks, CommentCellTranslator, InfoSuite, and FadeIn.
-        paimon::hooks::setPostPriority(self, "CommentCell::loadFromComment", geode::Priority::VeryLate + 50);
+        paimon::hooks::setPostPriority(self, "CommentCell::loadFromComment", geode::Priority::VeryLate);
+#if !defined(GEODE_IS_IOS)
         paimon::hooks::veryLatePost(self, "CommentCell::updateLabelValues");
+#endif
     }
 
     $override
     void loadFromComment(GJComment* comment) {
         CommentCell::loadFromComment(comment);
-        if (!comment || paimon::levelcomments::isProfileComment(this)) {
+        if (!comment || comment->m_commentDeleted || paimon::levelcomments::isProfileComment(this)) {
             if (auto* chrome = this->getChildByID("paimon-level-comment-chrome"_spr)) {
                 chrome->removeFromParent();
             }
@@ -943,10 +1018,12 @@ class $modify(PaimonLevelCommentCell, CommentCell) {
         paimon::levelcomments::applyLayout(this);
     }
 
+#if !defined(GEODE_IS_IOS)
     $override
     void updateLabelValues() {
         CommentCell::updateLabelValues();
-        if (!m_comment || paimon::levelcomments::isProfileComment(this)) return;
+        if (!m_comment || m_comment->m_commentDeleted || paimon::levelcomments::isProfileComment(this)) return;
         paimon::levelcomments::applyLayout(this);
     }
+#endif
 };

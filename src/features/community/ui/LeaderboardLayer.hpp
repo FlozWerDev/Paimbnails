@@ -44,7 +44,9 @@ protected:
     void onForYouDismiss(cocos2d::CCObject* sender);
     
     void loadLevelsFinished(cocos2d::CCArray* levels, char const* key) override;
+    void loadLevelsFinished(cocos2d::CCArray* levels, char const* key, int) override;
     void loadLevelsFailed(char const* key) override;
+    void loadLevelsFailed(char const* key, int) override;
     void setupPageInfo(std::string, char const*) override;
     
     void updateLevelInfo();

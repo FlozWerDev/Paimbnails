@@ -6,6 +6,7 @@
 #include "../../menu-music/services/MenuMusicLibrary.hpp"
 #include "../../menu-music/services/SongCoverCache.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
@@ -27,6 +28,7 @@ namespace paimon::editormusic {
 
 namespace {
 
+using paimon::loc::tx;
 constexpr float kDeckW = 264.f;
 constexpr float kDeckH = 92.f;
 constexpr float kMiniW = 198.f;
@@ -381,7 +383,7 @@ void EditorMusicPanel::buildUI() {
         this->addChild(m_titleClip, 4);
     }
 
-    m_titleLabel = CCLabelBMFont::create("Sin cancion", "bigFont.fnt");
+    m_titleLabel = CCLabelBMFont::create(tx("Sin cancion", "No song"), "bigFont.fnt");
     if (m_titleLabel) {
         m_titleLabel->setAnchorPoint({0.f, 0.5f});
         m_titleLabel->setScale(0.36f);
@@ -390,7 +392,7 @@ void EditorMusicPanel::buildUI() {
         else this->addChild(m_titleLabel, 4);
     }
 
-    m_subtitleLabel = CCLabelBMFont::create("Ctrl+M para abrir o cerrar", "chatFont.fnt");
+    m_subtitleLabel = CCLabelBMFont::create(tx("Ctrl+M para abrir o cerrar", "Ctrl+M to open or close"), "chatFont.fnt");
     if (m_subtitleLabel) {
         m_subtitleLabel->setAnchorPoint({0.f, 0.5f});
         m_subtitleLabel->setScale(0.41f);
@@ -753,7 +755,7 @@ void EditorMusicPanel::refreshTrackInfo(bool animateChange) {
     m_shownTrackId = newId;
 
     auto name = player.trackName();
-    if (name.empty()) name = "Sin cancion";
+    if (name.empty()) name = tx("Sin cancion", "No song");
     if (m_titleLabel) {
         m_titleLabel->setString(name.c_str());
         m_marqueeOffset = 0.f;
@@ -764,7 +766,7 @@ void EditorMusicPanel::refreshTrackInfo(bool animateChange) {
     if (m_subtitleLabel) {
         std::string sub;
         if (newId.empty()) {
-            sub = "Ctrl+M abrir/cerrar  |  Click disco: Menu";
+            sub = tx("Ctrl+M abrir/cerrar  |  Click disco: Menu", "Ctrl+M open/close  |  Click disc: Menu");
         } else {
             sub = player.trackArtist();
             std::string modeTag = queueSourceName(player.source());

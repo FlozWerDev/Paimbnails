@@ -1,7 +1,10 @@
 #pragma once
 #include <Geode/Geode.hpp>
+#include "../../../utils/Localization.hpp"
 #include <fmod.hpp>
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <algorithm>
 #include <vector>
@@ -171,13 +174,13 @@ inline std::vector<std::string> makeDefaultGestureAudioPool(PetGesture gesture) 
 
 inline char const* petGestureName(PetGesture gesture) {
     switch (gesture) {
-        case PetGesture::Happy:     return "Feliz";
-        case PetGesture::Spin:      return "Giro";
-        case PetGesture::Wave:      return "Saludo";
-        case PetGesture::Surprised: return "Sorpresa";
-        case PetGesture::Love:      return "Carino";
-        case PetGesture::Celebrate: return "Celebrar";
-        default:                    return "Gesto";
+        case PetGesture::Happy:     return paimon::loc::tx("Feliz", "Happy");
+        case PetGesture::Spin:      return paimon::loc::tx("Giro", "Spin");
+        case PetGesture::Wave:      return paimon::loc::tx("Saludo", "Wave");
+        case PetGesture::Surprised: return paimon::loc::tx("Sorpresa", "Surprise");
+        case PetGesture::Love:      return paimon::loc::tx("Carino", "Love");
+        case PetGesture::Celebrate: return paimon::loc::tx("Celebrar", "Party");
+        default:                    return paimon::loc::tx("Gesto", "Gesture");
     }
 }
 
@@ -195,13 +198,13 @@ inline char const* petGestureKey(PetGesture gesture) {
 
 inline char const* petDialogueCategoryName(PetDialogueCategory cat) {
     switch (cat) {
-        case PetDialogueCategory::Idle:          return "Reposo";
-        case PetDialogueCategory::Click:         return "Click";
-        case PetDialogueCategory::LevelComplete: return "Nivel";
-        case PetDialogueCategory::Death:         return "Muerte";
-        case PetDialogueCategory::Petting:       return "Caricias";
-        case PetDialogueCategory::Gesture:       return "Gestos";
-        default:                                 return "Dialogo";
+        case PetDialogueCategory::Idle:          return paimon::loc::tx("Reposo", "Idle");
+        case PetDialogueCategory::Click:         return paimon::loc::tx("Click", "Click");
+        case PetDialogueCategory::LevelComplete: return paimon::loc::tx("Nivel", "Level");
+        case PetDialogueCategory::Death:         return paimon::loc::tx("Muerte", "Death");
+        case PetDialogueCategory::Petting:       return paimon::loc::tx("Caricias", "Petting");
+        case PetDialogueCategory::Gesture:       return paimon::loc::tx("Gestos", "Gestures");
+        default:                                 return paimon::loc::tx("Dialogo", "Dialogue");
     }
 }
 
@@ -363,12 +366,14 @@ public:
     // release gl-owned resources before gamemanager::reloadall recreates the context.
     void onGLContextReload();
 
-    PetConfig& config() { return m_config; }
+    PetConfig& config() { m_visibilityDirty = true; return m_config; }
     void loadConfig();
     // apply an already parsed snapshot on the main thread.
     void loadConfig(matjson::Value const& config);
     void saveConfig();
     void applyConfigLive();
+    void applyLoadedConfig();
+    void preloadForMenu();
 
     void setImage(std::string const& galleryFilename);
     void reloadSprite();
@@ -420,6 +425,11 @@ private:
     ~PetManager();
 
     PetConfig m_config;
+    mutable cocos2d::CCScene* m_visibilityScene = nullptr;
+    mutable bool m_visibilityResult = false;
+    mutable bool m_visibilityDirty = true;
+    mutable double m_visibilityCheckedAt = -1.0;
+    mutable std::vector<std::string> m_cachedVisibleLayers;
 
     geode::Ref<cocos2d::CCNode> m_petNode = nullptr;
     cocos2d::CCSprite* m_petSprite = nullptr;
@@ -491,15 +501,20 @@ private:
     int m_unsavedStatAdds = 0;
 
     std::unordered_map<std::string, geode::Ref<cocos2d::CCTexture2D>> m_staticTextureCache;
+    std::unordered_map<std::string, geode::Ref<cocos2d::CCSprite>> m_preloadedSprites;
     std::string m_activeImageFile;
+    std::atomic<std::uint32_t> m_spriteLoadGeneration{0};
+    bool m_menuPreloaded = false;
     std::vector<cocos2d::CCPoint> m_pendingClicks;
 
     std::filesystem::path configPath() const;
     std::string resolveImageFileForState(PetIconState state) const;
     std::string resolveCurrentImageFile() const;
     void purgeCachedImage(std::string const& filename);
-    cocos2d::CCSprite* createSpriteForImage(std::string const& imageFile);
+    void preloadSpriteForImage(std::string const& imageFile);
     bool switchSpriteToImage(std::string const& imageFile);
+    void installPetSprite(std::string const& imageFile, cocos2d::CCSprite* sprite, bool fullSetup);
+    void applyConfigLiveImpl(bool persist);
     void createPetSprite();
     void createShadow();
     void updateShadow();

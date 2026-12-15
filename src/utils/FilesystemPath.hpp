@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 #if __has_include(<asp/fs/std.hpp>)
 #include <asp/fs/std.hpp>
@@ -18,6 +19,13 @@ inline std::string toUtf8(std::filesystem::path const& path) {
 
 inline std::filesystem::path toStdPath(std::filesystem::path const& path) {
     return path;
+}
+
+// constructs a native filesystem path from UTF-8 text; on Windows path(string)
+// would interpret bytes as the ANSI codepage instead.
+inline std::filesystem::path fromUtf8(std::string_view path) {
+    std::u8string u8(reinterpret_cast<char8_t const*>(path.data()), path.size());
+    return std::filesystem::path(u8);
 }
 
 #if __has_include(<asp/fs/std.hpp>)

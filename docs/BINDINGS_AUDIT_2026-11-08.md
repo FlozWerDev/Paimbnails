@@ -2,11 +2,13 @@
 
 ## Alcance
 
-- Geometry Dash 2.2091, Geode 6.0.0-alpha.1.
-- Bindings fijados por `CMakeLists.txt` (`PAIMBNAILS_BINDINGS_REVISION`).
+- Geometry Dash 2.2091, Geode 6.1.0.
+- Bindings fijados por `CMakeLists.txt` (`PAIMBNAILS_BINDINGS_REVISION`,
+  `cdedf9215596d7eca97503dabc52676135c6e791`).
 - Revisión estática: `.bro`, headers generados en
-  `build-clang/bindings/bindings/Geode/modify` y los 236 bloques `$modify`
-  de `src/`.
+  `<build>/bindings/bindings/Geode/modify` y los 281 bloques `$modify` de `src/`.
+- Nota: un `build-clang` antiguo puede conservar otra revisión de bindings;
+  reconfigurearlo o usar el directorio de build actualizado antes de auditar.
 
 ## Cómo funciona el enlace de Geode
 
@@ -50,10 +52,10 @@ bindings reales del build:
 Resultado actual:
 
 ```
-Bindings: 2.2091 | classes: 1109 | modify blocks: 236
-Hooks checked: 442 | generated: 440 | known inherited: 7
-known platform-only: 2 | warnings: 0
-Platform limited (benign): 35
+Bindings: 2.2091 | classes: 1124 | modify blocks: 281
+Hooks checked: 546 | generated: 546 | known inherited: 6
+known platform-only: 0 | warnings: 0
+Platform limited (benign: vtable/linked or documented): 37
 ```
 
 Se integra en la suite `bindings`:
@@ -73,12 +75,15 @@ ejemplo, `MenuLayer` no declara `onExit`; pertenece a `CCLayer`. Un
 no lo engancha: el header `MenuLayer.hpp` no contiene esa macro.
 
 El test mantiene la lista en `KNOWN_INHERITED` y **falla si aparece un caso
-nuevo**. Quedan 7 casos, todos fuera de `NodeEvent`:
+nuevo**. Quedan 6 casos, todos fuera de `NodeEvent`:
 
 - Los `ccTouch*` de `LevelInfoLayer` (4), heredados de `CCLayer`.
-- `SliderTouchLogic::ccTouchCancelled`, heredado de `CCMenu`.
 - `enterPressed` de `LevelSearchLayer` y `ShareCommentLayer`, de
   `TextInputDelegate`.
+
+`SliderTouchLogic::ccTouchCancelled` se resolvió hookeando la virtual de
+`cocos2d::CCMenu` y filtrando por `typeinfo_cast<SliderTouchLogic*>(this)`,
+en vez de intentar enganchar un método heredado en la subclase.
 
 Todos los `onEnter`, `onExit`, `onEnterTransitionDidFinish` y `cleanup`
 heredados ya se migraron a `NodeEvent`:
@@ -138,8 +143,11 @@ Documentación consultada:
   `OnEnter`, `OnExit`, `OnEnterTransitionDidFinish`,
   `OnExitTransitionDidStart`, `OnCleanup`.
 
-`SlideInLayer::showLayer/hideLayer` es el otro caso especial: solo existe en
-macOS en 2.2091. Está documentado en `KNOWN_MISSING` y en
+`SlideInLayer::showLayer/hideLayer` es el otro caso especial: la clase está
+`[[link(android), missing(win, ios)]]` y tiene direcciones en macOS, así que
+el hook se compila en Android y macOS. `LevelSearchLayer::onStarAward` solo es
+enganchable en Android (`[[link(android)]]`, sin dirección). Ambos quedan
+documentados en `tests/hook_bindings_regression.py` y
 `docs/DYNAMIC_TRANSITION_BINDINGS.md`.
 
 ## Correcciones aplicadas en esta pasada

@@ -6,6 +6,7 @@
 #include "../../../utils/AccountVerifier.hpp"
 #include "../../../utils/HttpClient.hpp"
 #include "../../../utils/HttpUrl.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeText.hpp"
 #include "../../../utils/WebHelper.hpp"
 
@@ -22,6 +23,8 @@ using namespace geode::prelude;
 namespace paimon::news {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr int64_t kFreshMs = 20 * 1000;
 constexpr int64_t kProvidersFreshMs = 5 * 60 * 1000;
@@ -281,7 +284,7 @@ std::vector<NewsProvider> builtinProviders() {
 }
 
 std::string normalizeChannelKey(std::string_view channelId) {
-    if (channelId.empty()) return std::string(kDefaultNewsChannelId);
+    if (!detail::isValidDiscordChannelId(channelId)) return std::string(kDefaultNewsChannelId);
     return std::string(channelId);
 }
 
@@ -404,7 +407,7 @@ void NewsService::ensureStateLoaded() {
                 for (auto const& entry : parsed.unwrap()) {
                     if (!entry.isString()) continue;
                     auto id = entry.asString().unwrapOr("");
-                    if (id.empty()) continue;
+                    if (id.empty() || !detail::isValidDiscordChannelId(id)) continue;
                     if (std::find(m_enabledSources.begin(), m_enabledSources.end(), id) == m_enabledSources.end()) {
                         m_enabledSources.push_back(std::move(id));
                     }
@@ -748,19 +751,19 @@ void NewsService::toggleFavoriteProvider(
     FavoriteCallback callback
 ) {
     if (!isValidChannelId(channelId)) {
-        if (callback) callback(false, 0, false, "Proveedor de noticias invalido.");
+        if (callback) callback(false, 0, false, tx("Proveedor de noticias invalido.", "Invalid news provider."));
         return;
     }
 
     auto const base = HttpClient::get().getForumServerURL();
     if (base.empty()) {
-        if (callback) callback(false, 0, false, "Servidor no disponible.");
+        if (callback) callback(false, 0, false, tx("Servidor no disponible.", "Server unavailable."));
         return;
     }
 
     auto const acc = AccountVerifier::get().verify();
     if (!acc.loggedIn()) {
-        if (callback) callback(false, 0, false, "Necesitas una cuenta de Geometry Dash iniciada para votar.");
+        if (callback) callback(false, 0, false, tx("Necesitas una cuenta de Geometry Dash iniciada para votar.", "You need to be signed in to Geometry Dash to vote."));
         return;
     }
 
@@ -776,7 +779,7 @@ void NewsService::toggleFavoriteProvider(
                 paimon::modauth::SessionRoles const& roles) mutable {
             if (!roles.authenticated || !paimon::modauth::isAuthenticated()) {
                 if (callback) {
-                    callback(false, 0, false, "Verifica tu cuenta en Paimbnails (Mi Cuenta) para votar.");
+                    callback(false, 0, false, tx("Verifica tu cuenta en Paimbnails (Mi Cuenta) para votar.", "Verify your account in Paimbnails (My Account) to vote."));
                 }
                 return;
             }
@@ -808,7 +811,7 @@ void NewsService::toggleFavoriteProvider(
             }
             if (!ok || !parsed || !(*parsed)["success"].asBool().unwrapOr(false)) {
                 std::string err = parsed ? jsonStr((*parsed)["error"]) : std::string();
-                if (err.empty()) err = "No se pudo registrar tu voto. Verifica tu sesion en Paimbnails.";
+                if (err.empty()) err = tx("No se pudo registrar tu voto. Verifica tu sesion en Paimbnails.", "Could not record your vote. Verify your Paimbnails session.");
                 if (callback) callback(false, 0, false, err);
                 return;
             }
@@ -932,19 +935,19 @@ void NewsService::joinPrivateForum(std::string const& code, JoinCallback callbac
     ensureStateLoaded();
     auto const canonical = normalizePrivateForumCode(code);
     if (canonical.empty()) {
-        if (callback) callback(false, std::nullopt, "Formato de código inválido (usa PAIM-XXXX-XXXX-XXXX).");
+        if (callback) callback(false, std::nullopt, tx("Formato de código inválido (usa PAIM-XXXX-XXXX-XXXX).", "Invalid code format (use PAIM-XXXX-XXXX-XXXX)."));
         return;
     }
 
     auto const base = HttpClient::get().getForumServerURL();
     if (base.empty()) {
-        if (callback) callback(false, std::nullopt, "Servidor no disponible.");
+        if (callback) callback(false, std::nullopt, tx("Servidor no disponible.", "Server unavailable."));
         return;
     }
 
     auto const acc = AccountVerifier::get().verify();
     if (!acc.loggedIn()) {
-        if (callback) callback(false, std::nullopt, "Inicia sesion en Geometry Dash para usar códigos.");
+        if (callback) callback(false, std::nullopt, tx("Inicia sesion en Geometry Dash para usar códigos.", "Sign in to Geometry Dash to use codes."));
         return;
     }
 
@@ -959,7 +962,7 @@ void NewsService::joinPrivateForum(std::string const& code, JoinCallback callbac
                 paimon::modauth::SessionRoles const& roles) mutable {
             if (!roles.authenticated || !paimon::modauth::isAuthenticated()) {
                 if (callback) {
-                    callback(false, std::nullopt, "Verifica tu cuenta en Paimbnails (Mi Cuenta) para usar códigos.");
+                    callback(false, std::nullopt, tx("Verifica tu cuenta en Paimbnails (Mi Cuenta) para usar códigos.", "Verify your account in Paimbnails (My Account) to use codes."));
                 }
                 return;
             }
@@ -982,19 +985,19 @@ void NewsService::joinPrivateForum(std::string const& code, JoinCallback callbac
             auto parsed = parseJsonObjectFromResp(resp);
             if (!ok || !parsed || !(*parsed)["success"].asBool().unwrapOr(false)) {
                 std::string err = parsed ? jsonStr((*parsed)["error"]) : std::string();
-                if (err.empty()) err = "Código inválido o expirado.";
+                if (err.empty()) err = tx("Código inválido o expirado.", "Invalid or expired code.");
                 if (callback) callback(false, std::nullopt, err);
                 return;
             }
 
             auto const& pVal = (*parsed)["provider"];
             if (!pVal.isObject()) {
-                if (callback) callback(false, std::nullopt, "Respuesta inválida del servidor.");
+                if (callback) callback(false, std::nullopt, tx("Respuesta inválida del servidor.", "Invalid server response."));
                 return;
             }
             auto provider = parseSingleProvider(pVal, false);
             if (provider.channelId.empty()) {
-                if (callback) callback(false, std::nullopt, "No se pudo leer el canal del foro privado.");
+                if (callback) callback(false, std::nullopt, tx("No se pudo leer el canal del foro privado.", "Could not read the private forum channel."));
                 return;
             }
             provider.isPrivate = true;
@@ -1021,19 +1024,19 @@ void NewsService::joinPrivateForum(std::string const& code, JoinCallback callbac
 void NewsService::leavePrivateForum(std::string const& channelId, ActionCallback callback) {
     ensureStateLoaded();
     if (!isValidChannelId(channelId)) {
-        if (callback) callback(false, "Canal inválido.");
+        if (callback) callback(false, tx("Canal inválido.", "Invalid channel."));
         return;
     }
 
     auto const base = HttpClient::get().getForumServerURL();
     if (base.empty()) {
-        if (callback) callback(false, "Servidor no disponible.");
+        if (callback) callback(false, tx("Servidor no disponible.", "Server unavailable."));
         return;
     }
 
     auto const acc = AccountVerifier::get().verify();
     if (!acc.loggedIn() || !paimon::modauth::hasVerifiedVoteEligibility(nullptr)) {
-        if (callback) callback(false, "Verifica tu cuenta en Paimbnails primero.");
+        if (callback) callback(false, tx("Verifica tu cuenta en Paimbnails primero.", "Verify your account in Paimbnails first."));
         return;
     }
 
@@ -1051,7 +1054,7 @@ void NewsService::leavePrivateForum(std::string const& channelId, ActionCallback
             auto parsed = parseJsonObjectFromResp(resp);
             if (!ok || !parsed || !(*parsed)["success"].asBool().unwrapOr(false)) {
                 std::string err = parsed ? jsonStr((*parsed)["error"]) : std::string();
-                if (err.empty()) err = "No se pudo salir del foro privado.";
+                if (err.empty()) err = tx("No se pudo salir del foro privado.", "Could not leave the private forum.");
                 if (callback) callback(false, err);
                 return;
             }
@@ -1064,7 +1067,7 @@ void NewsService::leavePrivateForum(std::string const& channelId, ActionCallback
             );
             self.m_channels.erase(channelId);
             self.setSourceEnabled(channelId, false);
-            if (callback) callback(true, "Has salido del foro privado.");
+            if (callback) callback(true, tx("Has salido del foro privado.", "You left the private forum."));
         });
     });
 }
@@ -1077,19 +1080,19 @@ void NewsService::suggestForum(
     ActionCallback callback
 ) {
     if (!isValidDiscordChannelId(channelId)) {
-        if (callback) callback(false, "El ID del canal de Discord debe tener entre 17 y 22 dígitos.");
+        if (callback) callback(false, tx("El ID del canal de Discord debe tener entre 17 y 22 dígitos.", "The Discord channel ID must be 17 to 22 digits long."));
         return;
     }
 
     auto const base = HttpClient::get().getForumServerURL();
     if (base.empty()) {
-        if (callback) callback(false, "Servidor no disponible.");
+        if (callback) callback(false, tx("Servidor no disponible.", "Server unavailable."));
         return;
     }
 
     auto const acc = AccountVerifier::get().verify();
     if (!acc.loggedIn()) {
-        if (callback) callback(false, "Inicia sesion en Geometry Dash para sugerir un foro.");
+        if (callback) callback(false, tx("Inicia sesion en Geometry Dash para sugerir un foro.", "Sign in to Geometry Dash to suggest a forum."));
         return;
     }
 
@@ -1104,7 +1107,7 @@ void NewsService::suggestForum(
                 paimon::modauth::SessionRoles const& roles) mutable {
             if (!roles.authenticated || !paimon::modauth::isAuthenticated()) {
                 if (callback) {
-                    callback(false, "Verifica tu cuenta en Paimbnails (Mi Cuenta) para sugerir un foro.");
+                    callback(false, tx("Verifica tu cuenta en Paimbnails (Mi Cuenta) para sugerir un foro.", "Verify your account in Paimbnails (My Account) to suggest a forum."));
                 }
                 return;
             }
@@ -1130,13 +1133,20 @@ void NewsService::suggestForum(
             auto parsed = parseJsonObjectFromResp(resp);
             if (!ok || !parsed || !(*parsed)["success"].asBool().unwrapOr(false)) {
                 std::string err = parsed ? jsonStr((*parsed)["error"]) : std::string();
-                if (err.empty()) err = "No se pudo enviar la sugerencia de foro.";
+                if (err.empty()) err = tx("No se pudo enviar la sugerencia de foro.", "Could not submit the forum suggestion.");
                 if (callback) callback(false, err);
                 return;
             }
             auto sid = jsonStr((*parsed)["suggestionId"]);
+            auto status = jsonStr((*parsed)["status"]);
             if (callback) {
-                callback(true, sid.empty() ? "Sugerencia enviada para revisión." : fmt::format("Solicitud {} enviada para revisión.", sid));
+                if (status == "approved") {
+                    callback(true, tx("Foro privado activado. Pide el código con /code en Discord.", "Private forum enabled. Request the code with /code on Discord."));
+                } else if (sid.empty()) {
+                    callback(true, tx("Sugerencia enviada para revisión.", "Suggestion submitted for review."));
+                } else {
+                    callback(true, fmt::format(fmt::runtime(tx("Solicitud {} enviada para revisión.", "Request {} submitted for review.")), sid));
+                }
             }
         });
     });

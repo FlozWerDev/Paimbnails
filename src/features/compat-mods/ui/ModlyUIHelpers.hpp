@@ -33,4 +33,7 @@ void fitLabelWidth(cocos2d::CCLabelBMFont* label, float maxWidth);
 // pill with a coloured background, used for alpha/beta/gdps/tags.
 cocos2d::CCNode* createPill(std::string const& text, cocos2d::ccColor3B color, float scale = 0.34f);
 
+// short badge label + tint for an auto-detected platform key ("win", "android64", etc.).
+std::pair<std::string, cocos2d::ccColor3B> platformBadgeStyle(std::string const& platform, bool highlightCurrent = false);
+
 } // namespace paimon::compat_mods

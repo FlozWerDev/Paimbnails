@@ -14,12 +14,15 @@
 #include <vector>
 
 namespace web {
+enum class HttpVersion { DEFAULT, VERSION_1_0, VERSION_1_1, VERSION_2_0, VERSION_2TLS };
 struct WebRequest {
     bool redirects = true;
     std::chrono::seconds limit{};
+    HttpVersion httpVersion = HttpVersion::DEFAULT;
     std::map<std::string, std::string> headers;
     void timeout(std::chrono::seconds value) { limit = value; }
     void followRedirects(bool value) { redirects = value; }
+    void version(HttpVersion value) { httpVersion = value; }
     void header(std::string key, std::string value) { headers[key] = value; }
 };
 struct WebResponse {
@@ -115,6 +118,18 @@ int main() {
         WebHelper::respond(status, "{\"banned\":false}");
         assert(!ok && paimon::delays.empty());
     }
+    // Single transport fallback retry (status=0) switches from HTTP/2 to HTTP/1.1 close.
+    ok = false;
+    banned = true;
+    client.checkBanned(callback);
+    assert(WebHelper::requests.front().options.httpVersion == web::HttpVersion::VERSION_2TLS);
+    WebHelper::respond(0, "");
+    assert(paimon::delays.size() == 1);
+    retry();
+    assert(WebHelper::requests.front().options.httpVersion == web::HttpVersion::VERSION_1_1);
+    assert(WebHelper::requests.front().options.headers.at("Connection") == "close");
+    WebHelper::respond(200, "{\"banned\":false}");
+    assert(ok && !banned);
     client.checkBanned(callback);
     WebHelper::respond(503, "unavailable");
     retry();
@@ -166,5 +181,5 @@ int main() {
     accountID = 0;
     client.checkBanned(callback);
     assert(!ok && WebHelper::requests.empty());
-    assert(completions == 12);
+    assert(completions == 13);
 }

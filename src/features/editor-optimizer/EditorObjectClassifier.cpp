@@ -1,5 +1,6 @@
 #include "EditorObjectClassifier.hpp"
 
+#include "../../utils/Localization.hpp"
 #include "../collab-editor/CollabManager.hpp"
 
 #include <Geode/binding/ColorAction.hpp>
@@ -649,15 +650,16 @@ Result<ApplyReport> applyOptimizationPlan(
     CapturedScene const& scene,
     OptimizationPlan const& plan
 ) {
+    using paimon::loc::tx;
     if (!editor || !ui || editor->m_editorUI != ui) {
-        return Err("El editor ya no esta disponible.");
+        return Err(tx("El editor ya no esta disponible.", "The editor is no longer available."));
     }
     auto& collab = paimon::collab::CollabManager::get();
     if (collab.connected() && !collab.canEditObjects()) {
-        return Err("La sala collab esta en modo solo lectura.");
+        return Err(tx("La sala collab esta en modo solo lectura.", "The collab room is in read-only mode."));
     }
     if (plan.merges.empty()) {
-        return Err("No hay bloques combinables en este analisis.");
+        return Err(tx("No hay bloques combinables en este analisis.", "There are no mergeable blocks in this analysis."));
     }
 
     auto const allObjects = gatherAllObjects(editor);
@@ -675,27 +677,27 @@ Result<ApplyReport> applyOptimizationPlan(
 
     for (auto const& group : plan.merges) {
         if (group.keeperIndex >= scene.objects.size()) {
-            return Err("Los objetos analizados cambiaron; vuelve a analizar.");
+            return Err(tx("Los objetos analizados cambiaron; vuelve a analizar.", "Analyzed objects changed; please analyze again."));
         }
         auto keeperRef = scene.objects[group.keeperIndex].lock();
         GameObject* keeper = keeperRef.data();
         if (!keeper || !liveObjects.contains(keeper)) {
-            return Err("Algunos objetos ya no existen; vuelve a analizar.");
+            return Err(tx("Algunos objetos ya no existen; vuelve a analizar.", "Some objects no longer exist; please analyze again."));
         }
         for (std::size_t idx : group.sourceIndices) {
             if (idx >= scene.objects.size()) {
-                return Err("Algunos objetos ya no existen; vuelve a analizar.");
+                return Err(tx("Algunos objetos ya no existen; vuelve a analizar.", "Some objects no longer exist; please analyze again."));
             }
             auto locked = scene.objects[idx].lock();
             if (!locked || !liveObjects.contains(locked.data())) {
-                return Err("Algunos objetos ya no existen; vuelve a analizar.");
+                return Err(tx("Algunos objetos ya no existen; vuelve a analizar.", "Some objects no longer exist; please analyze again."));
             }
             toRemove.push_back(locked.data());
         }
 
         std::string const baseSave(keeper->getSaveString(editor));
         if (baseSave.empty()) {
-            return Err("No se pudo serializar uno de los objetos.");
+            return Err(tx("No se pudo serializar uno de los objetos.", "Could not serialize one of the objects."));
         }
         // GD stores key 3 in save-space (offset from node-space by the ground height, typically -90).
         // Anchor to keeper's own save coordinates + node-space delta so merged objects spawn in place.
@@ -723,7 +725,7 @@ Result<ApplyReport> applyOptimizationPlan(
                 }
             }
         }
-        return Err("GD no pudo crear los objetos optimizados; no se aplicaron cambios.");
+        return Err(tx("GD no pudo crear los objetos optimizados; no se aplicaron cambios.", "GD could not create the optimized objects; no changes were applied."));
     }
 
     // Record one multi-delete undo step for the replaced source objects, then remove them.

@@ -514,6 +514,11 @@ geode::Result<ParsedSpritesheet> PlistParser::parseString(std::string_view xml) 
 }
 
 geode::Result<ParsedSpritesheet> PlistParser::parseFile(std::filesystem::path const& path) {
+    std::error_code sizeEc;
+    auto fileSize = std::filesystem::file_size(path, sizeEc);
+    if (sizeEc || fileSize > kMaxPlistBytes) {
+        return Err("PlistParser::parseFile: invalid file size for {}", paimon::paths::toUtf8(path));
+    }
     auto content = geode::utils::file::readString(paimon::paths::toSdkPath(path));
     if (!content) {
         return Err("PlistParser::parseFile: cannot read {}: {}",

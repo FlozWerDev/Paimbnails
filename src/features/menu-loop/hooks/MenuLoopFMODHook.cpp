@@ -50,19 +50,21 @@ class $modify(PaimonMenuLoopFMODHook, FMODAudioEngine) {
 
         auto& sm = paimon::menuloop::MenuLoopManager::get();
 
-        if (GJBaseGameLayer::get() || paimon::menuloop::isVanillaMenuLoopDisabled() ||
+        if (GJBaseGameLayer::get()) return;
+        if (paimon::menuloop::isVanillaMenuLoopDisabled() ||
             paimon::menumusic::MenuMusicPlayer::get().isManagingPlayback() ||
             AudioContextCoordinator::get().isGameplayActive() ||
             paimon::isProfileMusicInteropActive() ||
             paimon::isDynamicSongInteropActive() ||
             paimon::isVideoAudioInteropActive()) {
+            if (sm.getPauseSongPositionTracking()) sm.setPauseSongPositionTracking(false);
             return;
         }
 
         auto* fmod = FMODAudioEngine::get();
         if (!fmod || !fmod->m_backgroundMusicChannel) return;
 
-        auto* channel = paimon::audio::activeMusicChannel(fmod, 0);
+        auto* channel = paimon::audio::mainMusicChannel(fmod);
         if (!channel) return;
 
         bool isPaused = false;

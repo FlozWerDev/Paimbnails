@@ -62,9 +62,13 @@ def contracts():
     assert 'u_strength * clamp(paintWeight, 0.0, 1.0)' in shader
     assert 'tintedSum / max(paintWeight' in shader
     assert 'vDim' not in shader and 'blendRole(' not in shader
-    # masks hold coverage fractions (RGBA4444), so the shader never divides by alpha.
+    # masks hold coverage fractions (uploaded RGBA8888, nibble-expanded from
+    # the packed analyzer texels), so the shader never divides by alpha.
     assert 'm / max(tex.a' not in shader
-    assert 'kCCTexture2DPixelFormat_RGBA4444' in runtime
+    assert 'kCCTexture2DPixelFormat_RGBA8888' in runtime
+    assert 'kCCTexture2DPixelFormat_RGBA4444' not in runtime
+    assert 'maskSizeMatches' in runtime and 'live-mask-r4' in (
+        FEATURE / 'services/LiveMaskCache.cpp').read_text()
     assert 'floor(m.a * 15.0 + 0.5)' in shader
     shader_order = re.findall(r'return u_tone(\w+);', shader)
     assert tuple(shader_order) == TONES, shader_order
@@ -159,6 +163,13 @@ def live_pixel(src, mask, tones, detail_color, glow_color, bright, sat, con, thr
     glow_weight = gl * glow
     if replace and gl > .5 / 15:
         glow_weight = glow
+    # exact code colors: a saturated vertex on gray/white art keeps its hue.
+    chroma = v_max - min(vert)
+    t = min(max((chroma - .18) / .17, 0), 1)
+    exact_keep = 1 - t * t * (3 - 2 * t)
+    body *= exact_keep
+    det *= exact_keep
+    glow_weight *= exact_keep
     total = body + det + glow_weight
     if total <= 0:
         return keep
@@ -214,6 +225,10 @@ def reference_cases():
     assert dimmed[0] < bright[0], (dimmed, bright)
     # Gray art colored by code (color previews) keeps its color.
     assert pixel((255, 255, 255, 255), (15, 0, 0, NEUTRAL), vertex=(0, 1, 0, 1)) == [0, 255, 0, 255]
+    # Exact code colors keep their hue for every tone family, not just Neutral:
+    # a saturated vertex on white art is a swatch/fill/row tint, not chrome.
+    assert pixel((255, 255, 255, 255), (15, 0, 0, 0), vertex=(0, 1, 0, 1)) == [0, 255, 0, 255]
+    assert pixel((200, 200, 200, 255), (15, 0, 0, 4), vertex=(1, .2, .2, 1)) == [200, 40, 40, 255]
     # Backgrounds ignore the mask and take the background tone; the tint's hue
     # (GD cycles it on the main menu) cannot change their brightness.
     background = pixel((200, 200, 200, 255), (0, 0, 0, 0), full_paint=True, vertex=(0, .4, 1, 1))
@@ -226,7 +241,7 @@ def reference_cases():
                       False, False, vertex=(.3, .3, .3, 1)) != [60, 60, 60, 255]
     # Premultiplied texels keep their coverage.
     assert pixel((25, 25, 25, 64), (15, 0, 0, 0), premultiplied=True)[3] == 64
-    print('PASS: 12 live tint reference cases (CPU oracle; no GPU compilation).')
+    print('PASS: 14 live tint reference cases (CPU oracle; no GPU compilation).')
 
 
 def performance_contracts():
@@ -323,9 +338,10 @@ def gpu_pixels():
 
     rgba = [c for y in range(W) for x in range(W) for c in (texels[x] if y == 0 else (0, 0, 0, 0))]
     upload((ct.c_ubyte * len(rgba))(*rgba), 0, 0x1401)
-    packed = [((m[0] << 12) | (m[1] << 8) | (m[2] << 4) | m[3]) if y == 0 else 0
-              for y in range(W) for m in masks]
-    upload((ct.c_ushort * len(packed))(*packed), 1, 0x8033)
+    # masks upload as rgba8888 with nibbles expanded (n * 17), like the runtime.
+    mask_rgba = [c * 17 for y in range(W) for x in range(W)
+                 for c in (masks[x] if y == 0 else (0, 0, 0, 0))]
+    upload((ct.c_ubyte * len(mask_rgba))(*mask_rgba), 1, 0x1401)
     uniform1i(location(program, b"u_texture"), 0)
     uniform1i(location(program, b"u_roleMask"), 1)
     for name, color in zip(TONES, PALETTE):
@@ -359,7 +375,7 @@ def gpu_pixels():
     assert api(gl, "glGetError", UInt)() == 0
     api(egl, "eglMakeCurrent", UInt, Pointer, Pointer, Pointer, Pointer)(display, None, None, None)
     api(egl, "eglTerminate", UInt, Pointer)(display)
-    print(f'PASS: live_slot.glsl compiles/links and passes {W} RGBA4444 pixel checks.')
+    print(f'PASS: live_slot.glsl compiles/links and passes {W} RGBA8888 pixel checks.')
 
 
 if __name__ == '__main__':

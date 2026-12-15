@@ -22,6 +22,7 @@
 using namespace cocos2d;
 using namespace geode::prelude;
 using paimon::quickhub::QuickHubManager;
+using paimon::loc::tx;
 
 namespace {
 constexpr float kPopupW   = 368.f;
@@ -64,9 +65,9 @@ std::string captureMenuTriggerDisplay() {
     auto* mod = Mod::get();
     if (mod && mod->hasSetting("capture-menu-rightclick")
         && mod->getSettingValue<bool>("capture-menu-rightclick")) {
-        return "Right Click";
+        return tx("Clic Derecho", "Right Click");
     }
-    return "Sin boton";
+    return tx("Sin boton", "No button");
 }
 
 // flag for popups opened from this menu: only those block right-click toggle.
@@ -121,18 +122,29 @@ bool CaptureMenuPopup::initContents() {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     s_instance = this;
 
-    this->setTitle("Captura de Pantalla");
+    this->setTitle(tx("Captura de Pantalla", "Screenshot"));
 #if defined(GEODE_IS_DESKTOP)
-    this->addInfoButton("Captura de Pantalla",
-        "<cg>Capturar</c> toma una foto del nivel. <cy>Atajos</c> configura las teclas.\n"
-        "<co>Hold</c> abre Quick Hub al mantener el boton elegido. "
-        "El engranaje permite cambiar el boton y la duracion.\n"
-        "<cr>Invertir Inputs</c>: clic derecho pasa a ser saltar.");
+    this->addInfoButton(tx("Captura de Pantalla", "Screenshot"),
+        tx(
+            "<cg>Capturar</c> toma una foto del nivel. <cy>Atajos</c> configura las teclas.\n"
+            "<co>Hold</c> abre Quick Hub al mantener el boton elegido. "
+            "El engranaje permite cambiar el boton y la duracion.\n"
+            "<cr>Invertir Inputs</c>: clic derecho pasa a ser saltar.",
+            "<cg>Capture</c> takes a screenshot of the level. <cy>Shortcuts</c> configures keybinds.\n"
+            "<co>Hold</c> opens Quick Hub by holding the chosen button. "
+            "The gear lets you change the button and hold duration.\n"
+            "<cr>Invert Inputs</c>: right click becomes jump."
+        ));
 #else
-    this->addInfoButton("Captura de Pantalla",
-        "<cg>Capturar</c> toma una foto del nivel. <cy>Atajos</c> abre Manager Cut para ver y editar gestos.\n"
-        "<co>Hold</c> abre Quick Hub con un gesto tactil configurado. "
-        "El engranaje permite cambiar opciones de Quick Hub y la duracion.");
+    this->addInfoButton(tx("Captura de Pantalla", "Screenshot"),
+        tx(
+            "<cg>Capturar</c> toma una foto del nivel. <cy>Atajos</c> abre Manager Cut para ver y editar gestos.\n"
+            "<co>Hold</c> abre Quick Hub con un gesto tactil configurado. "
+            "El engranaje permite cambiar opciones de Quick Hub y la duracion.",
+            "<cg>Capture</c> takes a screenshot of the level. <cy>Shortcuts</c> opens Manager Cut to view and edit gestures.\n"
+            "<co>Hold</c> opens Quick Hub with a configured touch gesture. "
+            "The gear lets you change Quick Hub options and duration."
+        ));
 #endif
 
     auto content = m_mainLayer->getContentSize();
@@ -149,24 +161,24 @@ bool CaptureMenuPopup::initContents() {
     const float leftW = 150.f;
     const float rightW = content.width - sideMargin * 2 - leftW - gap;
 
-    auto* actionPanel = paimon::ui::makePanel({leftW, panelH}, "Captura");
+    auto* actionPanel = paimon::ui::makePanel({leftW, panelH}, tx("Captura", "Capture"));
     actionPanel->setPosition({sideMargin, panelBot});
     m_mainLayer->addChild(actionPanel);
 
-    auto* optionsPanel = paimon::ui::makePanel({rightW, panelH}, "Opciones");
+    auto* optionsPanel = paimon::ui::makePanel({rightW, panelH}, tx("Opciones", "Options"));
     optionsPanel->setPosition({sideMargin + leftW + gap, panelBot});
     m_mainLayer->addChild(optionsPanel);
 
     const float leftCX = sideMargin + leftW * 0.5f;
 
-    auto* captureBtnSpr = ButtonSprite::create("Capturar", "goldFont.fnt", "GJ_button_01.png", .65f);
+    auto* captureBtnSpr = ButtonSprite::create(tx("Capturar", "Capture"), "goldFont.fnt", "GJ_button_01.png", .65f);
     auto* captureBtn = CCMenuItemSpriteExtra::create(
         captureBtnSpr, this, menu_selector(CaptureMenuPopup::onCapture)
     );
     captureBtn->setPosition({leftCX, panelBot + panelH - 46.f});
     menu->addChild(captureBtn);
 
-    auto* shortcutsBtnSpr = ButtonSprite::create("Atajos", "bigFont.fnt", "GJ_button_04.png", .52f);
+    auto* shortcutsBtnSpr = ButtonSprite::create(tx("Atajos", "Shortcuts"), "bigFont.fnt", "GJ_button_04.png", .52f);
     auto* shortcutsBtn = CCMenuItemSpriteExtra::create(
         shortcutsBtnSpr, this, menu_selector(CaptureMenuPopup::onOpenShortcuts)
     );
@@ -219,7 +231,7 @@ bool CaptureMenuPopup::initContents() {
     invertToggle->toggle(invertOn);
     invertToggle->setPosition({toggleX, rowY});
     menu->addChild(invertToggle);
-    addLabel("Invertir Inputs", rowY);
+    addLabel(tx("Invertir Inputs", "Invert Inputs"), rowY);
     rowY -= rowStep;
 #endif
 
@@ -262,7 +274,7 @@ bool CaptureMenuPopup::initContents() {
     }
 
     rowY -= rowStep;
-    addLabel("Abrir Menu", rowY);
+    addLabel(tx("Abrir Menu", "Open Menu"), rowY);
     if (auto* bindBtn = paimon::ui::makeButton(
             captureMenuTriggerDisplay().c_str(),
             [this] { this->onEditMenuBind(nullptr); },
@@ -318,7 +330,8 @@ void CaptureMenuPopup::onToggleInvert(CCObject*) {
     bool const now = !Mod::get()->getSavedValue<bool>("invert-mouse-inputs", false);
     Mod::get()->setSavedValue<bool>("invert-mouse-inputs", now);
     PaimonNotify::show(
-        now ? "Inputs invertidos: clic derecho = saltar" : "Inputs normales restaurados",
+        now ? tx("Inputs invertidos: clic derecho = saltar", "Inputs inverted: right click = jump")
+            : tx("Inputs normales restaurados", "Normal inputs restored"),
         NotificationIcon::Info
     );
 }
@@ -333,7 +346,8 @@ void CaptureMenuPopup::onTogglePhysics(CCObject*) {
         paimon::menuphysics::MenuPhysicsManager::get().clearFromCurrentScene();
     }
     PaimonNotify::show(
-        now ? "Menu Physics activado" : "Menu Physics desactivado",
+        now ? tx("Menu Physics activado", "Menu Physics enabled")
+            : tx("Menu Physics desactivado", "Menu Physics disabled"),
         NotificationIcon::Info
     );
 }
@@ -343,7 +357,8 @@ void CaptureMenuPopup::onToggleSmoothScroll(CCObject*) {
     bool const now = !Mod::get()->getSettingValue<bool>("smooth-scroll");
     Mod::get()->setSettingValue<bool>("smooth-scroll", now);
     PaimonNotify::show(
-        now ? "Smooth Scroll activado" : "Smooth Scroll desactivado",
+        now ? tx("Smooth Scroll activado", "Smooth Scroll enabled")
+            : tx("Smooth Scroll desactivado", "Smooth Scroll disabled"),
         NotificationIcon::Info
     );
 }
@@ -387,7 +402,7 @@ void CaptureMenuPopup::onEditMenuBind(CCObject*) {
 
     auto* popup = paimon::volscroll::ExtendedKeybindEditPopup::create(
         "capture-menu-keybind",
-        "Abrir Menu de Captura",
+        tx("Abrir Menu de Captura", "Open Capture Menu"),
         kb,
         ext,
         /*allowScroll=*/true,
@@ -408,7 +423,7 @@ void CaptureMenuPopup::onEditMenuBind(CCObject*) {
                 this->refreshMenuBindButton();
             }
             PaimonNotify::show(
-                fmt::format("Menu de captura: {}", captureMenuTriggerDisplay()).c_str(),
+                fmt::format(fmt::runtime(tx("Menu de captura: {}", "Capture menu: {}")), captureMenuTriggerDisplay()).c_str(),
                 NotificationIcon::Success);
         }
     );
@@ -423,7 +438,8 @@ void CaptureMenuPopup::onToggleHoldCtrl(CCObject*) {
     QuickHubManager::setHoldCtrlEnabled(now);
     refreshHoldCtrlButton();
     PaimonNotify::show(
-        now ? "Hold activado (Quick Hub)" : "Hold desactivado",
+        now ? tx("Hold activado (Quick Hub)", "Hold enabled (Quick Hub)")
+            : tx("Hold desactivado", "Hold disabled"),
         NotificationIcon::Info
     );
 }

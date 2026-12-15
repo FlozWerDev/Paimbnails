@@ -7,6 +7,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <Geode/utils/string.hpp>
@@ -41,13 +42,18 @@ void QuickButtonImagePopup::changed() {
 bool QuickButtonImagePopup::init() {
     if (!PaimonPopup::init(360.f, 272.f)) return false;
     paimon::markDynamicPopup(this);
-    this->setTitle("Imagen del boton");
+    using paimon::loc::tx;
+    this->setTitle(tx("Imagen del boton", "Button image"));
     this->addCorners();
-    this->addInfoButton("Imagen del boton",
-        "Pon una imagen propia sobre el boton rapido, o vuelve al <cy>frame del juego</c>.\n\n"
-        "<cj>Tamaño</c> y <cj>Giro</c> se ajustan con los botones -/+. <cg>FlipX/FlipY</c> "
-        "voltean la imagen; <co>Cero</c> deja giro y tamaño al valor base. La <cy>vista "
-        "previa</c> de arriba se actualiza al instante.");
+    this->addInfoButton(tx("Imagen del boton", "Button image"),
+        tx("Pon una imagen propia sobre el boton rapido, o vuelve al <cy>frame del juego</c>.\n\n"
+           "<cj>Tamaño</c> y <cj>Giro</c> se ajustan con los botones -/+. <cg>FlipX/FlipY</c> "
+           "voltean la imagen; <co>Cero</c> deja giro y tamaño al valor base. La <cy>vista "
+           "previa</c> de arriba se actualiza al instante.",
+           "Set a custom image on the quick button, or revert to the <cy>game frame</c>.\n\n"
+           "<cj>Size</c> and <cj>Rotation</c> adjust with the -/+ buttons. <cg>FlipX/FlipY</c> "
+           "flip the image; <co>Reset</c> restores base rotation and size. The <cy>preview</c> "
+           "above updates live."));
 
     namespace ui = paimon::ui;
     auto size = m_mainLayer->getContentSize();
@@ -81,9 +87,9 @@ bool QuickButtonImagePopup::init() {
         m_mainLayer->addChild(label, 2);
     };
 
-    heading("Fuente", 168.f);
-    addBtn("Elegir PNG/JPG", false, {cx - 46.f, 168.f}, [this] { onChooseFile(); });
-    addBtn("Frame del juego", false, {cx + 90.f, 168.f}, [this] {
+    heading(tx("Fuente", "Source"), 168.f);
+    addBtn(tx("Elegir PNG/JPG", "Choose PNG/JPG"), false, {cx - 46.f, 168.f}, [this] { onChooseFile(); });
+    addBtn(tx("Frame del juego", "Game frame"), false, {cx + 90.f, 168.f}, [this] {
         m_target->imagePath.clear();
         changed();
     });
@@ -105,7 +111,7 @@ bool QuickButtonImagePopup::init() {
         changed();
     });
 
-    heading("Opciones", 100.f);
+    heading(tx("Opciones", "Options"), 100.f);
     addBtn("FlipX", m_target->imageFlipX, {cx - 92.f, 86.f}, [this] {
         m_target->imageFlipX = !m_target->imageFlipX;
         changed();
@@ -114,12 +120,12 @@ bool QuickButtonImagePopup::init() {
         m_target->imageFlipY = !m_target->imageFlipY;
         changed();
     });
-    addBtn("Cero", false, {cx + 52.f, 86.f}, [this] {
+    addBtn(tx("Cero", "Reset"), false, {cx + 52.f, 86.f}, [this] {
         m_target->imageRotation = 0.f;
         m_target->imageScale = 1.f;
         changed();
     });
-    addBtn("Quitar", false, {cx + 120.f, 86.f}, [this] {
+    addBtn(tx("Quitar", "Remove"), false, {cx + 120.f, 86.f}, [this] {
         m_target->imagePath.clear();
         changed();
     });
@@ -132,17 +138,17 @@ bool QuickButtonImagePopup::init() {
     m_rotValue->setPosition({cx, 112.f});
     m_mainLayer->addChild(m_rotValue, 2);
 
-    auto* cap1 = ui::makeLabel("Tamaño", 100.f, 0.4f);
+    auto* cap1 = ui::makeLabel(tx("Tamaño", "Size"), 100.f, 0.4f);
     cap1->setPosition({cx - 150.f, 138.f});
     cap1->setAnchorPoint({0.f, 0.5f});
     m_mainLayer->addChild(cap1, 2);
 
-    auto* cap2 = ui::makeLabel("Giro", 100.f, 0.4f);
+    auto* cap2 = ui::makeLabel(tx("Giro", "Rotation"), 100.f, 0.4f);
     cap2->setPosition({cx - 150.f, 112.f});
     cap2->setAnchorPoint({0.f, 0.5f});
     m_mainLayer->addChild(cap2, 2);
 
-    auto* doneBtn = ui::makeButton("Listo", [this] { this->keyBackClicked(); },
+    auto* doneBtn = ui::makeButton(tx("Listo", "Done"), [this] { this->keyBackClicked(); },
         ui::Btn::Green, 0.f, 0.6f);
     m_buttonMenu->addChildAtPosition(doneBtn, Anchor::Bottom, ccp(0.f, 22.f));
 
@@ -188,13 +194,13 @@ void QuickButtonImagePopup::importImage(std::filesystem::path const& src) {
             auto ext = geode::utils::string::toLower(
                 paimon::paths::toUtf8(srcPath.extension()));
             if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp") {
-                PaimonNotify::show("Usa un PNG o JPG.", NotificationIcon::Warning);
+                PaimonNotify::show(paimon::loc::tx("Usa un PNG o JPG.", "Use a PNG or JPG."), NotificationIcon::Warning);
                 return false;
             }
             std::error_code ec;
             auto fsize = std::filesystem::file_size(srcPath, ec);
             if (!ec && fsize > 8 * 1024 * 1024) {
-                PaimonNotify::show("Imagen muy pesada (max 8 MB).", NotificationIcon::Warning);
+                PaimonNotify::show(paimon::loc::tx("Imagen muy pesada (max 8 MB).", "Image too large (max 8 MB)."), NotificationIcon::Warning);
                 return false;
             }
             // check cocos really loads it.
@@ -204,7 +210,7 @@ void QuickButtonImagePopup::importImage(std::filesystem::path const& src) {
                 ok = px.width > 2.f || px.height > 2.f;
             }
             if (!ok) {
-                PaimonNotify::show("Ese archivo no es una imagen valida.", NotificationIcon::Error);
+                PaimonNotify::show(paimon::loc::tx("Ese archivo no es una imagen valida.", "That file is not a valid image."), NotificationIcon::Error);
                 return false;
             }
             return true;

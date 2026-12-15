@@ -191,6 +191,11 @@ ImageBuffer ImageBuffer::resizedBilinear(int width, int height) const {
 }
 
 geode::Result<ImageBuffer> ImageBuffer::loadFromFile(std::filesystem::path const& path) {
+    std::error_code sizeEc;
+    auto fileSize = std::filesystem::file_size(path, sizeEc);
+    if (sizeEc || fileSize > kMaxEncodedBytes) {
+        return Err("ImageBuffer::loadFromFile: invalid file size");
+    }
     auto bytes = geode::utils::file::readBinary(paimon::paths::toSdkPath(path));
     if (!bytes) {
         return Err("ImageBuffer::loadFromFile: cannot read {}: {}",

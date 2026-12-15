@@ -40,7 +40,7 @@ class $modify(PaimonInfoSuiteCommentTools, CommentCell) {
 
     void loadFromComment(GJComment* comment) {
         CommentCell::loadFromComment(comment);
-        if (!comment) return;
+        if (!comment || comment->m_commentDeleted) return;
         if (unregProfilesEnabled() && comment->m_accountID <= 0 && comment->m_userID > 0) {
             routeUnregisteredProfile(this);
         }
@@ -72,9 +72,11 @@ class $modify(PaimonInfoSuiteCommentTools, CommentCell) {
     // tapping a green player's name does nothing in vanilla, since there is no
     // account to open. show what we can instead of a dead button.
     void routeUnregisteredProfile(CCNode* node) {
+        if (!node) return;
         if (auto* button = typeinfo_cast<CCMenuItemSprite*>(node)) {
             auto* label = typeinfo_cast<CCLabelBMFont*>(button->getNormalImage());
-            if (label && m_comment && std::string_view(label->getString()) == m_comment->m_userName) {
+            char const* str = label ? label->getString() : nullptr;
+            if (str && m_comment && std::string_view(str) == m_comment->m_userName) {
                 button->setTarget(this, menu_selector(PaimonInfoSuiteCommentTools::onUnregisteredProfile));
             }
         }
@@ -113,8 +115,8 @@ class $modify(PaimonInfoSuiteCommentPages, InfoLayer) {
     void loadPage(int page, bool noSetup) {
         InfoLayer::loadPage(page, noSetup);
         // the page size is only knowable once a page has been laid out.
-        int perPage = m_pageEndIdx - m_pageStartIdx + 1;
-        if (perPage > 0) m_fields->m_perPage = perPage;
+        int perPage = std::max(0, m_pageEndIdx);
+        if (perPage > m_fields->m_perPage) m_fields->m_perPage = perPage;
     }
 
     void addJumpButton() {
@@ -144,7 +146,7 @@ class $modify(PaimonInfoSuiteCommentPages, InfoLayer) {
     void onJumpToCommentPage(CCObject*) {
         int perPage = m_fields->m_perPage > 0
             ? m_fields->m_perPage
-            : std::max(1, m_pageEndIdx - m_pageStartIdx + 1);
+            : (m_pageEndIdx > 0 ? m_pageEndIdx : std::max(1, m_itemCount));
 
         int pageCount = m_itemCount > 0 ? (m_itemCount + perPage - 1) / perPage : 0;
 

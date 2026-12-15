@@ -1,5 +1,7 @@
 #include "ShapeGenerator.hpp"
 
+#include "../../../utils/Localization.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -360,7 +362,7 @@ float evalDecal(DecalKind decal, Vec2 p) {
 }  // anonymous namespace
 
 std::vector<PrimitiveInfo> const& ShapeGenerator::primitives() {
-    static std::vector<PrimitiveInfo> const list{
+    static std::vector<PrimitiveInfo> const esList{
         {PrimitiveKind::RoundedSquare, "Cuadrado",   true,  false, false},
         {PrimitiveKind::Circle,        "Circulo",    false, false, false},
         {PrimitiveKind::Triangle,      "Triangulo",  true,  false, false},
@@ -374,11 +376,25 @@ std::vector<PrimitiveInfo> const& ShapeGenerator::primitives() {
         {PrimitiveKind::Shield,        "Escudo",     false, false, false},
         {PrimitiveKind::Crescent,      "Luna",       false, false, false},
     };
-    return list;
+    static std::vector<PrimitiveInfo> const enList{
+        {PrimitiveKind::RoundedSquare, "Square",     true,  false, false},
+        {PrimitiveKind::Circle,        "Circle",     false, false, false},
+        {PrimitiveKind::Triangle,      "Triangle",   true,  false, false},
+        {PrimitiveKind::Diamond,       "Diamond",    true,  false, false},
+        {PrimitiveKind::Hexagon,       "Hexagon",    true,  false, false},
+        {PrimitiveKind::Octagon,       "Octagon",    true,  false, false},
+        {PrimitiveKind::Star,          "Star",       false, true,  true},
+        {PrimitiveKind::Cross,         "Cross",      true,  false, true},
+        {PrimitiveKind::Heart,         "Heart",      false, false, false},
+        {PrimitiveKind::Capsule,       "Capsule",    false, false, false},
+        {PrimitiveKind::Shield,        "Shield",     false, false, false},
+        {PrimitiveKind::Crescent,      "Crescent",   false, false, false},
+    };
+    return paimon::loc::isSpanish() ? esList : enList;
 }
 
 std::vector<DecalInfo> const& ShapeGenerator::decals() {
-    static std::vector<DecalInfo> const list{
+    static std::vector<DecalInfo> const esList{
         {DecalKind::EyesClassic, "Ojos GD",     "Caras"},
         {DecalKind::EyesAngry,   "Ojos Furia",  "Caras"},
         {DecalKind::EyesHappy,   "Ojos Feliz",  "Caras"},
@@ -398,7 +414,27 @@ std::vector<DecalInfo> const& ShapeGenerator::decals() {
         {DecalKind::Shuriken,    "Shuriken",    "Emblemas"},
         {DecalKind::Gear,        "Engranaje",   "Emblemas"},
     };
-    return list;
+    static std::vector<DecalInfo> const enList{
+        {DecalKind::EyesClassic, "GD Eyes",     "Faces"},
+        {DecalKind::EyesAngry,   "Angry Eyes",  "Faces"},
+        {DecalKind::EyesHappy,   "Happy Eyes",  "Faces"},
+        {DecalKind::EyesCross,   "X_X Eyes",    "Faces"},
+        {DecalKind::EyeCyclops,  "Cyclops",     "Faces"},
+        {DecalKind::VisorCyber,  "Cyber Visor", "Faces"},
+        {DecalKind::MouthSmile,  "GD Smile",    "Faces"},
+        {DecalKind::MouthFangs,  "Fangs",       "Faces"},
+        {DecalKind::Crown,       "Crown",       "Extras"},
+        {DecalKind::Horns,       "Horns",       "Extras"},
+        {DecalKind::Wings,       "Wings",       "Extras"},
+        {DecalKind::Lightning,   "Lightning",   "Emblems"},
+        {DecalKind::Flame,       "Flame",       "Emblems"},
+        {DecalKind::Skull,       "Skull",       "Emblems"},
+        {DecalKind::Gem,         "Gem",         "Emblems"},
+        {DecalKind::Crosshair,   "Crosshair",   "Emblems"},
+        {DecalKind::Shuriken,    "Shuriken",    "Emblems"},
+        {DecalKind::Gear,        "Gear",        "Emblems"},
+    };
+    return paimon::loc::isSpanish() ? esList : enList;
 }
 
 PrimitiveInfo const* ShapeGenerator::infoFor(PrimitiveKind kind) {

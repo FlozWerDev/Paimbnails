@@ -82,9 +82,13 @@ public:
 
         if (m_locTexSize != -1) {
             if (m_texSize.width == 0) {
-                m_texSize = getTexture()->getContentSizeInPixels();
+                if (auto* texture = getTexture()) {
+                    m_texSize = texture->getContentSizeInPixels();
+                }
             }
-            prog->setUniformLocationWith2f(m_locTexSize, m_texSize.width, m_texSize.height);
+            if (m_texSize.width > 0.f) {
+                prog->setUniformLocationWith2f(m_locTexSize, m_texSize.width, m_texSize.height);
+            }
         }
 
         if (paimon::drawSoftEdgeFade(this, m_softEdgeFade)) return;

@@ -6,6 +6,8 @@
 
 #include <Geode/utils/file.hpp>
 #include "../../../utils/AtomicFileWrite.hpp"
+#include "../../../utils/Localization.hpp"
+#include <fmt/format.h>
 #include <matjson.hpp>
 
 #include <algorithm>
@@ -96,9 +98,12 @@ SavedStyle const* StyleStore::find(std::string_view id) const {
 
 geode::Result<> StyleStore::add(std::string name, FillSpec const& fill) {
     load();
-    if (name.empty()) return Err("El estilo necesita un nombre");
+    if (name.empty()) return Err(std::string(paimon::loc::tx(
+        "El estilo necesita un nombre", "Style needs a name")));
     if (m_styles.size() >= kMaxStyles) {
-        return Err("Ya tienes {} estilos guardados", kMaxStyles);
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "Ya tienes {} estilos guardados",
+            "You already have {} saved styles")), kMaxStyles));
     }
 
     SavedStyle style;
@@ -112,20 +117,22 @@ geode::Result<> StyleStore::add(std::string name, FillSpec const& fill) {
 
 geode::Result<> StyleStore::rename(std::string_view id, std::string name) {
     load();
-    if (name.empty()) return Err("El estilo necesita un nombre");
+    if (name.empty()) return Err(std::string(paimon::loc::tx(
+        "El estilo necesita un nombre", "Style needs a name")));
     for (auto& style : m_styles) {
         if (style.id != id) continue;
         style.name = std::move(name);
         return save();
     }
-    return Err("No existe ese estilo");
+    return Err(std::string(paimon::loc::tx("No existe ese estilo", "That style does not exist")));
 }
 
 geode::Result<> StyleStore::remove(std::string_view id) {
     load();
     auto it = std::remove_if(m_styles.begin(), m_styles.end(),
         [id](SavedStyle const& style) { return style.id == id; });
-    if (it == m_styles.end()) return Err("No existe ese estilo");
+    if (it == m_styles.end()) return Err(std::string(paimon::loc::tx(
+        "No existe ese estilo", "That style does not exist")));
     m_styles.erase(it, m_styles.end());
     return save();
 }

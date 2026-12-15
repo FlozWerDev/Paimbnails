@@ -16,7 +16,7 @@ namespace {
 
 // bump when the analyzer, catalog or texel layout changes meaning.
 constexpr std::uint32_t kFormatVersion = 2;
-constexpr char kEngineRevision[] = "live-mask-r2";
+constexpr char kEngineRevision[] = "live-mask-r4";
 constexpr char kExtension[] = ".lmc";
 constexpr std::size_t kHeaderBytes = 28;
 // masks never exceed the runtime's 4096 texture limit.

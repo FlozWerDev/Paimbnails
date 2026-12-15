@@ -8,6 +8,7 @@
 #include "../services/MoreIconsBridge.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/Settings.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/Geode.hpp>
@@ -137,7 +138,9 @@ void onCustomIconPicked(GJGarageLayer* layer, IconType type, std::string const& 
 
     auto loaded = IconProjectStore::get().loadProject(slotId);
     if (!loaded) {
-        Notification::create("No se pudo cargar este icono.", NotificationIcon::Error, 2.f)->show();
+        Notification::create(paimon::loc::tx(
+            "No se pudo cargar este icono.",
+            "Could not load this icon."), NotificationIcon::Error, 2.f)->show();
         return;
     }
     auto project = loaded.unwrap();
@@ -161,7 +164,9 @@ void onCustomIconPicked(GJGarageLayer* layer, IconType type, std::string const& 
     }
 
     // First-time click on a not-yet-compiled custom icon: compile seamlessly and equip!
-    Notification::create("Preparando icono...", NotificationIcon::Info, 1.2f)->show();
+    Notification::create(paimon::loc::tx(
+        "Preparando icono...",
+        "Preparing icon..."), NotificationIcon::Info, 1.2f)->show();
     IconBuildService::buildAndApply(std::move(project),
         [layerRef = Ref<GJGarageLayer>(layer), btnRef = Ref<CCNode>(buttonNode),
          type, slotId](geode::Result<std::string> res) {

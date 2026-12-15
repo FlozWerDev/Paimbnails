@@ -27,6 +27,7 @@
 #include <Geode/binding/TextAlertPopup.hpp>
 #include <Geode/binding/UILayer.hpp>
 #include <Geode/cocos/extensions/GUI/CCControlExtension/CCScale9Sprite.h>
+#include <Geode/cocos/particle_nodes/CCParticleBatchNode.h>
 #include <Geode/ui/BasedButtonSprite.hpp>
 #include <Geode/ui/Button.hpp>
 #include <Geode/ui/ButtonBackgroundSprite.hpp>
@@ -77,6 +78,20 @@ bool hasValidChildren(CCNode* node) {
     return children && children->data && children->data->arr && children->data->num > 0;
 }
 
+std::vector<geode::Ref<CCNode>> snapshotChildren(CCNode* node) {
+    std::vector<geode::Ref<CCNode>> out;
+    if (!hasValidChildren(node)) return out;
+    auto* children = node->m_pChildren;
+    auto const count = children->count();
+    out.reserve(count);
+    for (unsigned int i = 0; i < count; ++i) {
+        if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
+            out.emplace_back(child);
+        }
+    }
+    return out;
+}
+
 // What the scanner needs to know about a node's dynamic type. On Windows a
 // failed typeinfo_cast compares the target's name with every base class of
 // the object, and a scan asked ~25 such questions per node every 0.15 s.
@@ -117,7 +132,7 @@ std::uint32_t computeTraits(CCNode* node) {
     set(typeinfo_cast<FLAlertLayer*>(node) || typeinfo_cast<GJDropDownLayer*>(node) ||
         typeinfo_cast<DialogLayer*>(node), kTraitOverlay);
     set(typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<geode::Label*>(node), kTraitLabel);
-    set(typeinfo_cast<CCSpriteBatchNode*>(node), kTraitBatch);
+    set(typeinfo_cast<CCSpriteBatchNode*>(node) || typeinfo_cast<CCParticleBatchNode*>(node), kTraitBatch);
     set(typeinfo_cast<GlassNode*>(node), kTraitGlass);
     set(typeinfo_cast<ButtonSprite*>(node), kTraitButtonSprite);
     set(typeinfo_cast<ButtonBackgroundSprite*>(node), kTraitButtonBgSprite);
@@ -1079,21 +1094,31 @@ CCNode* topOverlayOf(CCNode* parent) {
 
 void watchScene(CCScene* scene, unsigned frame) {
     if (!scene) return;
+    geode::Ref<CCScene> sceneGuard = scene;
     if (auto* transition = typeinfo_cast<CCTransitionScene*>(scene)) {
-        watchScene(transition->m_pInScene, frame);
-        watchScene(transition->m_pOutScene, frame);
+        if (transition->m_pInScene && transition->m_pInScene != scene) {
+            watchScene(transition->m_pInScene, frame);
+        }
+        if (transition->m_pOutScene && transition->m_pOutScene != scene) {
+            watchScene(transition->m_pOutScene, frame);
+        }
         return;
     }
     if (!hasValidChildren(scene)) return;
-    for (auto* child : CCArrayExt<CCNode*>(scene->getChildren())) {
-        watchNode(child, frame);
+    for (auto const& childRef : snapshotChildren(scene)) {
+        if (auto* child = childRef.data(); child && child->getParent() == scene) {
+            watchNode(child, frame);
+        }
     }
 }
 
 } // namespace
 
 GlassNode* attachGlass(CCNode* host, GlassKind kind, GlassScope scope) {
-    if (!host) return nullptr;
+    if (!host || hasTrait(host, kTraitBatch | kTraitLabel)) return nullptr;
+    if (auto* sprite = typeinfo_cast<CCSprite*>(host); sprite && !isSliceHost(host) && sprite->getBatchNode() != nullptr) {
+        return nullptr;
+    }
     if (auto* existing = typeinfo_cast<GlassNode*>(host->getChildByID("paimon-glass-node"_spr))) {
         return existing;
     }
@@ -1237,8 +1262,10 @@ void decorateScene(CCScene* scene) {
     if (!hasValidChildren(scene)) return;
     auto* director = CCDirector::get();
     unsigned const frame = director ? director->getTotalFrames() : 0;
-    for (auto* child : CCArrayExt<CCNode*>(scene->getChildren())) {
-        watchNode(child, frame);
+    for (auto const& childRef : snapshotChildren(scene)) {
+        if (auto* child = childRef.data(); child && child->getParent() == scene) {
+            watchNode(child, frame);
+        }
     }
 }
 
@@ -1278,8 +1305,10 @@ void decorateRunningScene() {
         decorateScene(scene);
     }
     if (auto* overlay = OverlayManager::get(); hasValidChildren(overlay)) {
-        for (auto* child : CCArrayExt<CCNode*>(overlay->getChildren())) {
-            if (child && !isGameplayOrContentNode(child)) decorateTree(child);
+        for (auto const& childRef : snapshotChildren(overlay)) {
+            if (auto* child = childRef.data(); child && child->getParent() == overlay && !isGameplayOrContentNode(child)) {
+                decorateTree(child);
+            }
         }
     }
 }
@@ -1304,8 +1333,10 @@ void watchPopups() {
         watchScene(next, frame);
     }
     if (auto* overlay = OverlayManager::get(); hasValidChildren(overlay)) {
-        for (auto* child : CCArrayExt<CCNode*>(overlay->getChildren())) {
-            watchNode(child, frame);
+        for (auto const& childRef : snapshotChildren(overlay)) {
+            if (auto* child = childRef.data(); child && child->getParent() == overlay) {
+                watchNode(child, frame);
+            }
         }
     }
     std::erase_if(watches, [frame](LayerWatch const& watch) { return watch.seenFrame != frame; });

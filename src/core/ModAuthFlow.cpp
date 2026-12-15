@@ -10,6 +10,7 @@
 #include "../utils/Base64.hpp"
 #include "../utils/DynamicPopupRegistry.hpp"
 #include "../utils/HttpClient.hpp"
+#include "../utils/Localization.hpp"
 #include "../utils/MainThreadDelay.hpp"
 #include "../utils/PaimonNotification.hpp"
 #include "../utils/SafeText.hpp"
@@ -42,6 +43,7 @@ using namespace geode::prelude;
 namespace paimon::modauth {
 namespace {
 
+using paimon::loc::tx;
 using paimon::auth::AuthIdentity;
 using paimon::auth::LoginActions;
 using paimon::auth::LoginChallenge;
@@ -54,6 +56,7 @@ constexpr auto kSessionTTL = std::chrono::hours(12);
 
 std::string s_verifiedUser;
 std::string s_verifiedCredential;
+std::string s_webLinkCode;
 int s_verifiedAccount = 0;
 SessionRoles s_verifiedRoles;
 std::chrono::steady_clock::time_point s_verifiedAt;
@@ -128,12 +131,14 @@ SessionRoles parseRoles(matjson::Value const& json, bool authenticated) {
         auto const& r = json["roles"];
         roles.isAdmin = r["admin"].asBool().unwrapOr(false);
         roles.isModerator = roles.isAdmin || r["moderator"].asBool().unwrapOr(false);
+        roles.isDev = r["dev"].asBool().unwrapOr(false);
         roles.isVip = roles.isModerator || r["vip"].asBool().unwrapOr(false);
         roles.isHelper = r["helper"].asBool().unwrapOr(false);
         roles.isIdea = r["idea"].asBool().unwrapOr(false);
     } else {
         roles.isAdmin = json["isAdmin"].asBool().unwrapOr(false);
         roles.isModerator = roles.isAdmin || json["isModerator"].asBool().unwrapOr(false);
+        roles.isDev = json["isDev"].asBool().unwrapOr(false);
         roles.isVip = roles.isModerator || json["isVip"].asBool().unwrapOr(false);
         roles.isHelper = json["isHelper"].asBool().unwrapOr(false);
         roles.isIdea = json["isIdea"].asBool().unwrapOr(false);
@@ -142,6 +147,7 @@ SessionRoles parseRoles(matjson::Value const& json, bool authenticated) {
     if (roles.primaryRole.empty()) {
         roles.primaryRole = roles.isAdmin ? "admin"
             : roles.isModerator ? "moderator"
+            : roles.isDev ? "dev"
             : roles.isVip ? "vip"
             : roles.isHelper ? "helper"
             : roles.isIdea ? "idea" : "user";
@@ -159,15 +165,16 @@ SessionRoles parseRoles(matjson::Value const& json, bool authenticated) {
 }
 
 std::string formatRolesSummary(SessionRoles const& roles) {
-    if (!roles.authenticated) return "Sin sesion activa";
+    if (!roles.authenticated) return tx("Sin sesion activa", "No active session");
     std::vector<std::string> badges;
     if (roles.isAdmin) badges.push_back("Admin");
-    else if (roles.isModerator) badges.push_back("Moderador");
+    else if (roles.isModerator) badges.push_back(tx("Moderador", "Moderator"));
+    if (roles.isDev) badges.push_back("Dev");
     if (roles.isVip && !roles.isAdmin && !roles.isModerator) badges.push_back("VIP");
     if (roles.isHelper) badges.push_back("Helper");
     if (roles.isIdea) badges.push_back("Idea");
-    if (badges.empty()) return "Conectado (Usuario verificado)";
-    std::string out = "Conectado: ";
+    if (badges.empty()) return tx("Conectado (Usuario verificado)", "Connected (Verified user)");
+    std::string out = tx("Conectado: ", "Connected: ");
     for (size_t i = 0; i < badges.size(); ++i) {
         if (i > 0) out += " + ";
         out += badges[i];
@@ -215,31 +222,31 @@ void postOfficialGD(AuthIdentity const& identity, std::string endpoint,
 }
 
 std::string mapAuthError(std::string const& code, bool completing) {
-    if (code == "BANNED") return "Tu cuenta esta baneada en Paimbnails.";
+    if (code == "BANNED") return tx("Tu cuenta esta baneada en Paimbnails.", "Your account is banned from Paimbnails.");
     if (code == "AUTH_RATE_LIMITED" || code == "MOD_AUTH_RATE_LIMITED" || code == "RATE_LIMITED") {
-        return "Demasiados intentos. Espera unos minutos y reintenta.";
+        return tx("Demasiados intentos. Espera unos minutos y reintenta.", "Too many attempts. Wait a few minutes and retry.");
     }
     if (code == "AUTH_CHALLENGE_INVALID" || code == "CHALLENGE_REQUIRED") {
-        return "El desafio vencio. Inicia uno nuevo.";
+        return tx("El desafio vencio. Inicia uno nuevo.", "The challenge expired. Start a new one.");
     }
     if (code == "AUTH_CHALLENGE_USED" || code == "AUTH_STALE_CHALLENGE" || code == "AUTH_CHALLENGE_CONFLICT") {
-        return "Este desafio ya fue usado o reemplazado. Genera uno nuevo.";
+        return tx("Este desafio ya fue usado o reemplazado. Genera uno nuevo.", "This challenge was already used or replaced. Generate a new one.");
     }
     if (code == "ACCOUNT_MISMATCH" || code == "USERNAME_MISMATCH" || code == "ACCOUNT_NOT_FOUND") {
-        return "No se pudo confirmar tu cuenta de Geometry Dash.";
+        return tx("No se pudo confirmar tu cuenta de Geometry Dash.", "Could not confirm your Geometry Dash account.");
     }
     if (code == "GD_COMMENTS_UNAVAILABLE" || code == "VERIFY_FAILED") {
-        return "Servidores de GD ocupados. Reintenta en unos segundos.";
+        return tx("Servidores de GD ocupados. Reintenta en unos segundos.", "GD servers are busy. Retry in a few seconds.");
     }
     if (code == "AUTH_NOT_CONFIGURED" || code == "MOD_AUTH_NOT_CONFIGURED") {
-        return "El servidor aun no tiene configurada la autenticacion segura.";
+        return tx("El servidor aun no tiene configurada la autenticacion segura.", "The server does not have secure authentication configured yet.");
     }
     if (code == "AUTH_COORDINATOR_UNAVAILABLE" || code == "AUTH_STORAGE_FAILED") {
-        return "Servidor de autenticacion temporalmente no disponible.";
+        return tx("Servidor de autenticacion temporalmente no disponible.", "Authentication server temporarily unavailable.");
     }
     return completing
-        ? "No se pudo verificar el comentario. Reintenta o usa el modo manual."
-        : "No se pudo iniciar la sesion segura. Reintenta.";
+        ? tx("No se pudo verificar el comentario. Reintenta o usa el modo manual.", "Could not verify the comment. Retry or use manual mode.")
+        : tx("No se pudo iniciar la sesion segura. Reintenta.", "Could not start secure session. Retry.");
 }
 
 std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
@@ -276,7 +283,7 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
     };
     actions.publishComment = [identity](std::string const& code, auto callback) {
         if (!UnifiedAuthFlow::validProfileCode(code)) {
-            callback(false, 0, "Codigo de verificacion invalido.");
+            callback(false, 0, tx("Codigo de verificacion invalido.", "Invalid verification code."));
             return;
         }
         std::vector<uint8_t> bytes(code.begin(), code.end());
@@ -288,11 +295,17 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
         postOfficialGD(identity, "uploadGJAccComment20.php", std::move(fields),
             [callback = std::move(callback)](bool ok, std::string body) {
                 if (!ok && body == "NO_GJP2") {
-                    callback(false, 0, "GD no expone tu sesion (GJP2) para publicar automatico. Usa el modo Manual.");
+                    callback(false, 0, tx(
+                        "GD no expone tu sesion (GJP2) para publicar automatico. Usa el modo Manual.",
+                        "GD does not expose your session (GJP2) to post automatically. Use Manual mode."
+                    ));
                     return;
                 }
                 auto id = ok ? positiveCommentID(std::move(body)) : 0;
-                callback(id > 0, id, id > 0 ? "" : "GD no confirmo el comentario. Puedes usar el modo manual.");
+                callback(id > 0, id, id > 0 ? "" : tx(
+                    "GD no confirmo el comentario. Puedes usar el modo manual.",
+                    "GD did not confirm the comment. You can use manual mode."
+                ));
             });
     };
     actions.completeChallenge = [](std::string const& challengeToken, auto callback) {
@@ -300,7 +313,7 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
             [callback = std::move(callback)](bool ok, std::string const& response) {
                 auto parsed = parseJsonPayload(response);
                 if (!parsed) {
-                    callback({false, false, {}, {}, 0, {}, "Respuesta invalida del servidor. Reintenta.", true});
+                    callback({false, false, {}, {}, 0, {}, tx("Respuesta invalida del servidor. Reintenta.", "Invalid server response. Retry."), true});
                     return;
                 }
                 auto const& json = *parsed;
@@ -322,7 +335,7 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
                         0,
                         {},
                         pending
-                            ? "El comentario aun no aparece en tu perfil de GD."
+                            ? tx("El comentario aun no aparece en tu perfil de GD.", "The comment does not appear on your GD profile yet.")
                             : mapAuthError(errCode, true),
                         retryable
                     });
@@ -331,20 +344,24 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
                 auto sessionToken = stringField(json, "sessionToken");
                 if (sessionToken.empty()) sessionToken = stringField(json, "token");
                 auto expiresAt = json["expiresAt"].asInt().unwrapOr(0);
+                auto linkCode = stringField(json, "webLinkCode");
                 auto roles = parseRoles(json, true);
-                callback({true, false, responseIdentity(json), std::move(sessionToken), expiresAt, std::move(roles), {}});
+                callback({true, false, responseIdentity(json), std::move(sessionToken), expiresAt, std::move(roles), {}, false, std::move(linkCode)});
             });
     };
     actions.deleteComment = [identity](int id, auto callback) {
         if (id <= 0) {
-            callback(false, "No hay comentario temporal identificado.");
+            callback(false, tx("No hay comentario temporal identificado.", "No temporary comment identified."));
             return;
         }
         postOfficialGD(identity, "deleteGJAccComment20.php",
             fmt::format("commentID={}&targetAccountID={}&cType=1", id, identity.accountID),
             [callback = std::move(callback)](bool ok, std::string body) {
                 bool const deleted = ok && positiveCommentID(std::move(body)) == 1;
-                callback(deleted, deleted ? "" : "Reintenta el borrado o elimina el comentario desde tu perfil.");
+                callback(deleted, deleted ? "" : tx(
+                    "Reintenta el borrado o elimina el comentario desde tu perfil.",
+                    "Retry deletion or remove the comment from your profile."
+                ));
             });
     };
     actions.storeSession = [identity](std::string const& token, AuthIdentity const& verifiedId, int64_t expiresAt, SessionRoles const& roles) {
@@ -356,11 +373,16 @@ std::shared_ptr<UnifiedAuthFlow> createUnifiedFlow() {
         paimon::roles::UserRoles badgeRoles;
         badgeRoles.admin = roles.isAdmin;
         badgeRoles.mod = roles.isModerator || roles.isAdmin;
+        badgeRoles.dev = roles.isDev;
         badgeRoles.vip = roles.isVip || badgeRoles.mod;
         badgeRoles.helper = roles.isHelper;
         badgeRoles.idea = roles.isIdea;
         paimon::roles::RoleService::get().update(verifiedId.username, badgeRoles);
         paimon::requestDeferredModSave();
+    };
+    actions.storeWebLinkCode = [identity](std::string const& code) {
+        if (!isCurrentIdentity(identity)) return;
+        s_webLinkCode = code;
     };
     actions.rememberComment = [identity](int id) {
         Mod::get()->setSavedValue<int>(commentKey(identity.accountID), id);
@@ -399,16 +421,18 @@ void setNativeButtonEnabled(CCMenuItemSpriteExtra* item, bool enabled, paimon::u
 
 class AccountSessionPopup final : public PaimonPopup {
     static constexpr float kPopupW   = 460.f;
-    static constexpr float kPopupH   = 300.f;
+    static constexpr float kPopupH   = 306.f;
     static constexpr float kListW    = 384.f;
-    static constexpr float kListH    = 141.f;
-    static constexpr float kListY    = 41.f;
+    static constexpr float kListH    = 114.f;
+    static constexpr float kListY    = 81.f;
     static constexpr float kLeftX    = (kPopupW - kListW) * 0.5f; // 38.f
-    static constexpr float kSummaryH = 38.f;
-    static constexpr float kSummaryY = 223.f;
-    static constexpr float kToolbarY = 203.f;
+    static constexpr float kSummaryH = 36.f;
+    static constexpr float kSummaryY = 230.f;
+    static constexpr float kToolbarY = 212.f;
+    static constexpr float kLinkH    = 34.f;
+    static constexpr float kLinkY    = 42.f;
     static constexpr float kFooterY  = 22.f;
-    static constexpr float kRowH     = 47.f;
+    static constexpr float kRowH     = 38.f;
 
     std::shared_ptr<UnifiedAuthFlow> m_flow;
     CCLabelBMFont* m_roleBadge = nullptr;
@@ -416,11 +440,13 @@ class AccountSessionPopup final : public PaimonPopup {
     CCLabelBMFont* m_code = nullptr;
     CCLabelBMFont* m_codeCaption = nullptr;
     CCLabelBMFont* m_codePlaceholder = nullptr;
+    CCLabelBMFont* m_linkCodeLabel = nullptr;
     CCLabelBMFont* m_footerLabel = nullptr;
     geode::LoadingSpinner* m_spinner = nullptr;
     CCMenuItemSpriteExtra* m_automatic = nullptr;
     CCMenuItemSpriteExtra* m_manual = nullptr;
     CCMenuItemSpriteExtra* m_copy = nullptr;
+    CCMenuItemSpriteExtra* m_copyLinkCode = nullptr;
     CCMenuItemSpriteExtra* m_confirm = nullptr;
     CCMenuItemSpriteExtra* m_cleanup = nullptr;
     CCMenuItemSpriteExtra* m_forget = nullptr;
@@ -434,9 +460,11 @@ class AccountSessionPopup final : public PaimonPopup {
     bool m_footerLayoutInit = false;
     bool m_lastFooterAuth = false;
     float m_summaryLeftMaxW = 240.f;
+    float m_linkLeftMaxW = 270.f;
     std::string m_lastStatus;
     std::string m_lastCode;
     std::string m_lastRole;
+    std::string m_lastLinkText;
 
     ~AccountSessionPopup() override {
         if (m_flow) m_flow->cancel();
@@ -450,13 +478,22 @@ class AccountSessionPopup final : public PaimonPopup {
 
         paimon::markDynamicPopup(this);
         setID("account-session-popup"_spr);
-        setTitle("Cuenta Paimbnails", "goldFont.fnt", 0.7f, 20.f);
-        addInfoButton("Inicio de sesion unificado",
-            "Una sola sesion segura para <cg>todo Paimbnails</c> (Paimon Base, chat, peticiones, perfil y moderacion).\n\n"
-            "<cg>Automatico (1 clic):</c> publica un codigo temporal en tu perfil de GD, el servidor comprueba que la cuenta es tuya, "
-            "asigna tus <cy>permisos reales</c> (Usuario, VIP, Helper, Idea, Moderador o Admin) y borra solo ese comentario.\n\n"
-            "Tu credencial de GD <cy>solo se envia a Geometry Dash</c>; nunca sale hacia Paimbnails.\n\n"
-            "<cj>Manual:</c> copias el codigo, lo publicas en tu perfil y pulsas Confirmar.",
+        setTitle(tx("Cuenta Paimbnails", "Paimbnails Account"), "goldFont.fnt", 0.7f, 20.f);
+        addInfoButton(tx("Inicio de sesion unificado", "Unified Login"),
+            tx(
+                "Una sola sesion segura para <cg>todo Paimbnails</c> (Paimon Base, chat, peticiones, perfil y moderacion).\n\n"
+                "<cg>Automatico (1 clic):</c> publica un codigo temporal en tu perfil de GD, el servidor comprueba que la cuenta es tuya, "
+                "asigna tus <cy>permisos reales</c> (Usuario, Dev, VIP, Helper, Idea, Moderador o Admin) y borra solo ese comentario.\n\n"
+                "Tu credencial de GD <cy>solo se envia a Geometry Dash</c>; nunca sale hacia Paimbnails.\n\n"
+                "<cj>Codigo de vinculacion web:</c> permanece censurado en pantalla y se copia al portapapeles para conectarte en "
+                "<cy>flozwer.org/Paimbnails/mods</c>. Al cerrar sesion el codigo queda revocado.",
+                "A single secure session for <cg>all of Paimbnails</c> (Paimon Base, chat, requests, profile, and moderation).\n\n"
+                "<cg>Automatic (1 click):</c> posts a temporary code to your GD profile, the server verifies the account is yours, "
+                "assigns your <cy>real permissions</c> (User, Dev, VIP, Helper, Idea, Moderator, or Admin), and deletes only that comment.\n\n"
+                "Your GD credential is <cy>only sent to Geometry Dash</c>; it never goes to Paimbnails.\n\n"
+                "<cj>Web link code:</c> stays masked on screen and is copied to your clipboard to connect at "
+                "<cy>flozwer.org/Paimbnails/mods</c>. Logging out revokes the code."
+            ),
             Anchor::TopRight, {-18.f, -18.f});
 
         auto* menu = CCMenu::create();
@@ -480,7 +517,7 @@ class AccountSessionPopup final : public PaimonPopup {
         constexpr float kProfileBtnW = 78.f;
         float const profileBtnX = kLeftX + kListW - 10.f - kProfileBtnW * 0.5f;
         auto* profileBtn = ui::makeButton(
-            "Mi perfil",
+            tx("Mi perfil", "My profile"),
             [accountID = account.accountID] {
                 if (auto* profile = ProfilePage::create(accountID, true)) profile->show();
             },
@@ -504,37 +541,37 @@ class AccountSessionPopup final : public PaimonPopup {
         nameLbl->setPosition({kTextLeftX, kSummaryY + 25.f});
         m_mainLayer->addChild(nameLbl, 2);
 
-        idLbl->setPosition({kTextLeftX + nameLbl->getScaledContentSize().width, kSummaryY + 25.f});
+        idLbl->setPosition({kTextLeftX + nameLbl->getScaledContentSize().width, kSummaryY + 24.f});
         m_mainLayer->addChild(idLbl, 2);
 
-        m_roleBadge = CCLabelBMFont::create("Comprobando sesion...", "bigFont.fnt");
+        m_roleBadge = CCLabelBMFont::create(tx("Comprobando sesion...", "Checking session..."), "bigFont.fnt");
         m_roleBadge->setAnchorPoint({0.f, 0.5f});
         m_roleBadge->limitLabelWidth(m_summaryLeftMaxW, 0.32f, 0.16f);
-        m_roleBadge->setPosition({kTextLeftX, kSummaryY + 11.f});
+        m_roleBadge->setPosition({kTextLeftX, kSummaryY + 10.f});
         m_roleBadge->setID("moderation-session-status"_spr);
         m_mainLayer->addChild(m_roleBadge, 2);
 
         // Zone 2: Flush Method Bar spanning [kLeftX, kLeftX + kListW] (189 + 6 + 189 = 384)
         constexpr float kMethodBtnW = 189.f;
         m_automatic = ui::makeButton(
-            "Automatico (1 clic)", [this] { onAutomatic(); },
-            ui::Btn::Green, kMethodBtnW, 0.66f, "goldFont.fnt"
+            tx("Automatico (1 clic)", "Automatic (1 click)"), [this] { onAutomatic(); },
+            ui::Btn::Green, kMethodBtnW, 0.62f, "goldFont.fnt"
         );
         m_automatic->setPosition({kLeftX + kMethodBtnW * 0.5f, kToolbarY});
         menu->addChild(m_automatic);
 
         m_manual = ui::makeButton(
-            "Modo manual",
+            tx("Modo manual", "Manual mode"),
             [this] {
                 m_flow->start(LoginMode::Manual);
                 refreshUI();
             },
-            ui::Btn::Cyan, kMethodBtnW, 0.66f, "goldFont.fnt"
+            ui::Btn::Cyan, kMethodBtnW, 0.62f, "goldFont.fnt"
         );
         m_manual->setPosition({kLeftX + kMethodBtnW + 6.f + kMethodBtnW * 0.5f, kToolbarY});
         menu->addChild(m_manual);
 
-        // Zone 3: Main Content Well (384 x 141 at {38, 41}) with 3 alternating GD brown stripes
+        // Zone 3: Main Content Well (384 x 114 at {38, 81}) with 3 alternating GD brown stripes
         constexpr ccColor4B kListColor{191, 114, 62, 255};
         constexpr ccColor4B kRowDark  {161, 88, 44, 255};
         constexpr ccColor4B kRowLight {194, 114, 62, 255};
@@ -563,120 +600,160 @@ class AccountSessionPopup final : public PaimonPopup {
             m_mainLayer->addChild(borders, 5);
         }
 
-        // Row 1 (top, y = 135..182): live status + spinner
-        float const row1MidY = kListY + kRowH * 2.5f; // 158.5f
-        m_spinner = geode::LoadingSpinner::create(18.f);
+        // Row 1 (top): live status + spinner
+        float const row1MidY = kListY + kRowH * 2.5f; // 176.f
+        m_spinner = geode::LoadingSpinner::create(16.f);
         if (m_spinner) {
             m_spinner->setPosition({kLeftX + 18.f, row1MidY});
             m_spinner->setVisible(false);
             m_mainLayer->addChild(m_spinner, 4);
         }
 
-        m_status = CCLabelBMFont::create("", "chatFont.fnt", 332.f / 0.56f, kCCTextAlignmentCenter);
-        m_status->setScale(0.56f);
+        m_status = CCLabelBMFont::create("", "chatFont.fnt", 332.f / 0.52f, kCCTextAlignmentCenter);
+        m_status->setScale(0.52f);
         m_status->setColor({255, 245, 230});
         m_status->setPosition({cx, row1MidY});
         m_mainLayer->addChild(m_status, 4);
 
-        // Row 2 (middle, y = 88..135): challenge code or placeholder prompt
-        float const row2MidY = kListY + kRowH * 1.5f; // 111.5f
-        m_codeCaption = CCLabelBMFont::create("CODIGO DE VERIFICACION", "goldFont.fnt");
-        m_codeCaption->setScale(0.32f);
-        m_codeCaption->setPosition({cx, row2MidY + 12.5f});
+        // Row 2 (middle): challenge code or placeholder prompt
+        float const row2MidY = kListY + kRowH * 1.5f; // 138.f
+        m_codeCaption = CCLabelBMFont::create(tx("CODIGO DE VERIFICACION", "VERIFICATION CODE"), "goldFont.fnt");
+        m_codeCaption->setScale(0.30f);
+        m_codeCaption->setPosition({cx, row2MidY + 10.f});
         m_codeCaption->setVisible(false);
         m_mainLayer->addChild(m_codeCaption, 4);
 
         m_codePlaceholder = CCLabelBMFont::create(
-            "Pulsa Automatico (1 clic) o Modo manual para iniciar.", "chatFont.fnt"
+            tx("Pulsa Automatico (1 clic) o Modo manual para iniciar.", "Press Automatic (1 click) or Manual mode to start."), "chatFont.fnt"
         );
-        m_codePlaceholder->setScale(0.52f);
+        m_codePlaceholder->setScale(0.48f);
         m_codePlaceholder->setColor({255, 235, 210});
         paimon::ui::shrinkLabelToFit(m_codePlaceholder, kListW - 24.f);
         m_codePlaceholder->setPosition({cx, row2MidY});
         m_mainLayer->addChild(m_codePlaceholder, 4);
 
         m_code = CCLabelBMFont::create("", "bigFont.fnt");
-        m_code->setScale(0.50f);
+        m_code->setScale(0.46f);
         m_code->setColor({255, 225, 100});
-        m_code->setPosition({cx, row2MidY - 7.5f});
+        m_code->setPosition({cx, row2MidY - 6.f});
         m_mainLayer->addChild(m_code, 4);
 
-        // Row 3 (bottom, y = 41..88): challenge actions
-        float const row3MidY = kListY + kRowH * 0.5f; // 64.5f
+        // Row 3 (bottom): challenge actions
+        float const row3MidY = kListY + kRowH * 0.5f; // 100.f
         m_copy = ui::makeButton(
-            "Copiar codigo",
+            tx("Copiar codigo", "Copy code"),
             [this] {
                 PlatformToolbox::copyToClipboard(m_flow->code());
-                PaimonNotify::show("Codigo copiado. Publicalo en tu perfil de GD.", NotificationIcon::Info);
+                PaimonNotify::show(tx("Codigo copiado. Publicalo en tu perfil de GD.", "Code copied. Post it on your GD profile."), NotificationIcon::Info);
             },
-            ui::Btn::Gray, 146.f, 0.62f, "goldFont.fnt"
+            ui::Btn::Gray, 146.f, 0.56f, "goldFont.fnt"
         );
         m_copy->setPosition({cx - 78.f, row3MidY});
         menu->addChild(m_copy);
 
         m_confirm = ui::makeButton(
-            "Confirmar",
+            tx("Confirmar", "Confirm"),
             [this] {
                 m_flow->confirm();
                 refreshUI();
             },
-            ui::Btn::Green, 146.f, 0.62f, "goldFont.fnt"
+            ui::Btn::Green, 146.f, 0.56f, "goldFont.fnt"
         );
         m_confirm->setPosition({cx + 78.f, row3MidY});
         menu->addChild(m_confirm);
 
         m_cleanup = ui::makeButton(
-            "Borrar temporal",
+            tx("Borrar temporal", "Delete temp"),
             [this] {
                 m_flow->retryCleanup();
                 refreshUI();
             },
-            ui::Btn::Cyan, 152.f, 0.62f, "goldFont.fnt"
+            ui::Btn::Cyan, 152.f, 0.56f, "goldFont.fnt"
         );
         m_cleanup->setPosition({cx - 80.f, row3MidY});
         menu->addChild(m_cleanup);
 
         m_forget = ui::makeButton(
-            "Ya lo borre",
+            tx("Ya lo borre", "Already deleted"),
             [this] { onForgetComment(); },
-            ui::Btn::Gray, 140.f, 0.62f, "goldFont.fnt"
+            ui::Btn::Gray, 140.f, 0.56f, "goldFont.fnt"
         );
         m_forget->setPosition({cx + 80.f, row3MidY});
         menu->addChild(m_forget);
 
         m_cancelBtn = ui::makeButton(
-            "Cancelar",
+            tx("Cancelar", "Cancel"),
             [this] {
                 if (m_flow) m_flow->cancel();
                 refreshUI();
             },
-            ui::Btn::Red, 146.f, 0.62f, "goldFont.fnt"
+            ui::Btn::Red, 146.f, 0.56f, "goldFont.fnt"
         );
         m_cancelBtn->setPosition({cx, row3MidY});
         m_cancelBtn->setVisible(false);
         menu->addChild(m_cancelBtn);
 
+        // Zone 3.5: Censored Web Link Code Inset (384 x 34 at {38, 42})
+        auto* linkInset = ui::makeInset({kListW, kLinkH}, 110);
+        linkInset->setPosition({kLeftX, kLinkY});
+        m_mainLayer->addChild(linkInset, 2);
+
+        constexpr float kCopyLinkW = 82.f;
+        float const copyLinkX = kLeftX + kListW - 10.f - kCopyLinkW * 0.5f;
+        float const linkTextX = kLeftX + 10.f;
+        m_linkLeftMaxW = std::max(60.f, (copyLinkX - kCopyLinkW * 0.5f) - linkTextX - 10.f);
+
+        auto* linkCaption = CCLabelBMFont::create(tx("CODIGO DE VINCULACION WEB", "WEB LINK CODE"), "goldFont.fnt");
+        linkCaption->setScale(0.32f);
+        linkCaption->setAnchorPoint({0.f, 0.5f});
+        linkCaption->setPosition({linkTextX, kLinkY + 24.f});
+        m_mainLayer->addChild(linkCaption, 3);
+
+        m_linkCodeLabel = CCLabelBMFont::create(tx("Inicia sesion para obtener tu codigo", "Log in to get your code"), "bigFont.fnt");
+        m_linkCodeLabel->setAnchorPoint({0.f, 0.5f});
+        m_linkCodeLabel->limitLabelWidth(m_linkLeftMaxW, 0.40f, 0.14f);
+        m_linkCodeLabel->setPosition({linkTextX, kLinkY + 10.f});
+        m_linkCodeLabel->setID("web-link-code-masked"_spr);
+        m_mainLayer->addChild(m_linkCodeLabel, 3);
+
+        m_copyLinkCode = ui::makeButton(
+            tx("Copiar", "Copy"),
+            [this] {
+                auto const code = webLinkCode();
+                if (code.empty()) {
+                    PaimonNotify::show(tx("Inicia sesion en Cuenta Paimbnails primero.", "Log in to Paimbnails Account first."), NotificationIcon::Warning);
+                    return;
+                }
+                PlatformToolbox::copyToClipboard(code);
+                PaimonNotify::show(tx("Codigo de vinculacion copiado. Pegalo en flozwer.org/Paimbnails/mods.", "Web link code copied. Paste it at flozwer.org/Paimbnails/mods."), NotificationIcon::Success);
+            },
+            ui::Btn::Cyan, kCopyLinkW, 0.56f, "goldFont.fnt"
+        );
+        m_copyLinkCode->setPosition({copyLinkX, kLinkY + kLinkH * 0.5f});
+        m_copyLinkCode->setID("copy-web-link-code"_spr);
+        menu->addChild(m_copyLinkCode);
+
         // Zone 4: Footer (y = 22.f)
-        m_footerLabel = CCLabelBMFont::create("Sesion unificada v3", "goldFont.fnt");
+        m_footerLabel = CCLabelBMFont::create(tx("Sesion unificada v3", "Unified session v3"), "goldFont.fnt");
         m_footerLabel->setScale(0.42f);
         m_footerLabel->setAnchorPoint({0.f, 0.5f});
         m_footerLabel->setPosition({kLeftX + 4.f, kFooterY});
         m_mainLayer->addChild(m_footerLabel, 4);
 
         m_modCenter = ui::makeButton(
-            "Moderacion", [this] { onOpenModCenter(); },
+            tx("Moderacion", "Moderation"), [this] { onOpenModCenter(); },
             ui::Btn::Green, 94.f, 0.60f, "goldFont.fnt"
         );
         menu->addChild(m_modCenter);
 
         m_refresh = ui::makeButton(
-            "Permisos", [this] { onRefreshSession(); },
+            tx("Permisos", "Permissions"), [this] { onRefreshSession(); },
             ui::Btn::Cyan, 84.f, 0.60f, "goldFont.fnt"
         );
         menu->addChild(m_refresh);
 
         m_logout = ui::makeButton(
-            "Cerrar sesion", [this] { onLogout(); },
+            tx("Cerrar sesion", "Log out"), [this] { onLogout(); },
             ui::Btn::Red, 102.f, 0.60f, "goldFont.fnt"
         );
         menu->addChild(m_logout);
@@ -713,11 +790,16 @@ class AccountSessionPopup final : public PaimonPopup {
     void onAutomatic() {
         if (m_flow->busy() || m_flow->commentID() > 0) return;
         WeakRef<AccountSessionPopup> self = this;
-        createQuickPopup("Inicio de sesion automatico",
-            "Al pulsar <cg>Autorizar</c>, el mod publicara un codigo temporal en <cy>tu perfil de GD</c>, "
-            "iniciara sesion segura con tus permisos reales y borrara solo ese comentario.\n\n"
-            "Tu credencial de GD <cy>nunca</c> se envia a Paimbnails.",
-            "Cancelar", "Autorizar", [self](auto*, bool confirmed) {
+        createQuickPopup(tx("Inicio de sesion automatico", "Automatic login"),
+            tx(
+                "Al pulsar <cg>Autorizar</c>, el mod publicara un codigo temporal en <cy>tu perfil de GD</c>, "
+                "iniciara sesion segura con tus permisos reales y borrara solo ese comentario.\n\n"
+                "Tu credencial de GD <cy>nunca</c> se envia a Paimbnails.",
+                "By pressing <cg>Authorize</c>, the mod will post a temporary code on <cy>your GD profile</c>, "
+                "start a secure session with your real permissions, and delete only that comment.\n\n"
+                "Your GD credential is <cy>never</c> sent to Paimbnails."
+            ),
+            tx("Cancelar", "Cancel"), tx("Autorizar", "Authorize"), [self](auto*, bool confirmed) {
                 if (auto popup = self.lock(); popup && popup->getParent() && confirmed) {
                     popup->m_flow->start(LoginMode::Automatic);
                     popup->refreshUI();
@@ -727,9 +809,9 @@ class AccountSessionPopup final : public PaimonPopup {
 
     void onForgetComment() {
         WeakRef<AccountSessionPopup> self = this;
-        createQuickPopup("Comentario eliminado manualmente",
-            "Confirma que ya borraste el comentario temporal desde tu perfil de GD.",
-            "Cancelar", "Confirmar", [self](auto*, bool confirmed) {
+        createQuickPopup(tx("Comentario eliminado manualmente", "Comment manually deleted"),
+            tx("Confirma que ya borraste el comentario temporal desde tu perfil de GD.", "Confirm that you already deleted the temporary comment from your GD profile."),
+            tx("Cancelar", "Cancel"), tx("Confirmar", "Confirm"), [self](auto*, bool confirmed) {
                 if (auto popup = self.lock(); popup && popup->getParent() && confirmed) {
                     popup->m_flow->acknowledgeManualCleanup();
                     popup->refreshUI();
@@ -752,7 +834,7 @@ class AccountSessionPopup final : public PaimonPopup {
                     PaimonNotify::show(formatRolesSummary(roles), NotificationIcon::Success);
                 }
             } else if (!activeCredential().empty()) {
-                PaimonNotify::show("No se pudo confirmar la sesion en el servidor.", NotificationIcon::Warning);
+                PaimonNotify::show(tx("No se pudo confirmar la sesion en el servidor.", "Could not confirm the session on the server."), NotificationIcon::Warning);
             }
         });
     }
@@ -780,9 +862,9 @@ class AccountSessionPopup final : public PaimonPopup {
             popup->m_loggingOut = false;
             popup->refreshUI();
             if (ok) {
-                PaimonNotify::show("Sesion cerrada y revocada.", NotificationIcon::Info);
+                PaimonNotify::show(tx("Sesion cerrada y revocada.", "Session closed and revoked."), NotificationIcon::Info);
             } else {
-                PaimonNotify::show("Sesion cerrada localmente (no se pudo confirmar con el servidor).", NotificationIcon::Warning);
+                PaimonNotify::show(tx("Sesion cerrada localmente (no se pudo confirmar con el servidor).", "Session closed locally (could not confirm with server)."), NotificationIcon::Warning);
             }
         });
     }
@@ -790,11 +872,11 @@ class AccountSessionPopup final : public PaimonPopup {
     void refreshUI() {
         auto roles = currentRoles();
         bool const hasCred = !activeCredential().empty();
-        std::string roleText = m_loggingOut ? "Cerrando sesion..."
-            : m_refreshing ? "Consultando permisos en el servidor..."
+        std::string roleText = m_loggingOut ? tx("Cerrando sesion...", "Logging out...")
+            : m_refreshing ? tx("Consultando permisos en el servidor...", "Checking permissions on server...")
             : roles.authenticated ? formatRolesSummary(roles)
-            : hasCred ? "Sesion guardada (pulsa Permisos para verificar)"
-            : "Sin iniciar sesion";
+            : hasCred ? tx("Sesion guardada (pulsa Permisos para verificar)", "Session saved (press Permissions to verify)")
+            : tx("Sin iniciar sesion", "Not logged in");
         if (m_lastRole != roleText) {
             m_lastRole = roleText;
             m_roleBadge->setString(roleText.c_str());
@@ -802,6 +884,7 @@ class AccountSessionPopup final : public PaimonPopup {
             m_roleBadge->setColor(roles.authenticated
                 ? (roles.isAdmin ? ccc3(255, 130, 130)
                     : roles.isModerator ? ccc3(110, 240, 150)
+                    : roles.isDev ? ccc3(95, 235, 255)
                     : roles.isVip ? ccc3(255, 215, 100)
                     : ccc3(120, 225, 255))
                 : ccc3(255, 195, 110));
@@ -815,12 +898,28 @@ class AccountSessionPopup final : public PaimonPopup {
             m_lastCode = m_flow->code();
             bool const hasCode = !m_lastCode.empty();
             m_code->setString(m_lastCode.c_str());
-            m_code->setScale(0.50f);
+            m_code->setScale(0.46f);
             paimon::ui::shrinkLabelToFit(m_code, kListW - 28.f);
             m_code->setVisible(hasCode);
             if (m_codeCaption) m_codeCaption->setVisible(hasCode);
             if (m_codePlaceholder) m_codePlaceholder->setVisible(!hasCode);
         }
+
+        auto const linkCode = webLinkCode();
+        bool const hasLinkCode = roles.authenticated && !linkCode.empty();
+        // Never display plaintext linkCode in UI; always render masked asterisks.
+        std::string linkText = hasLinkCode ? "PAIM-****-****-****-****"
+            : (roles.authenticated || hasCred) ? tx("Cargando codigo...", "Loading code...")
+            : tx("Inicia sesion para obtener tu codigo", "Log in to get your code");
+        if (m_linkCodeLabel && m_lastLinkText != linkText) {
+            m_lastLinkText = linkText;
+            m_linkCodeLabel->setString(linkText.c_str());
+            m_linkCodeLabel->limitLabelWidth(m_linkLeftMaxW, 0.40f, 0.14f);
+            m_linkCodeLabel->setColor(hasLinkCode
+                ? ccc3(120, 235, 255)
+                : (roles.authenticated || hasCred) ? ccc3(255, 220, 140) : ccc3(195, 195, 205));
+        }
+        setNativeButtonEnabled(m_copyLinkCode, hasLinkCode && !m_loggingOut, paimon::ui::Btn::Cyan);
 
         bool const pendingCleanup = m_flow->commentID() > 0;
         bool const busy = m_flow->busy() || m_loggingOut;
@@ -865,7 +964,7 @@ class AccountSessionPopup final : public PaimonPopup {
             m_lastFooterCanMod = canMod;
             m_lastFooterAuth = roles.authenticated;
             if (m_footerLabel) {
-                m_footerLabel->setString(roles.authenticated ? "Sesion activa" : "Sesion unificada v3");
+                m_footerLabel->setString(roles.authenticated ? tx("Sesion activa", "Active session") : tx("Sesion unificada v3", "Unified session v3"));
             }
             layoutFooter(canMod);
         }
@@ -913,6 +1012,7 @@ void clearVerifiedSession() {
     s_verifiedAccount = 0;
     s_verifiedUser.clear();
     s_verifiedCredential.clear();
+    s_webLinkCode.clear();
     s_verifiedRoles = {};
     s_verifiedAt = {};
     Mod::get()->setSavedValue("is-verified-moderator", false);
@@ -963,6 +1063,14 @@ bool isVerified(bool admin) {
     return admin ? s_verifiedRoles.isAdmin : (s_verifiedRoles.isModerator || s_verifiedRoles.isAdmin);
 }
 
+bool isVerifiedDev() {
+    return isAuthenticated() && s_verifiedRoles.isDev;
+}
+
+bool canReviewCompatMods() {
+    return isAuthenticated() && (s_verifiedRoles.isDev || s_verifiedRoles.isAdmin);
+}
+
 bool isVerifiedVip() {
     return isAuthenticated() && s_verifiedRoles.isVip;
 }
@@ -990,6 +1098,10 @@ std::string verifiedUsername() {
 
 int verifiedAccountID() {
     return isVerified() ? s_verifiedAccount : 0;
+}
+
+std::string webLinkCode() {
+    return isAuthenticated() ? s_webLinkCode : std::string();
 }
 
 void refreshSession(std::function<void(SessionRoles const&)> callback) {
@@ -1029,10 +1141,12 @@ void refreshSession(std::function<void(SessionRoles const&)> callback) {
             }
             auto roles = parseRoles(json, true);
             setVerifiedSession(respId.username, respId.accountID, roles);
+            s_webLinkCode = stringField(json, "webLinkCode");
             Mod::get()->setSavedValue<bool>("is-verified-vip", isVerifiedVip());
             paimon::roles::UserRoles badgeRoles;
             badgeRoles.admin = roles.isAdmin;
             badgeRoles.mod = roles.isModerator || roles.isAdmin;
+            badgeRoles.dev = roles.isDev;
             badgeRoles.vip = roles.isVip || badgeRoles.mod;
             badgeRoles.helper = roles.isHelper;
             badgeRoles.idea = roles.isIdea;
@@ -1056,12 +1170,12 @@ void logout(std::function<void(bool)> callback) {
 
 FLAlertLayer* createUnifiedPanel() {
     if (!paimon::modules::isEnabled("paimbnails.modauth.system")) {
-        PaimonNotify::show("Activa la autenticacion en Modulos.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Activa la autenticacion en Modulos.", "Enable authentication in Modules."), NotificationIcon::Warning);
         return nullptr;
     }
     auto identity = currentIdentity();
     if (identity.accountID <= 0 || identity.username.empty()) {
-        PaimonNotify::show("Necesitas iniciar sesion en Geometry Dash.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Necesitas iniciar sesion en Geometry Dash.", "You need to log in to Geometry Dash."), NotificationIcon::Warning);
         return nullptr;
     }
     return AccountSessionPopup::create();
@@ -1084,16 +1198,16 @@ std::string startupAccountMessage() {
 bool hasVerifiedVoteEligibility(std::string* outReason) {
     auto identity = currentIdentity();
     if (identity.accountID <= 0 || identity.username.empty() || !matchesAccount(identity.username, identity.accountID)) {
-        if (outReason) *outReason = "Necesitas iniciar sesion en Geometry Dash para votar.";
+        if (outReason) *outReason = tx("Necesitas iniciar sesion en Geometry Dash para votar.", "You need to log in to Geometry Dash to vote.");
         return false;
     }
     auto const token = HttpClient::get().getSessionToken();
     if (token.empty() || !UnifiedAuthFlow::validSessionToken(token, identity.accountID)) {
-        if (outReason) *outReason = "Necesitas una cuenta verificada en Paimbnails para votar.";
+        if (outReason) *outReason = tx("Necesitas una cuenta verificada en Paimbnails para votar.", "You need a verified Paimbnails account to vote.");
         return false;
     }
     if (!isAuthenticated()) {
-        if (outReason) *outReason = "Verificando tu sesion de Paimbnails con el servidor...";
+        if (outReason) *outReason = tx("Verificando tu sesion de Paimbnails con el servidor...", "Verifying your Paimbnails session with the server...");
         return false;
     }
     return true;
@@ -1117,7 +1231,7 @@ void verifyStartupAccount(bool notifyIfUnregistered, std::function<void(StartupA
         s_startupCheckedUsername.clear();
         finish(
             StartupAccountStatus::NoGDAccount,
-            "Inicia sesion en Geometry Dash para verificar tu cuenta en Paimbnails.",
+            tx("Inicia sesion en Geometry Dash para verificar tu cuenta en Paimbnails.", "Log in to Geometry Dash to verify your Paimbnails account."),
             0,
             notifyIfUnregistered
         );
@@ -1134,7 +1248,7 @@ void verifyStartupAccount(bool notifyIfUnregistered, std::function<void(StartupA
         s_startupCheckedUsername = identity.username;
         finish(
             StartupAccountStatus::NotRegisteredInPaimbnails,
-            "Cuenta no verificada en Paimbnails. Verifica en Mi Cuenta para votar y evitar spam.",
+            tx("Cuenta no verificada en Paimbnails. Verifica en Mi Cuenta para votar y evitar spam.", "Account not verified on Paimbnails. Verify in My Account to vote and prevent spam."),
             identity.accountID,
             notifyIfUnregistered
         );
@@ -1142,7 +1256,7 @@ void verifyStartupAccount(bool notifyIfUnregistered, std::function<void(StartupA
     }
 
     if (sameCheckedAccount && isAuthenticated()) {
-        finish(StartupAccountStatus::Verified, "Cuenta GD y Paimbnails verificada.", identity.accountID, false);
+        finish(StartupAccountStatus::Verified, tx("Cuenta GD y Paimbnails verificada.", "GD and Paimbnails account verified."), identity.accountID, false);
         return;
     }
 
@@ -1151,7 +1265,7 @@ void verifyStartupAccount(bool notifyIfUnregistered, std::function<void(StartupA
     }
 
     s_startupStatus = StartupAccountStatus::Checking;
-    s_startupMessage = "Verificando cuenta registrada en Paimbnails...";
+    s_startupMessage = tx("Verificando cuenta registrada en Paimbnails...", "Verifying registered Paimbnails account...");
     s_startupCheckedAccountID = identity.accountID;
     s_startupCheckedUsername = identity.username;
 
@@ -1162,7 +1276,7 @@ void verifyStartupAccount(bool notifyIfUnregistered, std::function<void(StartupA
         }
         if (roles.authenticated && isAuthenticated()) {
             s_startupStatus = StartupAccountStatus::Verified;
-            s_startupMessage = fmt::format("Cuenta verificada: {} (ID {})", identity.username, identity.accountID);
+            s_startupMessage = fmt::format(fmt::runtime(tx("Cuenta verificada: {} (ID {})", "Verified account: {} (ID {})")), identity.username, identity.accountID);
             if (callback) callback(s_startupStatus);
             return;
         }
@@ -1170,14 +1284,14 @@ void verifyStartupAccount(bool notifyIfUnregistered, std::function<void(StartupA
         // If refreshSession cleared an invalid/revoked token, active token is now empty.
         if (HttpClient::get().getSessionToken().empty()) {
             s_startupStatus = StartupAccountStatus::NotRegisteredInPaimbnails;
-            s_startupMessage = "Tu cuenta no tiene una sesion registrada en Paimbnails. Inicia sesion en Mi Cuenta.";
+            s_startupMessage = tx("Tu cuenta no tiene una sesion registrada en Paimbnails. Inicia sesion en Mi Cuenta.", "Your account does not have a registered Paimbnails session. Log in under My Account.");
             if (notifyIfUnregistered && s_startupNotifiedAccountID != identity.accountID) {
                 s_startupNotifiedAccountID = identity.accountID;
                 PaimonNotify::show(s_startupMessage, NotificationIcon::Warning);
             }
         } else {
             s_startupStatus = StartupAccountStatus::NetworkError;
-            s_startupMessage = "No se pudo verificar la cuenta en Paimbnails ahora mismo.";
+            s_startupMessage = tx("No se pudo verificar la cuenta en Paimbnails ahora mismo.", "Could not verify Paimbnails account right now.");
         }
         if (callback) callback(s_startupStatus);
     });

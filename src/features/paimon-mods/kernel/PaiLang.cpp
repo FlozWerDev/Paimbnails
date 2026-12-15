@@ -262,7 +262,7 @@ struct ParseError {
 
 class Lexer {
 public:
-    explicit Lexer(std::string_view src) : m_src(src) {}
+    explicit Lexer(std::string_view src, bool es = true) : m_src(src), m_es(es) {}
 
     bool run(std::vector<Token>& out, ParseError& err) {
         while (true) {
@@ -313,7 +313,7 @@ public:
                     }
                 }
                 if (!isNumberLiteral(t.text)) {
-                    err = {"Numero invalido: " + t.text, t.line, t.col};
+                    err = {(m_es ? std::string("Numero invalido: ") : std::string("Invalid number: ")) + t.text, t.line, t.col};
                     return false;
                 }
                 out.push_back(std::move(t));
@@ -364,7 +364,7 @@ public:
                     advance();
                 }
                 if (!closed) {
-                    err = {"Texto sin cerrar (falta la comilla)", t.line, t.col};
+                    err = {m_es ? "Texto sin cerrar (falta la comilla)" : "Unterminated string (missing quote)", t.line, t.col};
                     return false;
                 }
                 out.push_back(std::move(t));
@@ -384,7 +384,7 @@ public:
             }
             if (!matched) {
                 if (std::string_view("{}()[],:$@!<>+-*/%=;").find(c) == std::string_view::npos) {
-                    err = {std::string("Caracter inesperado: '") + c + "'", t.line, t.col};
+                    err = {(m_es ? std::string("Caracter inesperado: '") : std::string("Unexpected character: '")) + c + "'", t.line, t.col};
                     return false;
                 }
                 t.type = Tok::Sym;
@@ -397,6 +397,7 @@ public:
 
 private:
     std::string_view m_src;
+    bool m_es = true;
     size_t m_pos = 0;
     int m_line = 1;
     int m_col = 1;
@@ -434,7 +435,7 @@ bool kw(Token const& t, std::initializer_list<char const*> names) {
 
 class Parser {
 public:
-    explicit Parser(std::vector<Token> toks) : m_t(std::move(toks)) {}
+    explicit Parser(std::vector<Token> toks, bool es = true) : m_t(std::move(toks)), m_es(es) {}
 
     bool parseFile(PmodDocument& doc, ParseError& err) {
         if (kw(peek(), {"mod"})) {
@@ -446,14 +447,20 @@ public:
             }
             while (!m_hasErr && !isSym("}")) {
                 if (peek().type == Tok::End) {
-                    fail("Falta '}' para cerrar el mod");
+                    fail(m_es ? "Falta '}' para cerrar el mod" : "Missing '}' to close mod");
                     break;
                 }
                 parseTopItem(doc);
             }
             if (!m_hasErr) next();
         }
-        while (!m_hasErr && peek().type != Tok::End) parseTopItem(doc);
+        while (!m_hasErr && peek().type != Tok::End) {
+            if (++m_parsedBlocks > AstLimits::kMaxBlocks + AstLimits::kMaxLooseBlocks) {
+                fail(m_es ? "Demasiados bloques" : "Too many blocks");
+                break;
+            }
+            parseTopItem(doc);
+        }
         if (m_hasErr) {
             err = m_err;
             return false;
@@ -463,8 +470,10 @@ public:
 
 private:
     std::vector<Token> m_t;
+    bool m_es = true;
     size_t m_i = 0;
     int m_depth = 0;
+    std::size_t m_parsedBlocks = 0;
     bool m_hasErr = false;
     ParseError m_err;
 
@@ -488,8 +497,11 @@ private:
     bool expectSym(char const* s) {
         if (m_hasErr) return false;
         if (!isSym(s)) {
-            std::string got = peek().type == Tok::End ? "fin del codigo" : ("'" + peek().text + "'");
-            fail(std::string("Se esperaba '") + s + "' pero hay " + got);
+            std::string got = peek().type == Tok::End
+                ? (m_es ? "fin del codigo" : "end of code")
+                : ("'" + peek().text + "'");
+            fail((m_es ? std::string("Se esperaba '") : std::string("Expected '"))
+                + s + (m_es ? "' pero hay " : "' but found ") + got);
             return false;
         }
         next();
@@ -498,7 +510,7 @@ private:
     std::string expectIdent(char const* what) {
         if (m_hasErr) return {};
         if (peek().type != Tok::Ident) {
-            fail(std::string("Se esperaba ") + what);
+            fail((m_es ? std::string("Se esperaba ") : std::string("Expected ")) + what);
             return {};
         }
         return next().text;
@@ -506,7 +518,7 @@ private:
     std::string expectString(char const* what) {
         if (m_hasErr) return {};
         if (peek().type != Tok::String && peek().type != Tok::Ident && peek().type != Tok::Number) {
-            fail(std::string("Se esperaba ") + what);
+            fail((m_es ? std::string("Se esperaba ") : std::string("Expected ")) + what);
             return {};
         }
         return next().text;
@@ -522,13 +534,13 @@ private:
             return;
         }
         if (kw(t, {"setting", "ajuste"})) { next(); parseSetting(doc); return; }
-        if (kw(t, {"id"})) { next(); auto v = expectString("un id"); if (!m_hasErr) doc.manifest.id = sanitizeModId(v); return; }
-        if (kw(t, {"name", "nombre"})) { next(); auto v = expectString("un nombre"); if (!m_hasErr) doc.manifest.name = std::move(v); return; }
-        if (kw(t, {"version"})) { next(); auto v = expectString("una version"); if (!m_hasErr) doc.manifest.version = std::move(v); return; }
-        if (kw(t, {"author", "autor"})) { next(); auto v = expectString("un autor"); if (!m_hasErr) doc.manifest.author = std::move(v); return; }
-        if (kw(t, {"tagline", "resumen"})) { next(); auto v = expectString("un resumen"); if (!m_hasErr) doc.manifest.tagline = std::move(v); return; }
-        if (kw(t, {"description", "descripcion"})) { next(); auto v = expectString("una descripcion"); if (!m_hasErr) doc.manifest.description = std::move(v); return; }
-        if (kw(t, {"category", "categoria"})) { next(); auto v = expectString("una categoria"); if (!m_hasErr) doc.manifest.category = std::move(v); return; }
+        if (kw(t, {"id"})) { next(); auto v = expectString(m_es ? "un id" : "an id"); if (!m_hasErr) doc.manifest.id = sanitizeModId(v); return; }
+        if (kw(t, {"name", "nombre"})) { next(); auto v = expectString(m_es ? "un nombre" : "a name"); if (!m_hasErr) doc.manifest.name = std::move(v); return; }
+        if (kw(t, {"version"})) { next(); auto v = expectString(m_es ? "una version" : "a version"); if (!m_hasErr) doc.manifest.version = std::move(v); return; }
+        if (kw(t, {"author", "autor"})) { next(); auto v = expectString(m_es ? "un autor" : "an author"); if (!m_hasErr) doc.manifest.author = std::move(v); return; }
+        if (kw(t, {"tagline", "resumen"})) { next(); auto v = expectString(m_es ? "un resumen" : "a tagline"); if (!m_hasErr) doc.manifest.tagline = std::move(v); return; }
+        if (kw(t, {"description", "descripcion"})) { next(); auto v = expectString(m_es ? "una descripcion" : "a description"); if (!m_hasErr) doc.manifest.description = std::move(v); return; }
+        if (kw(t, {"category", "categoria"})) { next(); auto v = expectString(m_es ? "una categoria" : "a category"); if (!m_hasErr) doc.manifest.category = std::move(v); return; }
         if (kw(t, {"remix"})) { next(); auto v = parseLiteralValue(); if (!m_hasErr) doc.manifest.allowRemix = v.literal == "true"; return; }
         if (kw(t, {"tags", "etiquetas"})) {
             next();
@@ -538,7 +550,8 @@ private:
             for (auto& v : list) if (!v.empty() && doc.manifest.tags.size() < 8) doc.manifest.tags.push_back(v);
             return;
         }
-        fail("Se esperaba 'cuando'/'when', 'ajuste'/'setting' o un dato del mod, pero hay '" + t.text + "'");
+        fail((m_es ? std::string("Se esperaba 'cuando'/'when', 'ajuste'/'setting' o un dato del mod, pero hay '")
+                   : std::string("Expected 'when'/'cuando', 'setting'/'ajuste' or mod metadata, but found '")) + t.text + "'");
     }
 
     std::vector<std::string> parseList() {
@@ -549,7 +562,7 @@ private:
             if (m_hasErr) return out;
             out.push_back(std::move(v.literal));
             if (isSym(",")) next();
-            else if (!isSym("]")) { fail("Se esperaba ',' o ']'"); return out; }
+            else if (!isSym("]")) { fail(m_es ? "Se esperaba ',' o ']'" : "Expected ',' or ']'"); return out; }
         }
         if (!m_hasErr) next();
         return out;
@@ -561,25 +574,26 @@ private:
         if (isSym("-")) { next(); neg = true; }
         auto const& t = peek();
         if (t.type == Tok::Number) { auto v = next().text; return ExprNode::makeLiteral(neg ? "-" + v : v, ValueKind::Number); }
-        if (neg) { fail("Se esperaba un numero despues de '-'"); return {}; }
+        if (neg) { fail(m_es ? "Se esperaba un numero despues de '-'" : "Expected a number after '-'"); return {}; }
         if (t.type == Tok::String) return ExprNode::makeLiteral(next().text, ValueKind::Text);
         if (kw(t, {"true", "verdadero", "si"})) { next(); return ExprNode::makeLiteral("true", ValueKind::Bool); }
         if (kw(t, {"false", "falso"})) { next(); return ExprNode::makeLiteral("false", ValueKind::Bool); }
         if (t.type == Tok::Ident) return ExprNode::makeLiteral(next().text, ValueKind::Text);
-        fail("Se esperaba un valor");
+        fail(m_es ? "Se esperaba un valor" : "Expected a value");
         return {};
     }
 
     void parseSetting(PmodDocument& doc) {
         if (m_hasErr) return;
         ModSettingDef s;
-        s.key = expectIdent("el nombre del ajuste");
+        s.key = expectIdent(m_es ? "el nombre del ajuste" : "the setting name");
         if (m_hasErr) return;
         s.label = s.key;
         s.type = "number";
         if (isSym(":")) {
             next();
-            s.type = expectIdent("el tipo (number, slider, bool, text, color, choice)");
+            s.type = expectIdent(m_es ? "el tipo (number, slider, bool, text, color, choice)"
+                                      : "the type (number, slider, bool, text, color, choice)");
             if (m_hasErr) return;
         }
         if (isSym("=")) {
@@ -591,7 +605,7 @@ private:
         if (isSym("(")) {
             next();
             while (!m_hasErr && !isSym(")")) {
-                auto key = expectIdent("una opcion del ajuste");
+                auto key = expectIdent(m_es ? "una opcion del ajuste" : "a setting option");
                 if (!expectSym(":")) return;
                 if (key == "options" || key == "opciones") {
                     s.options = parseList();
@@ -605,21 +619,21 @@ private:
                     else if (key == "step" || key == "paso") s.step = std::max(0.0, std::strtod(v.literal.c_str(), nullptr));
                     else if (key == "desc" || key == "description" || key == "descripcion") s.description = v.literal;
                     else if (key == "editable") s.userEditable = v.literal == "true";
-                    else { fail("Opcion de ajuste desconocida: " + key); return; }
+                    else { fail((m_es ? std::string("Opcion de ajuste desconocida: ") : std::string("Unknown setting option: ")) + key); return; }
                 }
                 if (isSym(",")) next();
-                else if (!isSym(")")) { fail("Se esperaba ',' o ')'"); return; }
+                else if (!isSym(")")) { fail(m_es ? "Se esperaba ',' o ')'" : "Expected ',' or ')'"); return; }
             }
             if (!m_hasErr) next();
         }
         static char const* const kTypes[] = {"number", "slider", "bool", "text", "color", "choice"};
         bool okType = false;
         for (auto const* ty : kTypes) okType = okType || s.type == ty;
-        if (!okType) { fail("Tipo de ajuste desconocido: " + s.type); return; }
+        if (!okType) { fail((m_es ? std::string("Tipo de ajuste desconocido: ") : std::string("Unknown setting type: ")) + s.type); return; }
         for (auto const& o : doc.settings) {
-            if (o.key == s.key) { fail("Ajuste repetido: " + s.key); return; }
+            if (o.key == s.key) { fail((m_es ? std::string("Ajuste repetido: ") : std::string("Duplicate setting: ")) + s.key); return; }
         }
-        if (doc.settings.size() >= AstLimits::kMaxSettings) { fail("Maximo de 32 ajustes"); return; }
+        if (doc.settings.size() >= AstLimits::kMaxSettings) { fail(m_es ? "Maximo de 32 ajustes" : "Max 32 settings"); return; }
         doc.settings.push_back(std::move(s));
     }
 
@@ -627,11 +641,14 @@ private:
         if (m_hasErr) return {};
         int line = peek().line;
         BlockNode hat;
-        hat.kind = expectIdent("un evento (ej. event.mod_loaded)");
+        hat.kind = expectIdent(m_es ? "un evento (ej. event.mod_loaded)" : "an event (e.g. event.mod_loaded)");
         if (m_hasErr) return {};
         auto const* def = findBlockDef(hat.kind);
-        if (!def) { fail("Evento desconocido: " + hat.kind, line, 0); return {}; }
-        if (def->shape != BlockShape::Hat) { fail(hat.kind + " no es un evento (usa un bloque event.*)", line, 0); return {}; }
+        if (!def) { fail((m_es ? std::string("Evento desconocido: ") : std::string("Unknown event: ")) + hat.kind, line, 0); return {}; }
+        if (def->shape != BlockShape::Hat) {
+            fail(hat.kind + (m_es ? " no es un evento (usa un bloque event.*)" : " is not an event (use an event.* block)"), line, 0);
+            return {};
+        }
         if (isSym("(")) hat.inputs = parseArgs(def);
         if (m_hasErr) return {};
         hat.body = parseBlockBody();
@@ -642,11 +659,15 @@ private:
         std::vector<BlockNode> out;
         if (!expectSym("{")) return out;
         if (++m_depth > static_cast<int>(AstLimits::kMaxBlockDepth)) {
-            fail("Demasiados bloques anidados");
+            fail(m_es ? "Demasiados bloques anidados" : "Too many nested blocks");
             return out;
         }
         while (!m_hasErr && !isSym("}")) {
-            if (peek().type == Tok::End) { fail("Falta '}'"); return out; }
+            if (peek().type == Tok::End) { fail(m_es ? "Falta '}'" : "Missing '}'"); return out; }
+            if (++m_parsedBlocks > AstLimits::kMaxBlocks + AstLimits::kMaxLooseBlocks) {
+                fail(m_es ? "Demasiados bloques" : "Too many blocks");
+                return out;
+            }
             auto stmt = parseStatement();
             if (m_hasErr) return out;
             out.push_back(std::move(stmt));
@@ -664,6 +685,11 @@ private:
 
     void parseElse(BlockNode& b) {
         if (m_hasErr || !kw(peek(), {"else", "si_no", "sino"})) return;
+        if (++m_depth > 64) {
+            fail(m_es ? "Expresion demasiado profunda" : "Expression too deep");
+            --m_depth;
+            return;
+        }
         next();
         if (kw(peek(), {"if", "si"})) {
             auto stmt = parseStatement();
@@ -671,6 +697,7 @@ private:
         } else {
             b.elseBody = parseBlockBody();
         }
+        --m_depth;
     }
 
     BlockNode parseStatement() {
@@ -717,7 +744,7 @@ private:
         }
         if (isSym("$")) {
             next();
-            auto name = expectIdent("el nombre de la variable");
+            auto name = expectIdent(m_es ? "el nombre de la variable" : "the variable name");
             if (m_hasErr) return {};
             bool inc = false;
             if (isSym("+=")) { next(); inc = true; }
@@ -729,12 +756,12 @@ private:
         }
         int line = t.line;
         int col = t.col;
-        auto kind = expectIdent("un bloque (ej. ui.notify(...))");
+        auto kind = expectIdent(m_es ? "un bloque (ej. ui.notify(...))" : "a block (e.g. ui.notify(...))");
         if (m_hasErr) return {};
         auto const* def = findBlockDef(kind);
-        if (!def) { fail("Bloque desconocido: " + kind, line, col); return {}; }
-        if (def->shape == BlockShape::Hat) { fail(kind + " es un evento: usalo con 'cuando'/'when'", line, col); return {}; }
-        if (isExpressionShape(def->shape)) { fail(kind + " devuelve un valor; conectalo a un parametro", line, col); return {}; }
+        if (!def) { fail((m_es ? std::string("Bloque desconocido: ") : std::string("Unknown block: ")) + kind, line, col); return {}; }
+        if (def->shape == BlockShape::Hat) { fail(kind + (m_es ? " es un evento: usalo con 'cuando'/'when'" : " is an event: use it with 'when'/'cuando'"), line, col); return {}; }
+        if (isExpressionShape(def->shape)) { fail(kind + (m_es ? " devuelve un valor; conectalo a un parametro" : " returns a value; wire it into a parameter"), line, col); return {}; }
         BlockNode b;
         b.kind = kind;
         if (isSym("(")) b.inputs = parseArgs(def);
@@ -753,7 +780,7 @@ private:
         while (!m_hasErr && !isSym(")")) {
             int line = peek().line;
             int col = peek().col;
-            auto name = expectIdent("el nombre de un parametro");
+            auto name = expectIdent(m_es ? "el nombre de un parametro" : "a parameter name");
             if (!expectSym(":")) return args;
             auto value = parseExpr(0);
             if (m_hasErr) return args;
@@ -763,8 +790,10 @@ private:
                 if (!spec) {
                     std::string valid;
                     for (auto const& p : def->params) valid += (valid.empty() ? "" : ", ") + p.name;
-                    fail("Parametro '" + name + "' no existe en " + def->kind
-                        + (valid.empty() ? " (no tiene parametros)" : " (validos: " + valid + ")"), line, col);
+                    fail((m_es ? std::string("Parametro '") : std::string("Parameter '")) + name
+                        + (m_es ? "' no existe en " : "' does not exist on ") + def->kind
+                        + (valid.empty() ? (m_es ? " (no tiene parametros)" : " (has no parameters)")
+                                         : (m_es ? " (validos: " : " (valid: ") + valid + ")"), line, col);
                     return args;
                 }
                 // Text params keep numbers as text so "007" survives the round trip.
@@ -772,10 +801,10 @@ private:
                     value.literalKind = ValueKind::Text;
                 }
             }
-            if (args.count(name)) { fail("Parametro repetido: " + name, line, col); return args; }
+            if (args.count(name)) { fail((m_es ? std::string("Parametro repetido: ") : std::string("Duplicate parameter: ")) + name, line, col); return args; }
             args[name] = std::move(value);
             if (isSym(",")) next();
-            else if (!isSym(")")) { fail("Se esperaba ',' o ')'"); return args; }
+            else if (!isSym(")")) { fail(m_es ? "Se esperaba ',' o ')'" : "Expected ',' or ')'"); return args; }
         }
         if (!m_hasErr) next();
         return args;
@@ -784,7 +813,7 @@ private:
     // precedence: 0 ||, 1 &&, 2 comparisons, 3 .., 4 + -, 5 * / %
     ExprNode parseExpr(int level) {
         if (m_hasErr) return {};
-        if (++m_depth > 64) { fail("Expresion demasiado profunda"); return {}; }
+        if (++m_depth > 64) { fail(m_es ? "Expresion demasiado profunda" : "Expression too deep"); return {}; }
         ExprNode out = parseLevel(level);
         --m_depth;
         return out;
@@ -823,17 +852,24 @@ private:
 
     ExprNode parseUnary() {
         if (m_hasErr) return {};
+        if (++m_depth > 64) {
+            fail(m_es ? "Expresion demasiado profunda" : "Expression too deep");
+            return {};
+        }
+        ExprNode out;
         if (isSym("!") || kw(peek(), {"not", "no"})) {
             next();
-            return ExprNode::makeCall("logic.not", {{"a", parseUnary()}});
-        }
-        if (isSym("-")) {
+            out = ExprNode::makeCall("logic.not", {{"a", parseUnary()}});
+        } else if (isSym("-")) {
             next();
-            if (peek().type == Tok::Number) return ExprNode::makeLiteral("-" + next().text, ValueKind::Number);
-            return ExprNode::makeCall("math.op", {
+            if (peek().type == Tok::Number) out = ExprNode::makeLiteral("-" + next().text, ValueKind::Number);
+            else out = ExprNode::makeCall("math.op", {
                 {"a", ExprNode::makeLiteral("0", ValueKind::Number)}, {"op", ExprNode::makeLiteral("-")}, {"b", parseUnary()}});
+        } else {
+            out = parsePrimary();
         }
-        return parsePrimary();
+        --m_depth;
+        return out;
     }
 
     ExprNode parsePrimary() {
@@ -847,13 +883,13 @@ private:
         }
         if (isSym("$")) {
             next();
-            auto name = expectIdent("el nombre de la variable");
+            auto name = expectIdent(m_es ? "el nombre de la variable" : "the variable name");
             if (m_hasErr) return {};
             return ExprNode::makeCall("data.get_var", {{"name", ExprNode::makeLiteral(name)}});
         }
         if (isSym("@")) {
             next();
-            auto key = expectIdent("el nombre del ajuste");
+            auto key = expectIdent(m_es ? "el nombre del ajuste" : "the setting name");
             if (m_hasErr) return {};
             return ExprNode::makeCall("data.get_setting", {{"key", ExprNode::makeLiteral(key)}});
         }
@@ -866,15 +902,15 @@ private:
             int col = t.col;
             auto kind = next().text;
             auto const* def = findBlockDef(kind);
-            if (!def) { fail("Bloque de valor desconocido: " + kind, line, col); return {}; }
-            if (!isExpressionShape(def->shape)) { fail(kind + " no devuelve un valor", line, col); return {}; }
+            if (!def) { fail((m_es ? std::string("Bloque de valor desconocido: ") : std::string("Unknown value block: ")) + kind, line, col); return {}; }
+            if (!isExpressionShape(def->shape)) { fail(kind + (m_es ? " no devuelve un valor" : " does not return a value"), line, col); return {}; }
             ExprNode e;
             e.isBlock = true;
             e.blockKind = kind;
             if (isSym("(")) e.args = parseArgs(def);
             return e;
         }
-        fail("Se esperaba un valor");
+        fail(m_es ? "Se esperaba un valor" : "Expected a value");
         return {};
     }
 };
@@ -976,15 +1012,15 @@ std::string formatPaiLang(PmodDocument const& doc, bool spanish) {
     return out.str();
 }
 
-PmodParseResult parsePaiLang(std::string_view source, PmodDocument const* base) {
+PmodParseResult parsePaiLang(std::string_view source, PmodDocument const* base, bool spanish) {
     PmodParseResult res;
     if (source.size() > AstLimits::kMaxSourceBytes) {
-        res.error = "El codigo es demasiado grande";
+        res.error = spanish ? "El codigo es demasiado grande" : "Code is too large";
         return res;
     }
     std::vector<Token> toks;
     ParseError err;
-    Lexer lexer(source);
+    Lexer lexer(source, spanish);
     if (!lexer.run(toks, err)) {
         res.error = err.message;
         res.errorLine = err.line;
@@ -1000,7 +1036,7 @@ PmodParseResult parsePaiLang(std::string_view source, PmodDocument const* base) 
     }
     if (doc.manifest.name.empty()) doc.manifest.name = "Mod PaiLang";
 
-    Parser parser(std::move(toks));
+    Parser parser(std::move(toks), spanish);
     if (!parser.parseFile(doc, err)) {
         res.error = err.message;
         res.errorLine = err.line;

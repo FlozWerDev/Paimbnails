@@ -1,5 +1,6 @@
 #include "KickChatSource.hpp"
 
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/WebSocketClient.hpp"
 
 #include <Geode/Geode.hpp>
@@ -11,6 +12,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 // public pusher app the kick.com frontend uses for chat.
 constexpr char const* kPusherHost = "ws-us2.pusher.com";
@@ -57,7 +60,7 @@ void KickChatSource::start() {
     m_chatroom = 0;
     m_listening = false;
     m_subscribed = false;
-    status("Buscando el chat de kick/" + m_channel + "...");
+    status(std::string(tx("Buscando el chat de kick/", "Looking up kick/")) + m_channel + tx("...", " chat..."));
     resolveChatroom();
 }
 
@@ -75,18 +78,18 @@ void KickChatSource::resolveChatroom() {
         [this](bool ok, std::string body) {
             if (stopped()) return;
             if (!ok || body.empty()) {
-                fail("Kick no respondio; reintentando...");
+                fail(tx("Kick no respondio; reintentando...", "Kick did not respond; retrying..."));
                 return;
             }
 
             auto parsed = matjson::parse(body);
             if (!parsed) {
-                fail("Kick devolvio algo que no entendemos");
+                fail(tx("Kick devolvio algo que no entendemos", "Kick returned an unexpected response"));
                 return;
             }
             auto id = parsed.unwrap()["chatroom"]["id"].asInt();
             if (!id || id.unwrap() <= 0) {
-                fail("No encontramos el canal kick/" + m_channel);
+                fail(std::string(tx("No encontramos el canal kick/", "Could not find channel kick/")) + m_channel);
                 return;
             }
             m_chatroom = id.unwrap();
@@ -96,7 +99,7 @@ void KickChatSource::resolveChatroom() {
 
 void KickChatSource::connectSocket() {
     if (stopped()) return;
-    status("Conectando al chat de kick/" + m_channel + "...");
+    status(std::string(tx("Conectando al chat de kick/", "Connecting to kick/")) + m_channel + tx("...", " chat..."));
 
     m_socket = std::make_unique<paimon::net::WebSocketClient>();
     paimon::net::WebSocketClient::Options options;
@@ -129,15 +132,15 @@ void KickChatSource::connectSocket() {
         [this, life = lifeToken()](std::string error) {
             if (life.expired()) return;
             onMain([this, error = std::move(error)]() mutable {
-                fail(error.empty() ? "Chat de Kick desconectado" : std::move(error));
+                fail(error.empty() ? std::string(tx("Chat de Kick desconectado", "Kick chat disconnected")) : std::move(error));
             });
         }
     );
     if (!started) {
 #ifdef GEODE_IS_WINDOWS
-        fail("No se pudo iniciar la conexion al chat de Kick");
+        fail(tx("No se pudo iniciar la conexion al chat de Kick", "Could not start Kick chat connection"));
 #else
-        fail("El chat de Kick solo funciona en Windows");
+        fail(tx("El chat de Kick solo funciona en Windows", "Kick chat only works on Windows"));
 #endif
         return;
     }
@@ -146,7 +149,7 @@ void KickChatSource::connectSocket() {
     // confirmation a deadline instead of sitting in "connecting" forever.
     later(kSubscribeTimeout, [this] {
         if (stopped() || m_listening) return;
-        fail("Kick no confirmo el chat de kick/" + m_channel);
+        fail(std::string(tx("Kick no confirmo el chat de kick/", "Kick did not confirm chat for kick/")) + m_channel);
     });
 }
 
@@ -189,12 +192,12 @@ void KickChatSource::handleFrame(std::string frame) {
     }
     if (event == "pusher:error") {
         log::warn("[KickChat] pusher:error payload: {}", frame);
-        fail("Kick rechazo la conexion al chat");
+        fail(tx("Kick rechazo la conexion al chat", "Kick rejected the chat connection"));
         return;
     }
     if (event == "pusher_internal:subscription_succeeded") {
         m_listening = true;
-        ready("Escuchando el chat de kick/" + m_channel);
+        ready(std::string(tx("Escuchando el chat de kick/", "Listening to kick/")) + m_channel + tx("", " chat"));
         return;
     }
     // event name arrives as app\events\chatmessageevent.

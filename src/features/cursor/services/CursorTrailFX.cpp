@@ -124,73 +124,77 @@ bool colorsByAge(TrailEffect e) {
 
 
 char const* effectName(TrailEffect e) {
+    using paimon::loc::tx;
     switch (e) {
-        case TrailEffect::Ribbon:    return "Cinta";
-        case TrailEffect::Neon:      return "Neon";
-        case TrailEffect::Comet:     return "Cometa";
-        case TrailEffect::Ink:       return "Tinta";
-        case TrailEffect::Dots:      return "Puntos";
-        case TrailEffect::Lightning: return "Rayo";
-        case TrailEffect::Sparks:    return "Chispas";
-        case TrailEffect::Fire:      return "Fuego";
-        case TrailEffect::Frost:     return "Nieve";
-        case TrailEffect::Bubbles:   return "Burbujas";
-        case TrailEffect::Stars:     return "Estrellas";
-        case TrailEffect::Hearts:    return "Corazones";
-        case TrailEffect::Smoke:     return "Humo";
-        case TrailEffect::Confetti:  return "Confeti";
-        case TrailEffect::Magic:     return "Magia";
-        case TrailEffect::Galaxy:    return "Galaxia";
-        case TrailEffect::Orbit:     return "Orbita";
-        case TrailEffect::Echo:      return "Fantasma";
-        default:                     return "Cinta";
+        case TrailEffect::Ribbon:    return tx("Cinta", "Ribbon");
+        case TrailEffect::Neon:      return tx("Neon", "Neon");
+        case TrailEffect::Comet:     return tx("Cometa", "Comet");
+        case TrailEffect::Ink:       return tx("Tinta", "Ink");
+        case TrailEffect::Dots:      return tx("Puntos", "Dots");
+        case TrailEffect::Lightning: return tx("Rayo", "Lightning");
+        case TrailEffect::Sparks:    return tx("Chispas", "Sparks");
+        case TrailEffect::Fire:      return tx("Fuego", "Fire");
+        case TrailEffect::Frost:     return tx("Nieve", "Frost");
+        case TrailEffect::Bubbles:   return tx("Burbujas", "Bubbles");
+        case TrailEffect::Stars:     return tx("Estrellas", "Stars");
+        case TrailEffect::Hearts:    return tx("Corazones", "Hearts");
+        case TrailEffect::Smoke:     return tx("Humo", "Smoke");
+        case TrailEffect::Confetti:  return tx("Confeti", "Confetti");
+        case TrailEffect::Magic:     return tx("Magia", "Magic");
+        case TrailEffect::Galaxy:    return tx("Galaxia", "Galaxy");
+        case TrailEffect::Orbit:     return tx("Orbita", "Orbit");
+        case TrailEffect::Echo:      return tx("Fantasma", "Ghost");
+        default:                     return tx("Cinta", "Ribbon");
     }
 }
 
 char const* effectDesc(TrailEffect e) {
+    using paimon::loc::tx;
     switch (e) {
-        case TrailEffect::Ribbon:    return "Una cinta suave que se afina hacia la cola.";
-        case TrailEffect::Neon:      return "Tubo de luz con halo y nucleo blanco.";
-        case TrailEffect::Comet:     return "Cinta brillante con cabeza y chispas que caen.";
-        case TrailEffect::Ink:       return "Pincelada gruesa que se desvanece despacio.";
-        case TrailEffect::Dots:      return "Cadena de bolitas que persiguen al cursor.";
-        case TrailEffect::Lightning: return "Rayo electrico con ramas que parpadea.";
-        case TrailEffect::Sparks:    return "Chispas que saltan y caen con gravedad.";
-        case TrailEffect::Fire:      return "Llamas que suben y se apagan.";
-        case TrailEffect::Frost:     return "Copos de nieve que bajan flotando.";
-        case TrailEffect::Bubbles:   return "Burbujas que suben meciendose.";
-        case TrailEffect::Stars:     return "Estrellitas que titilan en el sitio.";
-        case TrailEffect::Hearts:    return "Corazones que flotan hacia arriba.";
-        case TrailEffect::Smoke:     return "Nubes de humo que crecen y se abren.";
-        case TrailEffect::Confetti:  return "Papelitos que giran y caen.";
-        case TrailEffect::Magic:     return "Polvo magico girando alrededor del cursor.";
-        case TrailEffect::Galaxy:    return "Estrellas lejanas y polvo espacial.";
-        case TrailEffect::Orbit:     return "Satelites que giran alrededor del cursor.";
-        case TrailEffect::Echo:      return "Copias del propio cursor que se apagan.";
+        case TrailEffect::Ribbon:    return tx("Una cinta suave que se afina hacia la cola.", "A smooth ribbon that tapers toward the tail.");
+        case TrailEffect::Neon:      return tx("Tubo de luz con halo y nucleo blanco.", "Glowing tube with a halo and white core.");
+        case TrailEffect::Comet:     return tx("Cinta brillante con cabeza y chispas que caen.", "Bright ribbon with a glowing head and falling sparks.");
+        case TrailEffect::Ink:       return tx("Pincelada gruesa que se desvanece despacio.", "Thick brush stroke that fades slowly.");
+        case TrailEffect::Dots:      return tx("Cadena de bolitas que persiguen al cursor.", "Chain of dots chasing the cursor.");
+        case TrailEffect::Lightning: return tx("Rayo electrico con ramas que parpadea.", "Flickering electric bolt with branches.");
+        case TrailEffect::Sparks:    return tx("Chispas que saltan y caen con gravedad.", "Sparks that jump and fall with gravity.");
+        case TrailEffect::Fire:      return tx("Llamas que suben y se apagan.", "Flames that rise and fade away.");
+        case TrailEffect::Frost:     return tx("Copos de nieve que bajan flotando.", "Snowflakes drifting gently downward.");
+        case TrailEffect::Bubbles:   return tx("Burbujas que suben meciendose.", "Bubbles rising with a gentle sway.");
+        case TrailEffect::Stars:     return tx("Estrellitas que titilan en el sitio.", "Little stars twinkling in place.");
+        case TrailEffect::Hearts:    return tx("Corazones que flotan hacia arriba.", "Hearts floating upward.");
+        case TrailEffect::Smoke:     return tx("Nubes de humo que crecen y se abren.", "Smoke clouds that grow and disperse.");
+        case TrailEffect::Confetti:  return tx("Papelitos que giran y caen.", "Confetti pieces spinning as they fall.");
+        case TrailEffect::Magic:     return tx("Polvo magico girando alrededor del cursor.", "Magic dust swirling around the cursor.");
+        case TrailEffect::Galaxy:    return tx("Estrellas lejanas y polvo espacial.", "Distant stars and space dust.");
+        case TrailEffect::Orbit:     return tx("Satelites que giran alrededor del cursor.", "Satellites orbiting around the cursor.");
+        case TrailEffect::Echo:      return tx("Copias del propio cursor que se apagan.", "Fading ghost copies of the cursor.");
         default:                     return "";
     }
 }
 
 char const* colorModeName(TrailColorMode m) {
+    using paimon::loc::tx;
     switch (m) {
-        case TrailColorMode::Solid:        return "Un color";
-        case TrailColorMode::Gradient:     return "Degradado";
-        case TrailColorMode::RainbowCycle: return "Arcoiris";
-        case TrailColorMode::RainbowTrail: return "Arcoiris largo";
-        case TrailColorMode::Random:       return "Al azar";
-        case TrailColorMode::Speed:        return "Por velocidad";
-        default:                           return "Un color";
+        case TrailColorMode::Solid:        return tx("Un color", "Solid");
+        case TrailColorMode::Gradient:     return tx("Degradado", "Gradient");
+        case TrailColorMode::RainbowCycle: return tx("Arcoiris", "Rainbow");
+        case TrailColorMode::RainbowTrail: return tx("Arcoiris largo", "Rainbow Flow");
+        case TrailColorMode::Random:       return tx("Al azar", "Random");
+        case TrailColorMode::Speed:        return tx("Por velocidad", "By Speed");
+        default:                           return tx("Un color", "Solid");
     }
 }
 
 char const* colorModeDesc(TrailColorMode m) {
+    using paimon::loc::tx;
     switch (m) {
-        case TrailColorMode::Solid:        return "Siempre el color 1.";
-        case TrailColorMode::Gradient:     return "Del color 1 al color 2.";
-        case TrailColorMode::RainbowCycle: return "Todo el arcoiris, cambiando con el tiempo.";
-        case TrailColorMode::RainbowTrail: return "El arcoiris repartido a lo largo de la estela.";
-        case TrailColorMode::Random:       return "Un color distinto en cada trozo.";
-        case TrailColorMode::Speed:        return "Color 1 quieto, color 2 a toda velocidad.";
+        case TrailColorMode::Solid:        return tx("Siempre el color 1.", "Always uses Color 1.");
+        case TrailColorMode::Gradient:     return tx("Del color 1 al color 2.", "Blends from Color 1 to Color 2.");
+        case TrailColorMode::RainbowCycle: return tx("Todo el arcoiris, cambiando con el tiempo.", "Full rainbow cycling over time.");
+        case TrailColorMode::RainbowTrail: return tx("El arcoiris repartido a lo largo de la estela.", "Rainbow spread along the trail.");
+        case TrailColorMode::Random:       return tx("Un color distinto en cada trozo.", "A different color on each piece.");
+        case TrailColorMode::Speed:        return tx("Color 1 quieto, color 2 a toda velocidad.", "Color 1 when still, Color 2 at top speed.");
         default:                           return "";
     }
 }
@@ -207,36 +211,36 @@ bool colorModeUsesColor2(TrailColorMode m) {
 
 namespace {
 const TrailPreset kPresets[] = {
-    {"Clasico",        {TrailEffect::Ribbon,    TrailColorMode::Solid,        {255,255,255}, {  0,190,255}, 0.55f,  5.f, 1.0f, 205, true,  1.0f}},
-    {"Arcoiris",       {TrailEffect::Ribbon,    TrailColorMode::RainbowTrail, {255,255,255}, {  0,190,255}, 0.70f,  6.f, 1.0f, 225, true,  1.0f}},
-    {"Neon Rosa",      {TrailEffect::Neon,      TrailColorMode::Solid,        {255, 45,190}, {255,255,255}, 0.60f,  6.f, 1.0f, 215, true,  1.0f}},
-    {"Neon Cian",      {TrailEffect::Neon,      TrailColorMode::Solid,        {  0,225,255}, {255,255,255}, 0.60f,  6.f, 1.0f, 215, true,  1.0f}},
-    {"Neon Arcoiris",  {TrailEffect::Neon,      TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.65f,  7.f, 1.0f, 220, true,  1.4f}},
-    {"Cometa",         {TrailEffect::Comet,     TrailColorMode::Gradient,     {255,255,255}, {  0,150,255}, 0.55f,  6.f, 1.2f, 220, true,  1.0f}},
-    {"Cometa Dorado",  {TrailEffect::Comet,     TrailColorMode::Gradient,     {255,240,160}, {255,140,  0}, 0.60f,  6.f, 1.3f, 220, true,  1.0f}},
-    {"Fuego",          {TrailEffect::Fire,      TrailColorMode::Gradient,     {255,225,120}, {255, 60,  0}, 0.75f,  7.f, 1.2f, 210, true,  1.0f}},
-    {"Fuego Azul",     {TrailEffect::Fire,      TrailColorMode::Gradient,     {200,255,255}, { 20, 90,255}, 0.75f,  7.f, 1.2f, 210, true,  1.0f}},
-    {"Chispas",        {TrailEffect::Sparks,    TrailColorMode::Gradient,     {255,250,190}, {255,130, 20}, 0.60f,  6.f, 1.1f, 230, true,  1.0f}},
-    {"Rayo",           {TrailEffect::Lightning, TrailColorMode::Solid,        {255,240,120}, {255,255,255}, 0.30f,  4.f, 1.0f, 235, true,  1.0f}},
-    {"Tormenta",       {TrailEffect::Lightning, TrailColorMode::Gradient,     {170,235,255}, { 90,120,255}, 0.35f,  4.f, 1.4f, 235, true,  1.0f}},
-    {"Nieve",          {TrailEffect::Frost,     TrailColorMode::Gradient,     {255,255,255}, {150,225,255}, 1.60f,  7.f, 1.0f, 210, false, 1.0f}},
-    {"Burbujas",       {TrailEffect::Bubbles,   TrailColorMode::Gradient,     {200,245,255}, {120,190,255}, 1.40f,  8.f, 1.0f, 190, false, 1.0f}},
-    {"Estrellas",      {TrailEffect::Stars,     TrailColorMode::Gradient,     {255,255,220}, {255,205, 80}, 1.10f,  7.f, 1.0f, 230, true,  1.0f}},
-    {"Galaxia",        {TrailEffect::Galaxy,    TrailColorMode::Gradient,     {215,170,255}, { 90,140,255}, 1.50f,  6.f, 1.2f, 220, true,  1.0f}},
-    {"Corazones",      {TrailEffect::Hearts,    TrailColorMode::Gradient,     {255,140,190}, {255, 40, 90}, 1.40f,  8.f, 1.0f, 220, false, 1.0f}},
-    {"Magia",          {TrailEffect::Magic,     TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.95f,  5.f, 1.2f, 225, true,  1.6f}},
-    {"Polvo de Hada",  {TrailEffect::Magic,     TrailColorMode::Gradient,     {255,240,180}, {255,150,240}, 0.95f,  5.f, 1.4f, 225, true,  1.0f}},
-    {"Humo",           {TrailEffect::Smoke,     TrailColorMode::Gradient,     {190,190,200}, { 90, 90,110}, 1.60f,  9.f, 1.0f, 140, false, 1.0f}},
-    {"Confeti",        {TrailEffect::Confetti,  TrailColorMode::Random,       {255,255,255}, {255,255,255}, 1.50f,  6.f, 1.0f, 235, false, 1.0f}},
-    {"Matrix",         {TrailEffect::Confetti,  TrailColorMode::Gradient,     {160,255,160}, { 10,140, 30}, 1.50f,  5.f, 1.2f, 220, true,  1.0f}},
-    {"Serpiente",      {TrailEffect::Dots,      TrailColorMode::Gradient,     {120,255,150}, { 10,120, 90}, 0.55f,  8.f, 1.2f, 230, false, 1.0f}},
-    {"Burbujitas",     {TrailEffect::Dots,      TrailColorMode::RainbowTrail, {255,255,255}, {255,255,255}, 0.70f,  9.f, 1.4f, 225, true,  1.0f}},
-    {"Orbita",         {TrailEffect::Orbit,     TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.55f,  6.f, 1.0f, 225, true,  1.2f}},
-    {"Tinta",          {TrailEffect::Ink,       TrailColorMode::Solid,        { 25, 25, 35}, {255,255,255}, 1.60f,  9.f, 1.0f, 205, false, 1.0f}},
-    {"Pincel",         {TrailEffect::Ink,       TrailColorMode::RainbowTrail, {255,255,255}, {255,255,255}, 1.60f, 10.f, 1.0f, 215, false, 0.8f}},
-    {"Fantasma",       {TrailEffect::Echo,      TrailColorMode::Solid,        {255,255,255}, {255,255,255}, 0.45f,  6.f, 1.0f, 150, false, 1.0f}},
-    {"Eco Arcoiris",   {TrailEffect::Echo,      TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.55f,  6.f, 1.2f, 170, false, 1.6f}},
-    {"Velocimetro",    {TrailEffect::Ribbon,    TrailColorMode::Speed,        { 60,140,255}, {255, 60, 60}, 0.60f,  7.f, 1.0f, 225, true,  1.0f}},
+    {"Clasico",       "Classic",       {TrailEffect::Ribbon,    TrailColorMode::Solid,        {255,255,255}, {  0,190,255}, 0.55f,  5.f, 1.0f, 205, true,  1.0f}},
+    {"Arcoiris",      "Rainbow",       {TrailEffect::Ribbon,    TrailColorMode::RainbowTrail, {255,255,255}, {  0,190,255}, 0.70f,  6.f, 1.0f, 225, true,  1.0f}},
+    {"Neon Rosa",     "Pink Neon",     {TrailEffect::Neon,      TrailColorMode::Solid,        {255, 45,190}, {255,255,255}, 0.60f,  6.f, 1.0f, 215, true,  1.0f}},
+    {"Neon Cian",     "Cyan Neon",     {TrailEffect::Neon,      TrailColorMode::Solid,        {  0,225,255}, {255,255,255}, 0.60f,  6.f, 1.0f, 215, true,  1.0f}},
+    {"Neon Arcoiris", "Rainbow Neon",  {TrailEffect::Neon,      TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.65f,  7.f, 1.0f, 220, true,  1.4f}},
+    {"Cometa",        "Comet",         {TrailEffect::Comet,     TrailColorMode::Gradient,     {255,255,255}, {  0,150,255}, 0.55f,  6.f, 1.2f, 220, true,  1.0f}},
+    {"Cometa Dorado", "Golden Comet",  {TrailEffect::Comet,     TrailColorMode::Gradient,     {255,240,160}, {255,140,  0}, 0.60f,  6.f, 1.3f, 220, true,  1.0f}},
+    {"Fuego",         "Fire",          {TrailEffect::Fire,      TrailColorMode::Gradient,     {255,225,120}, {255, 60,  0}, 0.75f,  7.f, 1.2f, 210, true,  1.0f}},
+    {"Fuego Azul",    "Blue Fire",     {TrailEffect::Fire,      TrailColorMode::Gradient,     {200,255,255}, { 20, 90,255}, 0.75f,  7.f, 1.2f, 210, true,  1.0f}},
+    {"Chispas",       "Sparks",        {TrailEffect::Sparks,    TrailColorMode::Gradient,     {255,250,190}, {255,130, 20}, 0.60f,  6.f, 1.1f, 230, true,  1.0f}},
+    {"Rayo",          "Lightning",     {TrailEffect::Lightning, TrailColorMode::Solid,        {255,240,120}, {255,255,255}, 0.30f,  4.f, 1.0f, 235, true,  1.0f}},
+    {"Tormenta",      "Storm",         {TrailEffect::Lightning, TrailColorMode::Gradient,     {170,235,255}, { 90,120,255}, 0.35f,  4.f, 1.4f, 235, true,  1.0f}},
+    {"Nieve",         "Snow",          {TrailEffect::Frost,     TrailColorMode::Gradient,     {255,255,255}, {150,225,255}, 1.60f,  7.f, 1.0f, 210, false, 1.0f}},
+    {"Burbujas",      "Bubbles",       {TrailEffect::Bubbles,   TrailColorMode::Gradient,     {200,245,255}, {120,190,255}, 1.40f,  8.f, 1.0f, 190, false, 1.0f}},
+    {"Estrellas",     "Stars",         {TrailEffect::Stars,     TrailColorMode::Gradient,     {255,255,220}, {255,205, 80}, 1.10f,  7.f, 1.0f, 230, true,  1.0f}},
+    {"Galaxia",       "Galaxy",        {TrailEffect::Galaxy,    TrailColorMode::Gradient,     {215,170,255}, { 90,140,255}, 1.50f,  6.f, 1.2f, 220, true,  1.0f}},
+    {"Corazones",     "Hearts",        {TrailEffect::Hearts,    TrailColorMode::Gradient,     {255,140,190}, {255, 40, 90}, 1.40f,  8.f, 1.0f, 220, false, 1.0f}},
+    {"Magia",         "Magic",         {TrailEffect::Magic,     TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.95f,  5.f, 1.2f, 225, true,  1.6f}},
+    {"Polvo de Hada", "Fairy Dust",    {TrailEffect::Magic,     TrailColorMode::Gradient,     {255,240,180}, {255,150,240}, 0.95f,  5.f, 1.4f, 225, true,  1.0f}},
+    {"Humo",          "Smoke",         {TrailEffect::Smoke,     TrailColorMode::Gradient,     {190,190,200}, { 90, 90,110}, 1.60f,  9.f, 1.0f, 140, false, 1.0f}},
+    {"Confeti",       "Confetti",      {TrailEffect::Confetti,  TrailColorMode::Random,       {255,255,255}, {255,255,255}, 1.50f,  6.f, 1.0f, 235, false, 1.0f}},
+    {"Matrix",        "Matrix",        {TrailEffect::Confetti,  TrailColorMode::Gradient,     {160,255,160}, { 10,140, 30}, 1.50f,  5.f, 1.2f, 220, true,  1.0f}},
+    {"Serpiente",     "Snake",         {TrailEffect::Dots,      TrailColorMode::Gradient,     {120,255,150}, { 10,120, 90}, 0.55f,  8.f, 1.2f, 230, false, 1.0f}},
+    {"Burbujitas",    "Tiny Bubbles",  {TrailEffect::Dots,      TrailColorMode::RainbowTrail, {255,255,255}, {255,255,255}, 0.70f,  9.f, 1.4f, 225, true,  1.0f}},
+    {"Orbita",        "Orbit",         {TrailEffect::Orbit,     TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.55f,  6.f, 1.0f, 225, true,  1.2f}},
+    {"Tinta",         "Ink",           {TrailEffect::Ink,       TrailColorMode::Solid,        { 25, 25, 35}, {255,255,255}, 1.60f,  9.f, 1.0f, 205, false, 1.0f}},
+    {"Pincel",        "Brush",         {TrailEffect::Ink,       TrailColorMode::RainbowTrail, {255,255,255}, {255,255,255}, 1.60f, 10.f, 1.0f, 215, false, 0.8f}},
+    {"Fantasma",      "Ghost",         {TrailEffect::Echo,      TrailColorMode::Solid,        {255,255,255}, {255,255,255}, 0.45f,  6.f, 1.0f, 150, false, 1.0f}},
+    {"Eco Arcoiris",  "Rainbow Echo",  {TrailEffect::Echo,      TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255}, 0.55f,  6.f, 1.2f, 170, false, 1.6f}},
+    {"Velocimetro",   "Speedometer",   {TrailEffect::Ribbon,    TrailColorMode::Speed,        { 60,140,255}, {255, 60, 60}, 0.60f,  7.f, 1.0f, 225, true,  1.0f}},
 };
 constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
 }

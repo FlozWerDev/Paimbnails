@@ -40,11 +40,13 @@ class $modify(PaimonDynamicSongEditLevelLayer, EditLevelLayer) {
         }
     }
 
+#if !defined(GEODE_IS_IOS)
     $override
     void onBack(CCObject* sender) {
         deactivateDynamic();
         EditLevelLayer::onBack(sender);
     }
+#endif
 
 #if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override

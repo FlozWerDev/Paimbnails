@@ -359,15 +359,6 @@ bool ForYouPreferencesPopup::init(std::function<void()> onConfirm) {
 
 void ForYouPreferencesPopup::onDifficultySelect(CCObject* sender) {
     m_difficulty = sender->getTag();
-    auto const prefs = TasteProfile::get().currentPreferences();
-    m_difficulty = prefs.difficulty;
-    m_demonDiff = prefs.demonDifficulty;
-    if (prefs.platformerRatio >= 0.75f) m_gameMode = 1;
-    else if (prefs.platformerRatio >= 0.35f) m_gameMode = 2;
-    else m_gameMode = 0;
-    m_length = prefs.length;
-    m_ratingTier = std::clamp(prefs.minRatingTier, 0, static_cast<int>(RatingTier::Count) - 1);
-
     refreshDifficultyButtons();
     refreshDemonRowVisibility();
 }

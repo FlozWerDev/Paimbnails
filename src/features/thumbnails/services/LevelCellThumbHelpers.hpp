@@ -38,8 +38,9 @@ inline constexpr int LEVELCELL_GALLERY_MAX_MISSES = 2;
 // re-enter stagger: avoids fps spikes with n visible cells.
 inline constexpr float LEVELCELL_GALLERY_REENTER_STAGGER = 0.05f;
 inline constexpr int LEVELCELL_GALLERY_REENTER_STAGGER_SLOTS = 12;
-// 0.0f = scheduler runs every frame with real dt (same speed, native-fps smooth).
-inline constexpr float LEVELCELL_VISUAL_TICK_INTERVAL = 0.0f;
+// 30 Hz is enough for hover and gradient motion and halves per-cell work on
+// lists with many visible cells.
+inline constexpr float LEVELCELL_VISUAL_TICK_INTERVAL = 1.0f / 30.0f;
 inline constexpr float LEVELCELL_MAINTENANCE_INTERVAL = 0.4f;
 
 float safeCoverScale(float targetWidth, float targetHeight, float contentWidth, float contentHeight, float fallback = 1.0f);

@@ -104,12 +104,13 @@ private:
         std::string urlCacheKey;
         int priority;
         std::vector<LoadCallback> callbacks;
-        bool running = false;
-        bool cancelled = false;
+        std::atomic<bool> running{false};
+        std::atomic<bool> cancelled{false};
         bool isUrlTask = false;
-        bool wasNotFound = false;
+        std::atomic<bool> wasNotFound{false};
         bool externalFallback = false;
-        Quality quality = Quality::Small;
+        std::atomic<Quality> quality{Quality::Small};
+        int invalidationVersion = 0;
         std::chrono::steady_clock::time_point startedAt{};
     };
 
@@ -175,7 +176,8 @@ private:
 #else
     static constexpr int MAX_CALLBACKS_PER_FRAME = 16;
 #endif
-    void enqueuePendingCallback(LoadCallback cb, cocos2d::CCTexture2D* tex, bool success, int levelID = 0);
+    void enqueuePendingCallback(LoadCallback cb, cocos2d::CCTexture2D* tex, bool success, int levelID = 0,
+                                int capturedVersion = -1);
     void drainPendingCallbacks();
     void scheduleDrain();
 

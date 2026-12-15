@@ -12,7 +12,7 @@ endif()
 
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Paimbnails VERSION 1.3.1)
+project(Paimbnails VERSION 1.3.2)
 
 # Allow Clang on Windows runners where MSVC STL is newer than the installed LLVM Clang.
 if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -84,6 +84,9 @@ if (libyuv_ADDED)
         target_compile_options(yuv PRIVATE /w)
     else()
         target_compile_options(yuv PRIVATE -w)
+    endif()
+    if (ANDROID AND ANDROID_ABI STREQUAL "armeabi-v7a")
+        target_compile_options(yuv PRIVATE -mfpu=neon)
     endif()
 
     # per-file arm64 features match upstream; thinlto emits this asm at link time.
@@ -251,6 +254,7 @@ if (WIN32)
         d3d11.lib
         dxgi.lib
         ole32.lib
+        wlanapi.lib
         shell32.lib
         ws2_32.lib
         winmm.lib
@@ -268,7 +272,17 @@ elseif (ANDROID)
         log
     )
     # aaudio requires api level 26+; skip it on older targets (e.g. armv7 api 23)
-    if (ANDROID_NATIVE_API_LEVEL GREATER_EQUAL 26)
+    set(_paimon_android_api "${ANDROID_PLATFORM_LEVEL}")
+    if (NOT _paimon_android_api)
+        set(_paimon_android_api "${ANDROID_NATIVE_API_LEVEL}")
+    endif()
+    if (NOT _paimon_android_api)
+        set(_paimon_android_api "${CMAKE_ANDROID_API}")
+    endif()
+    if (NOT _paimon_android_api AND ANDROID_PLATFORM MATCHES "([0-9]+)$")
+        set(_paimon_android_api "${CMAKE_MATCH_1}")
+    endif()
+    if (_paimon_android_api AND _paimon_android_api GREATER_EQUAL 26)
         target_link_libraries(${PROJECT_NAME} aaudio)
     endif()
 elseif (APPLE)
@@ -277,6 +291,7 @@ elseif (APPLE)
         SKIP_PRECOMPILE_HEADERS ON
     )
     target_link_libraries(${PROJECT_NAME}
+        "-framework Foundation"
         "-framework VideoToolbox"
         "-framework AVFoundation"
         "-framework CoreVideo"
@@ -284,12 +299,21 @@ elseif (APPLE)
         "-framework CoreFoundation"
         "-framework CoreGraphics"
         "-framework AudioToolbox"
+        "-framework CoreAudio"
+        "-framework SystemConfiguration"
         "-framework Metal"
     )
     if (IOS)
-        target_link_libraries(${PROJECT_NAME} "-framework UIKit")
+        target_link_libraries(${PROJECT_NAME}
+            "-framework UIKit"
+            "-framework OpenGLES"
+        )
     else()
-        target_link_libraries(${PROJECT_NAME} "-framework Cocoa")
+        target_link_libraries(${PROJECT_NAME}
+            "-framework Cocoa"
+            "-framework IOKit"
+            "-framework OpenGL"
+        )
     endif()
 endif()
 

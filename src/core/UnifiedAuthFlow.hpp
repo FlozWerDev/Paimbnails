@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../utils/Localization.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -22,6 +24,7 @@ struct SessionRoles {
     bool authenticated = false;
     bool isAdmin = false;
     bool isModerator = false;
+    bool isDev = false;
     bool isVip = false;
     bool isHelper = false;
     bool isIdea = false;
@@ -29,6 +32,7 @@ struct SessionRoles {
     std::vector<std::string> permissions;
 
     bool hasModAccess() const { return authenticated && (isModerator || isAdmin); }
+    bool hasDevAccess() const { return authenticated && (isDev || isAdmin); }
     bool hasPermission(std::string_view permission) const {
         if (!authenticated) return false;
         return std::find(permissions.begin(), permissions.end(), permission) != permissions.end();
@@ -55,6 +59,7 @@ struct LoginCompletion {
     SessionRoles roles;
     std::string error;
     bool retryable = false;
+    std::string webLinkCode;
 };
 
 struct LoginActions {
@@ -72,6 +77,7 @@ struct LoginActions {
     std::function<void(int commentID)> rememberComment;
     std::function<void()> onLoggedIn;
     std::function<void(std::function<void()>)> schedule;
+    std::function<void(std::string const&)> storeWebLinkCode;
 };
 
 // Pure state machine for unified Paimbnails login (Automatic 1-click + Manual).
@@ -81,7 +87,10 @@ public:
     UnifiedAuthFlow(AuthIdentity identity, LoginActions actions, int pendingComment = 0)
         : m_identity(std::move(identity)), m_actions(std::move(actions)), m_commentID(pendingComment) {
         if (pendingComment > 0) {
-            m_status = "Quedo un comentario temporal. Puedes reintentar su borrado.";
+            m_status = paimon::loc::tx(
+                "Quedo un comentario temporal. Puedes reintentar su borrado.",
+                "A temporary comment remains. You can retry deleting it."
+            );
         }
     }
 
@@ -144,7 +153,10 @@ public:
     void start(LoginMode mode) {
         if (busy() || m_commentID > 0) return;
         if (!m_actions.isCurrentAccount || !m_actions.isCurrentAccount()) {
-            fail("La cuenta de GD cambio. Abre otra vez el panel de sesion.");
+            fail(paimon::loc::tx(
+                "La cuenta de GD cambio. Abre otra vez el panel de sesion.",
+                "GD account changed. Reopen the session panel."
+            ));
             return;
         }
         m_mode = mode;
@@ -156,7 +168,10 @@ public:
         m_code.clear();
         m_challengeToken.clear();
         m_stage = LoginStage::Preparing;
-        m_status = "Generando desafio seguro para tu cuenta...";
+        m_status = paimon::loc::tx(
+            "Generando desafio seguro para tu cuenta...",
+            "Generating secure challenge for your account..."
+        );
         m_networkPending = true;
 
         auto const generation = m_generation;
@@ -167,14 +182,17 @@ public:
                 return;
             }
             if (!self->m_actions.isCurrentAccount || !self->m_actions.isCurrentAccount()) {
-                self->fail("La cuenta de GD cambio.");
+                self->fail(paimon::loc::tx("La cuenta de GD cambio.", "GD account changed."));
                 return;
             }
             if (!challenge.ok || !sameIdentity(self->m_identity, challenge.identity) ||
                 challenge.challengeToken.empty() || challenge.challengeToken.size() > 2048 ||
                 !validProfileCode(challenge.profileCode)) {
                 self->fail(challenge.error.empty()
-                    ? "El servidor no devolvio un desafio valido para tu cuenta."
+                    ? paimon::loc::tx(
+                        "El servidor no devolvio un desafio valido para tu cuenta.",
+                        "The server did not return a valid challenge for your account."
+                    )
                     : challenge.error);
                 return;
             }
@@ -182,17 +200,26 @@ public:
             self->m_code = std::move(challenge.profileCode);
             if (self->m_mode == LoginMode::Manual) {
                 self->m_stage = LoginStage::Waiting;
-                self->m_status = "Copia el codigo, publicalo en tu perfil de GD y pulsa Confirmar.";
+                self->m_status = paimon::loc::tx(
+                    "Copia el codigo, publicalo en tu perfil de GD y pulsa Confirmar.",
+                    "Copy the code, post it on your GD profile, and press Confirm."
+                );
                 return;
             }
             self->m_stage = LoginStage::Publishing;
-            self->m_status = "Publicando comentario temporal en tu perfil de GD...";
+            self->m_status = paimon::loc::tx(
+                "Publicando comentario temporal en tu perfil de GD...",
+                "Posting temporary comment to your GD profile..."
+            );
             self->m_networkPending = true;
             self->m_actions.publishComment(self->m_code, [self, generation](bool ok, int id, std::string error) {
                 self->m_networkPending = false;
                 if (!ok || id <= 0) {
                     self->fail(error.empty()
-                        ? "GD no confirmo la publicacion. Revisa tu perfil o usa el modo manual."
+                        ? paimon::loc::tx(
+                            "GD no confirmo la publicacion. Revisa tu perfil o usa el modo manual.",
+                            "GD did not confirm the post. Check your profile or use manual mode."
+                        )
                         : error);
                     return;
                 }
@@ -211,11 +238,17 @@ public:
     void confirm() {
         if (m_stage != LoginStage::Waiting || m_cancelled || m_challengeToken.empty()) return;
         if (!m_actions.isCurrentAccount || !m_actions.isCurrentAccount()) {
-            fail("La cuenta de GD cambio. No se guardo otra sesion.");
+            fail(paimon::loc::tx(
+                "La cuenta de GD cambio. No se guardo otra sesion.",
+                "GD account changed. Another session was not saved."
+            ));
             return;
         }
         m_stage = LoginStage::Completing;
-        m_status = "Verificando tu comentario y permisos en el servidor...";
+        m_status = paimon::loc::tx(
+            "Verificando tu comentario y permisos en el servidor...",
+            "Verifying your comment and permissions on the server..."
+        );
         ++m_attempts;
         m_networkPending = true;
 
@@ -228,13 +261,19 @@ public:
                 return;
             }
             if (!self->m_actions.isCurrentAccount || !self->m_actions.isCurrentAccount()) {
-                self->fail("La cuenta de GD cambio. No se guardo otra sesion.");
+                self->fail(paimon::loc::tx(
+                    "La cuenta de GD cambio. No se guardo otra sesion.",
+                    "GD account changed. Another session was not saved."
+                ));
                 return;
             }
             if (result.ok) {
                 if (!sameIdentity(self->m_identity, result.identity) ||
                     !validSessionToken(result.sessionToken, self->m_identity.accountID)) {
-                    self->fail("La respuesta de sesion no corresponde a tu cuenta.");
+                    self->fail(paimon::loc::tx(
+                        "La respuesta de sesion no corresponde a tu cuenta.",
+                        "The session response does not match your account."
+                    ));
                     return;
                 }
                 result.roles.authenticated = true;
@@ -242,6 +281,9 @@ public:
                 self->m_challengeToken.clear();
                 if (self->m_actions.storeSession) {
                     self->m_actions.storeSession(result.sessionToken, result.identity, result.expiresAt, result.roles);
+                }
+                if (self->m_actions.storeWebLinkCode) {
+                    self->m_actions.storeWebLinkCode(result.webLinkCode);
                 }
                 self->m_loggedIn = true;
                 if (self->m_actions.onLoggedIn) self->m_actions.onLoggedIn();
@@ -254,13 +296,22 @@ public:
                 self->m_status = !result.error.empty()
                     ? result.error
                     : (result.pending
-                        ? std::string("El comentario aun no aparece en tu perfil de GD...")
-                        : std::string("Servidores de GD ocupados. Reintenta en unos segundos."));
+                        ? std::string(paimon::loc::tx(
+                            "El comentario aun no aparece en tu perfil de GD...",
+                            "The comment does not appear on your GD profile yet..."
+                        ))
+                        : std::string(paimon::loc::tx(
+                            "Servidores de GD ocupados. Reintenta en unos segundos.",
+                            "GD servers are busy. Retry in a few seconds."
+                        )));
                 if (self->m_mode == LoginMode::Manual) return;
                 int const maxAttempts = result.pending ? 24 : 3;
                 if (self->m_attempts < maxAttempts && self->m_actions.schedule) {
                     if (result.retryable && !result.pending) {
-                        self->m_status = "Servidores de GD ocupados, reintentando ("
+                        self->m_status = std::string(paimon::loc::tx(
+                                "Servidores de GD ocupados, reintentando (",
+                                "GD servers busy, retrying ("
+                            ))
                             + std::to_string(self->m_attempts) + "/3)...";
                     }
                     self->m_actions.schedule([self, generation] {
@@ -270,7 +321,10 @@ public:
                 }
             }
             self->fail(result.error.empty()
-                ? "No se pudo completar el inicio de sesion. Prueba el modo manual."
+                ? paimon::loc::tx(
+                    "No se pudo completar el inicio de sesion. Prueba el modo manual.",
+                    "Could not complete login. Try manual mode."
+                )
                 : result.error);
         });
     }
@@ -283,12 +337,18 @@ public:
         }
         if (!m_actions.isCurrentAccount || !m_actions.isCurrentAccount()) {
             m_stage = LoginStage::Finished;
-            m_status = "Vuelve a la cuenta original para borrar su comentario temporal.";
+            m_status = paimon::loc::tx(
+                "Vuelve a la cuenta original para borrar su comentario temporal.",
+                "Switch back to the original account to delete its temporary comment."
+            );
             return;
         }
         m_cleanupBusy = true;
         m_stage = LoginStage::Cleaning;
-        m_status = "Borrando el comentario temporal de verificacion...";
+        m_status = paimon::loc::tx(
+            "Borrando el comentario temporal de verificacion...",
+            "Deleting temporary verification comment..."
+        );
         m_actions.deleteComment(m_commentID, [self = shared_from_this()](bool ok, std::string error) {
             self->m_cleanupBusy = false;
             if (ok) {
@@ -297,9 +357,12 @@ public:
                 self->finish();
             } else {
                 self->m_stage = LoginStage::Finished;
-                self->m_status = (self->m_loggedIn ? "Sesion iniciada. " : "")
+                self->m_status = (self->m_loggedIn ? std::string(paimon::loc::tx("Sesion iniciada. ", "Logged in. ")) : std::string())
                     + (error.empty()
-                        ? std::string("No se pudo borrar el comentario; reintenta o borralo desde tu perfil.")
+                        ? std::string(paimon::loc::tx(
+                            "No se pudo borrar el comentario; reintenta o borralo desde tu perfil.",
+                            "Could not delete the comment; retry or delete it from your profile."
+                        ))
                         : error);
             }
         });
@@ -332,12 +395,20 @@ private:
         m_stage = LoginStage::Finished;
         if (m_loggedIn) {
             m_status = m_mode == LoginMode::Manual
-                ? "Sesion iniciada con tus permisos. Ya puedes borrar el codigo de tu perfil."
-                : "Sesion iniciada con tus permisos. Comentario temporal eliminado.";
+                ? paimon::loc::tx(
+                    "Sesion iniciada con tus permisos. Ya puedes borrar el codigo de tu perfil.",
+                    "Logged in with your permissions. You can now delete the code from your profile."
+                )
+                : paimon::loc::tx(
+                    "Sesion iniciada con tus permisos. Comentario temporal eliminado.",
+                    "Logged in with your permissions. Temporary comment deleted."
+                );
         } else if (m_cancelled) {
-            m_status = "Inicio de sesion cancelado.";
+            m_status = paimon::loc::tx("Inicio de sesion cancelado.", "Login cancelled.");
         } else {
-            m_status = m_error.empty() ? "Comentario temporal eliminado." : m_error;
+            m_status = m_error.empty()
+                ? paimon::loc::tx("Comentario temporal eliminado.", "Temporary comment deleted.")
+                : m_error;
         }
     }
 
@@ -345,7 +416,10 @@ private:
     LoginActions m_actions;
     LoginMode m_mode = LoginMode::Manual;
     LoginStage m_stage = LoginStage::Idle;
-    std::string m_status = "Inicia sesion en 1 clic (Automatico) o modo Manual.";
+    std::string m_status = paimon::loc::tx(
+        "Inicia sesion en 1 clic (Automatico) o modo Manual.",
+        "Log in with 1 click (Automatic) or Manual mode."
+    );
     std::string m_code;
     std::string m_challengeToken;
     std::string m_error;

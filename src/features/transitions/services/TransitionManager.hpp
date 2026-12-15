@@ -14,6 +14,7 @@ public:
 
     void loadConfig();
     void saveConfig();
+    void onGLContextReload();
 
     TransitionConfig getGlobalConfig() const { return m_globalConfig; }
     void setGlobalConfig(TransitionConfig const& cfg);

@@ -4,7 +4,9 @@
 #include "QuickHubManager.hpp"
 #include "../ui/QuickButtonPopup.hpp"
 #include "../../button-skins/ButtonSkinEntry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
@@ -29,6 +31,8 @@ using namespace geode::prelude;
 
 namespace paimon::quickhub {
 namespace {
+
+using paimon::loc::tx;
 
 std::string classNameOf(CCObject* obj) {
     if (!obj) return {};
@@ -457,9 +461,8 @@ CCMenuItem* locateButton(CustomQuickButton const& def) {
     auto* scene = director ? director->getRunningScene() : nullptr;
     if (!scene) return nullptr;
 
-    // leaked on purpose: the weakrefs keep the last scene's items in geode's pool;
-    // destroying them statically would free sprites after the gl context is gone.
-    static auto& s_resolved = *new std::unordered_map<std::string, WeakRef<CCMenuItem>>();
+    // Heap-leaked SafeNodeHandle cache avoids Geode WeakRefPool and static teardown issues.
+    static auto& s_resolved = *new std::unordered_map<std::string, paimon::SafeNodeHandle<CCMenuItem>>();
     static CCScene* s_resolvedScene = nullptr;
     if (scene != s_resolvedScene) {
         s_resolved.clear();
@@ -576,8 +579,9 @@ private:
         constexpr float kTimeout = 3.f;
         if (m_elapsed >= kTimeout) {
             setTicking(false);
-            std::string message = fmt::format("No encontre \"{}\" en {}.", m_def.name,
-                                              friendlyScreenName(m_def.sceneClass));
+            std::string message = fmt::format(
+                fmt::runtime(tx("No encontre \"{}\" en {}.", "Could not find \"{}\" in {}.")),
+                m_def.name, friendlyScreenName(m_def.sceneClass));
             PaimonNotify::show(message.c_str(), NotificationIcon::Warning);
         }
     }
@@ -596,7 +600,7 @@ std::string humanName(std::string value) {
     // gd ids end in "_001"; noise in a display name.
     if (value.ends_with(" 001")) value.resize(value.size() - 4);
     while (!value.empty() && value.back() == ' ') value.pop_back();
-    if (value.empty()) return "Boton rapido";
+    if (value.empty()) return tx("Boton rapido", "Quick button");
     value[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(value[0])));
     return value;
 }
@@ -749,9 +753,9 @@ bool activateCustomQuickButton(std::string const& id) {
 
     PendingActivation::cancel();
     std::string message = definition->sceneClass.empty()
-        ? fmt::format("\"{}\" no esta en esta pantalla.", definition->name)
-        : fmt::format("\"{}\" vive en {}. Abre esa pantalla.", definition->name,
-                      friendlyScreenName(definition->sceneClass));
+        ? fmt::format(fmt::runtime(tx("\"{}\" no esta en esta pantalla.", "\"{}\" is not on this screen.")), definition->name)
+        : fmt::format(fmt::runtime(tx("\"{}\" vive en {}. Abre esa pantalla.", "\"{}\" lives in {}. Open that screen.")),
+                      definition->name, friendlyScreenName(definition->sceneClass));
     PaimonNotify::show(message.c_str(), NotificationIcon::Warning);
     return true;
 }

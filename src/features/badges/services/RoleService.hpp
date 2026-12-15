@@ -18,6 +18,7 @@ namespace paimon::roles {
 // canonical role identifiers. kept in sync with the server's role keys.
 inline constexpr char const* kAdmin  = "admin";
 inline constexpr char const* kMod    = "mod";
+inline constexpr char const* kDev    = "dev";
 inline constexpr char const* kVip    = "vip";
 inline constexpr char const* kHelper = "helper";
 inline constexpr char const* kIdea   = "idea";
@@ -25,16 +26,18 @@ inline constexpr char const* kIdea   = "idea";
 struct UserRoles {
     bool admin  = false;
     bool mod    = false;
+    bool dev    = false;
     bool vip    = false;
     bool helper = false;
     bool idea   = false;
 
-    bool any() const { return admin || mod || vip || helper || idea; }
+    bool any() const { return admin || mod || dev || vip || helper || idea; }
 
     static UserRoles fromFlags(HttpClient::UserRoleFlags const& f) {
         UserRoles r;
         r.admin  = f.isAdmin;
         r.mod    = f.isMod || f.isAdmin;
+        r.dev    = f.isDev;
         r.vip    = f.isVip;
         r.helper = f.isHelper;
         r.idea   = f.isIdea;
@@ -212,6 +215,7 @@ private:
         if (ok) {
             for (auto const& name : list.admin)  { auto& r = built[name]; r.admin = r.mod = r.vip = true; }
             for (auto const& name : list.mod)    { auto& r = built[name]; r.mod = r.vip = true; }
+            for (auto const& name : list.dev)    built[name].dev = true;
             for (auto const& name : list.vip)    built[name].vip = true;
             for (auto const& name : list.helper) built[name].helper = true;
             for (auto const& name : list.idea)   built[name].idea = true;
@@ -230,8 +234,8 @@ private:
             m_directoryWaiters.clear();
         }
         if (ok) {
-            geode::log::info("[RoleService] role list loaded: {} admin, {} mod, {} vip, {} helper, {} idea",
-                list.admin.size(), list.mod.size(), list.vip.size(), list.helper.size(), list.idea.size());
+            geode::log::info("[RoleService] role list loaded: {} admin, {} mod, {} dev, {} vip, {} helper, {} idea",
+                list.admin.size(), list.mod.size(), list.dev.size(), list.vip.size(), list.helper.size(), list.idea.size());
         } else {
             geode::log::warn("[RoleService] role list unavailable; using per-user checks");
         }

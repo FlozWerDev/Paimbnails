@@ -711,7 +711,7 @@ void MainMenuLayoutManager::captureDefaultsAndApply(CCNode* root) {
     if (!root) return;
 
     auto* pause = typeinfo_cast<PauseLayer*>(root);
-    if (pause && MainMenuLayoutEditor::isActive()) return;
+    if (MainMenuLayoutEditor::isActive()) return;
     bool const arrangedPause = pause && arrangePauseMenu(pause);
     auto const freshPauseDefault = [&](EditableMenuButton const& button) {
         return arrangedPause && button.menu &&
@@ -830,8 +830,7 @@ void MainMenuLayoutManager::applyCustom(CCNode* root) {
     this->ensureLoaded();
     if (!root) return;
 
-    auto* pause = typeinfo_cast<PauseLayer*>(root);
-    if (pause && MainMenuLayoutEditor::isActive()) return;
+    if (MainMenuLayoutEditor::isActive()) return;
 
     auto buttons = this->collectButtons(root);
 

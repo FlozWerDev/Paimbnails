@@ -966,7 +966,7 @@ void DeathEffectManager::tickDurationTrim(float dt) {
             } else if (cap > 0.f && m_previewElapsed >= std::max(0.f, cap - kFadeOutWindow)) {
                 float rem = std::clamp((cap - m_previewElapsed) / kFadeOutWindow, 0.f, 1.f);
                 auto* engine = FMODAudioEngine::sharedEngine();
-                float baseV = volume() * (engine ? engine->getEffectsVolume() : 1.f);
+                float baseV = volume() * (engine ? engine->m_sfxVolume : 1.f);
                 m_previewChannel->setVolume(baseV * rem);
             }
         } else {
@@ -1016,7 +1016,7 @@ bool DeathEffectManager::playDeath(
     auto variation = pitchVariation();
     std::uniform_real_distribution<float> pitchOffset(-variation, variation);
     auto pitch = std::max(0.05f, speed * this->speed() * (1.f + pitchOffset(m_rng)));
-    float const playVol = sourceVolume * volume() * engine->getEffectsVolume();
+    float const playVol = sourceVolume * volume() * engine->m_sfxVolume;
 
     FMOD::Channel* channel = nullptr;
     auto result = engine->m_system->playSound(sound, m_sfxGroup, true, &channel);
@@ -1065,7 +1065,7 @@ bool DeathEffectManager::preview(std::filesystem::path const& path) {
     }
 
     m_previewElapsed = 0.f;
-    if (m_previewChannel->setVolume(volume() * engine->getEffectsVolume()) != FMOD_OK ||
+    if (m_previewChannel->setVolume(volume() * engine->m_sfxVolume) != FMOD_OK ||
         m_previewChannel->setPitch(std::max(0.05f, speed())) != FMOD_OK ||
         m_previewChannel->setPan(pan()) != FMOD_OK ||
         m_previewChannel->setPaused(false) != FMOD_OK) {

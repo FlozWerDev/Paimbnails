@@ -9,7 +9,7 @@ varying vec4 v_fragmentColor;
 varying vec2 v_texCoord;
 uniform sampler2D u_texture; 
 
-// RGBA4444 role mask: r = body, g = detail, b = glow
+// role mask (packed nibbles uploaded as rgba8888): r = body, g = detail, b = glow
 
 uniform sampler2D u_roleMask;
 uniform vec3 u_tonePrimary;
@@ -108,9 +108,15 @@ void main() {
         float vSat = vMax > 0.0 ? (vMax - vMin) / vMax : 0.0;
         body *= 1.0 - smoothstep(0.15, 0.35, vSat);
     }
-    float detailWeight = m.g * u_applyDetail;
-    float glowWeight = m.b * u_glowStrength;
-    if (u_glowReplace > 0.5 && m.b > 0.5 / 15.0) glowWeight = u_glowStrength;
+    // Exact code/user colors (color swatches, meter fills, per-row tints) ride
+    // on gray or white art: a saturated vertex means the on-screen color is
+    // intentional, so keep it instead of replacing the hue for every family.
+    float vMinAll = min(min(vertexRgb.r, vertexRgb.g), vertexRgb.b);
+    float exactColorKeep = 1.0 - smoothstep(0.18, 0.35, vMax - vMinAll);
+    body *= exactColorKeep;
+    float detailWeight = m.g * u_applyDetail * exactColorKeep;
+    float glowWeight = m.b * u_glowStrength * exactColorKeep;
+    if (u_glowReplace > 0.5 && m.b > 0.5 / 15.0) glowWeight = u_glowStrength * exactColorKeep;
     float paintWeight = body + detailWeight + glowWeight;
     if (paintWeight <= 0.0) {
         gl_FragColor = vec4(originalRgb, outAlpha);

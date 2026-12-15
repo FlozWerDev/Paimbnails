@@ -419,8 +419,13 @@ void PaimonMultiSettingsPanel::onCloseFinished() {
         static_cast<float>(paimon::settings::popupblur::fadeDuration()),
         0.0f, 0.6f);
     paimon::popupblur::cleanupWithFade(this, fadeDur);
-    SettingsPanelManager::get().notifyPanelRemoved();
+    SettingsPanelManager::get().notifyPanelRemoved(this);
     this->removeFromParent();
+}
+
+PaimonMultiSettingsPanel::~PaimonMultiSettingsPanel() {
+    if (m_searchInput) paimon::ui::detachGeodeTextInput(m_searchInput);
+    SettingsPanelManager::get().notifyPanelRemoved(this);
 }
 
 void PaimonMultiSettingsPanel::onClose(CCObject*) {
@@ -429,10 +434,11 @@ void PaimonMultiSettingsPanel::onClose(CCObject*) {
 
 void PaimonMultiSettingsPanel::onExit() {
     cancelSearch();
-    paimon::ui::detachGeodeTextInput(m_searchInput);
-    m_searchInput = nullptr;
+    if (m_searchInput) {
+        m_searchInput->unfocus();
+        m_searchInput->detachWithIME();
+    }
     paimon::popupblur::cleanup(this);
-    SettingsPanelManager::get().notifyPanelRemoved();
     CCLayer::onExit();
 }
 

@@ -24,4 +24,5 @@ std::shared_ptr<TransitionMedia> findTransitionMedia(std::string const& path);
 void requestStopTransitionMedia();
 void finishShutdownTransitionMedia(std::chrono::steady_clock::time_point deadline);
 void shutdownTransitionMedia();
+void onGLContextReload();
 } // namespace paimon::transitions

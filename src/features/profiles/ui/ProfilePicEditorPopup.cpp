@@ -9,6 +9,7 @@
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/ShapeStencil.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/ImageLoadHelper.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
 #include "../services/ProfilePicRenderer.hpp"
 #include "../services/ProfileShapes.hpp"
@@ -1982,7 +1983,23 @@ void ProfilePicEditorPopup::rebuildPreview() {
         if (photo.kind == Photo::Kind::Texture) {
             m_previewTexture = photo.texture;
         }
-        imageNode = paimon::profile_pic::createResolvedPhotoNode(photo);
+        if (photo.kind == Photo::Kind::StaticFile) {
+            if (m_previewStaticPath != photo.path || !m_previewStaticTexture) {
+                m_previewStaticPath = photo.path;
+                m_previewStaticTexture = nullptr;
+                auto loaded = ImageLoadHelper::loadStaticImage(
+                    paimon::assets::pathFromUtf8(photo.path), 16);
+                if (loaded.success && loaded.texture) {
+                    m_previewStaticTexture = loaded.texture;
+                    loaded.texture->release();
+                }
+            }
+            if (m_previewStaticTexture) {
+                imageNode = CCSprite::createWithTexture(m_previewStaticTexture);
+            }
+        } else {
+            imageNode = paimon::profile_pic::createResolvedPhotoNode(photo);
+        }
 
         switch (photo.source) {
             case Photo::Source::Custom: statusText = "Custom image"; break;

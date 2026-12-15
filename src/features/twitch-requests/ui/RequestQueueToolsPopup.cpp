@@ -6,6 +6,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/UnicodeLabel.hpp"
 
@@ -21,6 +22,10 @@ namespace ui = paimon::ui;
 
 namespace paimon::twitch {
 
+namespace {
+using paimon::loc::tx;
+}
+
 RequestQueueToolsPopup* RequestQueueToolsPopup::create(bool toolsTab) {
     auto popup = std::make_unique<RequestQueueToolsPopup>();
     if (!popup->init(toolsTab)) return nullptr;
@@ -34,14 +39,18 @@ RequestQueueToolsPopup::~RequestQueueToolsPopup() {
 
 bool RequestQueueToolsPopup::init(bool toolsTab) {
     if (!PaimonPopup::init(400.f, 290.f)) return false;
-    setTitle("Cola y carga manual");
+    setTitle(tx("Cola y carga manual", "Queue & Manual Add"));
     addCorners();
     paimon::markDynamicPopup(this);
-    addInfoButton("Cola y carga manual",
-        "<cg>Agregar:</c> mete un nivel manual con ID, descripcion y video opcionales "
+    addInfoButton(tx("Cola y carga manual", "Queue & Manual Add"),
+        tx("<cg>Agregar:</c> mete un nivel manual con ID, descripcion y video opcionales "
         "en la cola que elijas. Funciona incluso con los chats en pausa.\n\n"
         "<cj>Herramientas:</c> abre todos los niveles pendientes directamente en el buscador "
-        "nativo de GD, mezcla la cola, copia IDs o limpia los ya revisados.");
+        "nativo de GD, mezcla la cola, copia IDs o limpia los ya revisados.",
+        "<cg>Add:</c> manually insert a level with optional ID, description, and video "
+        "into any queue. Works even while chats are paused.\n\n"
+        "<cj>Tools:</c> open all pending levels directly in GD's native search, "
+        "shuffle the queue, copy IDs, or clear reviewed requests."));
 
     auto& manager = TwitchRequestManager::get();
     m_queue = manager.selectedQueue();
@@ -53,7 +62,7 @@ bool RequestQueueToolsPopup::init(bool toolsTab) {
     float const inner = content.width - 32.f;
 
     m_tab = toolsTab ? 1 : 0;
-    auto* tabs = kit::makeTabBar(inner, {"Agregar nivel", "Herramientas"}, m_tab, [this](int idx) {
+    auto* tabs = kit::makeTabBar(inner, {tx("Agregar nivel", "Add level"), tx("Herramientas", "Tools")}, m_tab, [this](int idx) {
         selectTab(idx);
     });
     if (tabs) {
@@ -61,14 +70,16 @@ bool RequestQueueToolsPopup::init(bool toolsTab) {
         m_mainLayer->addChild(tabs, 5);
     }
 
-    auto* queueTitle = ui::makeLabel(
-        m_queue.empty() ? "Vista: Todas las colas" : ("Cola activa: " + m_queue).c_str(),
-        inner, 0.36f, ui::palette::gold);
+    auto const queueTitleText = m_queue.empty()
+        ? std::string(tx("Vista: Todas las colas", "View: All queues"))
+        : (std::string(tx("Cola activa: ", "Active queue: ")) + m_queue);
+    auto* queueTitle = ui::makeLabel(queueTitleText.c_str(), inner, 0.36f, ui::palette::gold);
     queueTitle->setPosition({center, content.height - 76.f});
     m_mainLayer->addChild(queueTitle);
 
     m_status = CCLabelBMFont::create(
-        toolsTab ? "Acciones sobre la vista actual" : "Acepta pedidos manuales aunque el chat este pausado",
+        toolsTab ? tx("Acciones sobre la vista actual", "Actions for the current view")
+                 : tx("Acepta pedidos manuales aunque el chat este pausado", "Accepts manual requests even when chat is paused"),
         "chatFont.fnt");
     m_status->setColor(ui::palette::muted);
     m_status->limitLabelWidth(inner, 0.44f, 0.22f);
@@ -96,8 +107,8 @@ void RequestQueueToolsPopup::buildAddTab(CCSize content) {
         m_addTab->addChild(lbl);
     };
 
-    addLbl("ID del nivel + nota o link opcional", content.height - 98.f);
-    m_requestInput = TextInput::create(inner, "123456 nivel divertido https://...", "chatFont.fnt");
+    addLbl(tx("ID del nivel + nota o link opcional", "Level ID + optional note or link"), content.height - 98.f);
+    m_requestInput = TextInput::create(inner, tx("123456 nivel divertido https://...", "123456 fun level https://..."), "chatFont.fnt");
     if (m_requestInput) {
         ui::enableUnicodeTextInput(m_requestInput, CommonFilter::Text);
         m_requestInput->setMaxCharCount(1400);
@@ -105,7 +116,7 @@ void RequestQueueToolsPopup::buildAddTab(CCSize content) {
         m_addTab->addChild(m_requestInput);
     }
 
-    addLbl("Quien lo pide (opcional)", content.height - 144.f);
+    addLbl(tx("Quien lo pide (opcional)", "Requester (optional)"), content.height - 144.f);
     m_requesterInput = TextInput::create(inner, "Streamer", "chatFont.fnt");
     if (m_requesterInput) {
         ui::enableUnicodeTextInput(m_requesterInput, CommonFilter::Text);
@@ -123,7 +134,7 @@ void RequestQueueToolsPopup::buildAddTab(CCSize content) {
     }
     if (auto* targetRow = kit::makeSelectRow(
             inner,
-            "Cola destino",
+            tx("Cola destino", "Target queue"),
             "",
             m_queueOptions,
             selIdx,
@@ -140,7 +151,7 @@ void RequestQueueToolsPopup::buildAddTab(CCSize content) {
     m_addMenu->setTouchPriority(CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2);
     m_addTab->addChild(m_addMenu, 5);
 
-    if (auto* addBtn = ui::makeButton("Agregar a la cola", [this] { addManualRequest(); },
+    if (auto* addBtn = ui::makeButton(tx("Agregar a la cola", "Add to queue"), [this] { addManualRequest(); },
             ui::Btn::Green, 210.f, 0.72f)) {
         addBtn->setPosition({center, 44.f});
         m_addMenu->addChild(addBtn);
@@ -171,15 +182,15 @@ void RequestQueueToolsPopup::buildToolsTab(CCSize content) {
         }
     };
 
-    place("Abrir pendientes en GD", center, 168.f, inner - 24.f, ui::Btn::Green,
+    place(tx("Abrir pendientes en GD", "Open pending in GD"), center, 168.f, inner - 24.f, ui::Btn::Green,
         [this] { openPendingInGD(); });
-    place("Mezclar pendientes", center - 86.f, 126.f, 164.f, ui::Btn::Cyan,
+    place(tx("Mezclar pendientes", "Shuffle pending"), center - 86.f, 126.f, 164.f, ui::Btn::Cyan,
         [this] { shufflePending(); });
-    place("Copiar IDs pendientes", center + 86.f, 126.f, 164.f, ui::Btn::Cyan,
+    place(tx("Copiar IDs pendientes", "Copy pending IDs"), center + 86.f, 126.f, 164.f, ui::Btn::Cyan,
         [this] { copyPendingIDs(); });
-    place("Limpiar revisados", center - 86.f, 76.f, 164.f, ui::Btn::Gray,
+    place(tx("Limpiar revisados", "Clear reviewed"), center - 86.f, 76.f, 164.f, ui::Btn::Gray,
         [this] { confirmRemoveReviewed(); });
-    place("Vaciar cola", center + 86.f, 76.f, 164.f, ui::Btn::Red,
+    place(tx("Vaciar cola", "Clear queue"), center + 86.f, 76.f, 164.f, ui::Btn::Red,
         [this] { confirmClearQueue(); });
 }
 
@@ -195,7 +206,7 @@ void RequestQueueToolsPopup::selectTab(int tab) {
 
 bool RequestQueueToolsPopup::queueStillSelected() const {
     if (TwitchRequestManager::get().selectedQueue() == m_queue) return true;
-    PaimonNotify::show("La cola cambio; vuelve a abrir Herramientas", NotificationIcon::Info);
+    PaimonNotify::show(tx("La cola cambio; vuelve a abrir Herramientas", "Queue changed; reopen Tools"), NotificationIcon::Info);
     return false;
 }
 
@@ -212,20 +223,20 @@ void RequestQueueToolsPopup::addManualRequest() {
         m_requestInput->getString(), m_requesterInput->getString(), m_targetQueue);
     if (error.empty()) {
         m_requestInput->setString("");
-        showStatus("Nivel agregado a " + m_targetQueue, true);
+        showStatus(std::string(tx("Nivel agregado a ", "Level added to ")) + m_targetQueue, true);
         return;
     }
-    if (error == "duplicate") showStatus("Ese nivel ya esta en " + m_targetQueue, false);
-    else if (error == "full") showStatus("Cola llena; limpia los revisados para liberar espacio", false);
-    else if (error == "filtered") showStatus("El nivel no pasa los filtros actuales", false);
-    else if (error == "blocked") showStatus("Ese nivel o usuario esta en la lista de bloqueados", false);
-    else showStatus("Escribe una ID valida al inicio (ejemplo: 123456)", false);
+    if (error == "duplicate") showStatus(std::string(tx("Ese nivel ya esta en ", "That level is already in ")) + m_targetQueue, false);
+    else if (error == "full") showStatus(tx("Cola llena; limpia los revisados para liberar espacio", "Queue full; clear reviewed requests to free space"), false);
+    else if (error == "filtered") showStatus(tx("El nivel no pasa los filtros actuales", "Level does not pass current filters"), false);
+    else if (error == "blocked") showStatus(tx("Ese nivel o usuario esta en la lista de bloqueados", "That level or user is on the blocklist"), false);
+    else showStatus(tx("Escribe una ID valida al inicio (ejemplo: 123456)", "Enter a valid ID first (example: 123456)"), false);
 }
 
 void RequestQueueToolsPopup::openPendingInGD() {
     auto const ids = TwitchRequestManager::get().pendingLevelIDs();
     if (ids.empty()) {
-        showStatus("No hay niveles pendientes para abrir", false);
+        showStatus(tx("No hay niveles pendientes para abrir", "No pending levels to open"), false);
         return;
     }
     std::string idList;
@@ -241,24 +252,24 @@ void RequestQueueToolsPopup::openPendingInGD() {
             return;
         }
     }
-    showStatus("No se pudo abrir la lista en GD", false);
+    showStatus(tx("No se pudo abrir la lista en GD", "Could not open list in GD"), false);
 }
 
 void RequestQueueToolsPopup::shufflePending() {
     if (!queueStillSelected()) return;
     size_t const count = TwitchRequestManager::get().shufflePending();
     if (count < 2) {
-        showStatus("Necesitas al menos 2 pedidos pendientes sin fijar", false);
+        showStatus(tx("Necesitas al menos 2 pedidos pendientes sin fijar", "Need at least 2 unpinned pending requests"), false);
         return;
     }
-    showStatus(fmt::format("{} pedidos pendientes mezclados", count), true);
+    showStatus(fmt::format(fmt::runtime(tx("{} pedidos pendientes mezclados", "Shuffled {} pending requests")), count), true);
 }
 
 void RequestQueueToolsPopup::copyPendingIDs() {
     if (!queueStillSelected()) return;
     auto const ids = TwitchRequestManager::get().pendingLevelIDs();
     if (ids.empty()) {
-        showStatus("No hay IDs pendientes en esta cola", false);
+        showStatus(tx("No hay IDs pendientes en esta cola", "No pending IDs in this queue"), false);
         return;
     }
     std::string text;
@@ -267,29 +278,32 @@ void RequestQueueToolsPopup::copyPendingIDs() {
         text += std::to_string(id);
     }
     if (!geode::utils::clipboard::write(text)) {
-        showStatus("No se pudieron copiar los IDs", false);
+        showStatus(tx("No se pudieron copiar los IDs", "Could not copy IDs"), false);
         return;
     }
-    showStatus(fmt::format("{} IDs pendientes copiados", ids.size()), true);
+    showStatus(fmt::format(fmt::runtime(tx("{} IDs pendientes copiados", "Copied {} pending IDs")), ids.size()), true);
 }
 
 void RequestQueueToolsPopup::confirmRemoveReviewed() {
     if (!queueStillSelected()) return;
     auto const count = TwitchRequestManager::get().reviewedCount();
     if (count == 0) {
-        showStatus("No hay requests revisados para limpiar", false);
+        showStatus(tx("No hay requests revisados para limpiar", "No reviewed requests to clear"), false);
         return;
     }
     Ref<RequestQueueToolsPopup> self = this;
     auto* popup = geode::createQuickPopup(
-        "Limpiar revisados",
-        fmt::format("Eliminar <cy>{}</c> requests revisados de <cy>{}</c>?\n"
-                    "Los pendientes se conservan.", count, m_queue.empty() ? "todas las colas" : m_queue),
-        "Cancelar", "Limpiar",
+        tx("Limpiar revisados", "Clear reviewed"),
+        fmt::format(fmt::runtime(tx("Eliminar <cy>{}</c> requests revisados de <cy>{}</c>?\n"
+                    "Los pendientes se conservan.",
+                    "Delete <cy>{}</c> reviewed requests from <cy>{}</c>?\n"
+                    "Pending ones are kept.")),
+            count, m_queue.empty() ? std::string(tx("todas las colas", "all queues")) : m_queue),
+        tx("Cancelar", "Cancel"), tx("Limpiar", "Clear"),
         [self](auto*, bool confirmed) {
             if (!confirmed || !self->getParent() || !self->queueStillSelected()) return;
             auto const removed = TwitchRequestManager::get().removeReviewed();
-            self->showStatus(fmt::format("{} requests revisados eliminados", removed), true);
+            self->showStatus(fmt::format(fmt::runtime(tx("{} requests revisados eliminados", "Removed {} reviewed requests")), removed), true);
         },
         false
     );
@@ -299,19 +313,20 @@ void RequestQueueToolsPopup::confirmRemoveReviewed() {
 void RequestQueueToolsPopup::confirmClearQueue() {
     if (!queueStillSelected()) return;
     if (TwitchRequestManager::get().selectedRequestCount() == 0) {
-        showStatus("La cola ya esta vacia", false);
+        showStatus(tx("La cola ya esta vacia", "The queue is already empty"), false);
         return;
     }
     Ref<RequestQueueToolsPopup> self = this;
     auto* popup = geode::createQuickPopup(
-        "Vaciar requests",
-        m_queue.empty() ? "Eliminar <cr>todos</c> los niveles de todas las colas?"
-            : fmt::format("Eliminar los niveles de la cola <cy>{}</c>?", m_queue),
-        "Cancelar", "Vaciar",
+        tx("Vaciar requests", "Clear requests"),
+        m_queue.empty()
+            ? std::string(tx("Eliminar <cr>todos</c> los niveles de todas las colas?", "Delete <cr>all</c> levels from all queues?"))
+            : fmt::format(fmt::runtime(tx("Eliminar los niveles de la cola <cy>{}</c>?", "Delete all levels from queue <cy>{}</c>?")), m_queue),
+        tx("Cancelar", "Cancel"), tx("Vaciar", "Clear"),
         [self](auto*, bool confirmed) {
             if (!confirmed || !self->getParent() || !self->queueStillSelected()) return;
             TwitchRequestManager::get().clear();
-            self->showStatus("Cola vaciada", true);
+            self->showStatus(tx("Cola vaciada", "Queue cleared"), true);
         },
         false
     );

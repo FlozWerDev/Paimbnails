@@ -9,6 +9,7 @@
 #include <chrono>
 #include <initializer_list>
 #include <limits>
+#include <cmath>
 #include <mutex>
 #include <objbase.h>
 #include "../../utils/JoinWithWarning.hpp"
@@ -622,7 +623,18 @@ void DecoderMF::stopDecoding() {
     // never waits on an infinite network read; corrupt files fail fast in
     // the loop. seh covers force-close after mf unload (see flushReaderSafely:
     // __try cannot live here because shared_ptr<State> requires unwinding).
-    flushReaderSafely(st->m_reader);
+    // Keep a COM reference while flushing: the worker may swap m_reader in
+    // fallbackToSoftwareDecode() on another thread.
+    IMFSourceReader* reader = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(st->m_readerMutex);
+        reader = st->m_reader;
+        if (reader) reader->AddRef();
+    }
+    if (reader) {
+        flushReaderSafely(reader);
+        reader->Release();
+    }
 
     if (m_thread.joinable()) {
         paimon::joinOrDetachWithWarning(m_thread, std::chrono::milliseconds(25), "DecoderMF", [&] {
@@ -706,6 +718,10 @@ void DecoderMF::State::decodeLoop() {
             lastPts = pts;
         } else if (lastPts >= 0.0) {
             pts = lastPts + 1.0 / 30.0;
+            lastPts = pts;
+        }
+        if (!std::isfinite(pts)) {
+            pts = lastPts >= 0.0 ? lastPts + 1.0 / 30.0 : 0.0;
             lastPts = pts;
         }
         slot->pts = pts;
@@ -825,10 +841,13 @@ bool DecoderMF::State::fallbackToSoftwareDecode(const std::string& path) {
     m_stagingWidth = 0;
     m_stagingHeight = 0;
 
-    if (m_reader) {
-        m_reader->Release();
+    IMFSourceReader* oldReader = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_readerMutex);
+        oldReader = m_reader;
         m_reader = nullptr;
     }
+    if (oldReader) oldReader->Release();
 
     IMFAttributes* attrs = nullptr;
     HRESULT hr = MFCreateAttributes(&attrs, 3);
@@ -853,20 +872,27 @@ bool DecoderMF::State::fallbackToSoftwareDecode(const std::string& path) {
     if (!wPath) { attrs->Release(); return false; }
     MultiByteToWideChar(CP_UTF8, 0, normPath.c_str(), -1, wPath, wLen);
 
-    hr = MFCreateSourceReaderFromURL(wPath, attrs, &m_reader);
+    IMFSourceReader* newReader = nullptr;
+    hr = MFCreateSourceReaderFromURL(wPath, attrs, &newReader);
     delete[] wPath;
     attrs->Release();
 
-    if (FAILED(hr) || !m_reader) {
+    if (FAILED(hr) || !newReader) {
         geode::log::warn("DecoderMF: fallback - MFCreateSourceReaderFromURL failed (hr={})", hr);
         return false;
     }
 
-    if (!setOutputFormat()) {
-        geode::log::warn("DecoderMF: fallback - failed to set output format");
-        return false;
+    {
+        std::lock_guard<std::mutex> lock(m_readerMutex);
+        m_reader = newReader;
+        if (!setOutputFormat()) {
+            geode::log::warn("DecoderMF: fallback - failed to set output format");
+            m_reader->Release();
+            m_reader = nullptr;
+            return false;
+        }
+        refreshLinearStride();
     }
-    refreshLinearStride();
 
     geode::log::info("DecoderMF: successfully switched to software decode");
     return true;
@@ -874,7 +900,7 @@ bool DecoderMF::State::fallbackToSoftwareDecode(const std::string& path) {
 
 void DecoderMF::seekTo(double seconds) {
     auto st = m_state;
-    if (!st || !st->m_reader) return;
+    if (!st) return;
     bool wasDecoding = st->m_decoding.load(std::memory_order_relaxed);
     stopDecoding();
     // an orphan detached by a timed-out stop still owns the reader.
@@ -888,7 +914,14 @@ void DecoderMF::seekTo(double seconds) {
     PROPVARIANT var;
     var.vt = VT_I8;
     var.hVal.QuadPart = static_cast<LONGLONG>(seconds * 10000000.0);
-    st->m_reader->SetCurrentPosition(GUID_NULL, var);
+    {
+        std::lock_guard<std::mutex> lock(st->m_readerMutex);
+        if (!st->m_reader) {
+            PropVariantClear(&var);
+            return;
+        }
+        st->m_reader->SetCurrentPosition(GUID_NULL, var);
+    }
     PropVariantClear(&var);
 
     st->m_finished.store(false, std::memory_order_relaxed);

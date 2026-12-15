@@ -56,7 +56,11 @@ void drainGlErrorsBounded() {
     for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
 }
 
-constexpr double kSampleIntervalSeconds = 0.08;
+#if defined(GEODE_IS_MOBILE)
+constexpr double kSampleIntervalSeconds = 0.25;
+#else
+constexpr double kSampleIntervalSeconds = 0.12;
+#endif
 constexpr std::size_t kMaxCachedTexturePalettes = 64;
 
 CCScene const* findOwningNonTransitionScene(CCNode const* node) {
@@ -566,8 +570,9 @@ void AmbientAnalyzer::maybeSampleFramebuffer(
 
 bool AmbientAnalyzer::analyzeTextureToState(CCTexture2D* texture, AmbientLightState& outState) {
     if (m_broken || !texture || !texture->getName()) return false;
-    if (auto it = m_texturePaletteCache.find(texture); it != m_texturePaletteCache.end()) {
-        outState = it->second;
+    if (auto it = m_texturePaletteCache.find(texture);
+        it != m_texturePaletteCache.end() && it->second.textureName == texture->getName()) {
+        outState = it->second.state;
         return true;
     }
 
@@ -586,12 +591,23 @@ bool AmbientAnalyzer::analyzeTextureToState(CCTexture2D* texture, AmbientLightSt
     if (scissor) glDisable(GL_SCISSOR_TEST);
     GLboolean const stencil = glIsEnabled(GL_STENCIL_TEST);
     if (stencil) glDisable(GL_STENCIL_TEST);
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    GLint prevArrayBuffer = 0;
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevArrayBuffer);
+    GLint prevPackAlign = 4;
+    glGetIntegerv(GL_PACK_ALIGNMENT, &prevPackAlign);
+    GLint prevActiveTexture = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTexture);
+    GLint prevTexture = 0;
 
     glBindFramebuffer(GL_FRAMEBUFFER, m_gridFbo);
     glViewport(0, 0, kGridW, kGridH);
     m_downsampleProgram->use();
     kmMat4 ident;
     kmMat4Identity(&ident);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTexture);
     GLint const mvpLoc = glGetUniformLocation(m_downsampleProgram->getProgram(), "CC_MVPMatrix");
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, ident.mat);
     bindUnit0(texture->getName());
@@ -610,10 +626,15 @@ bool AmbientAnalyzer::analyzeTextureToState(CCTexture2D* texture, AmbientLightSt
 
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, kGridW, kGridH, GL_RGBA, GL_UNSIGNED_BYTE, m_readback.data());
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlign);
 
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
+    glUseProgram(static_cast<GLuint>(prevProgram));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTexture));
+    glActiveTexture(static_cast<GLenum>(prevActiveTexture));
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(prevArrayBuffer));
     if (scissor) glEnable(GL_SCISSOR_TEST);
     if (stencil) glEnable(GL_STENCIL_TEST);
 
@@ -621,7 +642,7 @@ bool AmbientAnalyzer::analyzeTextureToState(CCTexture2D* texture, AmbientLightSt
     if (m_texturePaletteCache.size() >= kMaxCachedTexturePalettes) {
         m_texturePaletteCache.clear();
     }
-    m_texturePaletteCache[texture] = outState;
+    m_texturePaletteCache[texture] = PaletteCacheEntry{texture->getName(), outState};
     return true;
 }
 
@@ -673,10 +694,11 @@ bool AmbientAnalyzer::seedLayerFromTexture(CCLayer* layer, CCTexture2D* texture,
 void AmbientAnalyzer::bindSceneSeeds(CCScene* scene) {
     if (!scene || typeinfo_cast<CCTransitionScene*>(scene) != nullptr) return;
     if (m_pendingLayerSeeds.empty()) return;
-    auto* children = scene->getChildren();
-    if (!children) return;
-    for (auto* child : CCArrayExt<CCNode*>(children)) {
-        auto* layer = typeinfo_cast<CCLayer*>(child);
+    auto* children = scene->m_pChildren;
+    if (!children || !children->data || !children->data->arr || children->data->num == 0) return;
+    auto const count = children->count();
+    for (unsigned int i = 0; i < count; ++i) {
+        auto* layer = typeinfo_cast<CCLayer*>(children->objectAtIndex(i));
         if (!layer) continue;
         auto it = m_pendingLayerSeeds.find(layer);
         if (it == m_pendingLayerSeeds.end()) continue;

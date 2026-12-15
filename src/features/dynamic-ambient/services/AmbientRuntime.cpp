@@ -19,8 +19,13 @@ public:
         if (paimon::isRuntimeShuttingDown()) return;
         if (!AmbientRuntime::get().active()) return;
         AmbientAnalyzer::get().advanceFrame(dt);
+        m_watchAccum += dt;
+        if (m_watchAccum < 0.1f) return;
+        m_watchAccum = 0.f;
         watchPopups();
     }
+private:
+    float m_watchAccum = 0.f;
 };
 
 // Same late priority tier as GlassTicker so popups opened this frame are caught before draw.

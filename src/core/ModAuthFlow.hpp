@@ -23,6 +23,8 @@ void setVerifiedSession(std::string const& username, int accountID, SessionRoles
 // Volatile server-verified role & permission queries (never trust persisted disk flags).
 bool isAuthenticated();
 bool isVerified(bool admin = false);
+bool isVerifiedDev();
+bool canReviewCompatMods();
 bool isVerifiedVip();
 bool isVerifiedHelper();
 bool isVerifiedIdea();
@@ -53,5 +55,6 @@ bool hasVerifiedVoteEligibility(std::string* outReason = nullptr);
 // must never use GD fields as moderation identity.
 std::string verifiedUsername();
 int verifiedAccountID();
+std::string webLinkCode();
 
 } // namespace paimon::modauth

@@ -28,6 +28,7 @@ public:
     using cocos2d::CCLayer::init;
     static void open(std::string const& slotId);
     static IconEditorLayer* create(std::string const& slotId);
+    static void onGLContextReloadAll();
 
 protected:
     enum class Tab : int { Layers = 0, Paint = 1, Shape = 2, Icon = 3 };
@@ -114,6 +115,7 @@ protected:
 
     // `fast` repaints the active zone only (all that changes mid-drag).
     void schedulePreview(bool fast);
+    void handleGLContextReload();
     void kickPreviewJob();
     void applyPreview(std::vector<std::pair<std::string, SlotRender>> rendered,
                       std::string const& activeKey);

@@ -6,11 +6,14 @@
 #include "../../../utils/ShapeStencil.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/AnimatedGIFSprite.hpp"
+#include "../../../utils/AsyncImageLoad.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
 #include <Geode/binding/SimplePlayer.hpp>
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/loader/Mod.hpp>
 #include <filesystem>
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace geode::prelude;
 using namespace cocos2d;
@@ -18,6 +21,16 @@ using namespace cocos2d;
 namespace paimon::profile_pic {
 
 namespace {
+    std::unordered_map<std::string, geode::Ref<cocos2d::CCSprite>>& preloadedPhotoNodes() {
+        static auto* nodes = new std::unordered_map<std::string, geode::Ref<cocos2d::CCSprite>>();
+        return *nodes;
+    }
+
+    std::unordered_set<std::string>& preloadingPhotoPaths() {
+        static auto* paths = new std::unordered_set<std::string>();
+        return *paths;
+    }
+
     bool resolveFileSource(std::string const& path, ResolvedProfilePhoto& out) {
         if (path.empty()) return false;
         std::error_code ec;
@@ -68,6 +81,56 @@ CCNode* createResolvedPhotoNode(ResolvedProfilePhoto const& photo) {
         default:
             return nullptr;
     }
+}
+
+void preloadProfilePhoto(ProfilePicConfig const& config) {
+    if (paimon::isRuntimeShuttingDown()) return;
+    auto photo = resolveProfilePhoto(config);
+    if (photo.path.empty() ||
+        (photo.kind != ResolvedProfilePhoto::Kind::StaticFile &&
+         photo.kind != ResolvedProfilePhoto::Kind::GifFile)) {
+        return;
+    }
+
+    auto const& path = photo.path;
+    auto& ready = preloadedPhotoNodes();
+    auto& pending = preloadingPhotoPaths();
+    if (ready.find(path) != ready.end() || pending.find(path) != pending.end()) return;
+    pending.insert(path);
+
+    if (photo.kind == ResolvedProfilePhoto::Kind::GifFile) {
+        AnimatedGIFSprite::createAsync(path, [path](AnimatedGIFSprite* anim) {
+            preloadingPhotoPaths().erase(path);
+            if (!anim || paimon::isRuntimeShuttingDown()) return;
+            preloadedPhotoNodes()[path] = static_cast<cocos2d::CCSprite*>(anim);
+        });
+        return;
+    }
+
+    paimon::asyncimg::loadStaticSprite(std::filesystem::path(path), 16,
+        [path](cocos2d::CCSprite* sprite) {
+            preloadingPhotoPaths().erase(path);
+            if (!sprite || paimon::isRuntimeShuttingDown()) return;
+            preloadedPhotoNodes()[path] = sprite;
+        });
+}
+
+cocos2d::CCNode* takePreloadedPhotoNode(ResolvedProfilePhoto const& photo) {
+    if (photo.path.empty()) return nullptr;
+    auto& ready = preloadedPhotoNodes();
+    auto it = ready.find(photo.path);
+    if (it == ready.end() || !it->second) return nullptr;
+
+    auto* node = it->second.data();
+    node->retain();
+    ready.erase(it);
+    node->autorelease();
+    return node;
+}
+
+void clearPreloadedProfilePhotos() {
+    preloadedPhotoNodes().clear();
+    preloadingPhotoPaths().clear();
 }
 
 void applyIconAnimation(SimplePlayer* player, int animType, float speed, float amount, float baseScale) {

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#fff8b8"/>
+      <stop offset="0.38" stop-color="#ffd43b"/>
+      <stop offset="0.78" stop-color="#f59f00"/>
+      <stop offset="1.0" stop-color="#c96a00"/>
+    </linearGradient>
+    <linearGradient id="goldBright" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffffff"/>
+      <stop offset="0.3" stop-color="#ffe875"/>
+      <stop offset="1.0" stop-color="#ffad14"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#b8ffff"/>
+      <stop offset="0.35" stop-color="#33e6ff"/>
+      <stop offset="0.85" stop-color="#0099e6"/>
+      <stop offset="1.0" stop-color="#005ea8"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#8cc8ff"/>
+      <stop offset="0.45" stop-color="#2f80ed"/>
+      <stop offset="1.0" stop-color="#144299"/>
+    </linearGradient>
+    <linearGradient id="blurple" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#b4beff"/>
+      <stop offset="0.4" stop-color="#6c7cff"/>
+      <stop offset="1.0" stop-color="#3b47b8"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#c8ff8c"/>
+      <stop offset="0.4" stop-color="#4be33b"/>
+      <stop offset="0.88" stop-color="#18a82e"/>
+      <stop offset="1.0" stop-color="#0b6e1d"/>
+    </linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#f0b8ff"/>
+      <stop offset="0.45" stop-color="#b84dff"/>
+      <stop offset="1.0" stop-color="#6118a8"/>
+    </linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffd1ec"/>
+      <stop offset="0.42" stop-color="#ff5ca8"/>
+      <stop offset="1.0" stop-color="#b81466"/>
+    </linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffb0a3"/>
+      <stop offset="0.42" stop-color="#f03e3e"/>
+      <stop offset="1.0" stop-color="#991119"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffe099"/>
+      <stop offset="0.45" stop-color="#ff881a"/>
+      <stop offset="1.0" stop-color="#b84400"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#d8e3f0"/>
+      <stop offset="1.0" stop-color="#8596ad"/>
+    </linearGradient>
+    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#4a4e69"/>
+      <stop offset="0.55" stop-color="#282b3d"/>
+      <stop offset="1.0" stop-color="#161824"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffe4b5"/>
+      <stop offset="0.45" stop-color="#e3a857"/>
+      <stop offset="1.0" stop-color="#945a20"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="rgba(255,255,255,0.45)"/>
+      <stop offset="1.0" stop-color="rgba(255,255,255,0.0)"/>
+    </linearGradient>
+    <filter id="dropShadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.0"/></filter>
+    <linearGradient id="slate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#6c76a8"/>
+      <stop offset="0.55" stop-color="#424a73"/>
+      <stop offset="1.0" stop-color="#262b47"/>
+    </linearGradient>
+  </defs>
+  <rect x="22" y="22" width="84" height="84" rx="22" fill="url(#slate)" stroke="#120d1d" stroke-width="6"/>
+  <rect x="26.5" y="26.5" width="75" height="75" rx="18" fill="none" stroke="#99a8e8" stroke-opacity="0.45" stroke-width="2"/>
+  <path d="M46 42 V86" stroke="#120d1d" stroke-width="13" stroke-linecap="round"/>
+  <path d="M46 70 C46 56 80 60 80 46" fill="none" stroke="#120d1d" stroke-width="13" stroke-linecap="round"/>
+  <path d="M46 42 V86" stroke="url(#cyan)" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M46 70 C46 56 80 60 80 46" fill="none" stroke="url(#goldBright)" stroke-width="7.5" stroke-linecap="round"/>
+  <circle cx="46" cy="40" r="9" fill="url(#cyan)" stroke="#120d1d" stroke-width="4.2"/>
+  <circle cx="46" cy="86" r="9" fill="url(#cyan)" stroke="#120d1d" stroke-width="4.2"/>
+  <circle cx="80" cy="44" r="9" fill="url(#goldBright)" stroke="#120d1d" stroke-width="4.2"/>
+</svg>

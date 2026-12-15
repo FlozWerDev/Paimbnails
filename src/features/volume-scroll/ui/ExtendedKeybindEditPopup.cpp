@@ -2,6 +2,7 @@
 
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/Geode.hpp>
 
@@ -14,6 +15,7 @@ using paimon::keybinds::MouseButton;
 namespace paimon::volscroll {
 
 namespace {
+    using paimon::loc::tx;
     constexpr float kPopupW = 360.f;
     constexpr float kPopupH = 220.f;
 
@@ -71,11 +73,15 @@ bool ExtendedKeybindEditPopup::init(
     m_onSave = std::move(onSave);
 
     this->setTitle(m_title.c_str());
-    this->addInfoButton("Editar atajo",
-        "Pulsa <cg>Record</c> y luego una tecla, boton del mouse"
-        + std::string(m_allowScroll ? " o <cy>scroll</c>" : "")
-        + " para asignarlo. <cg>Guardar</c> aplica el cambio; "
-        "<cr>Borrar</c> lo deja sin asignar.");
+    this->addInfoButton(
+        tx("Editar atajo", "Edit Keybind"),
+        std::string(tx("Pulsa <cg>Grabar</c> y luego una tecla, boton del mouse",
+                       "Click <cg>Record</c> and then press a key, mouse button"))
+        + (m_allowScroll ? tx(" o <cy>scroll</c>", " or <cy>scroll</c>") : "")
+        + tx(" para asignarlo. <cg>Guardar</c> aplica el cambio; "
+             "<cr>Borrar</c> lo deja sin asignar.",
+             " to bind it. <cg>Save</c> applies the change; "
+             "<cr>Clear</c> leaves it unassigned."));
     m_noElasticity = true;
 
     auto winSize = m_mainLayer->getContentSize();
@@ -85,15 +91,17 @@ bool ExtendedKeybindEditPopup::init(
     inset->setPosition({(winSize.width - insetSize.width) / 2.f, winSize.height / 2.f - 8.f});
     m_mainLayer->addChild(inset);
 
-    m_displayLabel = CCLabelBMFont::create("(none)", "bigFont.fnt");
+    m_displayLabel = CCLabelBMFont::create(tx("(ninguno)", "(none)"), "bigFont.fnt");
     m_displayLabel->setScale(0.6f);
     m_displayLabel->setAnchorPoint({0.5f, 0.5f});
     m_displayLabel->setPosition({winSize.width / 2.f, winSize.height / 2.f + 18.f});
     m_mainLayer->addChild(m_displayLabel);
 
     auto hintText = m_allowScroll
-        ? "Click 'Record' then press a key, mouse button, or scroll"
-        : "Click 'Record' then press a key or mouse button";
+        ? tx("Pulsa 'Grabar' y luego una tecla, boton del mouse o scroll",
+             "Click 'Record' then press a key, mouse button, or scroll")
+        : tx("Pulsa 'Grabar' y luego una tecla o boton del mouse",
+             "Click 'Record' then press a key or mouse button");
     m_hintLabel = paimon::ui::makeText(hintText, winSize.width - 56.f, 0.5f,
         paimon::ui::palette::muted, kCCTextAlignmentCenter);
     m_hintLabel->setAnchorPoint({0.5f, 0.5f});
@@ -103,19 +111,19 @@ bool ExtendedKeybindEditPopup::init(
     auto bottomMenu = CCMenu::create();
     bottomMenu->setContentSize({winSize.width - 30.f, 36.f});
 
-    auto clearSpr = paimon::ui::makeButtonSprite("Clear", paimon::ui::Btn::Red, 0.f, 0.6f);
+    auto clearSpr = paimon::ui::makeButtonSprite(tx("Borrar", "Clear"), paimon::ui::Btn::Red, 0.f, 0.6f);
     auto clearBtn = CCMenuItemSpriteExtra::create(
         clearSpr, this, menu_selector(ExtendedKeybindEditPopup::onClear)
     );
     bottomMenu->addChild(clearBtn);
 
-    auto recordSpr = ButtonSprite::create("Record", "bigFont.fnt", "GJ_button_03.png", 0.6f);
+    auto recordSpr = ButtonSprite::create(tx("Grabar", "Record"), "bigFont.fnt", "GJ_button_03.png", 0.6f);
     m_recordButton = CCMenuItemSpriteExtra::create(
         recordSpr, this, menu_selector(ExtendedKeybindEditPopup::onRecord)
     );
     bottomMenu->addChild(m_recordButton);
 
-    auto saveSpr = paimon::ui::makeButtonSprite("Save", paimon::ui::Btn::Green, 0.f, 0.6f);
+    auto saveSpr = paimon::ui::makeButtonSprite(tx("Guardar", "Save"), paimon::ui::Btn::Green, 0.f, 0.6f);
     auto saveBtn = CCMenuItemSpriteExtra::create(
         saveSpr, this, menu_selector(ExtendedKeybindEditPopup::onSave)
     );
@@ -151,18 +159,20 @@ void ExtendedKeybindEditPopup::refreshDisplay() {
         if (!text.empty()) text += " / ";
         text += m_pendingExtended.toDisplayString();
     }
-    if (text.empty()) text = "(none)";
+    if (text.empty()) text = tx("(ninguno)", "(none)");
 
     m_displayLabel->setString(text.c_str());
     m_displayLabel->limitLabelWidth(kPopupW - 40.f, 0.7f, 0.2f);
 
     if (m_hintLabel) {
         if (m_isRecording) {
-            m_hintLabel->setString("Press a key, click a button, or scroll...");
+            m_hintLabel->setString(tx("Pulsa una tecla, boton o haz scroll...", "Press a key, click a button, or scroll..."));
         } else {
             auto def = m_allowScroll
-                ? "Click 'Record' then press a key, mouse button, or scroll"
-                : "Click 'Record' then press a key or mouse button";
+                ? tx("Pulsa 'Grabar' y luego una tecla, boton del mouse o scroll",
+                     "Click 'Record' then press a key, mouse button, or scroll")
+                : tx("Pulsa 'Grabar' y luego una tecla o boton del mouse",
+                     "Click 'Record' then press a key or mouse button");
             m_hintLabel->setString(def);
         }
     }
@@ -260,7 +270,7 @@ void ExtendedKeybindEditPopup::updateRecordButtonAppearance() {
     if (!m_recordButton) return;
 
     char const* asset = m_isRecording ? "GJ_button_02.png" : "GJ_button_03.png";
-    char const* label = m_isRecording ? "Recording" : "Record";
+    char const* label = m_isRecording ? tx("Grabando", "Recording") : tx("Grabar", "Record");
 
     auto* newSpr = ButtonSprite::create(label, "bigFont.fnt", asset, 0.6f);
     if (!newSpr) return;

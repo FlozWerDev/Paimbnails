@@ -47,14 +47,21 @@ class $modify(PaimonKernelMenuHook, MenuLayer) {
 
     bool init() {
         if (!MenuLayer::init()) return false;
+        // boot reads every .pmod. the loading screen cannot dismiss until init
+        // returns, so the disk walk waits until the menu is on screen.
+        this->scheduleOnce(schedule_selector(PaimonKernelMenuHook::deferredBoot), 0.05f);
+        return true;
+    }
+
+    void deferredBoot(float) {
+        if (paimon::isRuntimeShuttingDown()) return;
         auto& k = paimon::mods::PaimonKernel::get();
-        if (k.isPreviewStageActive()) return true;
+        if (k.isPreviewStageActive()) return;
         k.boot();
         k.onSceneLayerEntered("MenuLayer", this);
         if (k.hasEvent(paimon::mods::EVT_MENU_OPENED)) {
             k.dispatchEvent({paimon::mods::EVT_MENU_OPENED, "", 0.0});
         }
-        return true;
     }
 };
 

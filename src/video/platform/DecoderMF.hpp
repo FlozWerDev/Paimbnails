@@ -79,6 +79,7 @@ private:
         void downscalePlanes(const Frame& src, Frame& dst, int factor);
 
         IMFSourceReader*   m_reader     = nullptr;
+        mutable std::mutex m_readerMutex;
         IMFDXGIDeviceManager* m_dxgiMgr = nullptr;
         ID3D11Device*      m_d3dDevice  = nullptr;
         ID3D11DeviceContext* m_d3dCtx   = nullptr;

@@ -8,7 +8,9 @@
 #include "../persist/IconProjectStore.hpp"
 #include "../persist/IconPaths.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/ThreadTracker.hpp"
+#include <fmt/format.h>
 #include <exception>
 #include <memory>
 #include <utility>
@@ -26,7 +28,9 @@ void runCompile(IconProject project, bool apply,
     auto& store = IconProjectStore::get();
     store.loadIndex();
     if (!store.exists(project.id)) {
-        if (onDone) onDone(Err("El proyecto ya no existe."));
+        if (onDone) onDone(Err(std::string(paimon::loc::tx(
+            "El proyecto ya no existe.",
+            "The project no longer exists."))));
         return;
     }
     auto revision = store.revision(project.id);
@@ -40,7 +44,9 @@ void runCompile(IconProject project, bool apply,
             try {
                 return IconCompiler::compile(project);
             } catch (std::exception const& error) {
-                return Err("No se pudo compilar: {}", error.what());
+                return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+                    "No se pudo compilar: {}",
+                    "Could not compile: {}")), error.what()));
             }
         }();
 
@@ -55,7 +61,9 @@ void runCompile(IconProject project, bool apply,
                 }
                 auto& store = IconProjectStore::get();
                 if (!store.exists(project.id) || store.revision(project.id) != revision) {
-                    if (onDone) onDone(Err("El proyecto cambio durante la compilacion. Vuelve a generarlo."));
+                    if (onDone) onDone(Err(std::string(paimon::loc::tx(
+                        "El proyecto cambio durante la compilacion. Vuelve a generarlo.",
+                        "Project changed during compilation. Build it again."))));
                     return;
                 }
                 auto loaded = store.loadProject(project.id);
@@ -67,7 +75,9 @@ void runCompile(IconProject project, bool apply,
                 auto outputDir = IconPaths::outputDir(project.id);
                 std::error_code publishError;
                 if (!compiled.staging) {
-                    if (onDone) onDone(Err("El compilador no genero una salida valida."));
+                    if (onDone) onDone(Err(std::string(paimon::loc::tx(
+                        "El compilador no genero una salida valida.",
+                        "Compiler did not produce valid output."))));
                     return;
                 }
                 if (!compiled.staging->publishTo(outputDir, publishError)) {
@@ -75,7 +85,9 @@ void runCompile(IconProject project, bool apply,
                         log::warn("[icon-maker] previous output preserved at {} after publication failed",
                             paimon::paths::toUtf8(compiled.staging->backupPath()));
                     }
-                    if (onDone) onDone(Err("No se pudo publicar el icono: {}", publishError.message()));
+                    if (onDone) onDone(Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+                        "No se pudo publicar el icono: {}",
+                        "Could not publish icon: {}")), publishError.message())));
                     return;
                 }
                 auto current = loaded.unwrap();
@@ -102,7 +114,8 @@ void runCompile(IconProject project, bool apply,
                 IconThumbs::get().invalidate(project.id);
 
                 if (!apply) {
-                    if (onDone) onDone(Ok<std::string>("Archivos generados."));
+                    if (onDone) onDone(Ok<std::string>(paimon::loc::tx(
+                        "Archivos generados.", "Files generated.")));
                     return;
                 }
                 if (MoreIconsBridge::available()) {
@@ -111,20 +124,26 @@ void runCompile(IconProject project, bool apply,
                         return;
                     }
                     if (MoreIconsBridge::applyIcon(current)) {
-                        if (onDone) onDone(Ok<std::string>("Listo! Ya lo llevas puesto."));
+                        if (onDone) onDone(Ok<std::string>(paimon::loc::tx(
+                            "Listo! Ya lo llevas puesto.", "Done! Equipped now.")));
                     } else {
-                        if (onDone) onDone(Ok<std::string>("Guardado en More Icons."));
+                        if (onDone) onDone(Ok<std::string>(paimon::loc::tx(
+                            "Guardado en More Icons.", "Saved to More Icons.")));
                     }
                     return;
                 }
                 IconApplier::get().invalidate(current.id);
                 IconApplier::get().setActive(current.type, current.id);
-                if (onDone) onDone(Ok<std::string>("Listo! Se vera al volver al garaje."));
+                if (onDone) onDone(Ok<std::string>(paimon::loc::tx(
+                    "Listo! Se vera al volver al garaje.",
+                    "Done! It will show when returning to the garage.")));
             });
     });
     if (!started) {
         auto callback = std::exchange(*completion, {});
-        if (callback) callback(Err("No se pudo iniciar la compilacion."));
+        if (callback) callback(Err(std::string(paimon::loc::tx(
+            "No se pudo iniciar la compilacion.",
+            "Could not start compilation."))));
     }
 }
 

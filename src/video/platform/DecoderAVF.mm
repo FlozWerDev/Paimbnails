@@ -333,9 +333,7 @@ void DecoderAVF::State::decodeLoop() {
                     reader      = (__bridge AVAssetReader*)m_reader;
                     if (trackOutput && reader) continue;
                 }
-                if (ended) {
-                    m_finished.store(true, std::memory_order_release);
-                }
+                m_finished.store(true, std::memory_order_release);
                 break;
             }
 
@@ -357,6 +355,10 @@ void DecoderAVF::State::decodeLoop() {
 
             CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
 
+            int const maxRowsY  = slot->height;
+            int const maxRowsUV = (slot->height + 1) / 2;
+            int const maxColsUV = std::min(slot->strideCb, (slot->width + 1) / 2);
+
             if (m_pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
                 m_pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
                 int yWidth   = static_cast<int>(CVPixelBufferGetWidthOfPlane(pixelBuffer, 0));
@@ -369,18 +371,21 @@ void DecoderAVF::State::decodeLoop() {
                 uint8_t* uvBase = static_cast<uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1));
 
                 if (yBase) {
-                    int copy = std::min(slot->strideY, yWidth);
-                    for (int r = 0; r < yHeight; ++r) {
+                    int const copy = std::min({slot->strideY, slot->width, yWidth});
+                    int const rows = std::min(yHeight, maxRowsY);
+                    for (int r = 0; r < rows; ++r) {
                         std::memcpy(slot->planeY + r * slot->strideY,
                                     yBase + r * yStride, copy);
                     }
                 }
                 if (uvBase) {
-                    for (int r = 0; r < uvHeight; ++r) {
+                    int const cols = std::min(maxColsUV, uvWidth);
+                    int const rows = std::min(uvHeight, maxRowsUV);
+                    for (int r = 0; r < rows; ++r) {
                         deinterleaveNV12Row_AVF(uvBase + r * uvStride,
                                                 slot->planeCb + r * slot->strideCb,
                                                 slot->planeCr + r * slot->strideCr,
-                                                uvWidth);
+                                                cols);
                     }
                 }
             } else {
@@ -401,24 +406,27 @@ void DecoderAVF::State::decodeLoop() {
                 int crStride = static_cast<int>(CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 2));
 
                 if (yBase) {
-                    for (int r = 0; r < yHeight; ++r) {
+                    int const copy = std::min({slot->strideY, slot->width, yWidth});
+                    int const rows = std::min(yHeight, maxRowsY);
+                    for (int r = 0; r < rows; ++r) {
                         std::memcpy(slot->planeY + r * slot->strideY,
-                                    yBase + r * yStride,
-                                    std::min(slot->strideY, yWidth));
+                                    yBase + r * yStride, copy);
                     }
                 }
                 if (cbBase) {
-                    for (int r = 0; r < cbHeight; ++r) {
+                    int const copy = std::min({slot->strideCb, maxColsUV, cbWidth});
+                    int const rows = std::min(cbHeight, maxRowsUV);
+                    for (int r = 0; r < rows; ++r) {
                         std::memcpy(slot->planeCb + r * slot->strideCb,
-                                    cbBase + r * cbStride,
-                                    std::min(slot->strideCb, cbWidth));
+                                    cbBase + r * cbStride, copy);
                     }
                 }
                 if (crBase) {
-                    for (int r = 0; r < crHeight; ++r) {
+                    int const copy = std::min({slot->strideCr, maxColsUV, crWidth});
+                    int const rows = std::min(crHeight, maxRowsUV);
+                    for (int r = 0; r < rows; ++r) {
                         std::memcpy(slot->planeCr + r * slot->strideCr,
-                                    crBase + r * crStride,
-                                    std::min(slot->strideCr, crWidth));
+                                    crBase + r * crStride, copy);
                     }
                 }
             }

@@ -17,6 +17,9 @@ matjson::Value getMcpPrompt(std::string_view name, matjson::Value const& args);
 // Dispatches an MCP tools/call safely to the main thread when needed and updates stats.
 matjson::Value invokeMcpTool(std::string_view name, matjson::Value const& args);
 
+// Aborts pending main-thread dispatches when the MCP server is stopping.
+void setMcpRequestAbort(bool abort);
+
 // Direct main-thread helper for GET /render.png or UI test preview.
 RenderResult capturePreviewMainThread(RenderRequest const& req);
 

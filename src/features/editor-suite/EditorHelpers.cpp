@@ -628,8 +628,8 @@ class $modify(PaimonEditorInitFastPath, LevelEditorLayer) {
 namespace paimon::editor {
 
 namespace {
-// Heap-leaked so WeakRef<CCTextInputNode> never runs in atexit after WeakRefPool teardown.
-WeakRef<CCTextInputNode>& g_focusedInput = *new WeakRef<CCTextInputNode>();
+// Heap-leaked so SafeNodeHandle never runs destructors in atexit.
+paimon::SafeNodeHandle<CCTextInputNode>& g_focusedInput = *new paimon::SafeNodeHandle<CCTextInputNode>();
 }
 
 bool hasBlockingModal(LevelEditorLayer* lel, EditorUI* ui) {
@@ -833,7 +833,7 @@ void focusCameraOnPoint(LevelEditorLayer* lel, CCPoint objectSpace) {
 }
 
 void setFocusedTextInput(CCTextInputNode* node) {
-    g_focusedInput = node ? WeakRef<CCTextInputNode>(node) : WeakRef<CCTextInputNode>();
+    g_focusedInput.reset(node);
 }
 
 Ref<CCTextInputNode> focusedTextInput() {

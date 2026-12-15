@@ -13,7 +13,7 @@ Regenerar sin compilar: `python3 tests/audit_dynamic_transition_bindings.py --wr
 - `LevelBrowserLayer` admite tambien el modo superpuesto (`m_isOverlay`).
 - Aperturas especificas: las implementaciones de `show` con direccion Win distinta se interceptan una vez; los metodos compartidos no reciben hooks duplicados.
 - `EndLevelLayer` y `RetryLevelLayer` incluyen su `showLayer` propio. Opciones usa `GJDropDownLayer`.
-- `SlideInLayer::showLayer/hideLayer` tiene bindings solo en macOS; alli se adapta su animacion. La insercion y retirada comun no depende de esas direcciones.
+- `SlideInLayer::showLayer/hideLayer` tiene bindings en Android y macOS; alli se adapta su animacion. La insercion y retirada comun no depende de esas direcciones.
 - Los componentes, carga, monedas, particulas, texto, scroll y objetos del nivel conservan sus animaciones propias. Dynamic Transition se aplica a la navegacion y a los paneles completos.
 - Los popups marcados de Paimon usan Dynamic Popups. Los popups de Geode de otros mods son opcionales.
 

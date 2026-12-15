@@ -11,7 +11,9 @@
 #include "../../core/BanGate.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
 #include "../../core/modules/ModuleRegistry.hpp"
+#include "../../utils/Localization.hpp"
 #include "../../utils/PaimonNotification.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/PlayLayer.hpp>
@@ -97,10 +99,13 @@ bool openLayoutEditorInCurrentScene() {
 }
 
 bool isGameplayBlocked(GestureKind kind) {
-    auto* pl = PlayLayer::get();
+    auto* pl = paimon::getLivePlayLayer();
     if (!pl) {
         if (auto* ed = LevelEditorLayer::get()) {
-            return ed->m_playbackMode != PlaybackMode::Not;
+            auto* scene = CCDirector::get() ? CCDirector::get()->getRunningScene() : nullptr;
+            if (scene && paimon::isDirectChildOf(scene, ed) && ed->isRunning()) {
+                return ed->m_playbackMode != PlaybackMode::Not;
+            }
         }
         return false;
     }
@@ -118,7 +123,7 @@ GestureManager& GestureManager::get() {
 }
 
 std::vector<GestureActionMeta> const& GestureManager::actions() {
-    static std::vector<GestureActionMeta> const list = {
+    static std::vector<GestureActionMeta> const listEs = {
         {GestureActionId::QuickHub, "quick-hub", "Quick Hub Radial",
          "Abre el menu radial de accesos rapidos", "General", GestureKind::Hold1F, false},
         {GestureActionId::LayoutEditor, "layout-editor", "Editor de Layout",
@@ -146,7 +151,35 @@ std::vector<GestureActionMeta> const& GestureManager::actions() {
         {GestureActionId::PauseZoomToggleMenu, "pause-zoom-toggle", "Pause Zoom: Menu",
          "Oculta o muestra el menu de pausa", "Gameplay", GestureKind::None, false},
     };
-    return list;
+    static std::vector<GestureActionMeta> const listEn = {
+        {GestureActionId::QuickHub, "quick-hub", "Quick Hub Radial",
+         "Opens the radial quick-access menu", "General", GestureKind::Hold1F, false},
+        {GestureActionId::LayoutEditor, "layout-editor", "Layout Editor",
+         "Customize menu or pause buttons", "General", GestureKind::Hold2F, false},
+        {GestureActionId::VolumeMusic, "volume-music", "Music Volume",
+         "Adjust music volume", "Audio", GestureKind::Drag3FVertical, true},
+        {GestureActionId::VolumeSFX, "volume-sfx", "SFX Volume",
+         "Adjust sound effects volume", "Audio", GestureKind::Drag3FHorizontal, true},
+        {GestureActionId::CaptureThumbnail, "capture-thumb", "Capture Thumbnail",
+         "Take a screenshot of the current level", "Capture", GestureKind::None, false},
+        {GestureActionId::CaptureMenu, "capture-menu", "Capture Menu",
+         "Open the quick capture menu", "Capture", GestureKind::None, false},
+        {GestureActionId::SettingsPanel, "settings-panel", "Settings Panel",
+         "Open the side settings panel", "General", GestureKind::None, false},
+        {GestureActionId::PaimonAssistant, "paimon-assistant", "Paimon Assistant",
+         "Open the assistant overlay", "General", GestureKind::None, false},
+        {GestureActionId::PaimonFeedback, "paimon-feedback", "Paimon Feedback",
+         "Capture screen to send feedback", "General", GestureKind::None, false},
+        {GestureActionId::PauseZoomIn, "pause-zoom-in", "Pause Zoom: Zoom In",
+         "Zoom camera in while paused", "Gameplay", GestureKind::None, false},
+        {GestureActionId::PauseZoomOut, "pause-zoom-out", "Pause Zoom: Zoom Out",
+         "Zoom camera out while paused", "Gameplay", GestureKind::None, false},
+        {GestureActionId::PauseZoomReset, "pause-zoom-reset", "Pause Zoom: Reset",
+         "Reset pause zoom", "Gameplay", GestureKind::None, false},
+        {GestureActionId::PauseZoomToggleMenu, "pause-zoom-toggle", "Pause Zoom: Menu",
+         "Show or hide the pause menu", "Gameplay", GestureKind::None, false},
+    };
+    return paimon::loc::isSpanish() ? listEs : listEn;
 }
 
 std::vector<GestureKind> const& GestureManager::discreteKinds() {
@@ -232,27 +265,28 @@ char const* GestureManager::kindId(GestureKind kind) {
 }
 
 char const* GestureManager::kindDisplayName(GestureKind kind) {
+    using paimon::loc::tx;
     switch (kind) {
-        case GestureKind::None:             return "Desactivado";
-        case GestureKind::Hold1F:           return "Mantener 1 dedo";
-        case GestureKind::Hold2F:           return "Mantener 2 dedos";
-        case GestureKind::Hold3F:           return "Mantener 3 dedos";
-        case GestureKind::DoubleTap2F:      return "Doble toque 2 dedos";
-        case GestureKind::DoubleTap3F:      return "Doble toque 3 dedos";
-        case GestureKind::SwipeUp2F:        return "Deslizar arriba 2D";
-        case GestureKind::SwipeDown2F:      return "Deslizar abajo 2D";
-        case GestureKind::SwipeLeft2F:      return "Deslizar izq. 2D";
-        case GestureKind::SwipeRight2F:     return "Deslizar der. 2D";
-        case GestureKind::SwipeUp3F:        return "Deslizar arriba 3D";
-        case GestureKind::SwipeDown3F:      return "Deslizar abajo 3D";
-        case GestureKind::SwipeLeft3F:      return "Deslizar izq. 3D";
-        case GestureKind::SwipeRight3F:     return "Deslizar der. 3D";
-        case GestureKind::Drag2FVertical:   return "Arrastre Vert. 2D";
-        case GestureKind::Drag2FHorizontal: return "Arrastre Horiz. 2D";
-        case GestureKind::Drag3FVertical:   return "Arrastre Vert. 3D";
-        case GestureKind::Drag3FHorizontal: return "Arrastre Horiz. 3D";
+        case GestureKind::None:             return tx("Desactivado", "Disabled");
+        case GestureKind::Hold1F:           return tx("Mantener 1 dedo", "1-Finger Hold");
+        case GestureKind::Hold2F:           return tx("Mantener 2 dedos", "2-Finger Hold");
+        case GestureKind::Hold3F:           return tx("Mantener 3 dedos", "3-Finger Hold");
+        case GestureKind::DoubleTap2F:      return tx("Doble toque 2 dedos", "2-Finger Double Tap");
+        case GestureKind::DoubleTap3F:      return tx("Doble toque 3 dedos", "3-Finger Double Tap");
+        case GestureKind::SwipeUp2F:        return tx("Deslizar arriba 2D", "2F Swipe Up");
+        case GestureKind::SwipeDown2F:      return tx("Deslizar abajo 2D", "2F Swipe Down");
+        case GestureKind::SwipeLeft2F:      return tx("Deslizar izq. 2D", "2F Swipe Left");
+        case GestureKind::SwipeRight2F:     return tx("Deslizar der. 2D", "2F Swipe Right");
+        case GestureKind::SwipeUp3F:        return tx("Deslizar arriba 3D", "3F Swipe Up");
+        case GestureKind::SwipeDown3F:      return tx("Deslizar abajo 3D", "3F Swipe Down");
+        case GestureKind::SwipeLeft3F:      return tx("Deslizar izq. 3D", "3F Swipe Left");
+        case GestureKind::SwipeRight3F:     return tx("Deslizar der. 3D", "3F Swipe Right");
+        case GestureKind::Drag2FVertical:   return tx("Arrastre Vert. 2D", "2F Drag Vertical");
+        case GestureKind::Drag2FHorizontal: return tx("Arrastre Horiz. 2D", "2F Drag Horizontal");
+        case GestureKind::Drag3FVertical:   return tx("Arrastre Vert. 3D", "3F Drag Vertical");
+        case GestureKind::Drag3FHorizontal: return tx("Arrastre Horiz. 3D", "3F Drag Horizontal");
     }
-    return "Desactivado";
+    return tx("Desactivado", "Disabled");
 }
 
 GestureKind GestureManager::kindFromId(std::string_view id) {

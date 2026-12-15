@@ -1,6 +1,7 @@
 #include "SpatialStagePreview.hpp"
 
 #include "../../services/MenuMusicEffects.hpp"
+#include "../../../../utils/Localization.hpp"
 #include "../../../../utils/SpriteHelper.hpp"
 
 #include <algorithm>
@@ -12,6 +13,7 @@ namespace paimon::menumusic {
 
 namespace {
 
+using paimon::loc::tx;
 constexpr float kHeight = 112.f;
 constexpr float kDegToRad = 0.017453292519943295f;
 
@@ -66,10 +68,10 @@ bool SpatialStagePreview::init(float width) {
         label->setPosition(position);
         addChild(label);
     };
-    addCompassLabel("FRENTE", {width / 2.f, kHeight - 9.f});
-    addCompassLabel("ATRAS", {width / 2.f, 24.f});
-    addCompassLabel("I", {width / 2.f - 66.f, 62.f});
-    addCompassLabel("D", {width / 2.f + 66.f, 62.f});
+    addCompassLabel(tx("FRENTE", "FRONT"), {width / 2.f, kHeight - 9.f});
+    addCompassLabel(tx("ATRAS", "BACK"), {width / 2.f, 24.f});
+    addCompassLabel(tx("I", "L"), {width / 2.f - 66.f, 62.f});
+    addCompassLabel(tx("D", "R"), {width / 2.f + 66.f, 62.f});
 
     if (auto* listener = paimon::SpriteHelper::safeCreateWithFrameName(
             "GJ_musicOnBtn_001.png")) {
@@ -135,16 +137,16 @@ void SpatialStagePreview::redraw() {
 
     if (!m_statusLabel) return;
     if (effects.isAuditionBypassed()) {
-        m_statusLabel->setString("A/B: SONIDO ORIGINAL");
+        m_statusLabel->setString(tx("A/B: SONIDO ORIGINAL", "A/B: ORIGINAL SOUND"));
         m_statusLabel->setColor({255, 190, 110});
     } else if (!cfg.enabled || !cfg.spatialEnabled) {
-        m_statusLabel->setString("ESPACIAL APAGADO");
+        m_statusLabel->setString(tx("ESPACIAL APAGADO", "SPATIAL OFF"));
         m_statusLabel->setColor({160, 165, 180});
     } else if (effects.isSpatialActive()) {
-        m_statusLabel->setString("ESPACIAL EN VIVO");
+        m_statusLabel->setString(tx("ESPACIAL EN VIVO", "SPATIAL LIVE"));
         m_statusLabel->setColor({120, 255, 180});
     } else {
-        m_statusLabel->setString("LISTO PARA REPRODUCIR");
+        m_statusLabel->setString(tx("LISTO PARA REPRODUCIR", "READY TO PLAY"));
         m_statusLabel->setColor({255, 220, 120});
     }
 }

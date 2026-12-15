@@ -267,6 +267,7 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
         }
     }
 
+#if !defined(GEODE_IS_IOS)
     $override
     void onTop(CCObject* sender) {
         LeaderboardsLayer::onTop(sender);
@@ -284,6 +285,7 @@ class $modify(PaimonLeaderboardsLayer, LeaderboardsLayer) {
         LeaderboardsLayer::onCreators(sender);
         updateTabColors(LeaderboardType::Creator);
     }
+#endif
 
     void createPaimonButtons() {
         // init can re-run; don't duplicate the menu

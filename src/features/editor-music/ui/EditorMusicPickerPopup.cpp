@@ -12,6 +12,7 @@
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/TextureBudget.hpp"
@@ -44,6 +45,7 @@ namespace {
 
 namespace kit = paimon::configkit;
 namespace ui = paimon::ui;
+using paimon::loc::tx;
 
 constexpr float kPopupW = 432.f;
 constexpr float kPopupH = 290.f;
@@ -91,17 +93,17 @@ void replaceButtonIcon(CCMenuItemSpriteExtra* btn, CCSprite* spr, float size) {
 
 char const* filterLabel(int idx) {
     switch (idx) {
-        case 1: return "Favoritas";
+        case 1: return tx("Favoritas", "Favorites");
         case 2: return "GD";
-        case 3: return "Locales";
-        default: return "Todas";
+        case 3: return tx("Locales", "Local");
+        default: return tx("Todas", "All");
     }
 }
 
 char const* sortLabel(int idx) {
     switch (idx) {
-        case 1: return "Recientes";
-        case 2: return "Duracion";
+        case 1: return tx("Recientes", "Recent");
+        case 2: return tx("Duracion", "Length");
         default: return "A-Z";
     }
 }
@@ -137,11 +139,16 @@ bool EditorMusicPickerPopup::init(int initialTab) {
     setTitle("Editor Music", "goldFont.fnt", 0.66f, 16.f);
     addCorners(SideArtStyle::PopupGold, 1.f, false);
     addInfoButton("Editor Music",
-        "Escucha musica mientras creas en el editor.\n"
-        "<cg>Ctrl+M</c> abre o cierra el reproductor flotante.\n"
-        "<cy>Canciones</c>: busca, filtra, agrega a la cola o importa desde YouTube / Newgrounds / PC.\n"
-        "<cy>Efectos FX</c>: velocidad, graves, agudos, lowpass, reverb y eco en vivo sin afectar el nivel.\n"
-        "<cy>Ajustes</c>: comportamiento en playtest, autoplay, estilo GD y posicion.",
+        tx("Escucha musica mientras creas en el editor.\n"
+           "<cg>Ctrl+M</c> abre o cierra el reproductor flotante.\n"
+           "<cy>Canciones</c>: busca, filtra, agrega a la cola o importa desde YouTube / Newgrounds / PC.\n"
+           "<cy>Efectos FX</c>: velocidad, graves, agudos, lowpass, reverb y eco en vivo sin afectar el nivel.\n"
+           "<cy>Ajustes</c>: comportamiento en playtest, autoplay, estilo GD y posicion.",
+           "Listen to music while building in the editor.\n"
+           "<cg>Ctrl+M</c> toggles the floating player.\n"
+           "<cy>Songs</c>: search, filter, queue next, or import from YouTube / Newgrounds / PC.\n"
+           "<cy>Audio FX</c>: live speed, bass, treble, lowpass, reverb, and echo without affecting the level.\n"
+           "<cy>Settings</c>: playtest behavior, autoplay, GD style, and position."),
         Anchor::TopRight, {-16.f, -16.f});
 
     MenuMusicLibrary::get().load();
@@ -299,13 +306,13 @@ void EditorMusicPickerPopup::buildHeaderDeck() {
     }
 
     // Row 1 (top): Title, subtitle, and 5-bar equalizer
-    m_nowTitle = CCLabelBMFont::create("Sin cancion", "bigFont.fnt");
+    m_nowTitle = CCLabelBMFont::create(tx("Sin cancion", "No song"), "bigFont.fnt");
     m_nowTitle->setAnchorPoint({0.f, 0.5f});
     m_nowTitle->setPosition({62.f, kDeckH - 11.f});
     m_nowTitle->setScale(0.42f);
     m_headerDeck->addChild(m_nowTitle, 2);
 
-    m_nowSub = CCLabelBMFont::create("Elige una cancion o presiona Play", "chatFont.fnt");
+    m_nowSub = CCLabelBMFont::create(tx("Elige una cancion o presiona Play", "Pick a song or press Play"), "chatFont.fnt");
     m_nowSub->setAnchorPoint({0.f, 0.5f});
     m_nowSub->setPosition({62.f, kDeckH - 22.f});
     m_nowSub->setScale(0.40f);
@@ -426,13 +433,13 @@ void EditorMusicPickerPopup::buildHeaderDeck() {
     makeBtn({"GJ_copyBtn_001.png"}, 13.f, {228.f, kTrY}, [] {
         auto& player = EditorMusicPlayer::get();
         if (player.trackId().empty()) {
-            PaimonNotify::show("No hay cancion activa.", NotificationIcon::Info);
+            PaimonNotify::show(tx("No hay cancion activa.", "No active song."), NotificationIcon::Info);
             return;
         }
         if (auto const* t = MenuMusicLibrary::get().findTrack(player.trackId())) {
             auto val = paimon::menumusic::resolveTrackCopyValue(*t);
             geode::utils::clipboard::write(val);
-            PaimonNotify::show(fmt::format("Copiado: {}", val), NotificationIcon::Success);
+            PaimonNotify::show(fmt::format(fmt::runtime(tx("Copiado: {}", "Copied: {}")), val), NotificationIcon::Success);
         }
     });
 
@@ -451,7 +458,7 @@ void EditorMusicPickerPopup::buildTabBar() {
     }
     m_tabBarContainer = kit::makeTabBar(
         kInnerW,
-        {"Canciones", "Playlists", "Efectos FX", "Ajustes"},
+        {tx("Canciones", "Songs"), "Playlists", tx("Efectos FX", "Audio FX"), tx("Ajustes", "Settings")},
         m_tab,
         [this](int idx) {
             m_tab = idx;
@@ -655,20 +662,22 @@ CCNode* EditorMusicPickerPopup::trackRow(float width, std::string const& trackId
         menu->addChild(btn);
     };
 
-    // Favorite toggle (verified GD star sprite)
+    // Favorite toggle (verified GD star sprite). The star art is already gold:
+    // tinting it gold/dim only darkened or grayed it, so the off state is
+    // opacity only and the sprite keeps its native color.
     addRowIcon({"GJ_starBtn_001.png", "GJ_starsIcon_001.png"},
         13.f,
-        track->favorite ? ui::palette::gold : ui::palette::dim,
+        {255, 255, 255},
         track->favorite ? 255 : 145,
         width - 72.f, [this, trackId, fav = !track->favorite] {
             MenuMusicLibrary::get().setFavorite(trackId, fav);
             scheduleSongsListRebuild(true);
         });
 
-    // Queue next (+)
-    addRowIcon({"GJ_plusBtn_001.png"}, 12.f, {255, 220, 110}, 240, width - 48.f, [trackId] {
+    // Queue next (+): native button art, no gold tint over it.
+    addRowIcon({"GJ_plusBtn_001.png"}, 12.f, {255, 255, 255}, 240, width - 48.f, [trackId] {
         EditorMusicPlayer::get().enqueueNext(trackId);
-        PaimonNotify::show("Agregada como siguiente en la cola", NotificationIcon::Success);
+        PaimonNotify::show(tx("Agregada como siguiente en la cola", "Added as next in queue"), NotificationIcon::Success);
     });
 
     // Play / Stop
@@ -685,8 +694,8 @@ CCNode* EditorMusicPickerPopup::trackRow(float width, std::string const& trackId
 }
 
 void EditorMusicPickerPopup::updateSongFilterButtons() {
-    setButtonCaption(m_filterBtn, fmt::format("Filtro: {}", filterLabel(static_cast<int>(m_filter))));
-    setButtonCaption(m_sortBtn, fmt::format("Orden: {}", sortLabel(static_cast<int>(m_sort))));
+    setButtonCaption(m_filterBtn, fmt::format(fmt::runtime(tx("Filtro: {}", "Filter: {}")), filterLabel(static_cast<int>(m_filter))));
+    setButtonCaption(m_sortBtn, fmt::format(fmt::runtime(tx("Orden: {}", "Sort: {}")), sortLabel(static_cast<int>(m_sort))));
 }
 
 void EditorMusicPickerPopup::clearSongRows() {
@@ -757,8 +766,10 @@ void EditorMusicPickerPopup::rebuildSongsList(bool preserveScroll) {
     if (m_songTrackIds.empty()) {
         auto* empty = CCLabelBMFont::create(
             m_search.empty()
-                ? "No hay canciones en este filtro. Usa Sync, Carpeta o Agregar."
-                : "Ninguna cancion coincide con tu busqueda.",
+                ? tx("No hay canciones en este filtro. Usa Sync, Carpeta o Agregar.",
+                     "No songs in this filter. Use Sync, Folder, or Add.")
+                : tx("Ninguna cancion coincide con tu busqueda.",
+                     "No songs match your search."),
             "chatFont.fnt");
         empty->setScale(0.48f);
         empty->setColor(ui::palette::muted);
@@ -784,9 +795,9 @@ void EditorMusicPickerPopup::rebuildSongsList(bool preserveScroll) {
 
     if (m_statusLabel) {
         if (!m_search.empty() || m_filter != SongFilter::All) {
-            m_statusLabel->setString(fmt::format("{} canciones encontradas", m_songTrackIds.size()).c_str());
+            m_statusLabel->setString(fmt::format(fmt::runtime(tx("{} canciones encontradas", "{} songs found")), m_songTrackIds.size()).c_str());
         } else {
-            m_statusLabel->setString(fmt::format("{} canciones disponibles", m_songTrackIds.size()).c_str());
+            m_statusLabel->setString(fmt::format(fmt::runtime(tx("{} canciones disponibles", "{} songs available")), m_songTrackIds.size()).c_str());
         }
     }
 }
@@ -797,7 +808,7 @@ void EditorMusicPickerPopup::buildSongsTab(float contentTop, float contentBottom
     // Compact chatFont TextInput (persists across search keystrokes so focus is never lost)
     constexpr float kSearchScale = 0.72f;
     constexpr float kSearchVisualW = 152.f;
-    auto* search = TextInput::create(kSearchVisualW / kSearchScale, "Buscar cancion...", "chatFont.fnt");
+    auto* search = TextInput::create(kSearchVisualW / kSearchScale, tx("Buscar cancion...", "Search song..."), "chatFont.fnt");
     if (search) {
         search->setScale(kSearchScale);
         search->setCommonFilter(CommonFilter::Text);
@@ -831,14 +842,14 @@ void EditorMusicPickerPopup::buildSongsTab(float contentTop, float contentBottom
     constexpr float kPillGap = 6.f;
 
     m_filterBtn = addTopPill(
-        fmt::format("Filtro: {}", filterLabel(static_cast<int>(m_filter))),
+        fmt::format(fmt::runtime(tx("Filtro: {}", "Filter: {}")), filterLabel(static_cast<int>(m_filter))),
         kFilterW, pillsStart + kFilterW * 0.5f, ui::Btn::Blue, [this] {
             m_filter = static_cast<SongFilter>((static_cast<int>(m_filter) + 1) % static_cast<int>(SongFilter::Count));
             updateSongFilterButtons();
             scheduleSongsListRebuild(false);
         });
     m_sortBtn = addTopPill(
-        fmt::format("Orden: {}", sortLabel(static_cast<int>(m_sort))),
+        fmt::format(fmt::runtime(tx("Orden: {}", "Sort: {}")), sortLabel(static_cast<int>(m_sort))),
         kSortW, pillsStart + kFilterW + kPillGap + kSortW * 0.5f, ui::Btn::Gray, [this] {
             m_sort = static_cast<SongSort>((static_cast<int>(m_sort) + 1) % static_cast<int>(SongSort::Count));
             updateSongFilterButtons();
@@ -860,8 +871,8 @@ void EditorMusicPickerPopup::buildSongsTab(float contentTop, float contentBottom
         btn->setPosition({cx, footerY});
         menu->addChild(btn);
     };
-    addFooterBtn("Importar Carpeta", 0, ui::Btn::Blue, [this] { importFolder(); });
-    addFooterBtn("Agregar / YouTube", 1, ui::Btn::Green, [this] { openAddMusicPopup(); });
+    addFooterBtn(tx("Importar Carpeta", "Import Folder"), 0, ui::Btn::Blue, [this] { importFolder(); });
+    addFooterBtn(tx("Agregar / YouTube", "Add / YouTube"), 1, ui::Btn::Green, [this] { openAddMusicPopup(); });
     addFooterBtn("Newgrounds", 2, ui::Btn::Pink, [this] { openNewgroundsBrowser(); });
 
     // Framed song list area (y = 43..138 -> 95px tall, cleanly fits 3+ compact rows)
@@ -905,10 +916,10 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
 
     struct SrcBtn { char const* name; EditorQueueSource src; };
     SrcBtn const srcBtns[] = {
-        {"Todas", EditorQueueSource::All},
-        {"Favoritas", EditorQueueSource::Favorites},
+        {tx("Todas", "All"), EditorQueueSource::All},
+        {tx("Favoritas", "Favorites"), EditorQueueSource::Favorites},
         {"GD Songs", EditorQueueSource::GeometryDash},
-        {"Locales", EditorQueueSource::Local},
+        {tx("Locales", "Local"), EditorQueueSource::Local},
     };
     float const step = innerW / 4.f;
     for (int i = 0; i < 4; ++i) {
@@ -925,7 +936,7 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
         btn->setPosition({step * (static_cast<float>(i) + 0.5f), 12.f});
         srcMenu->addChild(btn);
     }
-    items.push_back(kit::makeCard(kInnerW, "Fuente de reproduccion", {120, 210, 255}, {srcMenuRow}));
+    items.push_back(kit::makeCard(kInnerW, tx("Fuente de reproduccion", "Playback source"), {120, 210, 255}, {srcMenuRow}));
 
     // Playlists card
     std::vector<CCNode*> plRows;
@@ -933,7 +944,7 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
     createRow->setContentSize({innerW, 24.f});
     constexpr float kPlInputScale = 0.70f;
     float const plInputVisW = innerW - 76.f;
-    auto* plInput = TextInput::create(plInputVisW / kPlInputScale, "Nombre de nueva playlist...", "chatFont.fnt");
+    auto* plInput = TextInput::create(plInputVisW / kPlInputScale, tx("Nombre de nueva playlist...", "New playlist name..."), "chatFont.fnt");
     if (plInput) {
         plInput->setScale(kPlInputScale);
         plInput->setCommonFilter(CommonFilter::Text);
@@ -947,7 +958,7 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
     createMenu->setPosition({0.f, 0.f});
     createMenu->setTouchPriority(popupChildPrio(2));
     createRow->addChild(createMenu);
-    auto* createBtn = ui::makeButton("Crear", [this] { createPlaylistFromInput(); }, ui::Btn::Green, 68.f, 0.50f, "goldFont.fnt");
+    auto* createBtn = ui::makeButton(tx("Crear", "Create"), [this] { createPlaylistFromInput(); }, ui::Btn::Green, 68.f, 0.50f, "goldFont.fnt");
     createBtn->setPosition({innerW - 34.f, 12.f});
     createMenu->addChild(createBtn);
     plRows.push_back(createRow);
@@ -975,7 +986,7 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
 
         bool const hasCur = !player.trackId().empty();
         auto* useBtn = ui::makeButton(
-            active ? "Activa" : "Usar",
+            active ? tx("Activa", "Active") : tx("Usar", "Use"),
             [this, pid = pl.id] {
                 auto& p = EditorMusicPlayer::get();
                 p.setSource(EditorQueueSource::Playlist, pid);
@@ -989,11 +1000,11 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
         m->addChild(useBtn);
 
         if (hasCur) {
-            auto* addCurBtn = ui::makeButton("+Actual", [this, pid = pl.id, pname = pl.name] {
+            auto* addCurBtn = ui::makeButton(tx("+Actual", "+Current"), [this, pid = pl.id, pname = pl.name] {
                 auto tid = EditorMusicPlayer::get().trackId();
                 if (!tid.empty()) {
                     MenuMusicLibrary::get().addTrackToPlaylist(pid, tid);
-                    PaimonNotify::show(fmt::format("Agregada a {}", pname), NotificationIcon::Success);
+                    PaimonNotify::show(fmt::format(fmt::runtime(tx("Agregada a {}", "Added to {}")), pname), NotificationIcon::Success);
                     scheduleRebuild();
                 }
             }, ui::Btn::Blue, 56.f, 0.46f, "goldFont.fnt");
@@ -1032,7 +1043,7 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
         qRows.push_back(row);
     }
     if (!qRows.empty()) {
-        items.push_back(kit::makeCard(kInnerW, "Siguientes en cola", {140, 235, 165}, qRows));
+        items.push_back(kit::makeCard(kInnerW, tx("Siguientes en cola", "Up next"), {140, 235, 165}, qRows));
     }
 
     CCSize scrollSz{kInnerW, contentTop - contentBottom};
@@ -1042,7 +1053,8 @@ void EditorMusicPickerPopup::buildPlaylistsTab(float contentTop, float contentBo
         m_activeScroll = scroll;
     }
     if (m_statusLabel) {
-        m_statusLabel->setString(fmt::format("Cola activa: {} canciones ({})",
+        m_statusLabel->setString(fmt::format(
+            fmt::runtime(tx("Cola activa: {} canciones ({})", "Active queue: {} songs ({})")),
             player.queue().size(), queueSourceName(player.source())).c_str());
     }
 }
@@ -1055,8 +1067,9 @@ void EditorMusicPickerPopup::buildEffectsTab(float contentTop, float contentBott
     std::vector<CCNode*> items;
     items.push_back(kit::makeHeroToggle(
         kInnerW,
-        "Efectos de audio del editor",
-        "Solo afecta al reproductor del editor (nunca a la musica ni triggers del nivel).",
+        tx("Efectos de audio del editor", "Editor audio effects"),
+        tx("Solo afecta al reproductor del editor (nunca a la musica ni triggers del nivel).",
+           "Only affects the editor player (never level music or triggers)."),
         cfg.enabled,
         [this](bool enabled) {
             auto next = EditorMusicPlayer::get().fxConfig();
@@ -1095,7 +1108,7 @@ void EditorMusicPickerPopup::buildEffectsTab(float contentTop, float contentBott
         btn->setPosition({x, y});
         pMenu->addChild(btn);
     }
-    items.push_back(kit::makeCard(kInnerW, "Presets rapidos", {255, 195, 95}, {presetGrid}));
+    items.push_back(kit::makeCard(kInnerW, tx("Presets rapidos", "Quick presets"), {255, 195, 95}, {presetGrid}));
 
     auto updateCustom = [](auto mutator) {
         auto c = EditorMusicPlayer::get().fxConfig();
@@ -1105,26 +1118,28 @@ void EditorMusicPickerPopup::buildEffectsTab(float contentTop, float contentBott
         EditorMusicPlayer::get().setFxConfig(c);
     };
 
-    items.push_back(kit::makeCard(kInnerW, "Ajuste fino en vivo", {130, 215, 255}, {
-        kit::makeSliderRow(innerW, "Velocidad / Tono", nullptr, cfg.speed, 0.5, 1.5,
+    items.push_back(kit::makeCard(kInnerW, tx("Ajuste fino en vivo", "Live fine-tuning"), {130, 215, 255}, {
+        kit::makeSliderRow(innerW, tx("Velocidad / Tono", "Speed / Pitch"), nullptr, cfg.speed, 0.5, 1.5,
             [](double v) { return fmt::format("{:.2f}x", v); },
             [updateCustom](double v) { updateCustom([v](EditorFxConfig& c) { c.speed = static_cast<float>(v); }); }),
-        kit::makeSliderRow(innerW, "Graves (Bass)", nullptr, cfg.bassDb, -12.0, 10.0,
+        kit::makeSliderRow(innerW, tx("Graves (Bass)", "Bass"), nullptr, cfg.bassDb, -12.0, 10.0,
             [](double v) { return fmt::format("{:+.1f} dB", v); },
             [updateCustom](double v) { updateCustom([v](EditorFxConfig& c) { c.bassDb = static_cast<float>(v); }); }),
-        kit::makeSliderRow(innerW, "Agudos (Treble)", nullptr, cfg.trebleDb, -12.0, 10.0,
+        kit::makeSliderRow(innerW, tx("Agudos (Treble)", "Treble"), nullptr, cfg.trebleDb, -12.0, 10.0,
             [](double v) { return fmt::format("{:+.1f} dB", v); },
             [updateCustom](double v) { updateCustom([v](EditorFxConfig& c) { c.trebleDb = static_cast<float>(v); }); }),
-        kit::makeSliderRow(innerW, "Filtro Lowpass", nullptr, cfg.lowpassHz, 500.0, 22000.0,
+        kit::makeSliderRow(innerW, tx("Filtro Lowpass", "Lowpass filter"), nullptr, cfg.lowpassHz, 500.0, 22000.0,
             [](double v) { return v >= 1000.0 ? fmt::format("{:.1f} kHz", v / 1000.0) : fmt::format("{:.0f} Hz", v); },
             [updateCustom](double v) { updateCustom([v](EditorFxConfig& c) { c.lowpassHz = static_cast<float>(v); }); }),
         kit::makeSliderRow(innerW, "Reverb", nullptr, cfg.reverbMix, 0.0, 100.0,
             [](double v) { return fmt::format("{:.0f}%", v); },
             [updateCustom](double v) { updateCustom([v](EditorFxConfig& c) { c.reverbMix = static_cast<float>(v); }); }),
-        kit::makeSliderRow(innerW, "Eco", nullptr, cfg.echoMix, 0.0, 100.0,
+        kit::makeSliderRow(innerW, tx("Eco", "Echo"), nullptr, cfg.echoMix, 0.0, 100.0,
             [](double v) { return fmt::format("{:.0f}%", v); },
             [updateCustom](double v) { updateCustom([v](EditorFxConfig& c) { c.echoMix = static_cast<float>(v); }); }),
-        kit::makeToggleRow(innerW, "Comparar A/B (sonido original)", "Desactiva FX temporalmente sin perder tus valores.",
+        kit::makeToggleRow(innerW,
+            tx("Comparar A/B (sonido original)", "A/B compare (original sound)"),
+            tx("Desactiva FX temporalmente sin perder tus valores.", "Temporarily bypasses FX without losing your settings."),
             player.isFxBypassed(), [](bool b) { EditorMusicPlayer::get().setFxBypassed(b); }),
     }));
 
@@ -1136,8 +1151,8 @@ void EditorMusicPickerPopup::buildEffectsTab(float contentTop, float contentBott
     }
     if (m_statusLabel) {
         m_statusLabel->setString(cfg.enabled
-            ? fmt::format("FX activo: {} ({:.2f}x)", fxPresetName(cfg.preset), cfg.speed).c_str()
-            : "FX desactivado - sonido original");
+            ? fmt::format(fmt::runtime(tx("FX activo: {} ({:.2f}x)", "FX active: {} ({:.2f}x)")), fxPresetName(cfg.preset), cfg.speed).c_str()
+            : tx("FX desactivado - sonido original", "FX disabled - original sound"));
     }
 }
 
@@ -1146,60 +1161,72 @@ void EditorMusicPickerPopup::buildSettingsTab(float contentTop, float contentBot
     auto& player = EditorMusicPlayer::get();
 
     std::vector<std::string> const playtestOpts = {
-        "Pausar y reanudar", "Bajar volumen (Duck)", "Seguir sonando"
+        tx("Pausar y reanudar", "Pause & resume"),
+        tx("Bajar volumen (Duck)", "Duck volume"),
+        tx("Seguir sonando", "Keep playing"),
     };
     std::vector<std::string> const skinOpts = {
-        "Clasico (Cafe)", "Azul GD", "Morado GD", "Oscuro GD"
+        tx("Clasico (Cafe)", "Classic (Brown)"),
+        tx("Azul GD", "GD Blue"),
+        tx("Morado GD", "GD Purple"),
+        tx("Oscuro GD", "GD Dark"),
     };
 
     std::vector<CCNode*> items = {
-        kit::makeCard(kInnerW, "Comportamiento en el editor", {120, 210, 255}, {
-            kit::makeSelectRow(innerW, "Durante Playtest",
-                "Controla que pasa con tu musica cuando pruebas el nivel.",
+        kit::makeCard(kInnerW, tx("Comportamiento en el editor", "Editor behavior"), {120, 210, 255}, {
+            kit::makeSelectRow(innerW, tx("Durante Playtest", "During Playtest"),
+                tx("Controla que pasa con tu musica cuando pruebas el nivel.",
+                   "Controls what happens to your music when playtesting."),
                 playtestOpts, static_cast<int>(player.playtestBehavior()),
                 [](int idx) {
                     EditorMusicPlayer::get().setPlaytestBehavior(static_cast<PlaytestBehavior>(idx));
                 }),
-            kit::makeToggleRow(innerW, "Auto-reproducir al entrar",
-                "Reanuda la ultima cancion al abrir el editor de niveles.",
+            kit::makeToggleRow(innerW, tx("Auto-reproducir al entrar", "Auto-play on enter"),
+                tx("Reanuda la ultima cancion al abrir el editor de niveles.",
+                   "Resumes the last song when opening the level editor."),
                 player.autoPlayOnEnter(),
                 [](bool on) { EditorMusicPlayer::get().setAutoPlayOnEnter(on); }),
-            kit::makeButtonRow(innerW, "Cancion del nivel actual",
-                "Reproduce la cancion descargada de este nivel en el reproductor.",
-                "Reproducir",
+            kit::makeButtonRow(innerW, tx("Cancion del nivel actual", "Current level song"),
+                tx("Reproduce la cancion descargada de este nivel en el reproductor.",
+                   "Plays this level's downloaded song in the player."),
+                tx("Reproducir", "Play"),
                 [this] {
                     std::string err;
                     if (EditorMusicPlayer::get().playLevelSong(
                             LevelEditorLayer::get() ? LevelEditorLayer::get()->m_level : nullptr, &err)) {
-                        PaimonNotify::show("Reproduciendo cancion del nivel", NotificationIcon::Success);
+                        PaimonNotify::show(tx("Reproduciendo cancion del nivel", "Playing level song"), NotificationIcon::Success);
                         syncHeaderFromState();
                     } else {
-                        PaimonNotify::show(err.empty() ? "No disponible" : err, NotificationIcon::Info);
+                        PaimonNotify::show(err.empty() ? tx("No disponible", "Unavailable") : err, NotificationIcon::Info);
                     }
                 }, ui::Btn::Cyan),
         }),
-        kit::makeCard(kInnerW, "Apariencia nativa y animaciones", {255, 200, 100}, {
-            kit::makeSelectRow(innerW, "Marco nativo GD del panel",
-                "Cambia el estilo GJ_square del reproductor flotante.",
+        kit::makeCard(kInnerW, tx("Apariencia nativa y animaciones", "Native look & animations"), {255, 200, 100}, {
+            kit::makeSelectRow(innerW, tx("Marco nativo GD del panel", "Native GD panel frame"),
+                tx("Cambia el estilo GJ_square del reproductor flotante.",
+                   "Changes the GJ_square style of the floating player."),
                 skinOpts, player.panelSkin(),
                 [](int idx) {
                     EditorMusicPlayer::get().setPanelSkin(idx);
                     if (auto* panel = EditorMusicPanel::get()) panel->refreshSkin();
                 }),
-            kit::makeToggleRow(innerW, "Toast al cambiar cancion",
-                "Muestra una pildora compacta sobre la barra inferior al cambiar de pista.",
+            kit::makeToggleRow(innerW, tx("Toast al cambiar cancion", "Song change toast"),
+                tx("Muestra una pildora compacta sobre la barra inferior al cambiar de pista.",
+                   "Shows a compact pill above the bottom bar when the track changes."),
                 player.showToastOnChange(),
                 [](bool on) { EditorMusicPlayer::get().setShowToastOnChange(on); }),
-            kit::makeToggleRow(innerW, "Animaciones del reproductor",
-                "Activa transiciones con rebote, ecualizador, disco giratorio y morphing.",
+            kit::makeToggleRow(innerW, tx("Animaciones del reproductor", "Player animations"),
+                tx("Activa transiciones con rebote, ecualizador, disco giratorio y morphing.",
+                   "Enables bounce transitions, equalizer, spinning disc, and morphing."),
                 player.animationsEnabled(),
                 [](bool on) { EditorMusicPlayer::get().setAnimationsEnabled(on); }),
-            kit::makeButtonRow(innerW, "Reiniciar posicion del panel",
-                "Devuelve el reproductor flotante a la esquina superior izquierda.",
-                "Centrar",
+            kit::makeButtonRow(innerW, tx("Reiniciar posicion del panel", "Reset panel position"),
+                tx("Devuelve el reproductor flotante a la esquina superior izquierda.",
+                   "Returns the floating player to the top-left corner."),
+                tx("Centrar", "Reset"),
                 [] {
                     if (auto* panel = EditorMusicPanel::get()) panel->resetPosition();
-                    PaimonNotify::show("Posicion restaurada", NotificationIcon::Success);
+                    PaimonNotify::show(tx("Posicion restaurada", "Position reset"), NotificationIcon::Success);
                 }, ui::Btn::Gray),
         }),
     };
@@ -1211,7 +1238,7 @@ void EditorMusicPickerPopup::buildSettingsTab(float contentTop, float contentBot
         m_activeScroll = scroll;
     }
     if (m_statusLabel) {
-        m_statusLabel->setString("Atajo: Ctrl+M abre o cierra el panel flotante");
+        m_statusLabel->setString(tx("Atajo: Ctrl+M abre o cierra el panel flotante", "Shortcut: Ctrl+M opens or closes the floating panel"));
     }
 }
 
@@ -1221,12 +1248,12 @@ void EditorMusicPickerPopup::syncHeaderFromState() {
 
     if (m_nowTitle) {
         auto name = player.trackName();
-        if (name.empty()) name = "Sin cancion";
+        if (name.empty()) name = tx("Sin cancion", "No song");
         m_nowTitle->setString(name.c_str());
         m_nowTitle->limitLabelWidth(296.f, 0.42f, 0.22f);
     }
     if (m_nowSub) {
-        std::string sub = tid.empty() ? "Elige una cancion abajo o presiona Play" : player.trackArtist();
+        std::string sub = tid.empty() ? tx("Elige una cancion abajo o presiona Play", "Pick a song below or press Play") : player.trackArtist();
         if (!tid.empty()) {
             std::string mode = queueSourceName(player.source());
             if (player.source() == EditorQueueSource::Playlist) {
@@ -1267,7 +1294,8 @@ void EditorMusicPickerPopup::syncHeaderFromState() {
     }
     m_shownFav = isFav;
     if (m_favIcon) {
-        m_favIcon->setColor(isFav ? ui::palette::gold : ui::palette::dim);
+        // native gold star: off state is opacity only (no gold/dim multiply).
+        m_favIcon->setColor({255, 255, 255});
         m_favIcon->setOpacity(isFav ? 255 : 145);
     }
 
@@ -1275,7 +1303,8 @@ void EditorMusicPickerPopup::syncHeaderFromState() {
     if (m_muteBtn && muted != m_shownMuted) {
         m_shownMuted = muted;
         if (auto* spr = firstFrame({muted ? "GJ_audioOffBtn_001.png" : "GJ_audioOnBtn_001.png"})) {
-            spr->setColor(muted ? ccColor3B{255, 115, 115} : ccColor3B{255, 255, 255});
+            // the off art already carries the red signal: no pink tint over it.
+            spr->setColor({255, 255, 255});
             replaceButtonIcon(m_muteBtn, spr, 13.f);
         }
     }
@@ -1487,12 +1516,15 @@ void EditorMusicPickerPopup::keyDown(cocos2d::enumKeyCodes key, double timestamp
 }
 
 void EditorMusicPickerPopup::syncDownloads() {
-    auto added = MenuMusicLibrary::get().syncDownloadedSongs(true);
+    auto& library = MenuMusicLibrary::get();
+    library.syncDownloadedSongsAsync();
     m_playableCache.clear();
     EditorMusicPlayer::get().refreshQueue();
     PaimonNotify::show(
-        fmt::format("{} canciones descargadas añadidas", added),
-        added > 0 ? NotificationIcon::Success : NotificationIcon::Info);
+        library.isSyncingDownloadedSongs()
+            ? std::string(tx("Sincronizando canciones descargadas...", "Syncing downloaded songs..."))
+            : std::string(tx("La biblioteca ya esta actualizada.", "The library is already up to date.")),
+        NotificationIcon::Info);
     scheduleSongsListRebuild(false);
 }
 
@@ -1504,7 +1536,7 @@ void EditorMusicPickerPopup::importFolder() {
         auto added = MenuMusicLibrary::get().importFolder(*selected, true);
         EditorMusicPlayer::get().refreshQueue();
         PaimonNotify::show(
-            fmt::format("{} canciones importadas", added),
+            fmt::format(fmt::runtime(tx("{} canciones importadas", "{} songs imported")), added),
             added > 0 ? NotificationIcon::Success : NotificationIcon::Warning);
         if (self && self->getParent() && !self->m_closing) {
             self->m_playableCache.clear();
@@ -1528,7 +1560,7 @@ void EditorMusicPickerPopup::openNewgroundsBrowser() {
 
 void EditorMusicPickerPopup::createPlaylistFromInput() {
     if (m_newPlaylistName.empty()) {
-        PaimonNotify::show("Escribe un nombre para la playlist.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Escribe un nombre para la playlist.", "Enter a playlist name."), NotificationIcon::Warning);
         return;
     }
     paimon::menumusic::MusicPlaylist pl;
@@ -1538,7 +1570,7 @@ void EditorMusicPickerPopup::createPlaylistFromInput() {
         std::chrono::system_clock::now().time_since_epoch()).count();
     MenuMusicLibrary::get().addPlaylist(pl);
     m_newPlaylistName.clear();
-    PaimonNotify::show(fmt::format("Playlist '{}' creada", pl.name), NotificationIcon::Success);
+    PaimonNotify::show(fmt::format(fmt::runtime(tx("Playlist '{}' creada", "Playlist '{}' created")), pl.name), NotificationIcon::Success);
     scheduleRebuild();
 }
 

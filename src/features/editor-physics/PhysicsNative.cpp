@@ -1,5 +1,7 @@
 #include "PhysicsNative.hpp"
 
+#include "../../utils/Localization.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -125,16 +127,17 @@ char const* backendName(PhysicsBackend backend) {
 }
 
 char const* presetName(NativePreset preset) {
+    using paimon::loc::tx;
     switch (preset) {
-        case NativePreset::Pushable: return "empujable";
-        case NativePreset::Bouncy: return "rebotador";
-        case NativePreset::Heavy: return "pesado";
-        case NativePreset::Floating: return "flotante";
-        case NativePreset::Magnet: return "iman";
-        case NativePreset::Pendulum: return "pendulo";
-        case NativePreset::Explosion: return "explosion";
+        case NativePreset::Pushable: return tx("empujable", "pushable");
+        case NativePreset::Bouncy: return tx("rebotador", "bouncy");
+        case NativePreset::Heavy: return tx("pesado", "heavy");
+        case NativePreset::Floating: return tx("flotante", "floating");
+        case NativePreset::Magnet: return tx("iman", "magnet");
+        case NativePreset::Pendulum: return tx("pendulo", "pendulum");
+        case NativePreset::Explosion: return tx("explosion", "explosion");
     }
-    return "empujable";
+    return tx("empujable", "pushable");
 }
 
 NativePreset cyclePreset(NativePreset preset, int direction) {
@@ -592,13 +595,14 @@ GraphValidation validateNativeTriggerGraph(
     TriggerGraph const& graph,
     std::vector<NativeBodyInput> const& bodies
 ) {
+    using paimon::loc::tx;
     GraphValidation result;
     if (graph.nodes.empty()) {
-        result.errors.emplace_back("El grafo reactivo no contiene objetos.");
+        result.errors.emplace_back(tx("El grafo reactivo no contiene objetos.", "The reactive graph contains no objects."));
         return result;
     }
     if (graph.nodes.size() > kMaxNativeObjects) {
-        result.errors.emplace_back("El grafo reactivo supera el limite de 8000 objetos.");
+        result.errors.emplace_back(tx("El grafo reactivo supera el limite de 8000 objetos.", "The reactive graph exceeds the 8000-object limit."));
     }
 
     std::unordered_set<int> blocks;
@@ -606,15 +610,15 @@ GraphValidation validateNativeTriggerGraph(
     std::unordered_set<int> spawnableGroups;
     for (auto const& binding : graph.bindings) {
         if (binding.body >= bodies.size()) {
-            result.errors.emplace_back("Una asignacion apunta a un cuerpo inexistente.");
+            result.errors.emplace_back(tx("Una asignacion apunta a un cuerpo inexistente.", "A binding points to a nonexistent body."));
             continue;
         }
         if (binding.object != kNativeAllObjects &&
             binding.object >= bodies[binding.body].objectCount) {
-            result.errors.emplace_back("Una asignacion apunta a un fragmento inexistente.");
+            result.errors.emplace_back(tx("Una asignacion apunta a un fragmento inexistente.", "A binding points to a nonexistent fragment."));
         }
         if (!validID(binding.group)) {
-            result.errors.emplace_back("Una asignacion usa un Group ID fuera de 1..9999.");
+            result.errors.emplace_back(tx("Una asignacion usa un Group ID fuera de 1..9999.", "A binding uses a Group ID outside 1..9999."));
         } else {
             boundGroups.insert(binding.group);
         }
@@ -623,7 +627,7 @@ GraphValidation validateNativeTriggerGraph(
         auto const& body = bodies[bodyIndex];
         if (!usesReactive(body)) continue;
         if (body.objectCount == 0) {
-            result.errors.emplace_back("Un cuerpo reactivo no contiene objetos visuales.");
+            result.errors.emplace_back(tx("Un cuerpo reactivo no contiene objetos visuales.", "A reactive body contains no visual objects."));
             continue;
         }
         if (body.settings.preset == NativePreset::Explosion) {
@@ -635,7 +639,7 @@ GraphValidation validateNativeTriggerGraph(
                 }
             }
             if (std::ranges::find(covered, false) != covered.end()) {
-                result.errors.emplace_back("Explosion no asigno un subgrupo a cada fragmento.");
+                result.errors.emplace_back(tx("Explosion no asigno un subgrupo a cada fragmento.", "Explosion did not assign a subgroup to every fragment."));
             }
         } else {
             bool const hasRoot = std::ranges::any_of(
@@ -645,7 +649,7 @@ GraphValidation validateNativeTriggerGraph(
                 }
             );
             if (!hasRoot) {
-                result.errors.emplace_back("Un cuerpo reactivo no tiene asignacion de grupo raiz.");
+                result.errors.emplace_back(tx("Un cuerpo reactivo no tiene asignacion de grupo raiz.", "A reactive body has no root group assignment."));
             }
         }
     }
@@ -657,71 +661,71 @@ GraphValidation validateNativeTriggerGraph(
             }
         }
         if (node.groups.size() > 10) {
-            result.errors.emplace_back("Un objeto generado necesita mas de 10 grupos.");
+            result.errors.emplace_back(tx("Un objeto generado necesita mas de 10 grupos.", "A generated object requires more than 10 groups."));
         }
         std::set<int> uniqueGroups;
         for (int group : node.groups) {
             if (!validID(group)) {
-                result.errors.emplace_back("Un objeto generado usa un Group ID fuera de 1..9999.");
+                result.errors.emplace_back(tx("Un objeto generado usa un Group ID fuera de 1..9999.", "A generated object uses a Group ID outside 1..9999."));
             }
             if (!uniqueGroups.insert(group).second) {
-                result.errors.emplace_back("Un objeto generado repite el mismo Group ID.");
+                result.errors.emplace_back(tx("Un objeto generado repite el mismo Group ID.", "A generated object repeats the same Group ID."));
             }
         }
         switch (node.kind) {
             case NativeNodeKind::CollisionBlock:
                 if (!validID(node.blockID)) {
-                    result.errors.emplace_back("Un Collision Block no tiene Block ID valido.");
+                    result.errors.emplace_back(tx("Un Collision Block no tiene Block ID valido.", "A Collision Block has no valid Block ID."));
                 } else {
                     blocks.insert(node.blockID);
                 }
                 if (node.size.x <= 0.f || node.size.y <= 0.f) {
-                    result.errors.emplace_back("Un Collision Block tiene tamaño nulo.");
+                    result.errors.emplace_back(tx("Un Collision Block tiene tamaño nulo.", "A Collision Block has zero size."));
                 }
                 break;
             case NativeNodeKind::CollisionTrigger:
                 if (!validID(node.blockA)) {
-                    result.errors.emplace_back("Un Collision Trigger no tiene Block A valido.");
+                    result.errors.emplace_back(tx("Un Collision Trigger no tiene Block A valido.", "A Collision Trigger has no valid Block A."));
                 }
                 if (node.collisionPeer == CollisionPeer::Block && !validID(node.blockB)) {
-                    result.errors.emplace_back("Un Collision Trigger no tiene Block B valido.");
+                    result.errors.emplace_back(tx("Un Collision Trigger no tiene Block B valido.", "A Collision Trigger has no valid Block B."));
                 }
                 if (!validID(node.targetGroup)) {
-                    result.errors.emplace_back("Un Collision Trigger no tiene grupo de accion valido.");
+                    result.errors.emplace_back(tx("Un Collision Trigger no tiene grupo de accion valido.", "A Collision Trigger has no valid target group."));
                 }
                 break;
             case NativeNodeKind::AdvancedFollow:
                 if (!validID(node.targetGroup) || !validID(node.controlID)) {
-                    result.errors.emplace_back("Un Advanced Follow no tiene Target/Control ID valido.");
+                    result.errors.emplace_back(tx("Un Advanced Follow no tiene Target/Control ID valido.", "An Advanced Follow has no valid Target/Control ID."));
                 }
                 if (node.followMode < 0 || node.followMode > 2 ||
                     node.startMode < 0 || node.startMode > 2) {
-                    result.errors.emplace_back("Un Advanced Follow usa un modo nativo invalido.");
+                    result.errors.emplace_back(tx("Un Advanced Follow usa un modo nativo invalido.", "An Advanced Follow uses an invalid native mode."));
                 }
                 if (!node.followCenter && !node.followPlayer1 && !node.followPlayer2 &&
                     !validID(node.centerGroup)) {
-                    result.errors.emplace_back("Un Advanced Follow no tiene objetivo nativo.");
+                    result.errors.emplace_back(tx("Un Advanced Follow no tiene objetivo nativo.", "An Advanced Follow has no native target."));
                 }
                 break;
             case NativeNodeKind::AdvancedFollowEdit:
                 if (!validID(node.targetGroup) || !validID(node.controlID) ||
                     node.startMode < 0 || node.startMode > 2 ||
                     !node.spawnTriggered || !node.multiTriggered) {
-                    result.errors.emplace_back("Un Edit Physics no es reactivable mediante Spawn.");
+                    result.errors.emplace_back(tx("Un Edit Physics no es reactivable mediante Spawn.", "An Edit Physics trigger is not Spawn-retriggerable."));
                 }
                 break;
             case NativeNodeKind::Spawn:
                 if (!validID(node.targetGroup)) {
-                    result.errors.emplace_back("Un Spawn no tiene Target Group valido.");
+                    result.errors.emplace_back(tx("Un Spawn no tiene Target Group valido.", "A Spawn has no valid Target Group."));
                 }
                 if (std::ranges::find(node.groups, node.targetGroup) != node.groups.end() &&
                     node.delay < kMinLoopDelay) {
-                    result.errors.emplace_back("Se detecto un bucle Spawn sin espera segura.");
+                    result.errors.emplace_back(tx("Se detecto un bucle Spawn sin espera segura.", "A Spawn loop without a safe delay was detected."));
                 }
                 break;
             case NativeNodeKind::Rotate:
                 if (!validID(node.targetGroup) || node.duration <= 0.f) {
-                    result.errors.emplace_back("Un Rotate nativo tiene parametros invalidos.");
+                    result.errors.emplace_back(tx("Un Rotate nativo tiene parametros invalidos.", "A native Rotate has invalid parameters."));
                 }
                 break;
         }
@@ -730,28 +734,28 @@ GraphValidation validateNativeTriggerGraph(
     for (auto const& node : graph.nodes) {
         if (node.kind != NativeNodeKind::CollisionTrigger) continue;
         if (!blocks.contains(node.blockA)) {
-            result.errors.emplace_back("Un Collision Trigger referencia un Block A no generado.");
+            result.errors.emplace_back(tx("Un Collision Trigger referencia un Block A no generado.", "A Collision Trigger references an ungenerated Block A."));
         }
         if (node.collisionPeer == CollisionPeer::Block && !blocks.contains(node.blockB)) {
-            result.errors.emplace_back("Un Collision Trigger referencia un Block B no generado.");
+            result.errors.emplace_back(tx("Un Collision Trigger referencia un Block B no generado.", "A Collision Trigger references an ungenerated Block B."));
         }
         if (!spawnableGroups.contains(node.targetGroup)) {
-            result.errors.emplace_back("Un Collision Trigger apunta a un subgrupo sin accion Spawn.");
+            result.errors.emplace_back(tx("Un Collision Trigger apunta a un subgrupo sin accion Spawn.", "A Collision Trigger points to a subgroup without a Spawn action."));
         }
     }
     for (auto const& node : graph.nodes) {
         if (node.kind == NativeNodeKind::Spawn &&
             !spawnableGroups.contains(node.targetGroup)) {
-            result.errors.emplace_back("Un Spawn apunta a un subgrupo sin triggers reactivables.");
+            result.errors.emplace_back(tx("Un Spawn apunta a un subgrupo sin triggers reactivables.", "A Spawn points to a subgroup without retriggerable triggers."));
         }
     }
     for (auto const& node : graph.nodes) {
         if (node.kind == NativeNodeKind::AdvancedFollow && !boundGroups.contains(node.targetGroup)) {
-            result.errors.emplace_back("Un Advanced Follow apunta a un grupo sin cuerpo visual.");
+            result.errors.emplace_back(tx("Un Advanced Follow apunta a un grupo sin cuerpo visual.", "An Advanced Follow points to a group with no visual body."));
         }
     }
     if (graph.nodes.size() > 1500) {
-        result.warnings.emplace_back("La salida reactiva es grande y puede ser costosa en movil.");
+        result.warnings.emplace_back(tx("La salida reactiva es grande y puede ser costosa en movil.", "Reactive output is large and may be costly on mobile."));
     }
     return result;
 }

@@ -5,6 +5,7 @@
 #include <Geode/binding/MenuLayer.hpp>
 
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../achievements/services/AchievementService.hpp"
 #include "../../guide/services/PaimonGuideService.hpp"
 #include "../../guide/ui/AnimatedPaimon.hpp"
 #include "../../guide/ui/PaimonGuideChatPopup.hpp"
@@ -248,6 +249,10 @@ void burst(CCMenuItemSpriteExtra* button) {
     auto* menu = button->getParent();
     auto* layer = menu ? menu->getParent() : nullptr;
     if (!layer) return;
+
+    paimon::achievements::AchievementService::get().claimEventAchievement(
+        "hidden_paimon", "burst", "menu_layer", true
+    );
 
     auto world = menu->convertToWorldSpace(button->getPosition());
     playBlast(layer);

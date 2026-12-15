@@ -8,6 +8,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../features/cursor/services/CursorManager.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include <algorithm>
 #include <array>
@@ -21,6 +22,7 @@ using namespace paimon::transitions;
 namespace ui = paimon::ui;
 namespace kit = paimon::configkit;
 namespace {
+using paimon::loc::tx;
 constexpr float timelineHeight = 96.f;
 constexpr float trackHeight = 12.f;
 constexpr float trackLabelWidth = 108.f;
@@ -71,12 +73,12 @@ std::string CustomTransitionLayer::actionDisplayName(CommandAction action) {
         case CommandAction::Shake: return "Shake";
         case CommandAction::Skew: return "Skew";
         case CommandAction::Overlay: return "Color Wash";
-        case CommandAction::Wait: return "Espera";
-        case CommandAction::Image: return "Objeto";
+        case CommandAction::Wait: return tx("Espera", "Wait");
+        case CommandAction::Image: return tx("Objeto", "Object");
         case CommandAction::EaseIn: return "Alpha Ease In";
         case CommandAction::EaseOut: return "Alpha Ease Out";
         case CommandAction::Bounce: return "Alpha Bounce";
-        case CommandAction::Spawn: return "Paralelo";
+        case CommandAction::Spawn: return tx("Paralelo", "Parallel");
     }
     return "Trigger";
 }
@@ -127,7 +129,8 @@ bool CustomTransitionLayer::init(TransitionConfig config, bool, std::function<vo
     m_mainTop = m_win.height - 70.f;
     setTouchEnabled(true); setTouchMode(kCCTouchesOneByOne); setKeypadEnabled(true);
     buildChrome(); refreshDocument(); rebuildPanel(); warmObjects();
-    status("Guias: A/B visibles y medios semitransparentes. Play o Final = resultado real.");
+    status(tx("Guias: A/B visibles y medios semitransparentes. Play o Final = resultado real.",
+              "Guides: A/B visible and media semi-transparent. Play or Final = live preview."));
     scheduleUpdate(); return true;
 }
 void CustomTransitionLayer::keyBackClicked() { m_playing = false; CCDirector::get()->popScene(); }
@@ -149,9 +152,9 @@ float CustomTransitionLayer::timeAt(float x) const {
 }
 float CustomTransitionLayer::trackY(int row) const { return 4.f + (visibleTracks - 1 - row) * trackHeight; }
 std::string CustomTransitionLayer::commandName(int index) const {
-    if (index < 0 || index >= static_cast<int>(m_commands.size())) return "Sin seleccion";
+    if (index < 0 || index >= static_cast<int>(m_commands.size())) return tx("Sin seleccion", "None selected");
     auto const& c = m_commands[index];
-    if (c.action == CommandAction::Image) return c.objectName.empty() ? fmt::format("Objeto {}", index + 1) : c.objectName;
+    if (c.action == CommandAction::Image) return c.objectName.empty() ? fmt::format(fmt::runtime(tx("Objeto {}", "Object {}")), index + 1) : c.objectName;
     std::string target = c.target == "to" ? "B" : c.target == "both" ? "A+B" : "A";
     if (c.targetObj >= 0 && c.targetObj < static_cast<int>(m_commands.size())) {
         auto const& object = m_commands[c.targetObj];
@@ -168,12 +171,14 @@ void CustomTransitionLayer::buildChrome() {
     auto* back = ui::makeFrameButton("GJ_arrow_02_001.png", .5f, [self] { if (auto p = self.lock()) p->keyBackClicked(); });
     back->setPosition({22.f, m_win.height - 19.f}); menu->addChild(back);
     text(this, "TRANSITION STUDIO", {43.f, m_win.height - 18.f}, .54f, ui::palette::gold);
-    auto* name = TextInput::create(std::max(100.f, m_win.width - 342.f), "Nombre de la transicion");
-    name->setScale(.75f); name->setMaxCharCount(48); name->setString(m_config.customName);
-    name->setPosition({(m_win.width + 150.f) / 2.f, m_win.height - 18.f});
-    name->setCallback([self](std::string const& value) { if (auto p = self.lock()) p->m_config.customName = value; });
-    addChild(name, 20); m_name = name;
-    button(menu, "Aplicar", {m_win.width - 38.f, m_win.height - 18.f}, 62.f,
+    auto* name = TextInput::create(std::max(100.f, m_win.width - 342.f), tx("Nombre de la transicion", "Transition name"));
+    if (name) {
+        name->setScale(.75f); name->setMaxCharCount(48); name->setString(m_config.customName);
+        name->setPosition({(m_win.width + 150.f) / 2.f, m_win.height - 18.f});
+        name->setCallback([self](std::string const& value) { if (auto p = self.lock()) p->m_config.customName = value; });
+        addChild(name, 20); m_name = name;
+    }
+    button(menu, tx("Aplicar", "Apply"), {m_win.width - 38.f, m_win.height - 18.f}, 62.f,
         [self] { if (auto p = self.lock()) p->save(); }, ui::Btn::Green);
     auto* play = button(menu, "Play", {34.f, m_win.height - 43.f}, 48.f, [self] {
         if (auto p = self.lock()) {
@@ -182,12 +187,12 @@ void CustomTransitionLayer::buildChrome() {
         }
     }, ui::Btn::Cyan);
     if (auto* sprite = typeinfo_cast<ButtonSprite*>(play->getNormalImage())) m_playLabel = sprite->m_label;
-    button(menu, "Inicio", {88.f, m_win.height - 43.f}, 48.f, [self] {
+    button(menu, tx("Inicio", "Start"), {88.f, m_win.height - 43.f}, 48.f, [self] {
         if (auto p = self.lock()) { p->m_playing = false; p->m_sceneGuides = true; p->m_playTime = 0.f; p->evaluate(); }
     });
-    button(menu, "Vista real", {153.f, m_win.height - 43.f}, 72.f, [self] { if (auto p = self.lock()) p->previewReal(); });
-    button(menu, "+ Imagen", {235.f, m_win.height - 43.f}, 74.f, [self] { if (auto p = self.lock()) p->addObject(false); }, ui::Btn::Cyan);
-    button(menu, "+ Bloque", {316.f, m_win.height - 43.f}, 70.f, [self] { if (auto p = self.lock()) p->addObject(true); });
+    button(menu, tx("Vista real", "Live view"), {153.f, m_win.height - 43.f}, 72.f, [self] { if (auto p = self.lock()) p->previewReal(); });
+    button(menu, tx("+ Imagen", "+ Image"), {235.f, m_win.height - 43.f}, 74.f, [self] { if (auto p = self.lock()) p->addObject(false); }, ui::Btn::Cyan);
+    button(menu, tx("+ Bloque", "+ Block"), {316.f, m_win.height - 43.f}, 70.f, [self] { if (auto p = self.lock()) p->addObject(true); });
     m_clock = text(this, "", {m_win.width - 12.f, m_win.height - 43.f}, .42f, ui::palette::gold, {1.f, .5f});
     m_status = text(this, "", {12.f, m_win.height - 62.f}, .34f, ui::palette::muted);
 
@@ -213,25 +218,25 @@ void CustomTransitionLayer::buildChrome() {
         label->limitLabelWidth(m_stageSize.width - 12.f, .7f, .3f);
         m_stage->addChild(pane); return pane;
     };
-    m_sceneA = scenePane({39, 91, 156, 255}, "ESCENA A");
-    m_sceneB = scenePane({40, 137, 100, 255}, "ESCENA B");
+    m_sceneA = scenePane({39, 91, 156, 255}, tx("ESCENA A", "SCENE A"));
+    m_sceneB = scenePane({40, 137, 100, 255}, tx("ESCENA B", "SCENE B"));
     m_wash = CCLayerColor::create({0, 0, 0, 0}, m_stageSize.width, m_stageSize.height); m_stage->addChild(m_wash, 9);
     m_outline = CCDrawNode::create(); m_stage->addChild(m_outline, 1000);
     m_guideLabels = CCNode::create(); m_stage->addChild(m_guideLabels, 2000);
     float halfWidth = m_stageSize.width / 2.f;
     fill(m_guideLabels, {0.f, m_stageSize.height - 17.f}, {halfWidth, 17.f}, {24, 62, 110, 235});
     fill(m_guideLabels, {halfWidth, m_stageSize.height - 17.f}, {halfWidth, 17.f}, {20, 91, 60, 235});
-    text(m_guideLabels, "ESCENA A (sale)", {halfWidth / 2.f, m_stageSize.height - 8.f}, .36f, {255, 255, 255}, {.5f, .5f});
-    text(m_guideLabels, "ESCENA B (entra)", {halfWidth * 1.5f, m_stageSize.height - 8.f}, .36f, {255, 255, 255}, {.5f, .5f});
+    text(m_guideLabels, tx("ESCENA A (sale)", "SCENE A (out)"), {halfWidth / 2.f, m_stageSize.height - 8.f}, .36f, {255, 255, 255}, {.5f, .5f});
+    text(m_guideLabels, tx("ESCENA B (entra)", "SCENE B (in)"), {halfWidth * 1.5f, m_stageSize.height - 8.f}, .36f, {255, 255, 255}, {.5f, .5f});
     m_sceneBadge = text(m_stage, "", {6.f, m_stageSize.height - 8.f}, .38f, ui::palette::gold);
     m_sceneBadge->setZOrder(2001);
-    button(menu, "ESCENA A", {10.f + workspaceWidth * .17f, m_mainTop - 8.f}, workspaceWidth * .32f, [self] {
+    button(menu, tx("ESCENA A", "SCENE A"), {10.f + workspaceWidth * .17f, m_mainTop - 8.f}, workspaceWidth * .32f, [self] {
         if (auto p = self.lock()) {
             p->m_playing = false; p->m_sceneGuides = true; p->m_targetObject = -1;
             p->m_targetScene = "from"; p->m_tab = 1; p->queuePanel(); p->evaluate();
         }
     }, ui::Btn::Blue);
-    button(menu, "ESCENA B", {10.f + workspaceWidth * .51f, m_mainTop - 8.f}, workspaceWidth * .32f, [self] {
+    button(menu, tx("ESCENA B", "SCENE B"), {10.f + workspaceWidth * .51f, m_mainTop - 8.f}, workspaceWidth * .32f, [self] {
         if (auto p = self.lock()) {
             p->m_playing = false; p->m_sceneGuides = true; p->m_targetObject = -1;
             p->m_targetScene = "to"; p->m_tab = 1; p->queuePanel(); p->evaluate();
@@ -240,8 +245,8 @@ void CustomTransitionLayer::buildChrome() {
     auto* preview = button(menu, "Final", {10.f + workspaceWidth * .85f, m_mainTop - 8.f}, workspaceWidth * .28f, [self] {
         if (auto p = self.lock()) {
             p->m_playing = false; p->m_sceneGuides = !p->m_sceneGuides; p->evaluate();
-            p->status(p->m_sceneGuides ? "Guias: ambas escenas visibles; medios semitransparentes."
-                : "Vista final: arrastra la regla o pulsa Play para probar la transicion.");
+            p->status(p->m_sceneGuides ? tx("Guias: ambas escenas visibles; medios semitransparentes.", "Guides: both scenes visible; media semi-transparent.")
+                : tx("Vista final: arrastra la regla o pulsa Play para probar la transicion.", "Final view: drag the ruler or press Play to test the transition."));
         }
     });
     if (auto* sprite = typeinfo_cast<ButtonSprite*>(preview->getNormalImage())) m_previewLabel = sprite->m_label;
@@ -302,7 +307,7 @@ void CustomTransitionLayer::refreshTimeline() {
     for (auto* child : CCArrayExt<CCNode*>(m_timeline->getChildren())) if (child->getZOrder() < 25) old.push_back(child);
     for (auto* child : old) child->removeFromParent();
     fill(m_timeline, {}, {m_timelineWidth, timelineHeight}, {25, 31, 47, 255}, -1);
-    auto* title = text(m_timeline, "LINEA DE TIEMPO  |  arrastra = inicio / borde = duracion", {6.f, 87.f}, .32f, ui::palette::muted);
+    auto* title = text(m_timeline, tx("LINEA DE TIEMPO  |  arrastra = inicio / borde = duracion", "TIMELINE  |  drag = start / edge = duration"), {6.f, 87.f}, .32f, ui::palette::muted);
     title->limitLabelWidth(m_timelineWidth - 80.f, .32f, .23f);
     for (int i = 0; i <= 8; ++i) {
         float seconds = m_viewDuration * static_cast<float>(i) / 8.f;
@@ -310,7 +315,7 @@ void CustomTransitionLayer::refreshTimeline() {
         text(m_timeline, fmt::format("{:.2f}", seconds), {x, 74.f}, .27f, ui::palette::dim, {.5f, .5f});
         fill(m_timeline, {x, 2.f}, {1.f, 65.f}, {90, 107, 140, 45});
     }
-    text(m_timeline, "ESCENAS A / B", {6.f, 60.f}, .31f, ui::palette::gold);
+    text(m_timeline, tx("ESCENAS A / B", "SCENES A / B"), {6.f, 60.f}, .31f, ui::palette::gold);
     float end = timeX(totalDuration()), cut = timeX(totalDuration() * m_config.cutPoint);
     fill(m_timeline, {timeX(0), 55.f}, {std::max(0.f, cut - timeX(0)), 11.f}, {61, 127, 205, 210});
     fill(m_timeline, {cut, 55.f}, {std::max(0.f, end - cut), 11.f}, {58, 173, 124, 210});
@@ -360,7 +365,7 @@ void CustomTransitionLayer::evaluate() {
     m_guideLabels->setVisible(m_sceneGuides);
     m_sceneBadge->setVisible(!m_sceneGuides);
     bool isSceneB = frame.sceneB.opacity >= frame.sceneA.opacity;
-    m_sceneBadge->setString(isSceneB ? "ESCENA B - VISTA FINAL" : "ESCENA A - VISTA FINAL");
+    m_sceneBadge->setString(isSceneB ? tx("ESCENA B - VISTA FINAL", "SCENE B - FINAL VIEW") : tx("ESCENA A - VISTA FINAL", "SCENE A - FINAL VIEW"));
     m_wash->setColor({static_cast<GLubyte>(frame.wash.r), static_cast<GLubyte>(frame.wash.g), static_cast<GLubyte>(frame.wash.b)});
     m_wash->setOpacity(static_cast<GLubyte>(std::clamp(frame.wash.opacity, 0.f, m_sceneGuides ? 110.f : 255.f)));
     m_outline->clear();
@@ -382,8 +387,8 @@ void CustomTransitionLayer::evaluate() {
     }
     m_playhead->setPosition({timeX(m_playTime), 1.f});
     m_clock->setString(fmt::format("{:.2f} / {:.2f}s", m_playTime, totalDuration()).c_str());
-    if (m_playLabel) m_playLabel->setString(m_playing ? "Pausa" : "Play");
-    if (m_previewLabel) m_previewLabel->setString(m_sceneGuides ? "Final" : "Guias");
+    if (m_playLabel) m_playLabel->setString(m_playing ? tx("Pausa", "Pause") : "Play");
+    if (m_previewLabel) m_previewLabel->setString(m_sceneGuides ? "Final" : tx("Guias", "Guides"));
 }
 void CustomTransitionLayer::update(float dt) {
     if (m_playing) {
@@ -411,14 +416,14 @@ void CustomTransitionLayer::selectCommand(int index) {
 }
 
 void CustomTransitionLayer::addObject(bool solid) {
-    if (m_importing || m_commands.size() >= 256) { status("Espera a que termine la importacion (maximo 256 pistas)."); return; }
+    if (m_importing || m_commands.size() >= 256) { status(tx("Espera a que termine la importacion (maximo 256 pistas).", "Wait for import to finish (max 256 tracks).")); return; }
     TransitionCommand command;
     command.action = CommandAction::Image; command.startTime = std::min(m_playTime, 29.95f);
     command.duration = std::min(30.f - command.startTime, std::max(.1f, totalDuration() - m_playTime));
     command.fromX = command.fromY = .5f; command.fromVal = command.toVal = 255.f;
     command.solidObject = solid; command.objScale = solid ? .3f : 1.f;
     command.r = 105; command.g = 190; command.b = 245;
-    command.objectName = solid ? "Bloque" : "Imagen";
+    command.objectName = solid ? tx("Bloque", "Block") : tx("Imagen", "Image");
     m_commands.push_back(command);
     refreshDocument(); selectCommand(static_cast<int>(m_commands.size()) - 1);
     if (!solid) importForObject(m_selected);
@@ -456,14 +461,14 @@ void CustomTransitionLayer::addTrigger(CommandAction action, TriggerTarget targe
 }
 void CustomTransitionLayer::importForObject(int index) {
     if (m_importing || index < 0 || index >= static_cast<int>(m_commands.size())) return;
-    m_importing = true; status("Elige imagen, GIF o video...");
+    m_importing = true; status(tx("Elige imagen, GIF o video...", "Pick an image, GIF, or video..."));
     WeakRef<CustomTransitionLayer> self = this;
     pt::pickMedia([self, index](Result<std::optional<std::filesystem::path>> result) {
         auto p = self.lock(); if (!p) return;
-        if (!result) { p->m_importing = false; p->status("No se pudo abrir el selector."); return; }
+        if (!result) { p->m_importing = false; p->status(tx("No se pudo abrir el selector.", "Could not open file picker.")); return; }
         auto path = result.unwrap();
-        if (!path) { p->m_importing = false; p->status("Importacion cancelada. Puedes elegir otro medio o borrar la pista."); return; }
-        p->status("Preparando el medio...");
+        if (!path) { p->m_importing = false; p->status(tx("Importacion cancelada. Puedes elegir otro medio o borrar la pista.", "Import canceled. Pick another file or delete the track.")); return; }
+        p->status(tx("Preparando el medio...", "Preparing media..."));
         auto name = paimon::paths::toUtf8(path->stem());
         prepareTransitionMedia(paimon::paths::toUtf8(*path), [self, index, name](auto media, auto error) {
             auto owner = self.lock(); if (!owner) return;
@@ -474,21 +479,21 @@ void CustomTransitionLayer::importForObject(int index) {
             command.imagePath = media->manifest; command.objectName = name; command.solidObject = false;
             // a still image keeps the user's clip duration. Animation defaults to its source length.
             if (media->endsMs.size() > 1) command.duration = std::min(30.f - command.startTime, media->duration());
-            owner->refreshDocument(); owner->queuePanel(); owner->status("Medio listo. Arrastralo y añade triggers a su pista.");
+            owner->refreshDocument(); owner->queuePanel(); owner->status(tx("Medio listo. Arrastralo y añade triggers a su pista.", "Media ready. Drag it and add triggers to its track."));
         });
     });
 }
 void CustomTransitionLayer::save() {
-    if (m_importing) { status("Espera a que termine la importacion."); return; }
-    if (totalDuration() > 30.f) { status("La transicion supera 30 segundos. Reduce el inicio o la duracion."); return; }
+    if (m_importing) { status(tx("Espera a que termine la importacion.", "Wait for import to finish.")); return; }
+    if (totalDuration() > 30.f) { status(tx("La transicion supera 30 segundos. Reduce el inicio o la duracion.", "Transition exceeds 30 seconds. Reduce start time or duration.")); return; }
     for (auto const& command : m_commands) if (command.enabled && command.action == CommandAction::Image && !command.solidObject && !findTransitionMedia(command.imagePath)) {
-        status("Falta cargar una imagen. Importa el medio antes de aplicar."); warmObjects(); return;
+        status(tx("Falta cargar una imagen. Importa el medio antes de aplicar.", "An image failed to load. Import media before applying.")); warmObjects(); return;
     }
     bool anyEnabled = std::any_of(m_commands.begin(), m_commands.end(), [](auto const& c) { return c.enabled; });
-    if (!anyEnabled) { status("Activa al menos una pista antes de aplicar."); return; }
+    if (!anyEnabled) { status(tx("Activa al menos una pista antes de aplicar.", "Enable at least one track before applying.")); return; }
     m_config.type = TransitionType::Custom; m_config.commands = m_commands; m_config.duration = totalDuration(); m_config.scriptPath.clear();
     if (m_save) m_save(m_config);
-    PaimonNotify::show("Aplicado. Pulsa Save en Transitions para guardar.", NotificationIcon::Success);
+    PaimonNotify::show(tx("Aplicado. Pulsa Save en Transitions para guardar.", "Applied. Press Save in Transitions to save."), NotificationIcon::Success);
     keyBackClicked();
 }
 void CustomTransitionLayer::exportProject() {
@@ -497,13 +502,13 @@ void CustomTransitionLayer::exportProject() {
     auto value = root.unwrap(); value.set("name", m_config.customName);
     value.set("duration", static_cast<double>(totalDuration()));
     value.set("cut_point", static_cast<double>(m_config.cutPoint)); value.set("scene_cut", m_config.sceneCut);
-    clipboard::write(value.dump(matjson::TAB_INDENTATION)); status("Proyecto copiado como JSON.");
+    clipboard::write(value.dump(matjson::TAB_INDENTATION)); status(tx("Proyecto copiado como JSON.", "Project copied as JSON."));
 }
 void CustomTransitionLayer::importProject() {
     if (m_importing) return;
     auto json = clipboard::read();
     std::vector<TransitionCommand> commands;
-    if (!TransitionManager::commandsFromJson(json, commands)) { status("El portapapeles no contiene una transicion valida."); return; }
+    if (!TransitionManager::commandsFromJson(json, commands)) { status(tx("El portapapeles no contiene una transicion valida.", "Clipboard does not contain a valid transition.")); return; }
     makeTransitionTimelineAbsolute(commands); m_commands = std::move(commands);
     if (auto root = matjson::parse(json); root && root.unwrap().isObject()) {
         auto const& value = root.unwrap();
@@ -513,7 +518,7 @@ void CustomTransitionLayer::importProject() {
         m_config.sceneCut = value["scene_cut"].asBool().unwrapOr(false);
     }
     if (m_name) m_name->setString(m_config.customName);
-    m_playing = false; m_playTime = 0.f; refreshDocument(); selectCommand(0); warmObjects(); status("Proyecto importado.");
+    m_playing = false; m_playTime = 0.f; refreshDocument(); selectCommand(0); warmObjects(); status(tx("Proyecto importado.", "Project imported."));
 }
 void CustomTransitionLayer::preset(TransitionType type) {
     if (m_importing) return;
@@ -526,7 +531,7 @@ void CustomTransitionLayer::preset(TransitionType type) {
         m_commands.push_back(fade);
     }
     makeTransitionTimelineAbsolute(m_commands); m_config.sceneCut = false;
-    m_playing = false; m_playTime = 0.f; refreshDocument(); selectCommand(0); status("Preset cargado. Cada bloque tiene su propio inicio.");
+    m_playing = false; m_playTime = 0.f; refreshDocument(); selectCommand(0); status(tx("Preset cargado. Cada bloque tiene su propio inicio.", "Preset loaded. Each block has its own start time."));
 }
 void CustomTransitionLayer::rebuildPanel() {
     if (m_panel) { m_panel->removeFromParent(); m_panel = nullptr; }
@@ -534,7 +539,7 @@ void CustomTransitionLayer::rebuildPanel() {
     constexpr float inner = width - 20.f;
     WeakRef<CustomTransitionLayer> self = this;
     std::vector<CCNode*> items;
-    items.push_back(kit::makeTabBar(width, {"Objeto", "Triggers", "Proyecto"}, m_tab, [self](int tab) {
+    items.push_back(kit::makeTabBar(width, {tx("Objeto", "Object"), "Triggers", tx("Proyecto", "Project")}, m_tab, [self](int tab) {
         if (auto p = self.lock()) { p->m_tab = tab; p->queuePanel(); }
     }));
     auto hint = [&](std::string const& message) { items.push_back(kit::makeHint(width, message.c_str())); };
@@ -553,6 +558,7 @@ void CustomTransitionLayer::rebuildPanel() {
         auto field = [&](char const* title, float x, float value, bool duration) {
             text(timing, title, {x, 35.f}, .34f, ui::palette::gold);
             auto* input = TextInput::create(120.f, "0.00", "chatFont.fnt");
+            if (!input) return;
             input->setFilter("0123456789."); input->setMaxCharCount(7);
             input->setString(fmt::format("{:.3f}", value));
             input->setPosition({x + 60.f, 15.f}); timing->addChild(input);
@@ -567,8 +573,8 @@ void CustomTransitionLayer::rebuildPanel() {
                 p->refreshDocument();
             });
         };
-        field("INICIO (s)", 6.f, m_commands[selected].startTime, false);
-        field("DURACION (s)", 148.f, m_commands[selected].duration, true);
+        field(tx("INICIO (s)", "START (s)"), 6.f, m_commands[selected].startTime, false);
+        field(tx("DURACION (s)", "DURATION (s)"), 148.f, m_commands[selected].duration, true);
         items.push_back(timing);
     }
     auto slider = [&](char const* title, char const* description, double value, double low, double high,
@@ -581,8 +587,8 @@ void CustomTransitionLayer::rebuildPanel() {
         auto* strip = CCNode::create(); strip->setContentSize({width, 36.f});
         auto target = newTriggerTarget();
         std::string name = target.object >= 0 ? commandName(target.object) :
-            target.scene == "to" ? "Escena B" : target.scene == "both" ? "Ambas escenas" : "Escena A";
-        auto* caption = text(strip, "TRIGGERS PARA: " + name, {6.f, 30.f}, .34f, ui::palette::gold);
+            target.scene == "to" ? tx("Escena B", "Scene B") : target.scene == "both" ? tx("Ambas escenas", "Both scenes") : tx("Escena A", "Scene A");
+        auto* caption = text(strip, std::string(tx("TRIGGERS PARA: ", "TRIGGERS FOR: ")) + name, {6.f, 30.f}, .34f, ui::palette::gold);
         caption->limitLabelWidth(width - 12.f, .34f, .24f);
         auto* menu = CCMenu::create(); menu->setPosition({0, 0}); strip->addChild(menu);
         std::array<std::pair<char const*, CommandAction>, 4> actions{{{"Move", CommandAction::Move}, {"Alpha", CommandAction::FadeOut},
@@ -599,40 +605,45 @@ void CustomTransitionLayer::rebuildPanel() {
             if (i == selected) chosen = static_cast<int>(indices.size());
             indices.push_back(i); names.push_back(commandName(i));
         }
-        if (!indices.empty()) items.push_back(kit::makeSelectRow(width, "Objetos", "Tambien puedes elegirlos en el lienzo o su pista.", names, chosen,
+        if (!indices.empty()) items.push_back(kit::makeSelectRow(width, tx("Objetos", "Objects"), tx("Tambien puedes elegirlos en el lienzo o su pista.", "You can also pick them on the stage or timeline."), names, chosen,
             [self, indices](int i) { if (auto p = self.lock(); p && i >= 0 && i < static_cast<int>(indices.size())) p->selectCommand(indices[i]); }));
         if (!valid || m_commands[selected].action != CommandAction::Image) {
-            hint("Usa + Imagen para PNG, JPG, GIF o video. + Bloque crea un objeto de color. Selecciona una pista para editarla.");
+            hint(tx("Usa + Imagen para PNG, JPG, GIF o video. + Bloque crea un objeto de color. Selecciona una pista para editarla.",
+                    "Use + Image for PNG, JPG, GIF, or video. + Block creates a solid color object. Select a track to edit it."));
         } else {
             auto const& c = m_commands[selected];
             quickTriggers();
             auto* nameRow = CCNode::create(); nameRow->setContentSize({width, 34.f});
-            auto* name = TextInput::create(inner, "Nombre del objeto"); name->setMaxCharCount(48); name->setString(c.objectName);
-            name->setPosition({width / 2.f, 17.f}); nameRow->addChild(name);
-            name->setCallback([self, selected](std::string const& value) {
-                if (auto p = self.lock(); p && selected < static_cast<int>(p->m_commands.size())) { p->m_commands[selected].objectName = value; p->refreshTimeline(); }
-            }); items.push_back(nameRow);
-            slider("Posicion X", "Porcentaje horizontal. Tambien puedes arrastrar.", c.fromX * 100.f, 0, 100, [](auto& c, float v) { c.fromX = v / 100.f; }, "%");
-            slider("Posicion Y", "0 = abajo; 100 = arriba.", c.fromY * 100.f, 0, 100, [](auto& c, float v) { c.fromY = v / 100.f; }, "%");
-            slider("Tamaño", "1 = cubre el lienzo; menor = objeto pequeño.", c.objScale, .05, 4.0, [](auto& c, float v) { c.objScale = v; }, "x");
-            slider("Alpha base", "0 = invisible; 255 = opaco. Los triggers lo animan.", c.fromVal, 0, 255, [](auto& c, float v) { c.fromVal = c.toVal = v; });
-            if (c.solidObject) items.push_back(kit::makeColorRow(width, "Color del bloque", "Color del objeto sin un trigger de tinte.",
+            auto* name = TextInput::create(inner, tx("Nombre del objeto", "Object name"));
+            if (name) {
+                name->setMaxCharCount(48); name->setString(c.objectName);
+                name->setPosition({width / 2.f, 17.f}); nameRow->addChild(name);
+                name->setCallback([self, selected](std::string const& value) {
+                    if (auto p = self.lock(); p && selected < static_cast<int>(p->m_commands.size())) { p->m_commands[selected].objectName = value; p->refreshTimeline(); }
+                });
+            }
+            items.push_back(nameRow);
+            slider(tx("Posicion X", "Position X"), tx("Porcentaje horizontal. Tambien puedes arrastrar.", "Horizontal percentage. You can also drag it."), c.fromX * 100.f, 0, 100, [](auto& c, float v) { c.fromX = v / 100.f; }, "%");
+            slider(tx("Posicion Y", "Position Y"), tx("0 = abajo; 100 = arriba.", "0 = bottom; 100 = top."), c.fromY * 100.f, 0, 100, [](auto& c, float v) { c.fromY = v / 100.f; }, "%");
+            slider(tx("Tamaño", "Size"), tx("1 = cubre el lienzo; menor = objeto pequeño.", "1 = fills stage; smaller = small object."), c.objScale, .05, 4.0, [](auto& c, float v) { c.objScale = v; }, "x");
+            slider(tx("Alpha base", "Base alpha"), tx("0 = invisible; 255 = opaco. Los triggers lo animan.", "0 = invisible; 255 = opaque. Triggers animate it."), c.fromVal, 0, 255, [](auto& c, float v) { c.fromVal = c.toVal = v; });
+            if (c.solidObject) items.push_back(kit::makeColorRow(width, tx("Color del bloque", "Block color"), tx("Color del objeto sin un trigger de tinte.", "Object color when no tint trigger is active."),
                 {static_cast<GLubyte>(c.r), static_cast<GLubyte>(c.g), static_cast<GLubyte>(c.b)},
                 [change](ccColor3B color) { change([color](auto& c) { c.r = color.r; c.g = color.g; c.b = color.b; }); }));
-            row("Medio", c.solidObject ? "Convertir el bloque en una imagen o video." : "Cambiar la imagen, GIF o video de este objeto.", "Importar",
+            row(tx("Medio", "Media"), c.solidObject ? tx("Convertir el bloque en una imagen o video.", "Turn this block into an image or video.") : tx("Cambiar la imagen, GIF o video de este objeto.", "Change the image, GIF, or video for this object."), tx("Importar", "Import"),
                 [self, selected] { if (auto p = self.lock()) p->importForObject(selected); }, ui::Btn::Cyan);
-            if (!c.solidObject) items.push_back(kit::makeToggleRow(width, "Ajustar video al clip", "Estira la animacion a la duracion del objeto.", c.stretchMedia,
+            if (!c.solidObject) items.push_back(kit::makeToggleRow(width, tx("Ajustar video al clip", "Fit video to clip"), tx("Estira la animacion a la duracion del objeto.", "Stretches playback to match the object's duration."), c.stretchMedia,
                 [change](bool v) { change([v](auto& c) { c.stretchMedia = v; }); }));
         }
     } else if (m_tab == 1) {
-        std::vector<std::string> names{"Escena A", "Escena B", "Ambas escenas"};
+        std::vector<std::string> names{tx("Escena A", "Scene A"), tx("Escena B", "Scene B"), tx("Ambas escenas", "Both scenes")};
         std::vector<int> objects;
         int target = m_targetScene == "to" ? 1 : m_targetScene == "both" ? 2 : 0;
         for (int i = 0; i < static_cast<int>(m_commands.size()); ++i) if (m_commands[i].action == CommandAction::Image) {
             if (m_targetObject == i) target = static_cast<int>(names.size());
             names.push_back(commandName(i)); objects.push_back(i);
         }
-        items.push_back(kit::makeSelectRow(width, "Destino del trigger", "Elige una escena o un objeto importado.", names, target,
+        items.push_back(kit::makeSelectRow(width, tx("Destino del trigger", "Trigger target"), tx("Elige una escena o un objeto importado.", "Pick a scene or an imported object."), names, target,
             [self, objects](int index) {
                 if (auto p = self.lock()) {
                     p->m_targetObject = index >= 3 && index - 3 < static_cast<int>(objects.size()) ? objects[index - 3] : -1;
@@ -654,7 +665,7 @@ void CustomTransitionLayer::rebuildPanel() {
             auto const& c = m_commands[selected];
             std::vector<std::string> names; int chosen = 0;
             for (int i = 0; i < static_cast<int>(allActions().size()); ++i) { names.push_back(actionDisplayName(allActions()[i])); if (allActions()[i] == c.action) chosen = i; }
-            items.push_back(kit::makeSelectRow(width, "Tipo de trigger", "Propiedad que anima esta pista.", names, chosen,
+            items.push_back(kit::makeSelectRow(width, tx("Tipo de trigger", "Trigger type"), tx("Propiedad que anima esta pista.", "Property animated by this track."), names, chosen,
                 [self, change](int i) { if (i < 0 || i >= static_cast<int>(allActions().size())) return;
                     change([i](auto& c) { c.action = allActions()[i];
                         if (c.action == CommandAction::Scale) { c.fromVal = 1.f; c.toVal = .5f; }
@@ -662,61 +673,62 @@ void CustomTransitionLayer::rebuildPanel() {
                     }); if (auto p = self.lock()) p->queuePanel(); }));
             if (c.action == CommandAction::Move) {
                 float w = c.targetObj >= 0 ? 1.f : m_win.width, h = c.targetObj >= 0 ? 1.f : m_win.height;
-                slider("Desde X", "Porcentaje de la pantalla.", c.fromX / w * 100, -100, 200, [w](auto& c, float v) { c.fromX = v * w / 100.f; }, "%");
-                slider("Desde Y", "Porcentaje de la pantalla.", c.fromY / h * 100, -100, 200, [h](auto& c, float v) { c.fromY = v * h / 100.f; }, "%");
-                slider("Hasta X", "Destino horizontal.", c.toX / w * 100, -100, 200, [w](auto& c, float v) { c.toX = v * w / 100.f; }, "%");
-                slider("Hasta Y", "Destino vertical.", c.toY / h * 100, -100, 200, [h](auto& c, float v) { c.toY = v * h / 100.f; }, "%");
+                slider(tx("Desde X", "From X"), tx("Porcentaje de la pantalla.", "Screen percentage."), c.fromX / w * 100, -100, 200, [w](auto& c, float v) { c.fromX = v * w / 100.f; }, "%");
+                slider(tx("Desde Y", "From Y"), tx("Porcentaje de la pantalla.", "Screen percentage."), c.fromY / h * 100, -100, 200, [h](auto& c, float v) { c.fromY = v * h / 100.f; }, "%");
+                slider(tx("Hasta X", "To X"), tx("Destino horizontal.", "Horizontal target."), c.toX / w * 100, -100, 200, [w](auto& c, float v) { c.toX = v * w / 100.f; }, "%");
+                slider(tx("Hasta Y", "To Y"), tx("Destino vertical.", "Vertical target."), c.toY / h * 100, -100, 200, [h](auto& c, float v) { c.toY = v * h / 100.f; }, "%");
             } else if (c.action == CommandAction::FollowCursor) {
-                hint("El objeto sigue al cursor solo entre el inicio y el final de este trigger. Al terminar conserva la ultima posicion.");
+                hint(tx("El objeto sigue al cursor solo entre el inicio y el final de este trigger. Al terminar conserva la ultima posicion.",
+                        "The object follows the cursor only between this trigger's start and end. Afterward it keeps its last position."));
             } else if (c.action != CommandAction::Wait && c.action != CommandAction::Color && c.action != CommandAction::Shake) {
                 bool scale = c.action == CommandAction::Scale;
                 bool angle = c.action == CommandAction::Rotate || c.action == CommandAction::Skew;
                 double low = scale ? .01 : angle ? -720 : 0, high = scale ? 5 : angle ? 720 : 255;
-                slider(angle ? "Grados inicio" : scale ? "Escala inicio" : "Alpha inicio", "Valor al comenzar el trigger.", c.fromVal, low, high, [](auto& c, float v) { c.fromVal = v; });
-                slider(angle ? "Grados fin" : scale ? "Escala fin" : "Alpha fin", "Valor al terminar el trigger.", c.toVal, low, high, [](auto& c, float v) { c.toVal = v; });
+                slider(angle ? tx("Grados inicio", "Start angle") : scale ? tx("Escala inicio", "Start scale") : tx("Alpha inicio", "Start alpha"), tx("Valor al comenzar el trigger.", "Value at trigger start."), c.fromVal, low, high, [](auto& c, float v) { c.fromVal = v; });
+                slider(angle ? tx("Grados fin", "End angle") : scale ? tx("Escala fin", "End scale") : tx("Alpha fin", "End alpha"), tx("Valor al terminar el trigger.", "Value at trigger end."), c.toVal, low, high, [](auto& c, float v) { c.toVal = v; });
             }
-            if (c.action == CommandAction::Shake) slider("Intensidad", "Fuerza del movimiento.", c.intensity, .5, 50, [](auto& c, float v) { c.intensity = v; });
-            if (c.action == CommandAction::Color || c.action == CommandAction::Overlay) items.push_back(kit::makeColorRow(width, "Color", "Tinte del trigger.",
+            if (c.action == CommandAction::Shake) slider(tx("Intensidad", "Intensity"), tx("Fuerza del movimiento.", "Shake strength."), c.intensity, .5, 50, [](auto& c, float v) { c.intensity = v; });
+            if (c.action == CommandAction::Color || c.action == CommandAction::Overlay) items.push_back(kit::makeColorRow(width, "Color", tx("Tinte del trigger.", "Trigger tint."),
                 {static_cast<GLubyte>(c.r), static_cast<GLubyte>(c.g), static_cast<GLubyte>(c.b)},
                 [change](ccColor3B color) { change([color](auto& c) { c.r = color.r; c.g = color.g; c.b = color.b; }); }));
             std::vector<std::string> easings; int easing = 0;
             for (int i = 0; i < static_cast<int>(TransitionManager::allEasings().size()); ++i) { auto e = TransitionManager::allEasings()[i]; easings.push_back(TransitionManager::easingDisplayName(e)); if (e == c.easing) easing = i; }
-            items.push_back(kit::makeSelectRow(width, "Easing", "Curva del movimiento o del efecto.", easings, easing,
+            items.push_back(kit::makeSelectRow(width, "Easing", tx("Curva del movimiento o del efecto.", "Motion or effect curve."), easings, easing,
                 [change](int i) { if (i >= 0 && i < static_cast<int>(TransitionManager::allEasings().size())) change([i](auto& c) { c.easing = TransitionManager::allEasings()[i]; }); }));
         }
     } else {
-        items.push_back(kit::makeToggleRow(width, "Corte de escena A / B", "Cambia la escena al pasar por la marca amarilla.", m_config.sceneCut,
+        items.push_back(kit::makeToggleRow(width, tx("Corte de escena A / B", "Scene A / B cut"), tx("Cambia la escena al pasar por la marca amarilla.", "Switches scene when passing the yellow marker."), m_config.sceneCut,
             [self](bool enabled) { if (auto p = self.lock()) { p->m_config.sceneCut = enabled; p->refreshDocument(); } }));
-        items.push_back(kit::makeSliderRow(width, "Punto de corte", "Tambien puedes arrastrar la marca A/B en la pista.", m_config.cutPoint * 100.f, 0, 100,
+        items.push_back(kit::makeSliderRow(width, tx("Punto de corte", "Cut point"), tx("Tambien puedes arrastrar la marca A/B en la pista.", "You can also drag the A/B marker on the timeline."), m_config.cutPoint * 100.f, 0, 100,
             [](double v) { return fmt::format("{:.1f}%", v); }, [self](double value) { if (auto p = self.lock()) { p->m_config.cutPoint = static_cast<float>(value / 100.0); p->refreshTimeline(); p->evaluate(); } }));
-        items.push_back(kit::makeSliderRow(width, "Duracion del proyecto", "El final incluye tambien todos los clips activos (max. 30s).", m_config.duration, .1, 30,
+        items.push_back(kit::makeSliderRow(width, tx("Duracion del proyecto", "Project duration"), tx("El final incluye tambien todos los clips activos (max. 30s).", "End also includes all active clips (max 30s)."), m_config.duration, .1, 30,
             [](double v) { return fmt::format("{:.2f}s", v); }, [self](double v) { if (auto p = self.lock()) { p->m_config.duration = static_cast<float>(v); p->refreshDocument(); } }));
-        row("Exportar proyecto", "Copia objetos, triggers, tiempos y corte en JSON.", "Copiar", [self] { if (auto p = self.lock()) p->exportProject(); }, ui::Btn::Green);
-        row("Importar proyecto", "Reemplaza el proyecto con el JSON del portapapeles.", "Pegar", [self] { if (auto p = self.lock()) p->importProject(); }, ui::Btn::Cyan);
-        row("Preset Fade", "Reemplaza las pistas con un fade editable.", "Cargar", [self] { if (auto p = self.lock()) p->preset(TransitionType::Fade); });
-        row("Preset Spin", "Reemplaza las pistas con giro y fade.", "Cargar", [self] { if (auto p = self.lock()) p->preset(TransitionType::SpinCW); });
-        row("Preset Glitch", "Reemplaza las pistas con un efecto glitch.", "Cargar", [self] { if (auto p = self.lock()) p->preset(TransitionType::Glitch); });
+        row(tx("Exportar proyecto", "Export project"), tx("Copia objetos, triggers, tiempos y corte en JSON.", "Copies objects, triggers, timings, and cut as JSON."), tx("Copiar", "Copy"), [self] { if (auto p = self.lock()) p->exportProject(); }, ui::Btn::Green);
+        row(tx("Importar proyecto", "Import project"), tx("Reemplaza el proyecto con el JSON del portapapeles.", "Replaces project with JSON from clipboard."), tx("Pegar", "Paste"), [self] { if (auto p = self.lock()) p->importProject(); }, ui::Btn::Cyan);
+        row("Preset Fade", tx("Reemplaza las pistas con un fade editable.", "Replaces tracks with an editable fade."), tx("Cargar", "Load"), [self] { if (auto p = self.lock()) p->preset(TransitionType::Fade); });
+        row("Preset Spin", tx("Reemplaza las pistas con giro y fade.", "Replaces tracks with spin and fade."), tx("Cargar", "Load"), [self] { if (auto p = self.lock()) p->preset(TransitionType::SpinCW); });
+        row("Preset Glitch", tx("Reemplaza las pistas con un efecto glitch.", "Replaces tracks with a glitch effect."), tx("Cargar", "Load"), [self] { if (auto p = self.lock()) p->preset(TransitionType::Glitch); });
     }
     if (valid && m_tab != 2) {
         auto const& c = m_commands[selected];
-        hint(fmt::format("PISTA {}: {}", selected + 1, commandName(selected)));
-        slider("Inicio", "Segundos desde el inicio de la transicion.", c.startTime, 0, 29.95, [](auto& c, float v) { c.startTime = v; }, "s");
-        slider("Duracion", "Tambien: arrastra el borde derecho del bloque.", c.duration, .05, 30, [](auto& c, float v) { c.duration = v; }, "s");
-        items.push_back(kit::makeToggleRow(width, "Pista activa", "Los objetos desactivados tampoco reciben triggers.", c.enabled,
+        hint(fmt::format(fmt::runtime(tx("PISTA {}: {}", "TRACK {}: {}")), selected + 1, commandName(selected)));
+        slider(tx("Inicio", "Start"), tx("Segundos desde el inicio de la transicion.", "Seconds from transition start."), c.startTime, 0, 29.95, [](auto& c, float v) { c.startTime = v; }, "s");
+        slider(tx("Duracion", "Duration"), tx("Tambien: arrastra el borde derecho del bloque.", "Also: drag the right edge of the block."), c.duration, .05, 30, [](auto& c, float v) { c.duration = v; }, "s");
+        items.push_back(kit::makeToggleRow(width, tx("Pista activa", "Track enabled"), tx("Los objetos desactivados tampoco reciben triggers.", "Disabled objects also ignore triggers."), c.enabled,
             [change](bool enabled) { change([enabled](auto& c) { c.enabled = enabled; }); }));
-        row("Duplicar pista", "Mantiene el mismo inicio para editar en paralelo.", "Copiar", [self, selected] {
+        row(tx("Duplicar pista", "Duplicate track"), tx("Mantiene el mismo inicio para editar en paralelo.", "Keeps the same start time for parallel editing."), tx("Copiar", "Copy"), [self, selected] {
             if (auto p = self.lock(); p && !p->m_importing && p->m_commands.size() < 256) {
                 auto copy = p->m_commands[selected]; insertTransitionCommand(p->m_commands, selected + 1, copy);
                 p->refreshDocument(); p->selectCommand(selected + 1);
             }
         });
-        row("Subir pista", "Cambia el orden y mantiene los destinos de los triggers.", "Subir", [self, selected] {
+        row(tx("Subir pista", "Move track up"), tx("Cambia el orden y mantiene los destinos de los triggers.", "Changes order while keeping trigger targets."), tx("Subir", "Up"), [self, selected] {
             if (auto p = self.lock(); p && !p->m_importing && selected > 0) { moveTransitionCommand(p->m_commands, selected, selected - 1); p->refreshDocument(); p->selectCommand(selected - 1); }
         });
-        row("Bajar pista", "Tambien cambia el orden de superposicion de objetos.", "Bajar", [self, selected] {
+        row(tx("Bajar pista", "Move track down"), tx("Tambien cambia el orden de superposicion de objetos.", "Also changes object layering order."), tx("Bajar", "Down"), [self, selected] {
             if (auto p = self.lock(); p && !p->m_importing && selected + 1 < static_cast<int>(p->m_commands.size())) { moveTransitionCommand(p->m_commands, selected, selected + 1); p->refreshDocument(); p->selectCommand(selected + 1); }
         });
-        row("Borrar pista", "Borrar un objeto tambien borra sus triggers.", "Borrar", [self, selected] {
+        row(tx("Borrar pista", "Delete track"), tx("Borrar un objeto tambien borra sus triggers.", "Deleting an object also deletes its triggers."), tx("Borrar", "Delete"), [self, selected] {
             if (auto p = self.lock(); p && !p->m_importing) {
                 eraseTransitionCommand(p->m_commands, selected);
                 if (p->m_commands.empty()) { TransitionCommand wait; wait.startTime = 0.f; wait.duration = p->m_config.duration; p->m_commands.push_back(wait); }
@@ -811,12 +823,12 @@ void CustomTransitionLayer::ccTouchEnded(CCTouch*, CCEvent*) {
 }
 void CustomTransitionLayer::ccTouchCancelled(CCTouch* touch, CCEvent* event) { ccTouchEnded(touch, event); }
 void CustomTransitionLayer::previewReal() {
-    if (m_importing) { status("Espera a que termine la importacion."); return; }
+    if (m_importing) { status(tx("Espera a que termine la importacion.", "Wait for import to finish.")); return; }
     m_playing = false;
     auto* director = CCDirector::get();
     auto* destination = CCScene::create();
     auto* background = CCLayerGradient::create({35, 150, 110, 255}, {25, 65, 100, 255}); destination->addChild(background);
-    text(destination, "ESCENA B", m_win / 2.f, 1.f, {255, 255, 255}, {.5f, .5f});
+    text(destination, tx("ESCENA B", "SCENE B"), m_win / 2.f, 1.f, {255, 255, 255}, {.5f, .5f});
     class ReturnToStudio : public CCNode {
     public:
         static ReturnToStudio* create() {
@@ -829,6 +841,6 @@ void CustomTransitionLayer::previewReal() {
     if (auto* back = ReturnToStudio::create()) destination->addChild(back);
     auto* transition = CustomTransitionScene::create(director->getRunningScene(), destination, m_commands, true,
         m_config.sceneCut ? m_config.cutPoint : -1.f, m_config.duration);
-    if (!transition) { status("Medio pendiente o duracion mayor a 30s. Revisa las pistas."); warmObjects(); return; }
+    if (!transition) { status(tx("Medio pendiente o duracion mayor a 30s. Revisa las pistas.", "Pending media or duration over 30s. Check the tracks.")); warmObjects(); return; }
     director->pushScene(transition);
 }

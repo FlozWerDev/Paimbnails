@@ -1,4 +1,5 @@
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../achievements/services/AchievementService.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
@@ -71,6 +72,14 @@ class $modify(PaimonGoldenBestPlayLayer, PlayLayer) {
         if (m_fields->m_goldApplied == gold) return true;
         if (gold) {
             goldifyLabel(labelRef.data());
+            if (m_level && !m_isPracticeMode && !m_isTestMode) {
+                paimon::achievements::AchievementService::get().claimEventAchievement(
+                    "golden_best_run",
+                    "new_best",
+                    m_level->isPlatformer() ? "platformer" : "classic",
+                    false
+                );
+            }
         } else {
             restoreLabel(labelRef.data());
         }

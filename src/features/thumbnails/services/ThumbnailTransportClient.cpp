@@ -4,12 +4,15 @@
 #include "ThumbnailLoader.hpp"
 #include "../../../utils/HttpClient.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
+#include "../../../utils/ThreadTracker.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../framework/HookInterceptor.hpp"
 #include "../../../utils/FormatDetect.hpp"
 #include <Geode/loader/Log.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
+#include <algorithm>
 #include <optional>
 
 using namespace geode::prelude;
@@ -148,6 +151,41 @@ cocos2d::CCTexture2D* ThumbnailTransportClient::bytesToTexture(std::vector<uint8
     return webpToTexture(data);
 }
 
+void ThumbnailTransportClient::decodeTextureAsync(std::vector<uint8_t> const& data,
+                                                  DecodedTextureCallback callback) {
+    if (data.empty() || data.size() > kMaxUrlDownloadBytes || paimon::isRuntimeShuttingDown()) {
+        if (callback) callback(nullptr);
+        return;
+    }
+    auto bytes = std::make_shared<std::vector<uint8_t>>(data);
+    if (!paimon::ThreadTracker::get().spawn([bytes, callback]() mutable {
+        if (paimon::isRuntimeShuttingDown()) return;
+        int w = 0, h = 0;
+        auto px = ImageLoadHelper::decodeRGBAFromMemory(bytes->data(), bytes->size(), w, h);
+        if (!px || w <= 0 || h <= 0) {
+            Loader::get()->queueInMainThread([bytes, callback = std::move(callback)]() mutable {
+                if (paimon::isRuntimeShuttingDown()) return;
+                auto* texture = bytesToTexture(*bytes);
+                if (callback) callback(texture);
+            });
+            return;
+        }
+        auto rgba = std::shared_ptr<unsigned char>(px.release(), &stbi_image_free);
+        Loader::get()->queueInMainThread([rgba, w, h, callback = std::move(callback)]() mutable {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto loaded = ImageLoadHelper::createFromRGBA(rgba.get(), w, h, false);
+            CCTexture2D* texture = nullptr;
+            if (loaded.success && loaded.texture) {
+                loaded.texture->autorelease();
+                texture = loaded.texture;
+            }
+            if (callback) callback(texture);
+        });
+    })) {
+        if (callback) callback(nullptr);
+    }
+}
+
 cocos2d::CCTexture2D* ThumbnailTransportClient::webpToTexture(std::vector<uint8_t> const& data) {
     if (data.empty()) return nullptr;
     int wpW = 0;
@@ -244,6 +282,7 @@ void ThumbnailTransportClient::getThumbnails(int levelId, ThumbnailListCallback 
             auto& callbacks = m_galleryInFlight[levelId];
             joinedInFlight = !callbacks.empty();
             callbacks.push_back(std::move(callback));
+            if (forceRefresh) m_forceRefreshInFlight.insert(levelId);
             // touch the entry so the flush captures the current generation.
             (void)m_galleryGenerations[levelId];
         }
@@ -385,14 +424,23 @@ void ThumbnailTransportClient::flushBatchList() {
                     }
 
                     auto currentGeneration = m_galleryGenerations[levelId];
+                    bool const needsFresh = forced.count(levelId) > 0 ||
+                        m_forceRefreshInFlight.erase(levelId) > 0;
                     if (currentGeneration == requestGeneration && parseOk) {
                         GalleryMetadataEntry entry;
                         entry.thumbnails = thumbnails;
                         entry.revisionToken = revisionToken;
                         entry.fetchedAt = std::chrono::steady_clock::now();
                         m_galleryCache[levelId] = std::move(entry);
+                        if (m_galleryCache.size() > 256) {
+                            auto oldest = std::min_element(m_galleryCache.begin(), m_galleryCache.end(),
+                                [](auto const& a, auto const& b) {
+                                    return a.second.fetchedAt < b.second.fetchedAt;
+                                });
+                            if (oldest != m_galleryCache.end()) m_galleryCache.erase(oldest);
+                        }
                         callbackSuccess = true;
-                    } else if (currentGeneration == requestGeneration && forced.count(levelId) == 0) {
+                    } else if (currentGeneration == requestGeneration && !needsFresh) {
                         auto cacheIt = m_galleryCache.find(levelId);
                         if (cacheIt != m_galleryCache.end()) {
                             thumbnails = cacheIt->second.thumbnails;
@@ -468,11 +516,12 @@ std::string ThumbnailTransportClient::getThumbnailURL(int levelId) {
 void ThumbnailTransportClient::uploadMedia(int levelId, std::vector<uint8_t> const& data,
                                             std::string const& username, UploadCallback callback,
                                             std::string const& levelMeta, std::string_view kind, bool isGif) {
+    using paimon::loc::tx;
     if (GJAccountManager::get()->m_accountID <= 0) {
-        callback(false, "Debes estar logueado para subir miniaturas.");
+        callback(false, tx("Debes estar logueado para subir miniaturas.", "You must be logged in to upload thumbnails."));
         return;
     }
-    if (!m_serverEnabled) { callback(false, "Funcionalidad de servidor desactivada"); return; }
+    if (!m_serverEnabled) { callback(false, tx("Funcionalidad de servidor desactivada", "Server functionality disabled")); return; }
 
     paimon::HookContext ctx{"upload", levelId, username, std::string(kind), data.size(), &data};
     auto hookRes = paimon::HookInterceptor::get().runPreHooks(
@@ -480,7 +529,7 @@ void ThumbnailTransportClient::uploadMedia(int levelId, std::vector<uint8_t> con
     );
     if (!hookRes.isAllowed()) { callback(false, hookRes.reason); return; }
     if (!beginUpload(levelId)) {
-        callback(false, "Ya hay una miniatura subiendose para este nivel.");
+        callback(false, tx("Ya hay una miniatura subiendose para este nivel.", "A thumbnail is already uploading for this level."));
         return;
     }
 
@@ -528,7 +577,10 @@ void ThumbnailTransportClient::downloadThumbnail(int levelId, DownloadCallback c
         [callback, levelId](bool success, std::vector<uint8_t> const& data, int, int) {
             if (!success || data.empty()) { log::warn("[ThumbTransport] downloadThumbnail callback: FAILED levelId={}", levelId); callback(false, nullptr); return; }
             log::info("[ThumbTransport] downloadThumbnail callback: OK levelId={} bytes={}", levelId, data.size());
-            callback(success, bytesToTexture(data));
+            decodeTextureAsync(data, [callback](CCTexture2D* texture) {
+                if (texture) callback(true, texture);
+                else callback(false, nullptr);
+            });
         });
 }
 
@@ -557,7 +609,10 @@ void ThumbnailTransportClient::downloadFromUrl(std::string const& url, DownloadC
         }
         if (success && !data.empty()) {
             log::debug("[ThumbTransport] downloadFromUrl callback: OK bytes={}", data.size());
-            callback(success, bytesToTexture(data));
+            decodeTextureAsync(data, [callback](CCTexture2D* texture) {
+                if (texture) callback(true, texture);
+                else callback(false, nullptr);
+            });
         } else if (success && data.empty()) {
             // cctexturecache is main-thread only.
             Loader::get()->queueInMainThread([callback, url]() {
@@ -601,7 +656,8 @@ void ThumbnailTransportClient::checkExists(int levelId, ExistsCallback callback)
 
 void ThumbnailTransportClient::deleteThumbnail(int levelId, std::string const& thumbnailId, std::string const& username,
                                                int accountID, ActionCallback callback) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
+    using paimon::loc::tx;
+    if (!m_serverEnabled) { callback(false, tx("servidor desactivado", "server disabled")); return; }
     log::info("[ThumbTransport] deleteThumbnail: levelId={} thumbId={} user={}", levelId, thumbnailId, username);
 
     std::string endpoint = fmt::format("/api/thumbnails/delete/{}", levelId);
@@ -619,7 +675,7 @@ void ThumbnailTransportClient::deleteThumbnail(int levelId, std::string const& t
             if (success) {
                 log::info("[ThumbTransport] deleteThumbnail callback: OK levelId={}", levelId);
                 ThumbnailLoader::get().invalidateLevel(levelId);
-                callback(true, "miniatura borrada con exito");
+                callback(true, paimon::loc::tx("miniatura borrada con exito", "thumbnail deleted successfully"));
             } else {
                 log::warn("[ThumbTransport] deleteThumbnail callback: FAILED levelId={} resp={}", levelId, response);
                 callback(false, response);
@@ -629,8 +685,9 @@ void ThumbnailTransportClient::deleteThumbnail(int levelId, std::string const& t
 
 void ThumbnailTransportClient::reorderThumbnails(int levelId, std::vector<std::string> const& thumbnailIds,
                                                  ActionCallback callback) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
-    if (levelId <= 0 || thumbnailIds.size() < 2) { callback(false, "datos invalidos para reordenar"); return; }
+    using paimon::loc::tx;
+    if (!m_serverEnabled) { callback(false, tx("servidor desactivado", "server disabled")); return; }
+    if (levelId <= 0 || thumbnailIds.size() < 2) { callback(false, tx("datos invalidos para reordenar", "invalid data for reordering")); return; }
 
     log::info("[ThumbTransport] reorderThumbnails: levelId={} count={}", levelId, thumbnailIds.size());
 
@@ -717,6 +774,22 @@ void ThumbnailTransportClient::getRating(int levelId, std::string const& usernam
                 }
                 if (parsedSuccess && m_ratingGenerations[cacheKey] == requestGeneration) {
                     m_ratingCache[cacheKey] = parsedEntry;
+                    if (m_ratingCache.size() > 512) {
+                        auto oldest = std::min_element(m_ratingCache.begin(), m_ratingCache.end(),
+                            [](auto const& a, auto const& b) {
+                                return a.second.fetchedAt < b.second.fetchedAt;
+                            });
+                        if (oldest != m_ratingCache.end()) m_ratingCache.erase(oldest);
+                    }
+                    if (m_ratingGenerations.size() > 2048) {
+                        for (auto it = m_ratingGenerations.begin(); it != m_ratingGenerations.end();) {
+                            if (!m_ratingCache.contains(it->first) && !m_ratingInFlight.contains(it->first)) {
+                                it = m_ratingGenerations.erase(it);
+                            } else {
+                                ++it;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -777,17 +850,17 @@ void ThumbnailTransportClient::submitVote(int levelId, int stars, std::string co
 }
 
 void ThumbnailTransportClient::getTopCreators(ActionCallback callback) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
+    if (!m_serverEnabled) { callback(false, paimon::loc::tx("servidor desactivado", "server disabled")); return; }
     HttpClient::get().getTopCreators([callback](bool s, std::string const& r) { callback(s, r); });
 }
 
 void ThumbnailTransportClient::getTopThumbnails(ActionCallback callback) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
+    if (!m_serverEnabled) { callback(false, paimon::loc::tx("servidor desactivado", "server disabled")); return; }
     HttpClient::get().getTopThumbnails([callback](bool s, std::string const& r) { callback(s, r); });
 }
 
 void ThumbnailTransportClient::getUserUploads(std::string const& username, ActionCallback callback) {
-    if (!m_serverEnabled) { callback(false, "servidor desactivado"); return; }
+    if (!m_serverEnabled) { callback(false, paimon::loc::tx("servidor desactivado", "server disabled")); return; }
     HttpClient::get().getUserUploads(username, [callback](bool s, std::string const& r) { callback(s, r); });
 }
 

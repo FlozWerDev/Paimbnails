@@ -3,10 +3,13 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
 #include "../../../utils/AnimatedGIFSprite.hpp"
+#include "../../../utils/AsyncImageLoad.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
 #include "../../../utils/EditorContext.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../audio/services/PaimonAudio.hpp"
+#include "../../achievements/services/AchievementService.hpp"
 #include "../../capture/services/FramebufferCapture.hpp"
 #include "../../cursor/services/CursorManager.hpp"
 #include <Geode/binding/FMODAudioEngine.hpp>
@@ -53,8 +56,8 @@ void ensurePetNodeIsFrontmost(CCScene* scene, CCNode* petNode) {
 
 bool layerNameMatchesNode(CCNode* node, std::string const& layerName) {
     if (!node) return false;
-    std::string nodeID(node->getID());
-    if (!nodeID.empty() && 
+    auto const& nodeID = node->getID();
+    if (!nodeID.empty() &&
         nodeID.find(layerName) != std::string::npos) return true;
     auto className = geode::cocos::getObjectName(node);
     if (className == layerName) return true;
@@ -150,6 +153,7 @@ void PetManager::loadConfig() {
 
 void PetManager::loadConfig(matjson::Value const& j) {
     if (!j.isObject()) return;
+    m_visibilityDirty = true;
     bool const hasAllLayersKey = j.contains("allLayers");
 
         m_config.enabled         = j["enabled"].asBool().unwrapOr(false);
@@ -314,6 +318,7 @@ void PetManager::loadConfig(matjson::Value const& j) {
 }
 
 void PetManager::saveConfig() {
+    m_visibilityDirty = true;
     matjson::Value j = matjson::Value();
     j["enabled"]         = m_config.enabled;
         j["scale"]           = static_cast<double>(m_config.scale);
@@ -466,18 +471,33 @@ bool PetManager::shouldShowOnCurrentScene() const {
     auto scene = CCDirector::get()->getRunningScene();
     if (!scene) return false;
 
+    double const now = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (!m_visibilityDirty && scene == m_visibilityScene && now - m_visibilityCheckedAt < 0.25) {
+        return m_visibilityResult;
+    }
+    m_visibilityDirty = false;
+    m_visibilityScene = scene;
+    m_visibilityCheckedAt = now;
+
     if (sceneMatchesAnyLayer(scene, PET_GAMEPLAY_LAYER_OPTIONS)) {
-        return m_config.showInGameplay;
+        m_visibilityResult = m_config.showInGameplay;
+        return m_visibilityResult;
     }
 
     if (m_config.allLayers) {
+        m_visibilityResult = true;
         return true;
     }
 
-    if (m_config.visibleLayers.empty()) return false;
+    if (m_config.visibleLayers.empty()) {
+        m_visibilityResult = false;
+        return false;
+    }
 
-    std::vector<std::string> visibleLayersVec(m_config.visibleLayers.begin(), m_config.visibleLayers.end());
-    return sceneMatchesAnyLayer(scene, visibleLayersVec);
+    m_cachedVisibleLayers.assign(m_config.visibleLayers.begin(), m_config.visibleLayers.end());
+    m_visibilityResult = sceneMatchesAnyLayer(scene, m_cachedVisibleLayers);
+    return m_visibilityResult;
 }
 
 
@@ -750,7 +770,7 @@ bool PetManager::playAudioEntry(std::string const& entry, bool applyPitchJitter)
         return true;
     }
 
-    float const baseVol = userVol * engine->getEffectsVolume();
+    float const baseVol = userVol * engine->m_sfxVolume;
     if (baseVol <= 0.001f) return false;
 
     if (!engine->m_system) return false;
@@ -846,9 +866,16 @@ void PetManager::addAffectionXp(int amount) {
     int const beforeLvl = affectionLevel();
     m_config.affectionXp += amount;
     int const afterLvl = affectionLevel();
+    if (afterLvl >= 2) {
+        paimon::achievements::AchievementService::get().claimEventAchievement(
+            "pet_best_friend", "affection_level", std::to_string(afterLvl), false
+        );
+    }
     if (afterLvl > beforeLvl) {
         PaimonNotify::show(
-            fmt::format("Tu mascota subio a Afinidad Nv.{}!", afterLvl),
+            fmt::format(fmt::runtime(paimon::loc::tx(
+                "Tu mascota subio a Afinidad Nv.{}!",
+                "Your pet reached Affection Lv.{}!")), afterLvl),
             NotificationIcon::Success);
         triggerGesture(PetGesture::Celebrate, false, true);
         m_unsavedStatAdds = 0;
@@ -931,47 +958,61 @@ std::string PetManager::resolveCurrentImageFile() const {
 void PetManager::purgeCachedImage(std::string const& filename) {
     if (filename.empty()) return;
     m_staticTextureCache.erase(filename);
+    m_preloadedSprites.erase(filename);
     AnimatedGIFSprite::remove(paimon::paths::toUtf8(galleryDir() / filename));
 }
 
-CCSprite* PetManager::createSpriteForImage(std::string const& imageFile) {
-    if (imageFile.empty()) return nullptr;
-
+void PetManager::preloadSpriteForImage(std::string const& imageFile) {
+    if (imageFile.empty() || m_preloadedSprites.contains(imageFile) ||
+        m_staticTextureCache.contains(imageFile)) {
+        return;
+    }
     auto path = galleryDir() / paimon::assets::pathFromUtf8(imageFile);
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec) || ec) return nullptr;
+    if (!std::filesystem::exists(path, ec) || ec) return;
 
     if (ImageLoadHelper::isAnimatedImage(path)) {
-        auto pathStr = paimon::paths::toUtf8(path);
-        if (auto* cached = AnimatedGIFSprite::createFromCache(pathStr)) {
-            return cached;
-        }
-        return AnimatedGIFSprite::create(pathStr);
+        std::string const pathStr = paimon::paths::toUtf8(path);
+        if (AnimatedGIFSprite::isCached(pathStr)) return;
+        AnimatedGIFSprite::createAsync(pathStr, [this, imageFile](AnimatedGIFSprite* anim) {
+            if (!anim || paimon::isRuntimeShuttingDown()) return;
+            m_preloadedSprites[imageFile] = static_cast<CCSprite*>(anim);
+        });
+        return;
     }
 
-    auto it = m_staticTextureCache.find(imageFile);
-    if (it == m_staticTextureCache.end() || !it->second) {
-        auto img = ImageLoadHelper::loadStaticImage(path);
-        if (!img.success || !img.texture) {
-            return nullptr;
+    paimon::asyncimg::loadStaticSprite(path, 10, [this, imageFile](CCSprite* sprite) {
+        if (!sprite || paimon::isRuntimeShuttingDown()) return;
+        if (auto* tex = sprite->getTexture()) {
+            if (m_staticTextureCache.find(imageFile) == m_staticTextureCache.end()) {
+                tex->retain();
+                m_staticTextureCache.emplace(imageFile, geode::Ref<CCTexture2D>::adopt(tex));
+            }
         }
-        it = m_staticTextureCache.emplace(imageFile, geode::Ref<CCTexture2D>::adopt(img.texture)).first;
-    }
-
-    if (!it->second) return nullptr;
-    return CCSprite::createWithTexture(it->second.data());
+        m_preloadedSprites[imageFile] = sprite;
+    });
 }
 
-bool PetManager::switchSpriteToImage(std::string const& imageFile) {
-    if (!m_petNode || imageFile.empty()) return false;
-    if (m_activeImageFile == imageFile && m_petSprite && m_petSprite->getParent() == m_petNode) {
-        return true;
-    }
+void PetManager::preloadForMenu() {
+    if (m_menuPreloaded || paimon::isRuntimeShuttingDown()) return;
+    m_menuPreloaded = true;
+    loadConfig();
+    m_visibilityDirty = true;
+    if (!m_config.enabled) return;
 
-    auto* sprite = createSpriteForImage(imageFile);
-    if (!sprite) {
-        return false;
-    }
+    std::unordered_set<std::string> seen;
+    auto queue = [&](std::string const& file) {
+        if (!file.empty() && seen.insert(file).second) preloadSpriteForImage(file);
+    };
+    queue(resolveCurrentImageFile());
+    queue(m_config.idleImage);
+    queue(m_config.walkImage);
+    queue(m_config.sleepImage);
+    queue(m_config.reactImage);
+}
+
+void PetManager::installPetSprite(std::string const& imageFile, CCSprite* sprite, bool fullSetup) {
+    if (!m_petNode || !sprite) return;
 
     auto prevPos = m_petSprite ? m_petSprite->getPosition() : m_currentPos;
     float prevRotation = m_petSprite ? m_petSprite->getRotation() : 0.f;
@@ -988,7 +1029,79 @@ bool PetManager::switchSpriteToImage(std::string const& imageFile) {
     m_petSprite->setRotation(prevRotation);
     m_petSprite->setPosition(prevPos);
     m_petNode->addChild(m_petSprite, 10);
-    return true;
+
+    if (!fullSetup) return;
+
+    updateTrail();
+    if (!m_shadowSprite) createShadow();
+    if (!m_particleNode) createParticleNode();
+    if (!m_speechNode) createSpeechBubbleNode();
+    updateShadow();
+    if (m_particleNode) {
+        m_particleNode->setVisible(m_config.showParticles);
+        m_particleNode->removeAllChildren();
+        m_particleAccum = 0.f;
+    }
+    if (m_speechLabel) {
+        m_speechLabel->setScale(m_config.speechBubbleScale);
+        if (m_speechTimer > 0.f) redrawSpeechBackground();
+    }
+    if (m_sleepZzz) {
+        m_sleepZzz->setVisible(m_sleeping && m_config.enableSleep);
+    }
+}
+
+bool PetManager::switchSpriteToImage(std::string const& imageFile) {
+    if (!m_petNode || imageFile.empty()) return false;
+    if (m_activeImageFile == imageFile && m_petSprite && m_petSprite->getParent() == m_petNode) {
+        return true;
+    }
+
+    auto path = galleryDir() / paimon::assets::pathFromUtf8(imageFile);
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) return false;
+
+    if (auto preloaded = m_preloadedSprites.find(imageFile);
+        preloaded != m_preloadedSprites.end() && preloaded->second) {
+        auto* sprite = preloaded->second.data();
+        sprite->retain();
+        m_preloadedSprites.erase(preloaded);
+        sprite->autorelease();
+        installPetSprite(imageFile, sprite, !m_petSprite);
+        return true;
+    }
+
+    if (auto cached = m_staticTextureCache.find(imageFile);
+        cached != m_staticTextureCache.end() && cached->second) {
+        auto* sprite = CCSprite::createWithTexture(cached->second.data());
+        if (!sprite) return false;
+        installPetSprite(imageFile, sprite, false);
+        return true;
+    }
+
+    uint32_t const generation = ++m_spriteLoadGeneration;
+    if (ImageLoadHelper::isAnimatedImage(path)) {
+        std::string const pathStr = paimon::paths::toUtf8(path);
+        AnimatedGIFSprite::createAsync(pathStr, [this, imageFile, generation](AnimatedGIFSprite* anim) {
+            if (!anim || paimon::isRuntimeShuttingDown() || !m_petNode) return;
+            if (generation != m_spriteLoadGeneration.load(std::memory_order_acquire)) return;
+            installPetSprite(imageFile, anim, !m_petSprite);
+        });
+        return false;
+    }
+
+    paimon::asyncimg::loadStaticSprite(path, 10, [this, imageFile, generation](CCSprite* sprite) {
+        if (!sprite || paimon::isRuntimeShuttingDown() || !m_petNode) return;
+        if (generation != m_spriteLoadGeneration.load(std::memory_order_acquire)) return;
+        if (auto* tex = sprite->getTexture()) {
+            if (m_staticTextureCache.find(imageFile) == m_staticTextureCache.end()) {
+                tex->retain();
+                m_staticTextureCache.emplace(imageFile, geode::Ref<CCTexture2D>::adopt(tex));
+            }
+        }
+        installPetSprite(imageFile, sprite, !m_petSprite);
+    });
+    return false;
 }
 
 void PetManager::createPetSprite() {
@@ -998,6 +1111,7 @@ void PetManager::createPetSprite() {
 }
 
 void PetManager::reloadSprite() {
+    ++m_spriteLoadGeneration;
     if (m_petSprite && m_petNode) {
         m_petSprite->removeFromParent();
         m_petSprite = nullptr;
@@ -1054,9 +1168,10 @@ void PetManager::reloadSprite() {
         m_petSprite->setPosition(m_currentPos);
 
         updateTrail();
-        createShadow();
-        createParticleNode();
-        createSpeechBubbleNode();
+        if (!m_shadowSprite) createShadow();
+        if (!m_particleNode) createParticleNode();
+        if (!m_speechNode) createSpeechBubbleNode();
+        updateShadow();
     }
 }
 
@@ -1116,6 +1231,7 @@ void PetManager::attachToScene(CCScene* scene) {
 }
 
 void PetManager::detachFromScene() {
+    ++m_spriteLoadGeneration;
     if (m_trail) {
         if (m_trail->getParent()) {
             m_trail->removeFromParent();
@@ -1163,6 +1279,8 @@ void PetManager::releaseSharedResources() {
         (void)tex.take();
     }
     m_staticTextureCache.clear();
+    m_preloadedSprites.clear();
+    m_menuPreloaded = false;
 }
 
 void PetManager::onGLContextReload() {
@@ -1170,6 +1288,8 @@ void PetManager::onGLContextReload() {
     // release (no take): old context still live, so gldelete is clean.
     whiteTrailTexture() = nullptr;
     m_staticTextureCache.clear();
+    m_preloadedSprites.clear();
+    m_menuPreloaded = false;
 }
 
 
@@ -1531,7 +1651,16 @@ void PetManager::update(float dt) {
 }
 
 void PetManager::applyConfigLive() {
-    saveConfig();
+    applyConfigLiveImpl(true);
+}
+
+void PetManager::applyLoadedConfig() {
+    applyConfigLiveImpl(false);
+}
+
+void PetManager::applyConfigLiveImpl(bool persist) {
+    m_visibilityDirty = true;
+    if (persist) saveConfig();
 
     if (!m_petNode) return;
 

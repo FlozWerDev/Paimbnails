@@ -42,6 +42,7 @@
 #include "../utils/AnimatedGIFSprite.hpp"
 #include "../utils/VideoThumbnailSprite.hpp"
 #include "../utils/AsyncImageLoad.hpp"
+#include "../features/profiles/services/ProfilePicRenderer.hpp"
 #include "../utils/TextureBudget.hpp"
 #include "../utils/HttpClient.hpp"
 #include "../utils/WebSocketClient.hpp"
@@ -51,12 +52,14 @@
 #include "../features/icon-maker/services/IconBuildService.hpp"
 #include "../features/icon-maker/services/IconShare.hpp"
 #include "../features/collab-editor/CollabManager.hpp"
+#include "../features/user-status/services/UserStatusService.hpp"
 #include "RuntimeLifecycle.hpp"
 #include "../platform/PaimSettings.hpp"
 #include "QualityConfig.hpp"
 #include "MainLevels.hpp"
 #include "Settings.hpp"
 #include "../features/capture/services/FramebufferCapture.hpp"
+#include "../features/obs/ObsManager.hpp"
 #include "../features/discord-presence/services/DiscordPresenceManager.hpp"
 #include "../features/thumb-alerts/services/ThumbFeedSocket.hpp"
 #include "../features/beat-shaders/services/BeatShaderManager.hpp"
@@ -180,6 +183,13 @@ void cleanupDiskCache(char const* context) {
 
 $on_game(Exiting) {
     auto const exitStart = std::chrono::steady_clock::now();
+
+    // Send best-effort /api/presence/leave before shutdown gates reject outgoing requests.
+    if (paimon::status::UserStatusService::isInitialized()) {
+        safeShutdownStep("user-status-shutdown", []() {
+            paimon::status::UserStatusService::get().shutdown();
+        });
+    }
 
     // ── Phase 1: Broadcast shutdown & cancel UI-bound work ──────────────────
     // eventbus first: subscriber lambdas crash in atexit once the weakrefpool is gone.
@@ -385,6 +395,9 @@ $on_game(Exiting) {
             LayerBackgroundManager::get().releaseAllSharedVideos();
         });
     }
+    safeShutdownStep("paimon-obs-shutdown", []() {
+        paimon::obs::ObsManager::get().shutdown();
+    });
     safeShutdownStep("dynamic-song-kill", []() {
         DynamicSongManager::get()->forceKill();
     });
@@ -432,6 +445,7 @@ $on_game(Exiting) {
             paimon::chatimg::ChatImageService::get().clearTextureCache();
         }
         shutdownProfileImgCache();
+        paimon::profile_pic::clearPreloadedProfilePhotos();
         paimon::icon_gradients::shutdownGradientImageCache();
         paimon::icon_maker::IconThumbs::get().clear();
         ProfileThumbs::get().clearAllCache();

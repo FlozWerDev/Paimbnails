@@ -5,6 +5,7 @@
 #ifdef PAIM_USE_GEODE
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/ImageConverter.hpp"
+#include "../../../utils/Localization.hpp"
 #include <Geode/Geode.hpp>
 #endif
 
@@ -23,6 +24,15 @@
 namespace paimon::gifimport {
 
 namespace {
+
+char const* tx(char const* es, char const* en) {
+#ifdef PAIM_USE_GEODE
+    return paimon::loc::tx(es, en);
+#else
+    (void)es;
+    return en;
+#endif
+}
 
 std::int64_t currentEpochSeconds() {
     auto const now = std::time(nullptr);
@@ -695,7 +705,7 @@ std::string GifImportHistoryStore::record(HistoryRecordRequest const& request) {
     if (fileName.empty() && !request.originalPath.empty()) {
         fileName = pathToUtf8(request.originalPath.filename());
     }
-    if (fileName.empty()) fileName = "imagen";
+    if (fileName.empty()) fileName = tx("imagen", "image");
 
     std::uint64_t hash = request.contentHash;
     if (hash == 0 && !request.sourceBytes.empty()) {

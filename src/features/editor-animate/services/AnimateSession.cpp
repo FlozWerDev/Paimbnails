@@ -4,6 +4,7 @@
 #include "AnimatePlanner.hpp"
 #include "AnimateStore.hpp"
 #include "../AnimateText.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../collab-editor/CollabManager.hpp"
 
 #include <Geode/binding/EditorUI.hpp>
@@ -75,8 +76,9 @@ void syncUpdated(std::vector<GameObject*> const& objects) {
 } // namespace
 
 AnimateSession& AnimateSession::get() {
-    static AnimateSession session;
-    return session;
+    // Heap-leaked singleton to avoid DllMain static teardown issues.
+    static auto* session = new AnimateSession();
+    return *session;
 }
 
 void AnimateSession::attach(LevelEditorLayer* editor) {
@@ -109,7 +111,7 @@ void AnimateSession::detach(LevelEditorLayer* editor) {
 }
 
 LevelEditorLayer* AnimateSession::editor() const {
-    return m_editor && LevelEditorLayer::get() == m_editor ? m_editor : nullptr;
+    return (!paimon::isRuntimeShuttingDown() && m_editor && LevelEditorLayer::get() == m_editor) ? m_editor : nullptr;
 }
 
 EditorUI* AnimateSession::ui() const {

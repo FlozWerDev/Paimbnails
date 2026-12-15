@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <Geode/Geode.hpp>
+#include "../../../utils/Localization.hpp"
 #include "CursorClickFX.hpp"
 #include "CursorTrailFX.hpp"
 #include "CursorTransitionFX.hpp"
@@ -9,6 +10,7 @@
 #include <string>
 #include <set>
 #include <map>
+#include <unordered_map>
 
 inline std::vector<std::string> CURSOR_LAYER_OPTIONS = {
     "MenuLayer", "LevelBrowserLayer", "LevelInfoLayer",
@@ -35,16 +37,16 @@ enum class CursorState {
 
 inline constexpr int CURSOR_STATE_COUNT = 6;
 
-// shared display name for a cursor state (Spanish UI label).
+// shared display name for a cursor state.
 inline char const* cursorStateName(CursorState state) {
     switch (state) {
-        case CursorState::Move:     return "Mover";
-        case CursorState::Hover:    return "Boton";
-        case CursorState::Click:    return "Click";
-        case CursorState::Text:     return "Texto";
-        case CursorState::Disabled: return "Bloqueado";
+        case CursorState::Move:     return paimon::loc::tx("Mover", "Move");
+        case CursorState::Hover:    return paimon::loc::tx("Boton", "Button");
+        case CursorState::Click:    return paimon::loc::tx("Click", "Click");
+        case CursorState::Text:     return paimon::loc::tx("Texto", "Text");
+        case CursorState::Disabled: return paimon::loc::tx("Bloqueado", "Disabled");
         case CursorState::Idle:
-        default:                    return "Normal";
+        default:                    return paimon::loc::tx("Normal", "Normal");
     }
 }
 
@@ -116,6 +118,7 @@ public:
     void setTextImage(std::string const& filename)  { setImageForState(CursorState::Text,  filename); }
     void setDisabledImage(std::string const& filename) { setImageForState(CursorState::Disabled, filename); }
     void reloadSprites();
+    void preloadForMenu();
     cocos2d::CCSprite* createPreviewSprite();
     cocos2d::CCSprite* createPreviewSprite(CursorState state);
 
@@ -175,6 +178,9 @@ private:
     geode::Ref<cocos2d::CCNode> m_clickHost = nullptr;
     std::map<CursorState, cocos2d::CCSprite*> m_sprites;
     std::map<CursorState, cocos2d::CCPoint> m_spriteBaseScales;
+    std::unordered_map<std::string, geode::Ref<cocos2d::CCSprite>> m_preloadedSprites;
+    uint32_t m_spriteLoadGeneration = 0;
+    bool m_menuPreloaded = false;
     std::map<CursorState, paimon::cursorfx::TransitionFrame> m_transitionStartFrames;
     std::map<CursorState, paimon::cursorfx::TransitionFrame> m_renderedTransitionFrames;
     paimon::cursorfx::CursorTrailNode* m_trail = nullptr;
@@ -183,7 +189,9 @@ private:
     CursorState m_activeState = CursorState::Idle;
     CursorState m_previousState = CursorState::Idle;
     CursorState m_cachedState = CursorState::Idle;
-    int m_contextFrame = 0;
+    cocos2d::CCScene* m_contextScene = nullptr;
+    cocos2d::CCPoint m_contextPos{-10000.f, -10000.f};
+    float m_contextCheckTimer = 0.f;
     float m_stateTransitionTime = 0.f;
     bool m_stateTransitioning = false;
     bool m_stateTransitionInterrupted = false;
@@ -221,6 +229,9 @@ private:
                                  std::filesystem::path const& destDir,
                                  std::string const& relPrefix);
     cocos2d::CCSprite* loadSprite(std::string const& relPath);
+    void preloadSpriteForFile(std::string const& relPath);
+    void requestSpriteAsync(CursorState state, std::string const& relPath, uint32_t generation);
+    void attachSpriteForState(CursorState state, cocos2d::CCSprite* sprite);
     cocos2d::CCSprite* createFallbackSprite();
     cocos2d::CCSprite* spriteForState(CursorState state) const;
     bool hasLoadedCursorVisual() const;

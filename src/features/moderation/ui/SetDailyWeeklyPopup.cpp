@@ -157,7 +157,7 @@ void SetDailyWeeklyPopup::onSetDaily(CCObject*) {
                 overlay->show(popup->m_mainLayer, 200);
                 Ref<PaimonLoadingOverlay> loadingRef = overlay;
                 
-                HttpClient::get().post("/api/daily/set", json.dump(), [self, loadingRef](bool success, std::string const& msg) {
+                HttpClient::get().postWithAuth("/api/daily/set", json.dump(), [self, loadingRef](bool success, std::string const& msg) {
                     if (loadingRef) loadingRef->dismiss();
                     if (auto popup = self.lock()) {
                         if (success) {
@@ -202,7 +202,7 @@ void SetDailyWeeklyPopup::onSetWeekly(CCObject*) {
                 overlay->show(popup->m_mainLayer, 200);
                 Ref<PaimonLoadingOverlay> loadingRef = overlay;
 
-                HttpClient::get().post("/api/weekly/set", json.dump(), [self, loadingRef](bool success, std::string const& msg) {
+                HttpClient::get().postWithAuth("/api/weekly/set", json.dump(), [self, loadingRef](bool success, std::string const& msg) {
                     if (loadingRef) loadingRef->dismiss();
                     if (auto popup = self.lock()) {
                         if (success) {
@@ -229,19 +229,25 @@ void SetDailyWeeklyPopup::onUnset(CCObject*) {
                 auto popup = self.lock();
                 if (!popup) return;
                  auto gm = GameManager::get();
+                 auto* accountManager = GJAccountManager::get();
+                 if (!gm || !accountManager) {
+                     PaimonNotify::show("Account manager unavailable", NotificationIcon::Error);
+                     return;
+                 }
                  std::string username = gm->m_playerName;
 
                  matjson::Value json = matjson::makeObject({
                     {"levelID", popup->m_levelID},
                     {"type", "unset"},
-                    {"username", username}
+                    {"username", username},
+                    {"accountID", accountManager->m_accountID}
                 });
                 
                 auto overlay = PaimonLoadingOverlay::create("Unsetting...");
                 overlay->show(popup->m_mainLayer, 200);
                 Ref<PaimonLoadingOverlay> loadingRef = overlay;
 
-                HttpClient::get().post("/api/admin/set-daily", json.dump(), [self, loadingRef](bool success, std::string const& msg) {
+                HttpClient::get().postWithAuth("/api/admin/set-daily", json.dump(), [self, loadingRef](bool success, std::string const& msg) {
                     if (loadingRef) loadingRef->dismiss();
                     if (auto popup = self.lock()) {
                         if (success) {

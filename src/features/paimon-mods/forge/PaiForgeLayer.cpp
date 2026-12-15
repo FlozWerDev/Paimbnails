@@ -863,7 +863,7 @@ int PaiForgeLayer::hitNode(CCPoint w) const {
     return best;
 }
 
-void PaiForgeLayer::redrawWires() {
+void PaiForgeLayer::redrawWires(bool updatePorts) {
     m_wires->clear();
     float lineW = std::clamp(1.4f / std::sqrt(m_zoom), 0.9f, 2.4f);
     ccColor4F outlineCol{0.03f, 0.05f, 0.10f, 0.82f};
@@ -898,7 +898,7 @@ void PaiForgeLayer::redrawWires() {
             drawBezierRibbon(m_wires, a, {a.x + dx, a.y}, {b.x - dx, b.y}, b, lineW, col4(base, 0.96f));
         }
     }
-    redrawPorts();
+    if (updatePorts) redrawPorts();
 }
 
 void PaiForgeLayer::redrawPorts() {
@@ -1205,7 +1205,8 @@ void PaiForgeLayer::ccTouchMoved(CCTouch* touch, CCEvent*) {
             if (auto v = m_views.find(m_dragNode); v != m_views.end() && v->second.root) {
                 v->second.root->setPosition({n->x, n->y - nodeSize(*n).h});
             }
-            redrawWires();
+            if (m_portsLayer) m_portsLayer->setVisible(false);
+            redrawWires(false);
             redrawOverlay();
             break;
         }
@@ -1214,7 +1215,9 @@ void PaiForgeLayer::ccTouchMoved(CCTouch* touch, CCEvent*) {
             redrawOverlay();
             break;
         case Drag::PaletteScroll: {
-            bool towardCanvas = p.x > m_paletteRect.getMaxX() - 6.f && m_pressedPalette >= 0;
+            bool towardCanvas = p.x > m_paletteRect.getMaxX() - 6.f &&
+                m_pressedPalette >= 0 &&
+                m_pressedPalette < static_cast<int>(m_paletteItems.size());
             if (towardCanvas) {
                 m_drag = Drag::PaletteDrag;
                 auto const& item = m_paletteItems[static_cast<size_t>(m_pressedPalette)];
@@ -1290,9 +1293,11 @@ void PaiForgeLayer::ccTouchEnded(CCTouch* touch, CCEvent*) {
                     }
                 }
                 m_dirty = true;
+                if (m_portsLayer) m_portsLayer->setVisible(true);
                 redrawWires();
                 redrawOverlay();
             } else if (!m_longPressFired) {
+                if (m_portsLayer) m_portsLayer->setVisible(true);
                 if (m_lastTapUid == m_dragNode && m_time - m_lastTapTime < 0.35) {
                     m_lastTapUid = 0;
                     toggleCollapseSelected();
@@ -1373,7 +1378,7 @@ bool PaiForgeLayer::connectPorts(PortRef const& a, PortRef const& b, std::string
 
     if (isSlot(from.type) && to.type == PortType::In) {
         Graph probe = m_graph;
-        if (!probe.connectStmt(from.uid, slotFor(from.type), to.uid, err)) return false;
+        if (!probe.connectStmt(from.uid, slotFor(from.type), to.uid, err, m_es)) return false;
         pushUndo();
         m_graph = std::move(probe);
         markChanged();
@@ -1381,7 +1386,7 @@ bool PaiForgeLayer::connectPorts(PortRef const& a, PortRef const& b, std::string
     }
     if (from.type == PortType::Out && to.type == PortType::Param) {
         Graph probe = m_graph;
-        if (!probe.connectValue(from.uid, to.uid, to.param, err)) return false;
+        if (!probe.connectValue(from.uid, to.uid, to.param, err, m_es)) return false;
         pushUndo();
         m_graph = std::move(probe);
         markChanged();
@@ -1460,7 +1465,9 @@ bool PaiForgeLayer::finishWire(PortRef const& from, CCPoint world) {
 // ─────────────────────────────── editing ───────────────────────────────
 
 void PaiForgeLayer::pushUndo() {
-    m_undo.push_back(serializePmodJson(currentDocument(), false));
+    auto snapshot = currentDocument();
+    snapshot.assets.clear();
+    m_undo.push_back(serializePmodJson(snapshot, false));
     if (m_undo.size() > 80) m_undo.erase(m_undo.begin());
     m_redo.clear();
     m_dirty = true;
@@ -1471,12 +1478,15 @@ void PaiForgeLayer::undo() {
         showStatus(m_es ? "Nada que deshacer." : "Nothing to undo.");
         return;
     }
-    m_redo.push_back(serializePmodJson(currentDocument(), false));
+    auto redoSnapshot = currentDocument();
+    redoSnapshot.assets.clear();
+    m_redo.push_back(serializePmodJson(redoSnapshot, false));
     auto parsed = parsePmodJson(m_undo.back());
     m_undo.pop_back();
     if (!parsed.ok) return;
+    auto currentAssets = std::move(m_doc.assets);
     m_doc.manifest = parsed.doc.manifest;
-    m_doc.assets = parsed.doc.assets;
+    m_doc.assets = std::move(currentAssets);
     m_graph = graphFromDoc(parsed.doc);
     if (!m_graph.find(m_selected)) m_selected = 0;
     m_selected = 0;
@@ -1493,12 +1503,15 @@ void PaiForgeLayer::redo() {
         showStatus(m_es ? "Nada que rehacer." : "Nothing to redo.");
         return;
     }
-    m_undo.push_back(serializePmodJson(currentDocument(), false));
+    auto undoSnapshot = currentDocument();
+    undoSnapshot.assets.clear();
+    m_undo.push_back(serializePmodJson(undoSnapshot, false));
     auto parsed = parsePmodJson(m_redo.back());
     m_redo.pop_back();
     if (!parsed.ok) return;
+    auto currentAssets = std::move(m_doc.assets);
     m_doc.manifest = parsed.doc.manifest;
-    m_doc.assets = parsed.doc.assets;
+    m_doc.assets = std::move(currentAssets);
     m_graph = graphFromDoc(parsed.doc);
     m_selected = 0;
     m_armedEdit.clear();
@@ -1566,7 +1579,7 @@ int PaiForgeLayer::addFromPalette(PaletteItem const& item, CCPoint world, bool a
         s.label = (m_es ? "Ajuste " : "Setting ") + std::to_string(idx);
         static char const* const kTypes[] = {"", "slider", "number", "bool", "text", "color", "choice"};
         s.type = kTypes[item.special];
-        s.defaultValue = s.type == "bool" ? "false" : (s.type == "color" ? "#FF66CC" : (s.type == "text" ? "Hola" : (s.type == "choice" ? "a" : "50")));
+        s.defaultValue = s.type == "bool" ? "false" : (s.type == "color" ? "#FF66CC" : (s.type == "text" ? (m_es ? "Hola" : "Hello") : (s.type == "choice" ? "a" : "50")));
         s.minVal = 0.0;
         s.maxVal = 100.0;
         s.step = s.type == "slider" ? 1.0 : 0.0;
@@ -1612,11 +1625,11 @@ int PaiForgeLayer::addFromPalette(PaletteItem const& item, CCPoint world, bool a
             Graph probe = m_graph;
             bool ok = false;
             if ((from.type == PortType::Next || from.type == PortType::Body || from.type == PortType::Else) && target.type == PortType::In) {
-                ok = probe.connectStmt(from.uid, from.type == PortType::Next ? Slot::Next : (from.type == PortType::Body ? Slot::Body : Slot::Else), uid, &err);
+                ok = probe.connectStmt(from.uid, from.type == PortType::Next ? Slot::Next : (from.type == PortType::Body ? Slot::Body : Slot::Else), uid, &err, m_es);
             } else if (from.type == PortType::In) {
-                ok = probe.connectStmt(uid, Slot::Next, from.uid, &err);
+                ok = probe.connectStmt(uid, Slot::Next, from.uid, &err, m_es);
             } else if (from.type == PortType::Param) {
-                ok = probe.connectValue(uid, from.uid, from.param, &err);
+                ok = probe.connectValue(uid, from.uid, from.param, &err, m_es);
                 if (ok) {
                     // place the value to the left of the parameter it feeds
                     if (auto const* dst = probe.find(from.uid)) {
@@ -1628,7 +1641,7 @@ int PaiForgeLayer::addFromPalette(PaletteItem const& item, CCPoint world, bool a
                     }
                 }
             } else if (from.type == PortType::Out) {
-                ok = probe.connectValue(from.uid, uid, target.param, &err);
+                ok = probe.connectValue(from.uid, uid, target.param, &err, m_es);
             }
             if (ok) {
                 m_graph = std::move(probe);
@@ -1733,7 +1746,7 @@ void PaiForgeLayer::detachSelected() {
 void PaiForgeLayer::addNoteAtCenter() {
     PaletteItem note;
     note.special = 7;
-    note.label = "Nota";
+    note.label = m_es ? "Nota" : "Note";
     auto view = canvasViewRect();
     addFromPalette(note, toWorld({view.getMidX(), view.getMidY() + 30.f}), false);
 }

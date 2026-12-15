@@ -3,6 +3,7 @@
 #include "../../audio/services/CaveAudio.hpp"
 #include <Geode/utils/string.hpp>
 #include "../../../core/BanGate.hpp"
+#include "../../../core/ModAuthFlow.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../utils/AtomicFileWrite.hpp"
@@ -13,6 +14,8 @@
 #include "../../../utils/ModProfileCache.hpp"
 #include "../../../utils/PaimonLoadingOverlay.hpp"
 #include "../../compat-mods/services/ModlyRepo.hpp"
+#include "../../compat-mods/ui/CompatModSubmitPopup.hpp"
+#include "../../compat-mods/ui/CompatModsPendingPopup.hpp"
 #include "../../compat-mods/ui/ModlyModPopup.hpp"
 #include "../../compat-mods/ui/ModlyUIHelpers.hpp"
 #include "../../thumbnails/services/LocalThumbs.hpp"
@@ -54,6 +57,7 @@ namespace {
     constexpr int kMaxIconAttempts = 3;
     constexpr float kIconTickInterval = 0.3f;
     constexpr int kMaxParticles = 16;
+    constexpr size_t kMaxDirectoryEntries = 1000;
     constexpr float kTopButtonThreshold = 90.f;
 
     // card geometry: tabs, toolbar, list and status line share one panel.
@@ -64,6 +68,8 @@ namespace {
     constexpr float kScrollGutter = 12.f;
     constexpr float kToolButton = 22.f;
     constexpr float kSortButtonW = 84.f;
+    constexpr float kCompatPlatformW = 62.f;
+    constexpr float kCompatPendingW = 74.f;
     constexpr float kSearchScale = 0.75f;
     constexpr GLubyte kBorderOpacity = 150;
     constexpr std::uintmax_t kMaxSnapshotBytes = 4 * 1024 * 1024;
@@ -488,7 +494,40 @@ void CommunityHubLayer::updateTabHeader() {
     // creators/thumbnails are the only tabs with a meaningful sort toggle.
     bool sortable = m_currentTab == Tab::TopCreators || m_currentTab == Tab::TopThumbnails;
     if (m_sortButton) m_sortButton->setVisible(sortable);
+    updateCompatToolbarState();
     layoutToolbar(sortable);
+}
+
+void CommunityHubLayer::updateCompatToolbarState() {
+    bool isCompat = m_currentTab == Tab::CompatibleMods;
+    bool canReview = isCompat && paimon::modauth::canReviewCompatMods();
+    if (m_compatAddButton) m_compatAddButton->setVisible(isCompat);
+    if (m_compatPlatformButton) m_compatPlatformButton->setVisible(isCompat);
+    if (m_compatPendingButton) m_compatPendingButton->setVisible(canReview);
+
+    if (m_compatPlatformLabel) {
+        auto& loc = Localization::get();
+        static char const* const kPlatKeys[] = {
+            "compat.platform.all", "compat.platform.mine", "compat.platform.win",
+            "compat.platform.android64", "compat.platform.android32",
+            "compat.platform.mac", "compat.platform.ios"
+        };
+        int idx = std::clamp(m_compatPlatformMode, 0, 6);
+        m_compatPlatformLabel->setString(loc.getString(kPlatKeys[idx]).c_str());
+        m_compatPlatformLabel->setScale(0.29f);
+        fitLabel(m_compatPlatformLabel, kCompatPlatformW - 10.f);
+    }
+
+    if (m_compatPendingLabel) {
+        auto& loc = Localization::get();
+        std::string txt = m_compatPendingCount > 0
+            ? fmt::format("{} ({})", loc.getString("compat.pending.btn"), m_compatPendingCount)
+            : loc.getString("compat.pending.btn");
+        m_compatPendingLabel->setString(txt.c_str());
+        m_compatPendingLabel->setScale(0.28f);
+        fitLabel(m_compatPendingLabel, kCompatPendingW - 24.f);
+    }
+    if (canReview) refreshCompatPendingCount();
 }
 
 void CommunityHubLayer::buildToolbar() {
@@ -551,6 +590,57 @@ void CommunityHubLayer::buildToolbar() {
     m_sortButton->setPosition({right - kToolButton - 4.f - kSortButtonW / 2.f, y});
     toolbarMenu->addChild(m_sortButton);
 
+    // Compatible Mods toolbar: '+' submit redirect, platform filter, and Dev/Admin pending queue.
+    if (auto* addSpr = paimon::SpriteHelper::createWithFallback("GJ_plusBtn_001.png", "GJ_plus2Btn_001.png")) {
+        float addScale = kToolButton / std::max(addSpr->getContentSize().height, 1.f);
+        m_compatAddButton = CCMenuItemSpriteExtra::create(
+            addSpr, this, menu_selector(CommunityHubLayer::onCompatAdd));
+        m_compatAddButton->setScale(addScale);
+        m_compatAddButton->m_baseScale = addScale;
+        toolbarMenu->addChild(m_compatAddButton);
+    } else if (auto* circle = paimon::ui::makeCircleSprite("GJ_plusBtn_001.png", CircleBaseColor::Green, CircleBaseSize::Small)) {
+        float addScale = kToolButton / std::max(circle->getContentSize().height, 1.f);
+        m_compatAddButton = CCMenuItemSpriteExtra::create(
+            circle, this, menu_selector(CommunityHubLayer::onCompatAdd));
+        m_compatAddButton->setScale(addScale);
+        m_compatAddButton->m_baseScale = addScale;
+        toolbarMenu->addChild(m_compatAddButton);
+    }
+
+    {
+        auto* platFace = CCNode::create();
+        platFace->setContentSize({kCompatPlatformW, kToolbarH});
+        platFace->addChild(paimon::ui::makeInset({kCompatPlatformW, kToolbarH}, 140), 0);
+        m_compatPlatformLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_compatPlatformLabel->setColor(paimon::ui::palette::muted);
+        m_compatPlatformLabel->setPosition({kCompatPlatformW * 0.5f, kToolbarH * 0.5f + 1.f});
+        platFace->addChild(m_compatPlatformLabel, 2);
+        m_compatPlatformButton = CCMenuItemSpriteExtra::create(
+            platFace, this, menu_selector(CommunityHubLayer::onCompatPlatformFilter));
+        m_compatPlatformButton->m_scaleMultiplier = 1.06f;
+        toolbarMenu->addChild(m_compatPlatformButton);
+    }
+
+    {
+        auto* pendFace = CCNode::create();
+        pendFace->setContentSize({kCompatPendingW, kToolbarH});
+        pendFace->addChild(paimon::ui::makeInset({kCompatPendingW, kToolbarH}, 160, {40, 125, 195}), 0);
+        if (auto* icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_timeIcon_001.png")) {
+            icon->setScale(12.f / std::max(icon->getContentSize().height, 1.f));
+            icon->setPosition({11.f, kToolbarH * 0.5f});
+            pendFace->addChild(icon, 1);
+        }
+        m_compatPendingLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_compatPendingLabel->setAnchorPoint({0.f, 0.5f});
+        m_compatPendingLabel->setColor({195, 240, 255});
+        m_compatPendingLabel->setPosition({20.f, kToolbarH * 0.5f + 1.f});
+        pendFace->addChild(m_compatPendingLabel, 2);
+        m_compatPendingButton = CCMenuItemSpriteExtra::create(
+            pendFace, this, menu_selector(CommunityHubLayer::onCompatPending));
+        m_compatPendingButton->m_scaleMultiplier = 1.06f;
+        toolbarMenu->addChild(m_compatPendingButton);
+    }
+
     // appears once the list is scrolled; sits inside the list's bottom-right corner.
     if (auto* sprite = paimon::ui::makeCircleSprite("edit_upBtn_001.png",
             CircleBaseColor::Blue, CircleBaseSize::Small)) {
@@ -567,12 +657,29 @@ void CommunityHubLayer::buildToolbar() {
     layoutToolbar(false);
 }
 
-// the field takes whatever the sort pill leaves free.
+// the field takes whatever the sort/compat toolbar buttons leave free.
 void CommunityHubLayer::layoutToolbar(bool sortable) {
     float left = m_cardRect.getMinX() + kCardPad;
     float right = m_cardRect.getMaxX() - kCardPad;
-    float fieldRight = right - kToolButton - 4.f - (sortable ? kSortButtonW + 4.f : 0.f);
-    float fieldW = std::max(80.f, fieldRight - left);
+    float cursor = right - kToolButton - 4.f;
+    if (sortable) {
+        cursor -= (kSortButtonW + 4.f);
+    } else if (m_currentTab == Tab::CompatibleMods) {
+        if (m_compatAddButton) {
+            m_compatAddButton->setPosition({cursor - kToolButton * 0.5f, m_toolbarY});
+            cursor -= (kToolButton + 4.f);
+        }
+        if (m_compatPlatformButton) {
+            m_compatPlatformButton->setPosition({cursor - kCompatPlatformW * 0.5f, m_toolbarY});
+            cursor -= (kCompatPlatformW + 4.f);
+        }
+        if (m_compatPendingButton && m_compatPendingButton->isVisible()) {
+            m_compatPendingButton->setPosition({cursor - kCompatPendingW * 0.5f, m_toolbarY});
+            cursor -= (kCompatPendingW + 4.f);
+        }
+    }
+    float fieldRight = cursor;
+    float fieldW = std::max(70.f, fieldRight - left);
     if (m_searchBg) m_searchBg->setContentSize({fieldW, kToolbarH});
     if (m_searchInput) {
         float inputW = fieldW - 26.f;
@@ -1178,7 +1285,7 @@ void CommunityHubLayer::loadTab(Tab tab) {
         case Tab::Moderators: loadModerators(0); break;
         case Tab::TopCreators: loadTopCreators(0); break;
         case Tab::TopThumbnails: loadTopThumbnails(0); break;
-        case Tab::CompatibleMods: loadCompatibleMods(); break;
+        case Tab::CompatibleMods: loadCompatibleMods(false); break;
     }
 }
 
@@ -1190,7 +1297,7 @@ void CommunityHubLayer::retryLoadTab(Tab tab, int attempt) {
         case Tab::Moderators: loadModerators(attempt); break;
         case Tab::TopCreators: loadTopCreators(attempt); break;
         case Tab::TopThumbnails: loadTopThumbnails(attempt); break;
-        case Tab::CompatibleMods: loadCompatibleMods(); break;
+        case Tab::CompatibleMods: loadCompatibleMods(false); break;
     }
 }
 
@@ -1309,6 +1416,7 @@ bool CommunityHubLayer::parseModerators(matjson::Value const& json) {
         entry.role = paimon::json::stringOr(item["role"], "mod");
         entry.accountID = paimon::json::integerOr<int>(item["accountID"]);
         if (!entry.username.empty()) m_modEntries.push_back(entry);
+        if (m_modEntries.size() >= kMaxDirectoryEntries) break;
     }
     return true;
 }
@@ -1325,6 +1433,7 @@ bool CommunityHubLayer::parseCreators(matjson::Value const& json) {
         entry.uploadCount = paimon::json::integerOr<int>(item["uploadCount"]);
         entry.avgRating = paimon::json::floatOr(item["avgRating"]);
         m_creatorEntries.push_back(entry);
+        if (m_creatorEntries.size() >= kMaxDirectoryEntries) break;
     }
     return true;
 }
@@ -1342,6 +1451,7 @@ bool CommunityHubLayer::parseThumbnails(matjson::Value const& json) {
         entry.uploadedBy = paimon::json::stringOr(item["uploadedBy"], "Unknown");
         entry.accountID = paimon::json::integerOr<int>(item["accountID"]);
         if (entry.levelId > 0) m_thumbnailEntries.push_back(entry);
+        if (m_thumbnailEntries.size() >= kMaxDirectoryEntries) break;
     }
     return true;
 }
@@ -2349,10 +2459,10 @@ void CommunityHubLayer::buildThumbnailsList() {
     updateFooter(static_cast<int>(visible.size()), false);
 }
 
-void CommunityHubLayer::loadCompatibleMods() {
+void CommunityHubLayer::loadCompatibleMods(bool force) {
     WeakRef<CommunityHubLayer> self = this;
     int tag = m_retryTag;
-    paimon::compat_mods::ModlyRepo::get().fetchCatalog(false, [self, tag](bool ok) {
+    paimon::compat_mods::ModlyRepo::get().fetchCatalog(force, [self, tag](bool ok) {
         if (paimon::isRuntimeShuttingDown()) return;
         auto layer = self.lock();
         if (!layer || layer->m_isExiting || layer->m_retryTag != tag) return;
@@ -2364,6 +2474,27 @@ void CommunityHubLayer::loadCompatibleMods() {
         }
         layer->hideLoading();
         layer->buildCompatibleModsList();
+    });
+    if (paimon::modauth::canReviewCompatMods()) refreshCompatPendingCount();
+}
+
+void CommunityHubLayer::refreshCompatPendingCount() {
+    if (!paimon::modauth::canReviewCompatMods()) return;
+    WeakRef<CommunityHubLayer> self = this;
+    paimon::compat_mods::ModlyRepo::get().fetchPending([self](bool ok, std::vector<paimon::compat_mods::ModlyMod> const& mods, std::string const&) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        auto layer = self.lock();
+        if (!layer || layer->m_isExiting || !ok) return;
+        layer->m_compatPendingCount = static_cast<int>(mods.size());
+        if (layer->m_compatPendingLabel) {
+            auto& loc = Localization::get();
+            std::string txt = layer->m_compatPendingCount > 0
+                ? fmt::format("{} ({})", loc.getString("compat.pending.btn"), layer->m_compatPendingCount)
+                : loc.getString("compat.pending.btn");
+            layer->m_compatPendingLabel->setString(txt.c_str());
+            layer->m_compatPendingLabel->setScale(0.28f);
+            fitLabel(layer->m_compatPendingLabel, kCompatPendingW - 24.f);
+        }
     });
 }
 
@@ -2392,9 +2523,20 @@ void CommunityHubLayer::buildCompatibleModsList() {
 
     auto& repo = ModlyRepo::get();
 
+    static char const* const kPlatformKeys[] = {"all", "mine", "win", "android64", "android32", "mac", "ios"};
+    std::string platFilter = kPlatformKeys[std::clamp(m_compatPlatformMode, 0, 6)];
+
     std::vector<int> visible;
     for (int i = 0; i < static_cast<int>(m_compatMods.size()); i++) {
-        std::string hay = fmt::format("{} {}", m_compatMods[i].name, m_compatMods[i].authorName);
+        auto const& m = m_compatMods[i];
+        if (platFilter == "mine") {
+            if (!m.supportsCurrentPlatform()) continue;
+        } else if (platFilter != "all") {
+            if (!m.supportsPlatform(platFilter)) continue;
+        }
+        std::string tagsJoined;
+        for (auto const& tg : m.tags) tagsJoined += tg + " ";
+        std::string hay = fmt::format("{} {} {} {} {}", m.name, m.geodeId, m.authorName, m.developer, tagsJoined);
         if (rowMatchesFilter(hay)) visible.push_back(i);
     }
     if (visible.empty()) {
@@ -2432,23 +2574,27 @@ void CommunityHubLayer::buildCompatibleModsList() {
         auto nameLbl = CCLabelBMFont::create(mod.name.c_str(), "bigFont.fnt");
         nameLbl->setScale(0.44f);
         nameLbl->setAnchorPoint({0.f, 0.5f});
-        fitLabel(nameLbl, m_listW - textX - 110.f);
+        fitLabel(nameLbl, m_listW - textX - 140.f);
         nameLbl->setPosition({textX, mid + 9.f});
         cell->addChild(nameLbl, 10);
 
         float pillX = textX + nameLbl->getScaledContentSize().width + 6.f;
         auto addPill = [&](std::string const& text, ccColor3B color) {
-            auto* pill = createPill(text, color, 0.28f);
-            if (pillX + pill->getContentSize().width > rightEdge - 60.f) return;
+            auto* pill = createPill(text, color, 0.26f);
+            if (pillX + pill->getContentSize().width > rightEdge - 20.f) return;
             pill->setPosition({pillX, mid + 9.f});
             cell->addChild(pill, 10);
-            pillX += pill->getContentSize().width + 4.f;
+            pillX += pill->getContentSize().width + 3.f;
         };
 
         if (mod.state == "alpha") addPill("ALPHA", {235, 120, 60});
         else if (mod.state == "beta") addPill("BETA", {120, 110, 235});
         if (!mod.gdps.empty()) addPill("GDPS", {60, 160, 180});
         if (mod.isPack()) addPill(loc.getString("modly.type_pack"), {180, 110, 190});
+        for (auto const& plat : mod.platforms) {
+            auto [lbl, col] = platformBadgeStyle(plat, true);
+            addPill(lbl, col);
+        }
 
         auto metaLbl = CCLabelBMFont::create(
             fmt::format("v{}  |  {} {}  |  {} {}",
@@ -2492,6 +2638,27 @@ void CommunityHubLayer::onCompatMod(CCObject* sender) {
     int index = btn->getTag();
     if (index < 0 || index >= static_cast<int>(m_compatMods.size())) return;
     if (auto* popup = paimon::compat_mods::ModlyModPopup::create(m_compatMods[index])) popup->show();
+}
+
+void CommunityHubLayer::onCompatAdd(CCObject*) {
+    if (auto* popup = paimon::compat_mods::CompatModSubmitPopup::create()) popup->show();
+}
+
+void CommunityHubLayer::onCompatPending(CCObject*) {
+    if (!paimon::modauth::canReviewCompatMods()) return;
+    WeakRef<CommunityHubLayer> self = this;
+    auto* popup = paimon::compat_mods::CompatModsPendingPopup::create([self]() {
+        if (auto layer = self.lock(); layer && !layer->m_isExiting) {
+            layer->loadCompatibleMods(true);
+        }
+    });
+    if (popup) popup->show();
+}
+
+void CommunityHubLayer::onCompatPlatformFilter(CCObject*) {
+    m_compatPlatformMode = (m_compatPlatformMode + 1) % 7;
+    updateCompatToolbarState();
+    buildCompatibleModsList();
 }
 
 void CommunityHubLayer::onInfoButton(CCObject* sender) {
@@ -2566,6 +2733,10 @@ void CommunityHubLayer::onRefresh(CCObject*) {
     if (m_currentTab == Tab::Moderators) s_modCacheValid = false;
     setToolbarBusy(true);
     showLoading();
+    if (m_currentTab == Tab::CompatibleMods) {
+        loadCompatibleMods(true);
+        return;
+    }
     loadTab(m_currentTab);
 }
 

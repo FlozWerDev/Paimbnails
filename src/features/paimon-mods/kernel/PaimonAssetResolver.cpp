@@ -5,9 +5,11 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <mutex>
 #include <unordered_map>
 
 using namespace geode::prelude;
@@ -15,6 +17,8 @@ using namespace geode::prelude;
 namespace paimon::mods {
 
 namespace {
+
+using paimon::loc::tx;
 
 std::unordered_map<std::string, Ref<CCTexture2D>>& textureCache() {
     static auto* cache = new std::unordered_map<std::string, Ref<CCTexture2D>>();
@@ -109,27 +113,43 @@ std::vector<AssetCatalogEntry> enumerateAssets(
     auto* dict = frameCache ? frameCache->m_pSpriteFrames : nullptr;
     if (!dict) return out;
 
-    std::vector<AssetCatalogEntry> collected;
-    collected.reserve(512);
-    for (auto [key, frame] : CCDictionaryExt<std::string_view, CCSpriteFrame*>(dict)) {
-        if (key.empty() || !frame) continue;
-        std::string name(key);
-        std::string src = classifySource(name);
-        if (!matchesCategory(name, src, category)) continue;
-        if (!qLow.empty() && toLowerStr(name).find(qLow) == std::string::npos) continue;
+    struct CachedEntry {
+        std::string name;
+        std::string displayName;
+        std::string source;
+        std::string lower;
+    };
+    static std::mutex cacheMutex;
+    static CCSpriteFrameCache* cachedFrameCache = nullptr;
+    static unsigned int cachedFrameCount = 0;
+    static std::vector<CachedEntry> cachedEntries;
 
-        std::string disp = name;
-        if (auto slash = disp.rfind('/'); slash != std::string::npos) {
-            disp = disp.substr(slash + 1);
+    std::lock_guard<std::mutex> cacheLock(cacheMutex);
+    unsigned int const frameCount = dict->count();
+    if (cachedFrameCache != frameCache || cachedFrameCount != frameCount) {
+        cachedEntries.clear();
+        cachedEntries.reserve(frameCount);
+        for (auto [key, frame] : CCDictionaryExt<std::string_view, CCSpriteFrame*>(dict)) {
+            if (key.empty() || !frame) continue;
+            std::string name(key);
+            std::string display = name;
+            if (auto slash = display.rfind('/'); slash != std::string::npos) {
+                display = display.substr(slash + 1);
+            }
+            cachedEntries.push_back(CachedEntry{
+                name, std::move(display), classifySource(name), toLowerStr(name)});
         }
-        collected.push_back({std::move(name), std::move(disp), std::move(src)});
+        std::sort(cachedEntries.begin(), cachedEntries.end(), [](auto const& a, auto const& b) {
+            return a.displayName < b.displayName;
+        });
+        cachedFrameCache = frameCache;
+        cachedFrameCount = frameCount;
     }
 
-    std::sort(collected.begin(), collected.end(), [](auto const& a, auto const& b) {
-        return a.displayName < b.displayName;
-    });
-    for (auto& e : collected) {
-        out.push_back(std::move(e));
+    for (auto const& e : cachedEntries) {
+        if (!matchesCategory(e.name, e.source, category)) continue;
+        if (!qLow.empty() && e.lower.find(qLow) == std::string::npos) continue;
+        out.push_back({e.name, e.displayName, e.source});
         if (out.size() >= maxResults) break;
     }
     return out;
@@ -164,7 +184,7 @@ bool importCustomAssetFile(
     std::string& outError) {
     constexpr size_t kMaxSingleAssetBytes = 384 * 1024;
     if (doc.assets.size() >= AstLimits::kMaxAssets) {
-        outError = "Limite maximo de 16 assets custom por mod alcanzado.";
+        outError = tx("Limite maximo de 16 assets custom por mod alcanzado.", "Maximum limit of 16 custom assets per mod reached.");
         return false;
     }
     std::string ext = toLowerStr(paimon::paths::toUtf8(path.extension()));
@@ -185,7 +205,7 @@ bool importCustomAssetFile(
         auto img = ImageLoadHelper::loadStaticImage(path, 16, true);
         if (img.texture) img.texture->release();
         if (!img.success || !img.buffer) {
-            outError = "No se pudo abrir la imagen (usa PNG, JPG o WebP, max 16 MB).";
+            outError = tx("No se pudo abrir la imagen (usa PNG, JPG o WebP, max 16 MB).", "Could not open image (use PNG, JPG or WebP, max 16 MB).");
             return false;
         }
 
@@ -222,7 +242,7 @@ bool importCustomAssetFile(
         }
 
         if (bytes.empty() || bytes.size() > kMaxSingleAssetBytes) {
-            outError = "La imagen supera el limite de 384 KB incluso comprimida.";
+            outError = tx("La imagen supera el limite de 384 KB incluso comprimida.", "Image exceeds the 384 KB limit even after compression.");
             return false;
         }
 
@@ -230,7 +250,7 @@ bool importCustomAssetFile(
         bool finalOk = finalImg->initWithImageData(bytes.data(), bytes.size());
         finalImg->release();
         if (!finalOk) {
-            outError = "Formato de imagen no soportado (usa PNG o JPG).";
+            outError = tx("Formato de imagen no soportado (usa PNG o JPG).", "Unsupported image format (use PNG or JPG).");
             return false;
         }
     }
@@ -239,7 +259,7 @@ bool importCustomAssetFile(
     size_t existingTotal = 0;
     for (auto const& [_, v] : doc.assets) existingTotal += v.size();
     if (existingTotal + b64.size() > AstLimits::kMaxTotalAssetBytes) {
-        outError = "Los assets custom superan el limite total de 2 MB del .pmod.";
+        outError = tx("Los assets custom superan el limite total de 2 MB del .pmod.", "Custom assets exceed the 2 MB total .pmod limit.");
         return false;
     }
 

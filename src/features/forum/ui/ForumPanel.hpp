@@ -39,6 +39,7 @@ protected:
     ~ForumPanel() override;
     bool init(cocos2d::CCSize size, bool gdMode);
     void onExit() override;
+    void cleanup() override;
     void update(float dt) override;
 
 private:

@@ -228,7 +228,7 @@ private:
     void rebuildNodeView(int uid);
     void refreshColors();
     void redrawGrid();
-    void redrawWires();
+    void redrawWires(bool updatePorts = true);
     void redrawPorts();
     void redrawOverlay();
     void rebuildInspector();
@@ -273,7 +273,7 @@ private:
 
     // ── actions ──
     void onHotTest();
-    void onSaveLocal();
+    bool onSaveLocal();
     void onExportFile();
     void onOpenCode();
     void onOpenVisualizer();

@@ -1,5 +1,7 @@
 #include "YouTubeChatSource.hpp"
 
+#include "../../../utils/Localization.hpp"
+
 #include <Geode/Geode.hpp>
 
 #include <algorithm>
@@ -10,6 +12,8 @@ using namespace geode::prelude;
 namespace paimon::twitch {
 
 namespace {
+
+using paimon::loc::tx;
 
 // first "key":"value" in the page, unescaped: every field we read here is ascii.
 std::string jsonField(std::string const& html, std::string_view key) {
@@ -96,17 +100,17 @@ void YouTubeChatSource::start() {
 }
 
 void YouTubeChatSource::resolveVideo() {
-    status("Buscando el directo de @" + m_channel + "...");
+    status(std::string(tx("Buscando el directo de @", "Looking up @")) + m_channel + tx("...", "'s live stream..."));
     httpGet("https://www.youtube.com/@" + m_channel + "/live",
         [this](bool ok, std::string body) {
             if (stopped()) return;
             if (!ok || body.empty()) {
-                fail("YouTube no respondio; reintentando...");
+                fail(tx("YouTube no respondio; reintentando...", "YouTube did not respond; retrying..."));
                 return;
             }
             m_video = firstVideoId(body);
             if (m_video.empty()) {
-                fail("@" + m_channel + " no tiene un directo ahora");
+                fail("@" + m_channel + tx(" no tiene un directo ahora", " is not live right now"));
                 return;
             }
             loadChatPage();
@@ -114,12 +118,12 @@ void YouTubeChatSource::resolveVideo() {
 }
 
 void YouTubeChatSource::loadChatPage() {
-    status("Abriendo el chat del directo...");
+    status(tx("Abriendo el chat del directo...", "Opening live stream chat..."));
     httpGet("https://www.youtube.com/live_chat?v=" + m_video + "&is_popout=1",
         [this](bool ok, std::string body) {
             if (stopped()) return;
             if (!ok || body.empty()) {
-                fail("No pudimos abrir el chat del directo");
+                fail(tx("No pudimos abrir el chat del directo", "Could not open the live stream chat"));
                 return;
             }
 
@@ -127,7 +131,7 @@ void YouTubeChatSource::loadChatPage() {
             m_clientVersion = jsonField(body, "INNERTUBE_CLIENT_VERSION");
             m_continuation = pickLiveChatContinuation(body);
             if (m_key.empty() || m_continuation.empty()) {
-                fail("Ese directo no tiene chat en vivo");
+                fail(tx("Ese directo no tiene chat en vivo", "That stream has no live chat"));
                 return;
             }
             if (m_clientVersion.empty()) m_clientVersion = "2.20240101.00.00";
@@ -155,7 +159,7 @@ void YouTubeChatSource::poll() {
         [this](bool ok, std::string response) {
             if (stopped()) return;
             if (!ok || response.empty()) {
-                retryPollOrFail(m_failures, "Se corto el chat de YouTube", 4.f,
+                retryPollOrFail(m_failures, tx("Se corto el chat de YouTube", "YouTube chat disconnected"), 4.f,
                                 [this] { poll(); });
                 return;
             }
@@ -166,14 +170,14 @@ void YouTubeChatSource::poll() {
 void YouTubeChatSource::handlePoll(std::string const& body) {
     auto parsed = matjson::parse(body);
     if (!parsed) {
-        retryPollOrFail(m_failures, "YouTube devolvio algo que no entendemos", 5.f,
+        retryPollOrFail(m_failures, tx("YouTube devolvio algo que no entendemos", "YouTube returned an unexpected response"), 5.f,
                         [this] { poll(); });
         return;
     }
 
     auto chat = parsed.unwrap()["continuationContents"]["liveChatContinuation"];
     if (!chat.isObject()) {
-        fail("El directo termino o cerro el chat");
+        fail(tx("El directo termino o cerro el chat", "The stream ended or closed chat"));
         return;
     }
 
@@ -193,7 +197,7 @@ void YouTubeChatSource::handlePoll(std::string const& body) {
     }
 
     if (next.empty()) {
-        fail("YouTube corto el chat");
+        fail(tx("YouTube corto el chat", "YouTube closed the chat"));
         return;
     }
     m_failures = 0;
@@ -222,7 +226,7 @@ void YouTubeChatSource::handlePoll(std::string const& body) {
     } else {
         // the first page is the backlog; the queue only wants what comes next.
         m_primed = true;
-        ready("Escuchando el chat de YouTube");
+        ready(tx("Escuchando el chat de YouTube", "Listening to YouTube chat"));
         if (stopped()) return;
     }
 

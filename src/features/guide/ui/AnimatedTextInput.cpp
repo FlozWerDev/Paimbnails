@@ -78,9 +78,14 @@ bool AnimatedTextInput::init(float width, std::string const& placeholder) {
 }
 
 void AnimatedTextInput::onExit() {
+    paimon::ui::unfocusGeodeTextInput(m_input);
+    CCNode::onExit();
+}
+
+void AnimatedTextInput::cleanup() {
     paimon::ui::detachGeodeTextInput(m_input);
     m_input = nullptr;
-    CCNode::onExit();
+    CCNode::cleanup();
 }
 
 void AnimatedTextInput::setCallback(std::function<void(std::string const&)> cb) {

@@ -1,18 +1,17 @@
-﻿#pragma once
+#pragma once
 
 #include "PaiDrawModels.hpp"
+#include "PaiDrawCanvasNode.hpp"
 #include "../../framework/EventBus.hpp"
-#include "../../utils/PaimonDrawNode.hpp"
-#include <Geode/binding/Slider.hpp>
+#include "../../ui/PaimonPopup.hpp"
+#include "../../ui/PaimonUI.hpp"
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
+#include <Geode/binding/Slider.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/TextInput.hpp>
+#include <vector>
 
 namespace paidraw {
-
-class PaiDrawResultsLayer;
-class PaiDrawGameLayer;
-class PaiDrawRoomLayer;
 
 class PaiDrawLobbyLayer : public cocos2d::CCLayer {
 public:
@@ -20,93 +19,86 @@ public:
     static cocos2d::CCScene* scene();
 
     bool init() override;
-    void keyBackClicked() override;
     void onExit() override;
-    void onCreateRoom(cocos2d::CCObject*);
-    void onJoinRoom(cocos2d::CCObject*);
-    void onRefresh(cocos2d::CCObject*);
+    void keyBackClicked() override;
+
     void onBack(cocos2d::CCObject*);
-    void refreshLists();
+    void onRefresh(cocos2d::CCObject*);
+    void onCreateRoom(cocos2d::CCObject*);
+    void onQuickPlay(cocos2d::CCObject*);
+    void onSoloStudio(cocos2d::CCObject*);
+    void onJoinCode(cocos2d::CCObject*);
+    void onTabRooms(cocos2d::CCObject*);
+    void onTabPlayers(cocos2d::CCObject*);
+    void onJoinRoomItem(uint32_t roomId, bool hasPassword);
 
 private:
     void buildLayout();
-    void rebuildOnlineList();
-    void updateHeader();
-    cocos2d::CCNode* createPlayerRow(PlayerInfo const& player, float width, float height);
+    void updateStatusBanner();
+    void rebuildList();
+    void checkAutoEnterRoom();
 
-    geode::ScrollLayer* m_onlineScroll = nullptr;
-    cocos2d::CCMenu* m_menu = nullptr;
-    cocos2d::CCLabelBMFont* m_titleLabel = nullptr;
+    geode::ScrollLayer* m_listScroll = nullptr;
+    cocos2d::CCNode* m_viewportRef = nullptr;
+    geode::TextInput* m_codeInput = nullptr;
+    CCMenuItemSpriteExtra* m_tabRoomsBtn = nullptr;
+    CCMenuItemSpriteExtra* m_tabPlayersBtn = nullptr;
     cocos2d::CCLabelBMFont* m_statusLabel = nullptr;
-    paimon::SubscriptionHandle m_connectionSub = 0;
+    cocos2d::CCLabelBMFont* m_pingLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_emptyLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_countLabel = nullptr;
+
+    bool m_showPlayersTab = false;
+    bool m_navigatingToRoom = false;
+    paimon::SubscriptionHandle m_connSub = 0;
     paimon::SubscriptionHandle m_lobbySub = 0;
+    paimon::SubscriptionHandle m_roomSub = 0;
 };
 
+// Compatibility wrapper kept for any callers referencing PaiDrawRoomsLayer.
 class PaiDrawRoomsLayer : public cocos2d::CCLayer {
 public:
     static PaiDrawRoomsLayer* create();
     static cocos2d::CCScene* scene();
-
     bool init() override;
-    void keyBackClicked() override;
-    void onExit() override;
-    void onBack(cocos2d::CCObject*);
-    void onRefresh(cocos2d::CCObject*);
-    void onCreateRoom(cocos2d::CCObject*);
-    void onJoinRoom(cocos2d::CCObject* sender);
-    void refreshLists();
-
-private:
-    void buildLayout();
-    void rebuildRoomList();
-    cocos2d::CCNode* createRoomRow(RoomInfo const& room, float width, float height);
-
-    geode::ScrollLayer* m_roomScroll = nullptr;
-    cocos2d::CCMenu* m_menu = nullptr;
-    cocos2d::CCLabelBMFont* m_titleLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_emptyLabel = nullptr;
-    paimon::SubscriptionHandle m_connectionSub = 0;
-    paimon::SubscriptionHandle m_lobbySub = 0;
 };
 
-class PaiDrawCreateRoomLayer : public cocos2d::CCLayer {
+class PaiDrawCreateRoomPopup : public PaimonPopup {
 public:
-    using cocos2d::CCLayer::init;
-    static PaiDrawCreateRoomLayer* create(bool editMode = false);
-    static cocos2d::CCScene* scene(bool editMode = false);
+    static PaiDrawCreateRoomPopup* create(bool editMode = false);
+
+    void onClose(cocos2d::CCObject* sender) override;
 
 protected:
     bool init(bool editMode);
-    void keyBackClicked() override;
 
 private:
-    void buildLayout();
     void loadInitialValues();
-    void onBack(cocos2d::CCObject*);
-    void onCreate(cocos2d::CCObject*);
-    void onMode(cocos2d::CCObject* sender);
-    void onRounds(cocos2d::CCObject* sender);
-    void onTime(cocos2d::CCObject* sender);
-    void onLanguage(cocos2d::CCObject* sender);
-    void onPlayersChanged(cocos2d::CCObject* sender);
-    void refreshSelectionColors();
+    void refreshSelectionVisuals();
+    void onConfirm(cocos2d::CCObject*);
+    void onPlayersSlider(cocos2d::CCObject*);
 
-    cocos2d::CCMenu* m_menu = nullptr;
     geode::TextInput* m_nameInput = nullptr;
     geode::TextInput* m_passwordInput = nullptr;
     Slider* m_playerSlider = nullptr;
-    cocos2d::CCLabelBMFont* m_playerCountLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_titleLabel = nullptr;
-    std::vector<CCMenuItemSpriteExtra*> m_modeButtons;
-    std::vector<CCMenuItemSpriteExtra*> m_roundButtons;
-    std::vector<CCMenuItemSpriteExtra*> m_timeButtons;
-    std::vector<CCMenuItemSpriteExtra*> m_languageButtons;
+    cocos2d::CCLabelBMFont* m_playerValueLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_modeDescLabel = nullptr;
+    CCMenuItemToggler* m_privateToggle = nullptr;
+    CCMenuItemSpriteExtra* m_roundsBtn = nullptr;
+    CCMenuItemSpriteExtra* m_timeBtn = nullptr;
+    CCMenuItemSpriteExtra* m_langBtn = nullptr;
+    CCMenuItemSpriteExtra* m_catBtn = nullptr;
+    std::vector<CCMenuItemSpriteExtra*> m_modeBtns;
+    std::vector<cocos2d::CCSprite*> m_modeRings;
+
     bool m_editMode = false;
     GameMode m_mode = GameMode::Classic;
-    int m_rounds = 6;
-    int m_timeSeconds = 90;
+    int m_rounds = 4;
+    int m_timeSeconds = 80;
     WordLanguage m_language = WordLanguage::Spanish;
+    WordCategory m_category = WordCategory::All;
     int m_maxPlayers = 8;
+    bool m_isPrivate = false;
 };
 
 class PaiDrawRoomLayer : public cocos2d::CCLayer {
@@ -115,97 +107,37 @@ public:
     static cocos2d::CCScene* scene();
 
     bool init() override;
-    void keyBackClicked() override;
     void onExit() override;
+    void keyBackClicked() override;
+
     void onBack(cocos2d::CCObject*);
     void onReady(cocos2d::CCObject*);
     void onStart(cocos2d::CCObject*);
+    void onSettings(cocos2d::CCObject*);
+    void onCopyCode(cocos2d::CCObject*);
     void onSendChat(cocos2d::CCObject*);
-    void onOpenCreate(cocos2d::CCObject*);
-    void refreshRoom();
 
 private:
     void buildLayout();
+    void refreshAll();
     void rebuildPlayers();
     void rebuildChat();
-    cocos2d::CCNode* createPlayerRow(PlayerInfo const& player, float width, float height);
 
     geode::ScrollLayer* m_playerScroll = nullptr;
     geode::ScrollLayer* m_chatScroll = nullptr;
+    cocos2d::CCNode* m_playerViewportRef = nullptr;
     geode::TextInput* m_chatInput = nullptr;
-    cocos2d::CCMenu* m_menu = nullptr;
-    cocos2d::CCLabelBMFont* m_roomTitle = nullptr;
-    cocos2d::CCLabelBMFont* m_roomMeta = nullptr;
-    CCMenuItemSpriteExtra* m_readyButton = nullptr;
-    CCMenuItemSpriteExtra* m_startButton = nullptr;
-    CCMenuItemSpriteExtra* m_settingsButton = nullptr;
+    cocos2d::CCLabelBMFont* m_roomTitleLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_codeLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_metaLabel = nullptr;
+    CCMenuItemSpriteExtra* m_readyBtn = nullptr;
+    CCMenuItemSpriteExtra* m_startBtn = nullptr;
+    CCMenuItemSpriteExtra* m_settingsBtn = nullptr;
+
+    bool m_enteringGame = false;
+    bool m_leaving = false;
     paimon::SubscriptionHandle m_roomSub = 0;
     paimon::SubscriptionHandle m_chatSub = 0;
-    bool m_enteringGame = false;
-};
-
-class PaiDrawCanvasNode : public cocos2d::CCLayer {
-public:
-    enum class Tool {
-        Pencil,
-        Eraser,
-        Line,
-    };
-
-    static PaiDrawCanvasNode* create();
-
-    bool init() override;
-    void clearCanvas();
-    void addStroke(StrokeSegment const& stroke);
-
-    // local undo/redo (not network-synced in test mode)
-    void undoLast();
-    void redoLast();
-
-    // releases the groups retained by the redo stack (detached from the scene).
-    ~PaiDrawCanvasNode();
-
-protected:
-    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
-    void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
-    void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
-    void ccTouchCancelled(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
-
-private:
-    cocos2d::CCPoint normalizeTouch(cocos2d::CCTouch* touch);
-    void commitSegment(cocos2d::CCPoint const& nextPoint);
-    void beginStrokeGroup();
-    void endStrokeGroup();
-    void clearRedoStack();
-    void rebuildPreview(cocos2d::CCPoint const& start, cocos2d::CCPoint const& current);
-    void clearPreview();
-
-    cocos2d::CCClippingNode* m_clipper = nullptr;
-    cocos2d::CCNode* m_strokeLayer = nullptr;
-    PaimonDrawNode* m_previewNode = nullptr;
-    cocos2d::CCNode* m_currentGroup = nullptr;
-    std::vector<cocos2d::CCNode*> m_groupStack;
-    std::vector<cocos2d::CCNode*> m_redoStack;
-    cocos2d::CCPoint m_lastPoint = {0.f, 0.f};
-    cocos2d::CCPoint m_strokeStart = {0.f, 0.f};
-    bool m_drawing = false;
-    cocos2d::ccColor3B m_currentColor = {0, 0, 0};
-    float m_currentSize = 6.f;
-    float m_currentOpacity = 1.f;
-    Tool m_tool = Tool::Pencil;
-    bool m_readOnly = false;
-
-public:
-    void setDrawColor(cocos2d::ccColor3B color) { m_currentColor = color; }
-    void setBrushSize(float size) { m_currentSize = std::clamp(size, 1.f, 40.f); }
-    void setBrushOpacity(float opacity) { m_currentOpacity = std::clamp(opacity, 0.05f, 1.f); }
-    void setTool(Tool tool);
-    Tool getTool() const { return m_tool; }
-    cocos2d::ccColor3B getDrawColor() const { return m_currentColor; }
-    float getBrushSize() const { return m_currentSize; }
-    float getBrushOpacity() const { return m_currentOpacity; }
-    void setEraser(bool value) { setTool(value ? Tool::Eraser : Tool::Pencil); }
-    void setReadOnly(bool value) { m_readOnly = value; }
 };
 
 class PaiDrawGameLayer : public cocos2d::CCLayer {
@@ -216,47 +148,101 @@ public:
     bool init() override;
     void onExit() override;
     void keyBackClicked() override;
-    void onBack(cocos2d::CCObject*);
-    void onSendGuess(cocos2d::CCObject*);
-    void onColor(cocos2d::CCObject* sender);
-    void onBrush(cocos2d::CCObject* sender);
-    void onTool(cocos2d::CCObject* sender);
-    void onClearCanvas(cocos2d::CCObject* sender);
-    void refreshState();
+    void keyDown(cocos2d::enumKeyCodes key, double timestamp) override;
     void tickLocalTimer(float dt);
 
+    void onBack(cocos2d::CCObject*);
+    void onSavePng(cocos2d::CCObject*);
+    void onSendGuess(cocos2d::CCObject*);
+    void onUndo(cocos2d::CCObject*);
+    void onRedo(cocos2d::CCObject*);
+    void onClearCanvas(cocos2d::CCObject*);
+    void onCycleSymmetry(cocos2d::CCObject*);
+    void onToggleGrid(cocos2d::CCObject*);
+    void onToggleFilled(cocos2d::CCObject*);
+    void onOpenPalettePopup(cocos2d::CCObject*);
+    void onToggleAnimPlay(cocos2d::CCObject*);
+    void onToggleOnionSkin(cocos2d::CCObject*);
+    void onNewPrompt(cocos2d::CCObject*);
+    void onSubmitChain(cocos2d::CCObject*);
+
 private:
-    void scheduleStateRefresh();
-    void refreshStateTick(float);
-    bool m_stateRefreshScheduled = false;
     void buildLayout();
-    void rebuildScoreboard();
-    void rebuildChat();
+    void buildSidePanels();
+    void buildBottomToolbar();
+    void buildOverlayContainer();
+    void scheduleRefresh();
+    void refreshTick(float);
+    void refreshNow();
     void refreshHeader();
-    void refreshToolButtons();
-    void refreshPalette();
+    void refreshPhaseOverlay();
+    void rebuildScoreboardOrStudioPanel();
+    void rebuildChatOrStudioPalette();
+    void rebuildFrameStrip();
+    void refreshToolDockState();
     bool localCanDraw() const;
-    cocos2d::CCNode* createScoreRow(PlayerInfo const& player, float width, float height);
+    void refreshHeaderWith(SessionState const& st);
+    void refreshPhaseOverlayWith(SessionState const& st);
+    void rebuildScoreboardOrStudioPanelWith(SessionState const& st);
+    void rebuildChatOrStudioPaletteWith(SessionState const& st);
+    void rebuildFrameStripWith(SessionState const& st);
+    void refreshToolDockStateWith(SessionState const& st);
+    bool localCanDrawWith(SessionState const& st) const;
+    void tickLocalTimerWith(SessionState const& st);
+    bool anyTextInputFocused() const;
 
     PaiDrawCanvasNode* m_canvas = nullptr;
+    cocos2d::CCNode* m_leftPanel = nullptr;
+    cocos2d::CCNode* m_rightPanel = nullptr;
+    cocos2d::CCNode* m_leftContent = nullptr;
+    cocos2d::CCNode* m_rightContent = nullptr;
+    cocos2d::CCNode* m_bottomDock = nullptr;
+    cocos2d::CCNode* m_frameStrip = nullptr;
+    cocos2d::CCNode* m_phaseOverlay = nullptr;
+
     geode::ScrollLayer* m_scoreScroll = nullptr;
     geode::ScrollLayer* m_chatScroll = nullptr;
     geode::TextInput* m_guessInput = nullptr;
-    CCMenuItemSpriteExtra* m_guessButton = nullptr;
-    cocos2d::CCLabelBMFont* m_header = nullptr;
+    geode::TextInput* m_chainInput = nullptr;
+    CCMenuItemSpriteExtra* m_guessBtn = nullptr;
+
+    cocos2d::CCLabelBMFont* m_modeRoundLabel = nullptr;
     cocos2d::CCLabelBMFont* m_wordLabel = nullptr;
     cocos2d::CCLabelBMFont* m_timerLabel = nullptr;
-    cocos2d::CCMenu* m_menu = nullptr;
-    std::vector<CCMenuItemSpriteExtra*> m_colorButtons;
-    std::vector<CCMenuItemSpriteExtra*> m_brushButtons;
-    std::vector<CCMenuItemSpriteExtra*> m_toolButtons;
-    std::vector<CCMenuItemSpriteExtra*> m_drawButtons;
+    cocos2d::CCLabelBMFont* m_studioSymLabel = nullptr;
+
+    std::vector<CCMenuItemSpriteExtra*> m_toolBtns;
+    std::vector<cocos2d::CCSprite*> m_toolRings;
+    std::vector<CCMenuItemSpriteExtra*> m_swatchBtns;
+    std::vector<cocos2d::CCNode*> m_swatchBorders;
+    std::vector<cocos2d::CCNode*> m_studioPaletteBorders;
+    std::vector<CCMenuItemSpriteExtra*> m_sizeBtns;
+    CCMenuItemSpriteExtra* m_symBtn = nullptr;
+    CCMenuItemSpriteExtra* m_gridBtn = nullptr;
+    cocos2d::CCSprite* m_symRing = nullptr;
+    cocos2d::CCSprite* m_gridRing = nullptr;
+    CCMenuItemSpriteExtra* m_fillModeBtn = nullptr;
+    CCMenuItemSpriteExtra* m_opacityBtn = nullptr;
+    CCMenuItemSpriteExtra* m_promptBtn = nullptr;
+
+    bool m_refreshScheduled = false;
+    bool m_showingResults = false;
+    bool m_leaving = false;
+    RoundPhase m_lastOverlayPhase = RoundPhase::Lobby;
+    int m_lastChainStep = -1;
+    int m_lastRevealBook = -1;
+    int m_lastRevealStep = -1;
+    bool m_lastChainSubmitted = false;
+    size_t m_lastWordChoiceCount = 0;
+
     paimon::SubscriptionHandle m_roomSub = 0;
     paimon::SubscriptionHandle m_chatSub = 0;
     paimon::SubscriptionHandle m_roundSub = 0;
-    paimon::SubscriptionHandle m_strokeSub = 0;
-    bool m_seenActiveRound = false;
-    bool m_showingResults = false;
+    paimon::SubscriptionHandle m_resetSub = 0;
+    paimon::SubscriptionHandle m_opsAddedSub = 0;
+    paimon::SubscriptionHandle m_opsRemovedSub = 0;
+    paimon::SubscriptionHandle m_liveSub = 0;
+    paimon::SubscriptionHandle m_reactSub = 0;
 };
 
 class PaiDrawResultsLayer : public cocos2d::CCLayer {
@@ -267,17 +253,20 @@ public:
     bool init() override;
     void onExit() override;
     void keyBackClicked() override;
-    void onBackLobby(cocos2d::CCObject*);
+
     void onPlayAgain(cocos2d::CCObject*);
-    void refreshResults();
+    void onBackLobby(cocos2d::CCObject*);
 
 private:
     void buildLayout();
-    void rebuildTable();
+    void refreshResults();
 
-    geode::ScrollLayer* m_tableScroll = nullptr;
     cocos2d::CCNode* m_podiumLayer = nullptr;
-    cocos2d::CCLabelBMFont* m_statsLabel = nullptr;
+    geode::ScrollLayer* m_tableScroll = nullptr;
+    cocos2d::CCLabelBMFont* m_awardsLabel = nullptr;
+    CCMenuItemSpriteExtra* m_playAgainBtn = nullptr;
+    bool m_leaving = false;
+    paimon::SubscriptionHandle m_roomSub = 0;
     paimon::SubscriptionHandle m_resultsSub = 0;
 };
 

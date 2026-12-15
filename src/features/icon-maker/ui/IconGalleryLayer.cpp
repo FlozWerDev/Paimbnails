@@ -17,6 +17,7 @@
 #include "../services/IconShare.hpp"
 #include "../services/IconThumbs.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/Geode.hpp>
@@ -140,9 +141,10 @@ void IconGalleryLayer::buildBackground() {
 }
 
 void IconGalleryLayer::buildHeader() {
+    using paimon::loc::tx;
     auto win = CCDirector::get()->getWinSize();
 
-    if (auto* title = CCLabelBMFont::create("Mis iconos", "goldFont.fnt")) {
+    if (auto* title = CCLabelBMFont::create(tx("Mis iconos", "My Icons"), "goldFont.fnt")) {
         title->setAnchorPoint({0.f, 0.5f});
         title->setScale(0.66f);
         title->setPosition({44.f, win.height - 22.f});
@@ -173,8 +175,8 @@ void IconGalleryLayer::buildHeader() {
     };
 
     paimon::ui::matchButtonLabels({
-        addButton("Crear", paimon::ui::Btn::Green, [this] { this->onNewIcon(); }),
-        addButton("Importar", paimon::ui::Btn::Blue, [this] { this->onImportIcon(); }),
+        addButton(tx("Crear", "Create"), paimon::ui::Btn::Green, [this] { this->onNewIcon(); }),
+        addButton(tx("Importar", "Import"), paimon::ui::Btn::Blue, [this] { this->onImportIcon(); }),
     });
 
     if (auto* info = CCSprite::createWithSpriteFrameName("GJ_infoIcon_001.png")) {
@@ -194,7 +196,8 @@ void IconGalleryLayer::buildHeader() {
 
     float const rowCY = win.height - 52.f;
     float const tabsW = std::clamp(win.width * 0.34f, 150.f, 210.f);
-    auto* tabs = kit::makeTabBar(tabsW, {"Recientes", "Nombre", "Creacion"}, 0,
+    auto* tabs = kit::makeTabBar(tabsW,
+        {tx("Recientes", "Recent"), tx("Nombre", "Name"), tx("Creacion", "Created")}, 0,
         [this](int index) {
             m_sort = index == 1 ? Sort::Name
                    : index == 2 ? Sort::Created : Sort::Recent;
@@ -220,7 +223,7 @@ void IconGalleryLayer::buildHeader() {
         face->setPosition({kFilterW / 2.f, kFilterH / 2.f});
         filterHolder->addChild(face, -1);
     }
-    m_filterLabel = CCLabelBMFont::create("Todos", "bigFont.fnt");
+    m_filterLabel = CCLabelBMFont::create(tx("Todos", "All"), "bigFont.fnt");
     m_filterLabel->setAnchorPoint({0.5f, 0.5f});
     m_filterLabel->limitLabelWidth(kFilterW - 12.f, 0.3f, 0.12f);
     m_filterLabel->setPosition({kFilterW / 2.f, kFilterH / 2.f});
@@ -258,7 +261,8 @@ void IconGalleryLayer::buildHeader() {
 
     constexpr float kSearchScale = 0.8f;
     float const searchW = std::clamp(toolX - 10.f - 22.f, 100.f, 260.f);
-    m_search = TextInput::create(searchW / kSearchScale, "Buscar por nombre...", "chatFont.fnt");
+    m_search = TextInput::create(searchW / kSearchScale,
+        tx("Buscar por nombre...", "Search by name..."), "chatFont.fnt");
     if (m_search) {
         m_search->setScale(kSearchScale);
         m_search->setPosition({22.f + searchW / 2.f, rowCY});
@@ -276,14 +280,15 @@ void IconGalleryLayer::buildHeader() {
 }
 
 void IconGalleryLayer::onFilterMenu() {
+    using paimon::loc::tx;
     Ref<IconGalleryLayer> self = this;
     std::vector<IconActionSheet::Action> actions;
 
-    actions.push_back({"Todos los gamemodes", "", [self] {
+    actions.push_back({tx("Todos los gamemodes", "All gamemodes"), "", [self] {
         if (!self) return;
         self->m_typeFilter = -1;
         if (self->m_filterLabel) {
-            self->m_filterLabel->setString("Todos");
+            self->m_filterLabel->setString(paimon::loc::tx("Todos", "All"));
             self->m_filterLabel->limitLabelWidth(50.f, 0.3f, 0.12f);
         }
         self->rebuildGrid();
@@ -306,7 +311,7 @@ void IconGalleryLayer::onFilterMenu() {
         }, false});
     }
 
-    if (auto* sheet = IconActionSheet::create("Ver solo", std::move(actions))) {
+    if (auto* sheet = IconActionSheet::create(tx("Ver solo", "Filter by"), std::move(actions))) {
         sheet->show();
     }
 }
@@ -348,16 +353,22 @@ void IconGalleryLayer::rebuildGrid() {
         });
 
     if (entries.empty()) {
+        using paimon::loc::tx;
         auto* empty = mkui::makeEmptyState(scrollW,
             m_query.empty() && !m_onlyFavorites && m_typeFilter < 0
-                ? "Todavia no tienes iconos"
-                : "Nada con ese filtro",
+                ? tx("Todavia no tienes iconos", "No icons yet")
+                : tx("Nada con ese filtro", "No matching icons"),
             m_query.empty() && !m_onlyFavorites && m_typeFilter < 0
-                ? "Toca Crear para hacer el primero. Puedes partir de un icono "
-                  "oficial, una forma base o el lienzo en blanco. Los iconos "
-                  "que crees tambien aparecen al final de la barra del garaje."
-                : "Prueba con otras palabras, o quita el filtro de gamemode y "
-                  "el de favoritos.");
+                ? tx("Toca Crear para hacer el primero. Puedes partir de un icono "
+                     "oficial, una forma base o el lienzo en blanco. Los iconos "
+                     "que crees tambien aparecen al final de la barra del garaje.",
+                     "Tap Create to make your first one. You can start from an "
+                     "official icon, a starter shape, or a blank canvas. Icons "
+                     "you create also appear at the end of the garage bar.")
+                : tx("Prueba con otras palabras, o quita el filtro de gamemode y "
+                     "el de favoritos.",
+                     "Try different keywords, or clear the gamemode and favorites "
+                     "filters."));
         if (empty) {
             empty->setPosition({0.f, scrollH / 2.f});
             m_scrollHost->addChild(empty);
@@ -466,7 +477,7 @@ CCNode* IconGalleryLayer::buildCard(std::string const& id, float width) {
             badge->setPosition({width - 6.f, kCardH - 6.f});
             card->addChild(badge, 4);
         }
-        if (auto* text = CCLabelBMFont::create("En uso", "bigFont.fnt")) {
+        if (auto* text = CCLabelBMFont::create(paimon::loc::tx("En uso", "Active"), "bigFont.fnt")) {
             text->setAnchorPoint({1.f, 1.f});
             text->limitLabelWidth(38.f, 0.3f, 0.12f);
             text->setPosition({width - 8.f, kCardH - 7.f});
@@ -474,7 +485,9 @@ CCNode* IconGalleryLayer::buildCard(std::string const& id, float width) {
         }
     }
 
-    std::string info = entry->hasBuiltOnce ? "Listo" : "Borrador";
+    std::string info = entry->hasBuiltOnce
+        ? paimon::loc::tx("Listo", "Ready")
+        : paimon::loc::tx("Borrador", "Draft");
     if (auto const* def = anatomyFor(entry->type)) {
         info = fmt::format("{} - {}", def->displayName, formatDate(entry->modifiedAt));
     }
@@ -584,29 +597,31 @@ void IconGalleryLayer::onIconMenu(std::string const& slotId) {
     bool const equipped = entry && isInUse(*entry);
     IconType const entryType = entry ? entry->type : IconType::Cube;
 
+    using paimon::loc::tx;
     Ref<IconGalleryLayer> self = this;
     std::vector<IconActionSheet::Action> actions{
-        {"Editar", "Abre el creador con este icono.",
+        {tx("Editar", "Edit"), tx("Abre el creador con este icono.", "Open this icon in the editor."),
          [self, slotId] { if (self) self->onEditIcon(slotId); }, false},
-        {equipped ? "Quitar del kit" : "Usar ahora",
-         equipped ? "Vuelve al icono normal del juego." : "Compila el icono y te lo pone en el kit.",
+        {equipped ? tx("Quitar del kit", "Unequip") : tx("Usar ahora", "Use now"),
+         equipped ? tx("Vuelve al icono normal del juego.", "Restore the regular in-game icon.")
+                  : tx("Compila el icono y te lo pone en el kit.", "Build the icon and equip it now."),
          [self, slotId, equipped, entryType] {
              if (!self) return;
              if (equipped) {
                  IconApplier::get().clearActive(entryType);
                  MoreIconsBridge::clearIcon(entryType, slotId);
                  self->rebuildGrid();
-                 self->setStatus("Icono quitado del kit.");
+                 self->setStatus(paimon::loc::tx("Icono quitado del kit.", "Icon unequipped."));
              } else {
                  self->onUseIcon(slotId);
              }
          }, false},
-        {"Renombrar", "", [self, slotId] { if (self) self->onRenameIcon(slotId); }, false},
-        {"Duplicar", "Una copia para probar cambios sin miedo.",
+        {tx("Renombrar", "Rename"), "", [self, slotId] { if (self) self->onRenameIcon(slotId); }, false},
+        {tx("Duplicar", "Duplicate"), tx("Una copia para probar cambios sin miedo.", "Make a copy to test changes safely."),
          [self, slotId] { if (self) self->onDuplicateIcon(slotId); }, false},
-        {"Compartir", "Crea un archivo .paimbicon para pasarselo a alguien.",
+        {tx("Compartir", "Share"), tx("Crea un archivo .paimbicon para pasarselo a alguien.", "Create a .paimbicon file to share."),
          [self, slotId] { if (self) self->onShareIcon(slotId); }, false},
-        {"Borrar", "Se va para siempre.",
+        {tx("Borrar", "Delete"), tx("Se va para siempre.", "Deletes permanently."),
          [self, slotId] { if (self) self->onDeleteIcon(slotId); }, true},
     };
 
@@ -622,19 +637,20 @@ void IconGalleryLayer::onToggleFavorite(std::string const& slotId) {
         return;
     }
     rebuildGrid();
-    setStatus(wanted ? "Marcado como favorito." : "Quitado de favoritos.");
+    setStatus(wanted ? paimon::loc::tx("Marcado como favorito.", "Added to favorites.")
+                     : paimon::loc::tx("Quitado de favoritos.", "Removed from favorites."));
 }
 
 void IconGalleryLayer::onUseIcon(std::string const& slotId) {
     if (m_busy) return;
     auto loaded = IconProjectStore::get().loadProject(slotId);
     if (!loaded) {
-        setStatus("No se pudo abrir el icono.");
+        setStatus(paimon::loc::tx("No se pudo abrir el icono.", "Could not open icon."));
         return;
     }
 
     m_busy = true;
-    setStatus("Preparando el icono...");
+    setStatus(paimon::loc::tx("Preparando el icono...", "Preparing icon..."));
 
     Ref<IconGalleryLayer> self = this;
     IconBuildService::buildAndApply(loaded.unwrap(),
@@ -642,7 +658,7 @@ void IconGalleryLayer::onUseIcon(std::string const& slotId) {
             if (paimon::isRuntimeShuttingDown() || !self) return;
             self->m_busy = false;
             if (!result) {
-                self->setStatus("Error: " + result.unwrapErr());
+                self->setStatus(std::string(paimon::loc::tx("Error: ", "Error: ")) + result.unwrapErr());
                 return;
             }
             self->setStatus(result.unwrap());
@@ -655,11 +671,12 @@ void IconGalleryLayer::onImportIcon() {
     IconShare::pickAndImport([self](geode::Result<std::string> res) {
         if (paimon::isRuntimeShuttingDown() || !self) return;
         if (!res) {
-            Notification::create(("No se pudo importar: " + res.unwrapErr()).c_str(),
+            Notification::create((std::string(paimon::loc::tx("No se pudo importar: ", "Could not import: ")) + res.unwrapErr()).c_str(),
                 NotificationIcon::Error, 3.f)->show();
             return;
         }
-        Notification::create("Icono importado!", NotificationIcon::Success, 2.f)->show();
+        Notification::create(paimon::loc::tx("Icono importado!", "Icon imported!"),
+            NotificationIcon::Success, 2.f)->show();
         self->rebuildGrid();
     });
 }
@@ -667,15 +684,16 @@ void IconGalleryLayer::onImportIcon() {
 void IconGalleryLayer::onShareIcon(std::string const& slotId) {
     auto exported = IconShare::exportProject(slotId);
     if (!exported) {
-        Notification::create(("No se pudo exportar: " + exported.unwrapErr()).c_str(),
+        Notification::create((std::string(paimon::loc::tx("No se pudo exportar: ", "Could not export: ")) + exported.unwrapErr()).c_str(),
             NotificationIcon::Error, 3.f)->show();
         return;
     }
-    setStatus("Archivo .paimbicon creado.");
+    setStatus(paimon::loc::tx("Archivo .paimbicon creado.", "Created .paimbicon file."));
 #if defined(GEODE_IS_MOBILE)
     geode::utils::clipboard::write(paimon::paths::toUtf8(exported.unwrap()));
     Notification::create(
-        fmt::format("Exportado (ruta copiada): {}", paimon::paths::toUtf8(exported.unwrap())),
+        fmt::format(fmt::runtime(paimon::loc::tx("Exportado (ruta copiada): {}", "Exported (path copied): {}")),
+                    paimon::paths::toUtf8(exported.unwrap())),
         NotificationIcon::Success, 3.0f)->show();
 #else
     geode::utils::file::openFolder(paimon::paths::toSdkPath(exported.unwrap().parent_path()));
@@ -685,20 +703,21 @@ void IconGalleryLayer::onShareIcon(std::string const& slotId) {
 void IconGalleryLayer::onDuplicateIcon(std::string const& slotId) {
     auto dup = IconProjectStore::get().duplicateProject(slotId);
     if (!dup) {
-        Notification::create(("No se pudo duplicar: " + dup.unwrapErr()).c_str(),
+        Notification::create((std::string(paimon::loc::tx("No se pudo duplicar: ", "Could not duplicate: ")) + dup.unwrapErr()).c_str(),
             NotificationIcon::Error, 3.f)->show();
         return;
     }
     rebuildGrid();
-    setStatus("Copia creada.");
+    setStatus(paimon::loc::tx("Copia creada.", "Copy created."));
 }
 
 void IconGalleryLayer::onRenameIcon(std::string const& slotId) {
     auto loaded = IconProjectStore::get().loadProject(slotId);
     if (!loaded) return;
 
+    using paimon::loc::tx;
     Ref<IconGalleryLayer> self = this;
-    auto* popup = IconNamePopup::create("Nombre del icono", "Mi icono",
+    auto* popup = IconNamePopup::create(tx("Nombre del icono", "Icon name"), tx("Mi icono", "My icon"),
         loaded.unwrap().name, [self, slotId](std::string const& name) {
             if (paimon::isRuntimeShuttingDown() || !self) return;
             auto again = IconProjectStore::get().loadProject(slotId);
@@ -707,7 +726,7 @@ void IconGalleryLayer::onRenameIcon(std::string const& slotId) {
             project.name = name;
             project.modifiedAt = nowUnixMs();
             if (auto r = IconProjectStore::get().saveProject(project); !r) {
-                Notification::create(("No se pudo guardar: " + r.unwrapErr()).c_str(),
+                Notification::create((std::string(paimon::loc::tx("No se pudo guardar: ", "Could not save: ")) + r.unwrapErr()).c_str(),
                     NotificationIcon::Error, 3.f)->show();
                 return;
             }
@@ -721,20 +740,23 @@ void IconGalleryLayer::onDeleteIcon(std::string const& slotId) {
     std::string name = entry ? entry->name : slotId;
     IconType const entryType = entry ? entry->type : IconType::Cube;
 
+    using paimon::loc::tx;
     Ref<IconGalleryLayer> self = this;
     PopupManager::get().quickPopup(
-        "Borrar icono",
-        fmt::format("Seguro que quieres borrar <cy>{}</c>?\n"
-                    "Esto no se puede deshacer.", name),
-        "Cancelar", "Borrar",
+        tx("Borrar icono", "Delete Icon"),
+        fmt::format(fmt::runtime(tx("Seguro que quieres borrar <cy>{}</c>?\n"
+                                    "Esto no se puede deshacer.",
+                                    "Are you sure you want to delete <cy>{}</c>?\n"
+                                    "This cannot be undone.")), name),
+        tx("Cancelar", "Cancel"), tx("Borrar", "Delete"),
         [self, slotId, entryType](FLAlertLayer*, bool confirmed) {
             if (!confirmed || paimon::isRuntimeShuttingDown() || !self) return;
             IconApplier::get().onDeleteProject(slotId, entryType);
             if (auto r = IconProjectStore::get().deleteProject(slotId); !r) {
-                Notification::create(("No se pudo borrar: " + r.unwrapErr()).c_str(),
+                Notification::create((std::string(paimon::loc::tx("No se pudo borrar: ", "Could not delete: ")) + r.unwrapErr()).c_str(),
                     NotificationIcon::Error, 3.f)->show();
             } else {
-                self->setStatus("Icono borrado.");
+                self->setStatus(paimon::loc::tx("Icono borrado.", "Icon deleted."));
             }
             IconThumbs::get().invalidate(slotId);
             self->rebuildGrid();

@@ -8,8 +8,10 @@
 #include "../../texture-studio/data/PlistBuilder.hpp"
 #include "../../texture-studio/data/RectPacker.hpp"
 #include "../../texture-studio/data/SpriteFrameInfo.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/utils/string.hpp>
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <charconv>
@@ -144,7 +146,7 @@ geode::Result<CompiledQuality> writeQuality(
 
     auto packed = ts::RectPacker::pack(std::move(inputs), {gap, 4096});
     if (packed.sheetWidth <= 0 || packed.sheetHeight <= 0) {
-        return Err("empaquetado vacio");
+        return Err(std::string(paimon::loc::tx("empaquetado vacio", "empty atlas")));
     }
 
     ts::ImageBuffer atlas(packed.sheetWidth, packed.sheetHeight);
@@ -161,7 +163,7 @@ geode::Result<CompiledQuality> writeQuality(
         auto const end = placement.id.data() + placement.id.size();
         auto const parsed = std::from_chars(placement.id.data(), end, idx);
         if (parsed.ec != std::errc{} || parsed.ptr != end || idx >= frames.size()) {
-            return Err("indice de sprite invalido");
+            return Err(std::string(paimon::loc::tx("indice de sprite invalido", "invalid sprite index")));
         }
         auto const& frame = frames[idx];
         auto const& pixels = scaled[idx];
@@ -185,10 +187,12 @@ geode::Result<CompiledQuality> writeQuality(
     }
 
     if (auto r = atlas.saveToPng(pngPath); !r) {
-        return Err("guardar png: {}", r.unwrapErr());
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "guardar png: {}", "save png: {}")), r.unwrapErr()));
     }
     if (auto r = ts::PlistBuilder::buildFile(sheet, plistPath); !r) {
-        return Err("guardar plist: {}", r.unwrapErr());
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "guardar plist: {}", "save plist: {}")), r.unwrapErr()));
     }
     return Ok(CompiledQuality{pngPath, plistPath});
 }
@@ -197,14 +201,18 @@ geode::Result<CompiledQuality> writeQuality(
 
 geode::Result<CompiledIcon> IconCompiler::compile(IconProject const& project) {
     auto const* def = anatomyFor(project.type);
-    if (!def) return Err("Tipo de icono no soportado");
-    if (project.id.empty()) return Err("Proyecto sin id");
+    if (!def) return Err(std::string(paimon::loc::tx("Tipo de icono no soportado", "Unsupported icon type")));
+    if (project.id.empty()) return Err(std::string(paimon::loc::tx("Proyecto sin id", "Project missing id")));
 
     auto imagesDir = IconPaths::imagesDir(project.id);
     std::error_code stagingError;
     auto staging = paimon::file::StagedDirectory::create(
         IconPaths::rootDir() / "build-staging", stagingError);
-    if (!staging) return Err("No se pudo preparar la compilacion: {}", stagingError.message());
+    if (!staging) {
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "No se pudo preparar la compilacion: {}",
+            "Could not prepare build: {}")), stagingError.message()));
+    }
     auto const& outputDir = staging->path();
 
     std::vector<RenderedFrame> frames;
@@ -222,7 +230,8 @@ geode::Result<CompiledIcon> IconCompiler::compile(IconProject const& project) {
             auto rendered = PieceRenderer::renderSlot(
                 project, slotKey, def->canvasUhd, imagesDir);
             if (!rendered) {
-                return Err("Slot '{}': {}", slotKey, rendered.unwrapErr());
+                return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+                    "Zona '{}': {}", "Slot '{}': {}")), slotKey, rendered.unwrapErr()));
             }
 
             RenderedFrame frame;
@@ -244,7 +253,9 @@ geode::Result<CompiledIcon> IconCompiler::compile(IconProject const& project) {
     }
 
     if (!anyContent) {
-        return Err("El icono esta vacio: agrega al menos una capa con contenido");
+        return Err(std::string(paimon::loc::tx(
+            "El icono esta vacio: agrega al menos una capa con contenido",
+            "Icon is empty: add at least one layer with content")));
     }
 
     CompiledIcon result;

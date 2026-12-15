@@ -60,6 +60,9 @@ protected:
     void onThumbRow(cocos2d::CCObject* sender);
     void onModProfile(cocos2d::CCObject* sender);
     void onCompatMod(cocos2d::CCObject* sender);
+    void onCompatAdd(cocos2d::CCObject* sender);
+    void onCompatPending(cocos2d::CCObject* sender);
+    void onCompatPlatformFilter(cocos2d::CCObject* sender);
     void onInfoButton(cocos2d::CCObject* sender);
     void onRetryTimer(float dt);
     void onIconTick(float dt);
@@ -68,7 +71,9 @@ protected:
     void loadModerators(int attempt = 0);
     void loadTopCreators(int attempt = 0);
     void loadTopThumbnails(int attempt = 0);
-    void loadCompatibleMods();
+    void loadCompatibleMods(bool force = false);
+    void refreshCompatPendingCount();
+    void updateCompatToolbarState();
     void retryLoadTab(Tab tab, int attempt);
     void scheduleRetry(Tab tab, int attempt);
 
@@ -181,6 +186,13 @@ protected:
     std::string m_searchFilter;
     CCMenuItemSpriteExtra* m_sortButton = nullptr;
     cocos2d::CCLabelBMFont* m_sortLabel = nullptr;
+    CCMenuItemSpriteExtra* m_compatAddButton = nullptr;
+    CCMenuItemSpriteExtra* m_compatPendingButton = nullptr;
+    cocos2d::CCLabelBMFont* m_compatPendingLabel = nullptr;
+    CCMenuItemSpriteExtra* m_compatPlatformButton = nullptr;
+    cocos2d::CCLabelBMFont* m_compatPlatformLabel = nullptr;
+    int m_compatPlatformMode = 0;
+    int m_compatPendingCount = 0;
     CCMenuItemSpriteExtra* m_refreshButton = nullptr;
     geode::LoadingSpinner* m_refreshSpinner = nullptr;
     cocos2d::CCLabelBMFont* m_footerLabel = nullptr;

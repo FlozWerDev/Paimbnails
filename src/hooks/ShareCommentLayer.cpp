@@ -17,6 +17,7 @@
 #include "../features/translator/ui/TranslateButton.hpp"
 #include "../features/translator/ui/TranslationTargetPopup.hpp"
 #include "../utils/Localization.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/SpriteHelper.hpp"
 
 using namespace geode::prelude;
@@ -74,10 +75,10 @@ void setItemScale(CCMenuItemSpriteExtra* item, float scale) {
 class $modify(PaimonShareComment, ShareCommentLayer) {
     struct Fields {
         // weakref avoids dangling toolbar nodes during teardown
-        WeakRef<CCMenu> m_toolMenu;
-        WeakRef<CCMenuItemSpriteExtra> m_copyBtn;
-        WeakRef<CCMenuItemSpriteExtra> m_pasteBtn;
-        WeakRef<CCMenuItemSpriteExtra> m_translateBtn;
+        paimon::SafeNodeHandle<CCMenu> m_toolMenu;
+        paimon::SafeNodeHandle<CCMenuItemSpriteExtra> m_copyBtn;
+        paimon::SafeNodeHandle<CCMenuItemSpriteExtra> m_pasteBtn;
+        paimon::SafeNodeHandle<CCMenuItemSpriteExtra> m_translateBtn;
         int m_clipboardCheckCounter = 0;
         bool m_lastClipboardHasContent = false;
         // title row slot for Copy/Paste, in m_mainLayer space
@@ -317,13 +318,21 @@ class $modify(PaimonShareComment, ShareCommentLayer) {
         this->updateCharCountLabel();
 
         if (m_commentInput) {
-            std::string allowed = geode::getCommonFilterAllowedChars(geode::CommonFilter::TextEmojis);
+            std::string allowed = m_commentInput->m_allowedChars;
+            auto appendMissing = [&allowed](std::string_view chars) {
+                for (std::size_t i = 0; i < chars.size();) {
+                    unsigned char lead = static_cast<unsigned char>(chars[i]);
+                    std::size_t len = (lead < 0x80) ? 1 : (lead < 0xE0) ? 2 : (lead < 0xF0) ? 3 : 4;
+                    if (len > chars.size() - i) len = chars.size() - i;
+                    auto seq = chars.substr(i, len);
+                    if (allowed.find(seq) == std::string::npos) allowed.append(seq);
+                    i += len;
+                }
+            };
+            appendMissing(geode::getCommonFilterAllowedChars(geode::CommonFilter::TextEmojis));
             static constexpr std::string_view kSpanish =
                 "\xC3\xB1\xC3\x91\xC3\xA1\xC3\xA9\xC3\xAD\xC3\xB3\xC3\xBA\xC3\x81\xC3\x89\xC3\x8D\xC3\x93\xC3\x9A\xC3\xBC\xC3\x9C\xC2\xBF\xC2\xA1";
-            for (std::size_t i = 0; i + 1 < kSpanish.size(); i += 2) {
-                auto seq = kSpanish.substr(i, 2);
-                if (allowed.find(seq) == std::string::npos) allowed.append(seq);
-            }
+            appendMissing(kSpanish);
             m_commentInput->m_allowedChars = std::move(allowed);
         }
 
@@ -440,10 +449,13 @@ class $modify(PaimonShareComment, ShareCommentLayer) {
                     self->updateCharCountLabel();
                 }
             );
-            ac->setPosition({contentSize.width / 2.f - 60.f, contentSize.height / 2.f + 10.f});
-            layer->addChild(ac, 100);
+            if (ac) {
+                ac->setPosition({contentSize.width / 2.f - 60.f, contentSize.height / 2.f + 10.f});
+                layer->addChild(ac, 100);
+            }
         }
 
+        m_fields->m_lastClipboardHasContent = !geode::utils::clipboard::read().empty();
         this->schedule(schedule_selector(PaimonShareComment::tickToolButtons), 0.1f);
         this->addOnExitCallback([this] {
             this->unschedule(schedule_selector(PaimonShareComment::tickToolButtons));
@@ -465,11 +477,6 @@ class $modify(PaimonShareComment, ShareCommentLayer) {
         if (auto copyBtn = m_fields->m_copyBtn.lock(); copyBtn && copyBtn->isVisible() != hasText) {
             copyBtn->setVisible(hasText);
             changed = true;
-        }
-
-        if (m_fields->m_clipboardCheckCounter >= 20) {
-            m_fields->m_clipboardCheckCounter = 0;
-            m_fields->m_lastClipboardHasContent = !geode::utils::clipboard::read().empty();
         }
 
         bool const hasClipboard = m_fields->m_lastClipboardHasContent;

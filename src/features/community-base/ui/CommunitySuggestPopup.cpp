@@ -130,15 +130,19 @@ bool CommunitySuggestPopup::init(std::string const& type) {
     m_mainLayer->addChild(m_mode);
 
     m_title = TextInput::create(300.f, tx("Nombre", "Name"), "chatFont.fnt");
-    m_title->setCommonFilter(CommonFilter::Text);
-    m_title->setMaxCharCount(48);
-    m_title->setPosition({W / 2.f, 120.f});
-    m_mainLayer->addChild(m_title, 4);
+    if (m_title) {
+        m_title->setCommonFilter(CommonFilter::Text);
+        m_title->setMaxCharCount(48);
+        m_title->setPosition({W / 2.f, 120.f});
+        m_mainLayer->addChild(m_title, 4);
+    }
     m_description = TextInput::create(360.f, tx("Descripcion (opcional)", "Description (optional)"), "chatFont.fnt");
-    m_description->setCommonFilter(CommonFilter::TextEmojis);
-    m_description->setMaxCharCount(200);
-    m_description->setPosition({W / 2.f, 82.f});
-    m_mainLayer->addChild(m_description, 4);
+    if (m_description) {
+        m_description->setCommonFilter(CommonFilter::TextEmojis);
+        m_description->setMaxCharCount(200);
+        m_description->setPosition({W / 2.f, 82.f});
+        m_mainLayer->addChild(m_description, 4);
+    }
 
     m_send = paimon::ui::makeButton(tx("Enviar", "Send"), [this] { send(); }, paimon::ui::Btn::Green, 110.f, 0.5f, "bigFont.fnt");
     m_send->setPosition({W / 2.f, 30.f});
@@ -167,7 +171,7 @@ void CommunitySuggestPopup::select(int index) {
         if (auto* info = more_icons::activeIcon(mode)) {
             auto name = info->getShortName().empty() ? info->getName() : info->getShortName();
             text += "  |  " + name;
-            if (std::string(m_title->getString()).empty()) m_title->setString(name.substr(0, 48));
+            if (m_title && std::string(m_title->getString()).empty()) m_title->setString(name.substr(0, 48));
         }
     }
     m_mode->setString(text.c_str());

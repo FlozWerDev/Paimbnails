@@ -373,7 +373,7 @@ void showThumbAlertPreview() {
 
     // borrow an on-disk thumbnail so the preview shows the real thing.
     auto const owned = LocalThumbs::get().getAllLevelIDs();
-    if (!owned.empty()) demo.levelId = owned.front();
+    if (owned && !owned->empty()) demo.levelId = owned->front();
 
     queue().clear();
     ++g_generation;

@@ -125,6 +125,7 @@ private:
         if (!node) return;
         setAnchorPoint(node->getAnchorPoint());
         setPosition(node->getPosition());
+        setRotation(node->getRotation());
         setScaleX(node->getScaleX() * m_fitX);
         setScaleY(node->getScaleY() * m_fitY);
         setRotationX(node->getRotationX());
@@ -371,8 +372,11 @@ void collectItems(CCNode* node, std::vector<CCMenuItem*>& out) {
 
 // gameplay and the level editor own the frame budget; popups opened over them still get scanned.
 bool gameplayRunning() {
-    if (auto* play = PlayLayer::get(); play && !play->m_isPaused) return true;
-    if (LevelEditorLayer::get() != nullptr) return true;
+    if (auto* play = paimon::getLivePlayLayer(); play && !play->m_isPaused) return true;
+    if (auto* editor = LevelEditorLayer::get()) {
+        auto* scene = CCDirector::get() ? CCDirector::get()->getRunningScene() : nullptr;
+        if (scene && paimon::isDirectChildOf(scene, editor) && editor->isRunning()) return true;
+    }
     return false;
 }
 

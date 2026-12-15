@@ -1,5 +1,6 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "MenuLoopManager.hpp"
+#include "../../../utils/LocalAssetStore.hpp"
 #include <Geode/utils/string.hpp>
 #include <ranges>
 #include <random>
@@ -19,7 +20,7 @@ static bool isSupportedFile(const std::string_view path) {
 }
 
 static std::filesystem::path toProblematicString(const std::string& s) {
-    return std::filesystem::path(s);
+    return paimon::assets::pathFromUtf8(s);
 }
 
 static int randomIndex(int size) {
@@ -178,8 +179,14 @@ void MenuLoopManager::setPreviousSong(const std::string& value) {
 
 void MenuLoopManager::saveLastMenuLoop() {
     if (m_isMenuLoop || !getOverrideSong().empty()) return;
-    Mod::get()->setSavedValue("lastMenuLoop", m_currentSong);
-    Mod::get()->setSavedValue("lastMenuLoopPath", m_currentSong);
+    auto* mod = Mod::get();
+    if (!mod) return;
+    if (mod->getSavedValue<std::string>("lastMenuLoop", "") == m_currentSong
+        && mod->getSavedValue<std::string>("lastMenuLoopPath", "") == m_currentSong) {
+        return;
+    }
+    mod->setSavedValue("lastMenuLoop", m_currentSong);
+    mod->setSavedValue("lastMenuLoopPath", m_currentSong);
 }
 
 
@@ -208,5 +215,5 @@ void MenuLoopManager::updateCurrentSongMetadata() {
         return;
     }
     m_displayName = paimon::paths::toUtf8(
-        std::filesystem::path(m_currentSong).stem());
+        paimon::assets::pathFromUtf8(m_currentSong).stem());
 }

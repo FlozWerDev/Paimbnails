@@ -13,6 +13,7 @@
 #include "../utils/Shaders.hpp"
 #include "../blur/BlurSystem.hpp"
 #include "../utils/SpriteHelper.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/CommentBgHider.hpp"
 #include "../managers/ThumbnailAPI.hpp"
 #include "../features/thumbnails/services/ThumbnailLoader.hpp"
@@ -45,7 +46,7 @@ class $modify(PaimonInfoLayer, InfoLayer) {
         int m_styleTickCount = 0;
         bool m_bgSettled = false;
         uintptr_t m_lastBgTex = 0;
-        WeakRef<cocos2d::CCNode> m_descToggle;
+        paimon::SafeNodeHandle<cocos2d::CCNode> m_descToggle;
 
         ~Fields() {
             if (paimon::isRuntimeShuttingDown()) return;

@@ -4,6 +4,7 @@
 // shared by the quick-button editors (image + sound) and quickbuttonpopup.
 
 #include "../data/QuickHubCategories.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <Geode/Geode.hpp>
@@ -35,8 +36,8 @@ inline std::string fileNameOf(std::string const& path) {
 
 inline char const* sfxKindName(int kind) {
     switch (static_cast<QuickButtonSfxKind>(kind)) {
-        case QuickButtonSfxKind::Game: return "Juego";
-        case QuickButtonSfxKind::File: return "Archivo";
+        case QuickButtonSfxKind::Game: return paimon::loc::tx("Juego", "Game");
+        case QuickButtonSfxKind::File: return paimon::loc::tx("Archivo", "File");
         case QuickButtonSfxKind::Online: return "Online";
         default: return "Original";
     }
@@ -60,7 +61,7 @@ inline std::string importFileToConfigDir(
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     if (ec) {
-        PaimonNotify::show("No se pudo crear la carpeta.", geode::NotificationIcon::Error);
+        PaimonNotify::show(paimon::loc::tx("No se pudo crear la carpeta.", "Could not create folder."), geode::NotificationIcon::Error);
         return "";
     }
     auto ext = geode::utils::string::toLower(
@@ -69,7 +70,7 @@ inline std::string importFileToConfigDir(
     std::filesystem::copy_file(
         src, dest, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        PaimonNotify::show("No se pudo copiar el archivo.", geode::NotificationIcon::Error);
+        PaimonNotify::show(paimon::loc::tx("No se pudo copiar el archivo.", "Could not copy file."), geode::NotificationIcon::Error);
         return "";
     }
     auto destStr = paimon::paths::toUtf8(dest);

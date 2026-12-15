@@ -2,9 +2,11 @@
   "geode": "6.1.0",
   "gd": {
     "win": "2.2091",
-    "android": "2.2091"
+    "android": "2.2091",
+    "mac": "2.2091",
+    "ios": "2.2091"
   },
-  "version": "v1.3.1",
+  "version": "v1.3.2",
   "id": "flozwer.paimbnails2",
   "name": "Paimbnails",
   "developer": "FlozWer",
@@ -595,6 +597,20 @@
       "category": "universal",
       "allow-in-text-inputs": false
     },
+    "status-dock-keybind": {
+      "type": "keybind",
+      "name": "Quick Control Panel",
+      "description": "Toggle the Quick Control dock (volumes incl. Game (Wine)/System, battery, Wi-Fi, inbox) in any layer: main menu, pause menu and gameplay. During gameplay it pauses the level first and resumes when the panel closes again.",
+      "default": "Ctrl+Alt+C",
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "status-dock-auto-pause": {
+      "type": "bool",
+      "name": "Quick Control Pauses Gameplay",
+      "description": "When the Quick Control keybind is pressed during gameplay, pause the level first (and resume when the panel closes). Disable to open the panel over the running level instead.",
+      "default": true
+    },
     "capture-keybind": {
       "type": "keybind",
       "name": "Capture Thumbnail",
@@ -633,6 +649,83 @@
       "description": "When enabled, right-click opens the capture menu (default behavior). Disable it if you prefer to use only the 'Open Capture Menu' keybind above.",
       "default": true,
       "platforms": ["win", "mac"]
+    },
+    "obs-studio-title": {
+      "name": "Paimon OBS Studio",
+      "description": "Built-in GPU recorder, live RTMP/SRT streamer, smart clips & per-UI filter",
+      "type": "title"
+    },
+    "obs-studio-keybind": {
+      "type": "keybind",
+      "name": "Open Paimon OBS Studio",
+      "description": "Open or close the OBS Studio control panel.",
+      "default": "Ctrl+Shift+O",
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-record-keybind": {
+      "type": "keybind",
+      "name": "OBS Start / Stop Recording",
+      "description": "Toggle OBS recording.",
+      "default": "F8",
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-pause-record-keybind": {
+      "type": "keybind",
+      "name": "OBS Pause / Resume Recording",
+      "description": "Pause or resume the active OBS recording.",
+      "default": [],
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-stream-keybind": {
+      "type": "keybind",
+      "name": "OBS Start / Stop Stream",
+      "description": "Toggle live RTMP/SRT streaming.",
+      "default": "F10",
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-clip-keybind": {
+      "type": "keybind",
+      "name": "OBS Save Smart Clip",
+      "description": "Instantly save the Replay Buffer to an MP4 clip.",
+      "default": "F9",
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-replay-toggle-keybind": {
+      "type": "keybind",
+      "name": "OBS Toggle Replay Buffer",
+      "description": "Enable or disable the in-RAM Replay Buffer.",
+      "default": [],
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-mute-mic-keybind": {
+      "type": "keybind",
+      "name": "OBS Mute / Unmute Mic",
+      "description": "Toggle microphone mute in the OBS audio mixer.",
+      "default": "F7",
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-snapshot-keybind": {
+      "type": "keybind",
+      "name": "OBS Snapshot",
+      "description": "Save an instant PNG snapshot of the composited OBS scene.",
+      "default": [],
+      "category": "universal",
+      "allow-in-text-inputs": false
+    },
+    "obs-ptt-keybind": {
+      "type": "keybind",
+      "name": "OBS Push-To-Talk",
+      "description": "Hold to transmit microphone audio when Push-To-Talk is enabled.",
+      "default": [],
+      "category": "universal",
+      "allow-in-text-inputs": false
     },
     "golden-best-title": {
       "name": "Golden Best",
@@ -762,6 +855,22 @@
       "category": "editor",
       "allow-in-text-inputs": false
     },
+    "volume-system-mod-game": {
+      "type": "keybind",
+      "name": "System/Game Volume (Game)",
+      "description": "Hold this key (Alt by default) while scrolling to change the system volume, or this game's own volume under Wine/Proton, during gameplay. No menus needed.",
+      "default": "Alt",
+      "category": "gameplay",
+      "allow-in-text-inputs": false
+    },
+    "volume-system-mod-editor": {
+      "type": "keybind",
+      "name": "System/Game Volume (Editor)",
+      "description": "Hold this key (Alt by default) while scrolling to change the system volume, or this game's own volume under Wine/Proton, in the level editor.",
+      "default": "Alt",
+      "category": "editor",
+      "allow-in-text-inputs": false
+    },
     "performance-title": {
       "name": "Performance",
       "description": "Performance and cache settings",
@@ -823,14 +932,14 @@
       }
     },
     "icon-maker-title": {
-      "name": "Creador de Iconos",
-      "description": "Crea y edita tus propios iconos con degradados e imagenes",
+      "name": "Icon Maker",
+      "description": "Create and edit your own icons with gradients and images",
       "type": "title"
     },
     "icon-maker-enabled": {
       "type": "bool",
-      "name": "Activar Creador de Iconos",
-      "description": "Muestra el boton del Creador de Iconos en el garage.",
+      "name": "Enable Icon Maker",
+      "description": "Show the Icon Maker button in the garage.",
       "default": true
     },
     "texture-studio-title": {
@@ -1507,13 +1616,15 @@
     "editor-mcp-title": {
       "name": "Editor MCP (AI Bridge)",
       "description": "Local Model Context Protocol (MCP) server for AI level building, decoration, triggers, and 1:1 live rendering.",
-      "type": "title"
+      "type": "title",
+      "platforms": ["win", "mac"]
     },
     "editor-mcp-enable": {
       "type": "bool",
       "name": "Enable Editor MCP Server",
       "description": "Runs a local MCP server (http://127.0.0.1:21690/mcp) so AI assistants can inspect, build, decorate, configure triggers/colors, and capture 1:1 OpenGL renders of your level.",
-      "default": false
+      "default": false,
+      "platforms": ["win", "mac"]
     },
     "editor-mcp-port": {
       "type": "int",
@@ -1522,7 +1633,8 @@
       "default": 21690,
       "min": 1024,
       "max": 65535,
-      "enable-if": "editor-mcp-enable"
+      "enable-if": "editor-mcp-enable",
+      "platforms": ["win", "mac"]
     },
     "editor-mcp-keybind": {
       "type": "keybind",
@@ -1530,7 +1642,8 @@
       "description": "Opens the Editor MCP status, 1:1 render preview, and AI config copy popup inside the level editor.",
       "default": "Ctrl+Shift+M",
       "category": "editor",
-      "allow-in-text-inputs": false
+      "allow-in-text-inputs": false,
+      "platforms": ["win", "mac"]
     },
     "collab-title": {
       "name": "Collab Editor",
@@ -1560,6 +1673,24 @@
       "name": "Collab Room Invites",
       "description": "Let friends invite you to their collab rooms while you're online, and receive an invite prompt. Turn off to stop connecting to the invite server.",
       "default": true
+    },
+    "user-status-enabled": {
+      "type": "bool",
+      "name": "User Status & Presence",
+      "description": "Share your online status, mood, and live Geometry Dash activity through the Collab Editor server.",
+      "default": true
+    },
+    "user-status-auto-away": {
+      "type": "bool",
+      "name": "Auto-Away When Idle",
+      "description": "Automatically switch your status to Away when Geometry Dash is unfocused or idle for 5 minutes.",
+      "default": true
+    },
+    "user-status-share-private-levels": {
+      "type": "bool",
+      "name": "Share Private Level Names in Status",
+      "description": "Show names of unlisted or local editor levels in your live User Status activity. Off by default for privacy.",
+      "default": false
     },
     "collab-voice": {
       "type": "bool",

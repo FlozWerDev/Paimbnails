@@ -6,6 +6,7 @@
 #include "../../texture-studio/engine/SpritePreviewRenderer.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -47,13 +48,18 @@ bool ShapePickerPopup::init(PickedCallback onPicked, bool startOnDecals) {
     m_onPicked = std::move(onPicked);
     m_showDecals = startOnDecals;
 
-    setTitle("Agregar forma o accesorio");
+    using paimon::loc::tx;
+    setTitle(tx("Agregar forma o accesorio", "Add Shape or Accessory"));
     setID("icon-maker-shape-picker"_spr);
-    addInfoButton("Formas y accesorios",
-        "Elige cualquier <cy>Forma geometrica</c> (solida o en marco hueco) o "
-        "<cg>Accesorios y caras</c> listos para usar: ojos, bocas, coronas, "
-        "cuernos, alas, rayos, calaveras y mas. Se renderizan en alta definicion "
-        "y puedes pintarlos con colores, degradados o patrones.");
+    addInfoButton(tx("Formas y accesorios", "Shapes & Accessories"),
+        tx("Elige cualquier <cy>Forma geometrica</c> (solida o en marco hueco) o "
+           "<cg>Accesorios y caras</c> listos para usar: ojos, bocas, coronas, "
+           "cuernos, alas, rayos, calaveras y mas. Se renderizan en alta definicion "
+           "y puedes pintarlos con colores, degradados o patrones.",
+           "Pick any <cy>Geometric shape</c> (solid or hollow frame) or ready-to-use "
+           "<cg>Faces & accessories</c>: eyes, mouths, crowns, horns, wings, "
+           "lightning, skulls and more. They render in high definition and can "
+           "be painted with colors, gradients or patterns."));
 
     m_tabsHost = CCNode::create();
     m_mainLayer->addChild(m_tabsHost, 4);
@@ -79,7 +85,9 @@ void ShapePickerPopup::rebuildGrid() {
     float const innerW = size.width - 28.f;
     float const topY = size.height - 40.f;
 
-    auto* tabs = kit::makeTabBar(innerW, {"Formas (12)", "Caras y Accesorios (18)"},
+    using paimon::loc::tx;
+    auto* tabs = kit::makeTabBar(innerW,
+        {tx("Formas (12)", "Shapes (12)"), tx("Caras y Accesorios (18)", "Faces & Props (18)")},
         m_showDecals ? 1 : 0,
         [this](int index) {
             Ref<ShapePickerPopup> self = this;
@@ -98,7 +106,8 @@ void ShapePickerPopup::rebuildGrid() {
 
     if (!m_showDecals) {
         // Solid / Hollow frame quick toggle for primitives!
-        auto* modeTabs = kit::makeTabBar(180.f, {"Solida", "Marco hueco"},
+        auto* modeTabs = kit::makeTabBar(180.f,
+            {tx("Solida", "Solid"), tx("Marco hueco", "Hollow frame")},
             m_hollowPrimitives ? 1 : 0,
             [this](int index) {
                 Ref<ShapePickerPopup> self = this;
@@ -135,7 +144,7 @@ void ShapePickerPopup::rebuildGrid() {
             s.primitive = info.kind;
             s.hollow = m_hollowPrimitives;
             items.push_back({
-                std::string(info.name) + (m_hollowPrimitives ? " (marco)" : ""),
+                std::string(info.name) + (m_hollowPrimitives ? tx(" (marco)", " (frame)") : ""),
                 s,
                 ShapeGenerator::rasterize(s, 72)
             });

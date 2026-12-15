@@ -41,15 +41,10 @@ KNOWN_INHERITED = {
     ("LevelInfoLayer", "ccTouchMoved"),
     ("LevelSearchLayer", "enterPressed"),
     ("ShareCommentLayer", "enterPressed"),
-    ("SliderTouchLogic", "ccTouchCancelled"),
 }
 
-# Native methods that only exist on macOS in the 2.2091 bindings.
-KNOWN_MISSING = {
-    ("LevelSearchLayer", "onStarAward"),
-    ("SlideInLayer", "hideLayer"),
-    ("SlideInLayer", "showLayer"),
-}
+# Native methods that need a platform-specific hook (checked per target build).
+KNOWN_MISSING = set()
 
 CLASS_RE = re.compile(r"^class\s+([\w:]+)(?:\s*:\s*([^\n{]+))?\s*\{\s*$")
 ATTR_RE = re.compile(r"^\s*\[\[([^\]]+)\]\]\s*$")
@@ -377,14 +372,18 @@ def generated_hook(generated, base, method):
         return "hooked"
     if re.search(rf"GEODE_APPLY_MODIFY_FOR_FUNCTION_ERROR_INLINE\([^\n]*, {re.escape(method)},", text):
         return "inline"
+    if re.search(rf"GEODE_APPLY_MODIFY_FOR_FUNCTION_ERROR_DEFINED\([^\n]*, {re.escape(method)},", text):
+        return "defined"
     return "missing"
 
 
 def platform_coverage(item, method):
     covered = set(item["link"])
     bindings = method["bindings"]
-    for platform, names in (("win", ("win",)), ("android", ("android",)),
-                            ("mac", ("imac", "m1")), ("ios", ("ios",))):
+    for platform, names in (("win", ("win",)),
+                            ("android", ("android", "android32", "android64")),
+                            ("mac", ("imac", "m1")),
+                            ("ios", ("ios",))):
         if any(re.search(rf"\b{name}\b", bindings) for name in names):
             covered.add(platform)
         if any(re.search(rf"\b{name} inline\b", bindings) for name in names):

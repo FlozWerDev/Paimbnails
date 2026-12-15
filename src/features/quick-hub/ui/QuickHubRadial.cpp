@@ -3,8 +3,9 @@
 #include "../services/QuickHubManager.hpp"
 #include "../services/QuickHubButtonCapture.hpp"
 #include "../data/QuickHubCategories.hpp"
-#include "../../../utils/SpriteHelper.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/SpriteHelper.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../blur/PopupBlurService.hpp"
@@ -25,6 +26,8 @@
 #include "../../../features/menu-music/ui/MenuMusicLibraryPopup.hpp"
 #include "../../../features/menu-music/ui/MenuMusicPlaylistsPopup.hpp"
 #include "../../../features/paidraw/PaiDrawUI.hpp"
+#include "../../../features/obs/ObsManager.hpp"
+#include "../../../features/obs/ui/ObsStudioPopup.hpp"
 #include "../../../features/paimon-mods/forge/PaiForgeLayer.hpp"
 #include "../../../features/paimon-mods/kernel/StarterMods.hpp"
 #include <Geode/binding/GJAccountManager.hpp>
@@ -105,6 +108,18 @@ bool QuickHubRadial::init() {
     return true;
 }
 
+void QuickHubRadial::onEnter() {
+    CCLayer::onEnter();
+    if (!m_closing) return;
+    this->setTouchEnabled(false);
+    this->setVisible(false);
+    if (s_instance == this) s_instance = nullptr;
+    WeakRef<QuickHubRadial> weak = this;
+    Loader::get()->queueInMainThread([weak] {
+        if (auto ref = weak.lock()) ref->removeFromParent();
+    });
+}
+
 void QuickHubRadial::onExit() {
     paimon::popupblur::cleanup(this);
 
@@ -158,7 +173,7 @@ void QuickHubRadial::buildRadialItems() {
             if (saved != customButtons.end()) shape = saved->shape;
             item.reachable = isCustomQuickButtonReachable(def->id);
             if (!item.reachable && saved != customButtons.end()) {
-                item.hint = fmt::format("En {}", friendlyScreenName(saved->sceneClass));
+                item.hint = fmt::format(fmt::runtime(paimon::loc::tx("En {}", "In {}")), friendlyScreenName(saved->sceneClass));
             }
         }
 
@@ -203,7 +218,7 @@ void QuickHubRadial::buildBackdrop() {
     m_nameLabel->limitLabelWidth(hubRadius * 1.6f, 0.45f, 0.14f);
     m_hub->addChild(m_nameLabel, 2);
 
-    m_hintLabel = CCLabelBMFont::create("Esc para cerrar", "chatFont.fnt");
+    m_hintLabel = CCLabelBMFont::create(paimon::loc::tx("Esc para cerrar", "Esc to close"), "chatFont.fnt");
     m_hintLabel->setColor(kRadialHintColor);
     m_hintLabel->setPosition({0.f, -12.f});
     m_hintLabel->limitLabelWidth(hubRadius * 1.6f, 0.32f, 0.12f);
@@ -245,6 +260,9 @@ void QuickHubRadial::animateOpen() {
 }
 
 void QuickHubRadial::animateClose() {
+    if (m_closing) return;
+    m_closing = true;
+    this->setTouchEnabled(false);
     paimon::popupblur::cleanupWithFade(this, 0.25f);
 
     this->unscheduleUpdate();
@@ -357,12 +375,12 @@ void QuickHubRadial::updateHover(int index) {
         auto const& item = m_items[index];
         m_nameLabel->setString(item.name.c_str());
         m_nameLabel->setColor(item.reachable ? item.color : ccColor3B{170, 170, 180});
-        m_hintLabel->setString(item.hint.empty() ? "Click para abrir" : item.hint.c_str());
+        m_hintLabel->setString(item.hint.empty() ? paimon::loc::tx("Click para abrir", "Click to open") : item.hint.c_str());
         m_hintLabel->setColor(item.hint.empty() ? kRadialHintColor : ccColor3B{255, 190, 120});
     } else {
         m_nameLabel->setString("Quick Hub");
         m_nameLabel->setColor({255, 255, 255});
-        m_hintLabel->setString("Esc para cerrar");
+        m_hintLabel->setString(paimon::loc::tx("Esc para cerrar", "Esc to close"));
         m_hintLabel->setColor(kRadialHintColor);
     }
 
@@ -448,6 +466,14 @@ void QuickHubRadial::executeOption(int index) {
             if (auto popup = ProfilePicEditorPopup::create()) popup->show();
             return;
         }
+        if (id == "obs-studio") {
+            paimon::obs::ObsStudioPopup::open();
+            return;
+        }
+        if (id == "obs-quick-clip") {
+            paimon::obs::ObsManager::get().saveManualSmartClip();
+            return;
+        }
 
         if (id == "menu-music") {
             if (auto popup = paimon::menumusic::MenuMusicPopup::create()) popup->show();
@@ -467,7 +493,7 @@ void QuickHubRadial::executeOption(int index) {
             if (accountID > 0) {
                 if (auto popup = ProfileMusicPopup::create(accountID)) popup->show();
             } else {
-                PaimonNotify::show("Necesitas iniciar sesion.", NotificationIcon::Warning);
+                PaimonNotify::show(paimon::loc::tx("Necesitas iniciar sesion.", "You need to log in."), NotificationIcon::Warning);
             }
             return;
         }
@@ -494,7 +520,7 @@ void QuickHubRadial::executeOption(int index) {
                 if (!acc->m_username.empty()) author = acc->m_username;
                 accId = acc->m_accountID;
             }
-            paimon::mods::PaiForgeLayer::open(paimon::mods::makeEmptyModTemplate("Mi Mod en Bloques", author, accId));
+            paimon::mods::PaiForgeLayer::open(paimon::mods::makeEmptyModTemplate(paimon::loc::tx("Mi Mod en Bloques", "My Block Mod"), author, accId));
             return;
         }
         if (id == "paidraw") {

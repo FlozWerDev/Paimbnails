@@ -6,6 +6,7 @@
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/ShapeStencil.hpp"
 #include "../../icon-gradients/GradientCache.hpp"
 
@@ -18,11 +19,35 @@ using namespace paimon::slider;
 
 namespace {
 namespace kit = paimon::configkit;
+using paimon::loc::tx;
 
-const char* kIconTypeNames[] = { "Cubo", "Nave", "Bola", "OVNI", "Onda", "Robot", "Arana", "Swing" };
+struct LabelPair {
+    const char* es;
+    const char* en;
+};
+
+constexpr LabelPair kIconTypeNames[] = {
+    {"Cubo", "Cube"},
+    {"Nave", "Ship"},
+    {"Bola", "Ball"},
+    {"OVNI", "UFO"},
+    {"Onda", "Wave"},
+    {"Robot", "Robot"},
+    {"Arana", "Spider"},
+    {"Swing", "Swing"},
+};
 constexpr int kIconTypeCount = 8;
-const char* kModeNames[] = { "Icono", "Imagen", "GIF" };
-const char* kAnimTypeNames[] = { "Ninguna", "Rebote", "Girar", "Ambas" };
+constexpr LabelPair kModeNames[] = {
+    {"Icono", "Icon"},
+    {"Imagen", "Image"},
+    {"GIF", "GIF"},
+};
+constexpr LabelPair kAnimTypeNames[] = {
+    {"Ninguna", "None"},
+    {"Rebote", "Bounce"},
+    {"Girar", "Spin"},
+    {"Ambas", "Both"},
+};
 }
 
 CustomSliderPopup* CustomSliderPopup::create() {
@@ -38,11 +63,14 @@ CustomSliderPopup* CustomSliderPopup::create() {
 bool CustomSliderPopup::init() {
     if (!PaimonPopup::init(400.f, 280.f)) return false;
     paimon::markDynamicPopup(this);
-    this->setTitle("Slider Personalizado");
-    this->addInfoButton("Slider Personalizado",
-        "Cambia el puntero de las barras del juego por tu icono, una imagen o un GIF. "
-        "La <cy>Vista</c> muestra como se vera. En <cg>Avanzado</c> ajustas la animacion "
-        "y en que barras se aplica.",
+    this->setTitle(tx("Slider Personalizado", "Custom Slider"));
+    this->addInfoButton(tx("Slider Personalizado", "Custom Slider"),
+        tx("Cambia el puntero de las barras del juego por tu icono, una imagen o un GIF. "
+           "La <cy>Vista</c> muestra como se vera. En <cg>Avanzado</c> ajustas la animacion "
+           "y en que barras se aplica.",
+           "Replace the game slider thumb with your icon, an image, or a GIF. "
+           "The <cy>Preview</c> shows how it will look. In <cg>Advanced</c>, configure "
+           "drag animation and target sliders."),
         Anchor::TopLeft, {36.f, -18.f});
 
     auto content = m_mainLayer->getContentSize();
@@ -57,7 +85,7 @@ bool CustomSliderPopup::init() {
         m_previewNode->setPosition({px, py});
         m_mainLayer->addChild(m_previewNode, 5);
 
-        auto* lbl = CCLabelBMFont::create("Vista", "chatFont.fnt");
+        auto* lbl = CCLabelBMFont::create(tx("Vista", "Preview"), "chatFont.fnt");
         lbl->setScale(0.4f);
         lbl->setColor(kit::kDescColor);
         lbl->setPosition({px, py - 23.f});
@@ -66,7 +94,7 @@ bool CustomSliderPopup::init() {
 
     rebuild();
 
-    auto* resetSpr = ButtonSprite::create("Restaurar", "goldFont.fnt", "GJ_button_06.png", 0.7f);
+    auto* resetSpr = ButtonSprite::create(tx("Restaurar", "Reset"), "goldFont.fnt", "GJ_button_06.png", 0.7f);
     if (resetSpr) resetSpr->setScale(0.5f);
     auto* resetBtn = CCMenuItemExt::createSpriteExtra(resetSpr,
         [this](CCMenuItemSpriteExtra*) {
@@ -122,8 +150,9 @@ void CustomSliderPopup::rebuild() {
     auto& cfg = CustomSliderManager::get().config();
 
     auto* hero = kit::makeHeroToggle(scrollW,
-        "Slider personalizado",
-        "Cambia el puntero de las barras deslizantes del juego.",
+        tx("Slider personalizado", "Custom Slider"),
+        tx("Cambia el puntero de las barras deslizantes del juego.",
+           "Customize the thumb of the game's sliders."),
         cfg.enabled,
         [this](bool v) {
             CustomSliderManager::get().config().enabled = v;
@@ -131,7 +160,7 @@ void CustomSliderPopup::rebuild() {
             reapplyAllSliders();
         });
 
-    auto* tabs = kit::makeTabBar(scrollW, {"Basico", "Avanzado"}, m_tab,
+    auto* tabs = kit::makeTabBar(scrollW, {tx("Basico", "Basic"), tx("Avanzado", "Advanced")}, m_tab,
         [this](int i) {
             m_tab = i;
             scheduleRebuild();
@@ -156,9 +185,12 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
 
     std::vector<CCNode*> styleRows;
     styleRows.push_back(kit::makeSelectRow(innerW,
-        "Tipo de puntero",
-        "Icono del juego, una imagen tuya o un GIF animado.",
-        {kModeNames[0], kModeNames[1], kModeNames[2]},
+        tx("Tipo de puntero", "Thumb Type"),
+        tx("Icono del juego, una imagen tuya o un GIF animado.",
+           "Game icon, your own image, or an animated GIF."),
+        {tx(kModeNames[0].es, kModeNames[0].en),
+         tx(kModeNames[1].es, kModeNames[1].en),
+         tx(kModeNames[2].es, kModeNames[2].en)},
         static_cast<int>(cfg.thumbMode),
         [this](int v) {
             CustomSliderManager::get().config().thumbMode = static_cast<SliderThumbMode>(v);
@@ -170,9 +202,13 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
     const bool isIconMode = (cfg.thumbMode == SliderThumbMode::Icon);
 
     if (isIconMode) {
-        std::vector<std::string> iconNames(kIconTypeNames, kIconTypeNames + kIconTypeCount);
+        std::vector<std::string> iconNames;
+        iconNames.reserve(kIconTypeCount);
+        for (int i = 0; i < kIconTypeCount; ++i) {
+            iconNames.emplace_back(tx(kIconTypeNames[i].es, kIconTypeNames[i].en));
+        }
         styleRows.push_back(kit::makeSelectRow(innerW,
-            "Vehiculo", nullptr,
+            tx("Vehiculo", "Gamemode"), nullptr,
             iconNames, static_cast<int>(cfg.iconType),
             [this](int v) {
                 CustomSliderManager::get().config().iconType = static_cast<SliderIconType>(v);
@@ -180,8 +216,9 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
                 reapplyAllSliders();
             }));
         styleRows.push_back(kit::makeToggleRow(innerW,
-            "Usar tu icono",
-            "Muestra el icono que llevas equipado en el juego.",
+            tx("Usar tu icono", "Use your icon"),
+            tx("Muestra el icono que llevas equipado en el juego.",
+               "Uses the icon you currently have equipped."),
             cfg.usePlayerIcon,
             [this](bool v) {
                 CustomSliderManager::get().config().usePlayerIcon = v;
@@ -189,8 +226,9 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
                 reapplyAllSliders();
             }));
         styleRows.push_back(kit::makeToggleRow(innerW,
-            "Usar tus colores",
-            "Pinta el icono con tus colores del juego.",
+            tx("Usar tus colores", "Use your colors"),
+            tx("Pinta el icono con tus colores del juego.",
+               "Colors the icon with your player colors."),
             cfg.usePlayerColors,
             [this](bool v) {
                 CustomSliderManager::get().config().usePlayerColors = v;
@@ -200,10 +238,12 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
 
         bool gradientsReady = paimon::icon_gradients::moduleEnabled();
         styleRows.push_back(kit::makeToggleRow(innerW,
-            "Usar gradientes",
+            tx("Usar gradientes", "Use gradients"),
             gradientsReady
-                ? "Pinta el puntero con los gradientes de tus iconos."
-                : "Activa Icon Gradients para usar esta opcion.",
+                ? tx("Pinta el puntero con los gradientes de tus iconos.",
+                     "Colors the thumb using your icon gradients.")
+                : tx("Activa Icon Gradients para usar esta opcion.",
+                     "Enable Icon Gradients to use this option."),
             cfg.useGradients,
             [this](bool v) {
                 CustomSliderManager::get().config().useGradients = v;
@@ -212,18 +252,18 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
             }));
     } else {
         std::string fileName = cfg.customImagePath.empty()
-            ? "Ningun archivo elegido"
+            ? tx("Ningun archivo elegido", "No file chosen")
             : paimon::paths::toUtf8(
                   std::filesystem::path(cfg.customImagePath).filename());
         if (fileName.size() > 28) fileName = fileName.substr(0, 25) + "...";
 
         styleRows.push_back(kit::makeButtonRow(innerW,
-            "Imagen", fileName.c_str(), "Elegir",
+            tx("Imagen", "Image"), fileName.c_str(), tx("Elegir", "Choose"),
             [this] { onPickImage(); }));
 
         styleRows.push_back(kit::makeToggleRow(innerW,
-            "Marco",
-            "Recorta la imagen dentro de una forma.",
+            tx("Marco", "Frame"),
+            tx("Recorta la imagen dentro de una forma.", "Clips the image inside a shape."),
             cfg.containerEnabled,
             [this](bool v) {
                 CustomSliderManager::get().config().containerEnabled = v;
@@ -234,8 +274,8 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
 
         if (cfg.containerEnabled) {
             styleRows.push_back(kit::makeToggleRow(innerW,
-                "Borde del marco",
-                "Dibuja un contorno alrededor de la forma.",
+                tx("Borde del marco", "Frame Border"),
+                tx("Dibuja un contorno alrededor de la forma.", "Draws an outline around the shape."),
                 cfg.containerBorderEnabled,
                 [this](bool v) {
                     CustomSliderManager::get().config().containerBorderEnabled = v;
@@ -255,7 +295,7 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
                 row->setAnchorPoint({0.f, 0.f});
                 row->setContentSize({innerW, rowH});
 
-                auto* title = CCLabelBMFont::create("Forma del marco", "bigFont.fnt");
+                auto* title = CCLabelBMFont::create(tx("Forma del marco", "Frame Shape"), "bigFont.fnt");
                 title->setAnchorPoint({0.f, 1.f});
                 title->limitLabelWidth(innerW - 20.f, 0.40f, 0.1f);
                 title->setPosition({10.f, rowH - 2.f});
@@ -284,11 +324,12 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
         }
     }
 
-    auto* styleCard = kit::makeCard(scrollW, "Estilo del puntero", {120, 210, 255}, styleRows);
+    auto* styleCard = kit::makeCard(scrollW, tx("Estilo del puntero", "Thumb Style"), {120, 210, 255}, styleRows);
 
-    auto* sizeCard = kit::makeCard(scrollW, "Tamaño", {255, 200, 100}, {
+    auto* sizeCard = kit::makeCard(scrollW, tx("Tamaño", "Size"), {255, 200, 100}, {
         kit::makeSliderRow(innerW,
-            "Tamaño del puntero", "Que tan grande se ve sobre la barra.",
+            tx("Tamaño del puntero", "Thumb Size"),
+            tx("Que tan grande se ve sobre la barra.", "How large it appears on the slider."),
             cfg.iconScale, 0.10, 1.0,
             [](double v) { return fmt::format("x{:.2f}", v); },
             [this](double v) {
@@ -299,57 +340,67 @@ std::vector<CCNode*> CustomSliderPopup::buildBasicCards(float scrollW, float inn
     });
 
     return {styleCard, sizeCard, kit::makeHint(scrollW,
-        "En Avanzado: animacion al arrastrar y en que barras se aplica.")};
+        tx("En Avanzado: animacion al arrastrar y en que barras se aplica.",
+           "In Advanced: drag animation and which sliders it applies to."))};
 }
 
 std::vector<CCNode*> CustomSliderPopup::buildAdvancedCards(float scrollW, float innerW) {
     auto& cfg = CustomSliderManager::get().config();
 
-    auto* animCard = kit::makeCard(scrollW, "Animacion al arrastrar", {255, 140, 220}, {
+    auto* animCard = kit::makeCard(scrollW, tx("Animacion al arrastrar", "Drag Animation"), {255, 140, 220}, {
         kit::makeToggleRow(innerW,
-            "Animar",
-            "El puntero reacciona cuando lo arrastras.",
+            tx("Animar", "Animate"),
+            tx("El puntero reacciona cuando lo arrastras.", "The thumb reacts when you drag it."),
             cfg.animateOnDrag,
             [](bool v) { CustomSliderManager::get().config().animateOnDrag = v; }),
         kit::makeSelectRow(innerW,
-            "Tipo", nullptr,
-            {kAnimTypeNames[0], kAnimTypeNames[1], kAnimTypeNames[2], kAnimTypeNames[3]},
+            tx("Tipo", "Type"), nullptr,
+            {tx(kAnimTypeNames[0].es, kAnimTypeNames[0].en),
+             tx(kAnimTypeNames[1].es, kAnimTypeNames[1].en),
+             tx(kAnimTypeNames[2].es, kAnimTypeNames[2].en),
+             tx(kAnimTypeNames[3].es, kAnimTypeNames[3].en)},
             static_cast<int>(cfg.animType),
             [](int v) { CustomSliderManager::get().config().animType = static_cast<SliderAnimType>(v); }),
         kit::makeSliderRow(innerW,
-            "Duracion", "Cuanto dura la animacion.",
+            tx("Duracion", "Duration"),
+            tx("Cuanto dura la animacion.", "How long the animation lasts."),
             cfg.animDuration, 0.05, 0.5,
             [](double v) { return fmt::format("{:.2f}s", v); },
             [](double v) { CustomSliderManager::get().config().animDuration = static_cast<float>(v); }),
         kit::makeSliderRow(innerW,
-            "Rebote", "Cuanto crece el puntero al agarrarlo.",
+            tx("Rebote", "Bounce"),
+            tx("Cuanto crece el puntero al agarrarlo.", "How much the thumb grows when grabbed."),
             cfg.animBounceScale, 1.0, 2.0,
             [](double v) { return fmt::format("{:.0f}%", (v - 1.0) * 100.0); },
             [](double v) { CustomSliderManager::get().config().animBounceScale = static_cast<float>(v); }),
         kit::makeSliderRow(innerW,
-            "Giro", "Cuantos grados gira al moverse.",
+            tx("Giro", "Spin"),
+            tx("Cuantos grados gira al moverse.", "How many degrees it rotates while moving."),
             cfg.animRotateDeg, 5.0, 45.0,
             [](double v) { return fmt::format("{:.0f}", v); },
             [](double v) { CustomSliderManager::get().config().animRotateDeg = static_cast<float>(v); }),
     });
 
-    auto* targetsCard = kit::makeCard(scrollW, "Donde se aplica", {130, 240, 170}, {
+    auto* targetsCard = kit::makeCard(scrollW, tx("Donde se aplica", "Where it applies"), {130, 240, 170}, {
         kit::makeToggleRow(innerW,
-            "Opciones y volumen", "Barras del menu de opciones y del volumen.",
+            tx("Opciones y volumen", "Options & Volume"),
+            tx("Barras del menu de opciones y del volumen.", "Sliders in the options and volume menus."),
             cfg.targets.optionsSliders,
             [this](bool v) {
                 CustomSliderManager::get().config().targets.optionsSliders = v;
                 reapplyAllSliders();
             }),
         kit::makeToggleRow(innerW,
-            "Editor", "Barras dentro del editor de niveles.",
+            tx("Editor", "Editor"),
+            tx("Barras dentro del editor de niveles.", "Sliders inside the level editor."),
             cfg.targets.editorSliders,
             [this](bool v) {
                 CustomSliderManager::get().config().targets.editorSliders = v;
                 reapplyAllSliders();
             }),
         kit::makeToggleRow(innerW,
-            "Garage", "Barras de la pantalla de iconos.",
+            tx("Garage", "Garage"),
+            tx("Barras de la pantalla de iconos.", "Sliders in the icon kit screen."),
             cfg.targets.garageSliders,
             [this](bool v) {
                 CustomSliderManager::get().config().targets.garageSliders = v;

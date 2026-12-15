@@ -213,15 +213,38 @@ static std::pair<DCColor, DCColor> gpuExtract(CCTexture2D* texture) {
 
     sprite->setShaderProgram(shader);
 
-    ccTexParams params{GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE};
-    texture->setTexParameters(&params);
+    // Set sampling parameters directly on the GL texture and restore them,
+    // instead of mutating the shared CCTexture2D's cached parameters.
+    GLuint const texName = texture->getName();
+    GLint oldMin = GL_LINEAR, oldMag = GL_LINEAR, oldWrapS = GL_CLAMP_TO_EDGE, oldWrapT = GL_CLAMP_TO_EDGE;
+    glBindTexture(GL_TEXTURE_2D, texName);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &oldMin);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &oldMag);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &oldWrapS);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &oldWrapT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     auto* rt = CCRenderTexture::create(kDownsampleSize, kDownsampleSize);
-    if (!rt) return {DCColor{0, 0, 0}, DCColor{0, 0, 0}};
+    if (!rt) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, oldMin);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, oldMag);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, oldWrapS);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, oldWrapT);
+        return {DCColor{0, 0, 0}, DCColor{0, 0, 0}};
+    }
 
     rt->beginWithClear(0.f, 0.f, 0.f, 0.f);
     sprite->visit();
     rt->end();
+
+    glBindTexture(GL_TEXTURE_2D, texName);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, oldMin);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, oldMag);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, oldWrapS);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, oldWrapT);
 
     auto* rtSprite = rt->getSprite();
     if (!rtSprite || !rtSprite->getTexture()) return {DCColor{0, 0, 0}, DCColor{0, 0, 0}};

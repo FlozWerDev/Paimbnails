@@ -4,6 +4,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
@@ -14,6 +15,8 @@
 using namespace geode::prelude;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -30,9 +33,18 @@ constexpr DiffDef kDifficulties[] = {
 
 constexpr char const* kLengths[] = {"Tiny", "Short", "Med", "Long", "XL"};
 
-constexpr char const* kDemonNames[] = {
-    "Demon: cualquiera", "Demon: facil", "Demon: medio",
-    "Demon: duro", "Demon: insano", "Demon: extremo",
+struct DemonNameDef {
+    char const* es;
+    char const* en;
+};
+
+constexpr DemonNameDef kDemonNames[] = {
+    {"Demon: cualquiera", "Demon: any"},
+    {"Demon: facil", "Demon: easy"},
+    {"Demon: medio", "Demon: medium"},
+    {"Demon: duro", "Demon: hard"},
+    {"Demon: insano", "Demon: insane"},
+    {"Demon: extremo", "Demon: extreme"},
 };
 
 // gjdifficulty values for each demon sub type, indexed like kdemonnames.
@@ -46,24 +58,25 @@ constexpr int kDemonValues[] = {
 };
 
 struct FlagDef {
-    char const* label;
+    char const* es;
+    char const* en;
     bool AdvancedQuery::* field;
 };
 
 constexpr FlagDef kFlags[] = {
-    {"Con estrellas",  &AdvancedQuery::star},
-    {"Sin estrellas",  &AdvancedQuery::noStar},
-    {"Featured",       &AdvancedQuery::featured},
-    {"Epic",           &AdvancedQuery::epic},
-    {"Legendary",      &AdvancedQuery::legendary},
-    {"Mythic",         &AdvancedQuery::mythic},
-    {"Originales",     &AdvancedQuery::original},
-    {"Dos jugadores",  &AdvancedQuery::twoPlayer},
-    {"Con monedas",    &AdvancedQuery::coins},
-    {"Completados",    &AdvancedQuery::completed},
-    {"Sin completar",  &AdvancedQuery::uncompleted},
-    {"Plataformas",    &AdvancedQuery::platformer},
-    {"Filtrar por song", &AdvancedQuery::songFilter},
+    {"Con estrellas",    "Rated",       &AdvancedQuery::star},
+    {"Sin estrellas",    "Unrated",     &AdvancedQuery::noStar},
+    {"Featured",         "Featured",    &AdvancedQuery::featured},
+    {"Epic",             "Epic",        &AdvancedQuery::epic},
+    {"Legendary",        "Legendary",   &AdvancedQuery::legendary},
+    {"Mythic",           "Mythic",      &AdvancedQuery::mythic},
+    {"Originales",       "Original",    &AdvancedQuery::original},
+    {"Dos jugadores",    "Two player",  &AdvancedQuery::twoPlayer},
+    {"Con monedas",      "Coins",       &AdvancedQuery::coins},
+    {"Completados",      "Completed",   &AdvancedQuery::completed},
+    {"Sin completar",    "Uncompleted", &AdvancedQuery::uncompleted},
+    {"Plataformas",      "Platformer",  &AdvancedQuery::platformer},
+    {"Filtrar por song", "Song filter", &AdvancedQuery::songFilter},
 };
 
 int demonIndexOf(int value) {
@@ -89,6 +102,7 @@ void writeInt(TextInput* input, int value) {
 TextInput* makeNumberInput(CCNode* parent, float width, char const* placeholder,
                            float x, float y) {
     auto input = TextInput::create(width, placeholder, "chatFont.fnt");
+    if (!input) return nullptr;
     input->setCommonFilter(CommonFilter::Uint);
     input->setMaxCharCount(9);
     input->setScale(0.8f);
@@ -110,11 +124,14 @@ bool AdvancedSearchPopup::init() {
     if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
 
     paimon::markDynamicPopup(this);
-    this->setTitle("Busqueda avanzada");
-    this->addInfoButton("Busqueda avanzada",
-        "Combina filtros del <cy>servidor</c> (dificultad, largo, flags) con un "
-        "<cy>refinado local</c> (rango de IDs, version, objetos). Guarda combinaciones "
-        "como <cg>presets</c> para reusarlas. Pulsa <cg>Buscar</c> para aplicar.");
+    this->setTitle(tx("Busqueda avanzada", "Advanced Search"));
+    this->addInfoButton(tx("Busqueda avanzada", "Advanced Search"),
+        tx("Combina filtros del <cy>servidor</c> (dificultad, largo, flags) con un "
+           "<cy>refinado local</c> (rango de IDs, version, objetos). Guarda combinaciones "
+           "como <cg>presets</c> para reusarlas. Pulsa <cg>Buscar</c> para aplicar.",
+           "Combine <cy>server</c> filters (difficulty, length, flags) with "
+           "<cy>local refinement</c> (ID range, version, objects). Save combinations "
+           "as <cg>presets</c> to reuse them. Press <cg>Search</c> to apply."));
 
     auto const content = m_mainLayer->getContentSize();
     float const cx = content.width / 2.f;
@@ -152,11 +169,11 @@ bool AdvancedSearchPopup::init() {
         menu->addChild(paimon::ui::makeButton("Presets",
             [this] { this->onPresets(nullptr); }, paimon::ui::Btn::Gray, 0.f, 0.6f, "bigFont.fnt"));
 
-        menu->addChild(paimon::ui::makeButton("Guardar",
+        menu->addChild(paimon::ui::makeButton(tx("Guardar", "Save"),
             [this] { this->onSavePreset(nullptr); }, paimon::ui::Btn::Pink, 0.f, 0.6f, "bigFont.fnt"));
     }
 
-    menu->addChild(paimon::ui::makeButton("Buscar",
+    menu->addChild(paimon::ui::makeButton(tx("Buscar", "Search"),
         [this] { this->onSearch(nullptr); }, paimon::ui::Btn::Green, 0.f, 0.7f));
 
     menu->updateLayout();
@@ -172,7 +189,7 @@ void AdvancedSearchPopup::buildTabs(float centerX, float y) {
     menu->setLayout(RowLayout::create()->setGap(6.f)->setAxisAlignment(AxisAlignment::Center));
     m_mainLayer->addChild(menu);
 
-    for (auto const* name : {"Servidor", "Refinar"}) {
+    for (auto const* name : {tx("Servidor", "Server"), tx("Refinar", "Refine")}) {
         auto spr = paimon::ui::makeButtonSprite(name, paimon::ui::Btn::Gray, 0.f, 0.58f, "bigFont.fnt");
         auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(AdvancedSearchPopup::onTab));
         btn->setTag(static_cast<int>(m_tabButtons.size()));
@@ -186,7 +203,7 @@ void AdvancedSearchPopup::buildTabs(float centerX, float y) {
 void AdvancedSearchPopup::buildServerTab(CCNode* parent, float width) {
     float top = kTabH;
 
-    m_queryInput = TextInput::create(width - 40.f, "Texto o id del nivel", "chatFont.fnt");
+    m_queryInput = TextInput::create(width - 40.f, tx("Texto o id del nivel", "Level name or ID"), "chatFont.fnt");
     m_queryInput->setScale(0.85f);
     m_queryInput->setPosition({width / 2.f, top - 14.f});
     parent->addChild(m_queryInput);
@@ -234,7 +251,7 @@ void AdvancedSearchPopup::buildServerTab(CCNode* parent, float width) {
     demonBtn->setPosition({26.f, top - 92.f});
     demonMenu->addChild(demonBtn);
 
-    m_demonLabel = CCLabelBMFont::create(kDemonNames[0], "chatFont.fnt");
+    m_demonLabel = CCLabelBMFont::create(tx(kDemonNames[0].es, kDemonNames[0].en), "chatFont.fnt");
     m_demonLabel->setAnchorPoint({0.f, 0.5f});
     m_demonLabel->setScale(0.52f);
     m_demonLabel->setPosition({46.f, top - 92.f});
@@ -267,7 +284,7 @@ void AdvancedSearchPopup::buildServerTab(CCNode* parent, float width) {
         float y = totalH - (row + 0.5f) * rowH;
         float x = col * halfW;
 
-        auto label = CCLabelBMFont::create(kFlags[i].label, "chatFont.fnt");
+        auto label = CCLabelBMFont::create(tx(kFlags[i].es, kFlags[i].en), "chatFont.fnt");
         label->setAnchorPoint({0.f, 0.5f});
         label->setScale(0.5f);
         label->limitLabelWidth(halfW - 34.f, 0.5f, 0.24f);
@@ -292,9 +309,9 @@ void AdvancedSearchPopup::buildRefineTab(CCNode* parent, float width) {
 
     struct RangeRow { char const* label; float y; };
     RangeRow const rows[] = {
-        {"Rango de IDs", top - 24.f},
-        {"Version del juego", top - 60.f},
-        {"Conteo de objetos", top - 96.f},
+        {tx("Rango de IDs", "ID range"), top - 24.f},
+        {tx("Version del juego", "Game version"), top - 60.f},
+        {tx("Conteo de objetos", "Object count"), top - 96.f},
     };
 
     for (auto const& row : rows) {
@@ -313,9 +330,12 @@ void AdvancedSearchPopup::buildRefineTab(CCNode* parent, float width) {
     m_maxObjInput = makeNumberInput(parent, 100.f, "max", maxX, rows[2].y);
 
     auto hint = paimon::ui::makeText(
-        "El servidor no soporta estos filtros: se aplican a cada\n"
-        "pagina al llegar, asi que una pagina puede traer menos\n"
-        "de 10 niveles. La version se escribe como 21 o 22.",
+        tx("El servidor no soporta estos filtros: se aplican a cada\n"
+           "pagina al llegar, asi que una pagina puede traer menos\n"
+           "de 10 niveles. La version se escribe como 21 o 22.",
+           "The server does not support these filters: they are applied\n"
+           "as each page arrives, so a page may return fewer than\n"
+           "10 levels. Write game version as 21 or 22."),
         width - 24.f, 0.42f, paimon::ui::palette::muted, kCCTextAlignmentCenter);
     hint->setPosition({width / 2.f, top - 140.f});
     parent->addChild(hint);
@@ -348,7 +368,8 @@ void AdvancedSearchPopup::refreshLengthButtons() {
 
 void AdvancedSearchPopup::refreshDemonLabel() {
     if (!m_demonLabel) return;
-    m_demonLabel->setString(kDemonNames[demonIndexOf(m_query.demonFilter)]);
+    auto const& name = kDemonNames[demonIndexOf(m_query.demonFilter)];
+    m_demonLabel->setString(tx(name.es, name.en));
 }
 
 void AdvancedSearchPopup::onTab(CCObject* sender) {
@@ -442,7 +463,7 @@ void AdvancedSearchPopup::onSavePreset(CCObject*) {
     auto popup = SearchPresetsPopup::createSaveDialog(query, [self]() {
         auto ref = self.lock();
         if (ref) {
-            PaimonNotify::show("Preset guardado", NotificationIcon::Success);
+            PaimonNotify::show(tx("Preset guardado", "Preset saved"), NotificationIcon::Success);
         }
     });
     if (popup) popup->show();

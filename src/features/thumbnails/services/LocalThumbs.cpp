@@ -46,42 +46,63 @@ LocalThumbs::LocalThumbs() = default;
 
 void LocalThumbs::initCache() {
     log::info("[LocalThumbs] initCache: scanning local thumbnails");
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_availableLevels.clear();
-    
-    auto d = dir();
-    std::error_code ec;
-    if (!std::filesystem::exists(d, ec)) {
-        m_cacheInitialized.store(true, std::memory_order_release);
-        return;
-    }
 
-    for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
-        auto const& entry = *paimonDirIt;
-        if (m_shuttingDown.load(std::memory_order_relaxed)) {
-            break;
+    std::unordered_set<int32_t> available;
+    std::unordered_set<int32_t> allIds;
+
+    auto parseLevelID = [](std::string const& stem) -> int32_t {
+        if (auto res = geode::utils::numFromString<int32_t>(stem); res.isOk()) {
+            return res.unwrap();
         }
-        if (ec) break;
-        if (entry.is_regular_file() && entry.path().extension() == ".rgb") {
-            auto stemStr = paimon::paths::toUtf8(entry.path().stem());
-            if (auto res = geode::utils::numFromString<int32_t>(stemStr); res.isOk()) {
-                int32_t levelID = res.unwrap();
-                migrateLegacyFile(levelID, entry.path());
-                m_availableLevels.insert(levelID);
+        auto underscorePos = stem.find_last_of('_');
+        if (underscorePos == std::string::npos) return 0;
+        auto idPart = stem.substr(0, underscorePos);
+        auto suffix = stem.substr(underscorePos + 1);
+        if (!geode::utils::numFromString<int>(suffix).isOk()) return 0;
+        return geode::utils::numFromString<int32_t>(idPart).unwrapOr(0);
+    };
+
+    auto scan = [&](std::filesystem::path const& baseDir, bool migrateLegacy) {
+        std::error_code ec;
+        if (!std::filesystem::exists(baseDir, ec)) return;
+        for (std::filesystem::directory_iterator paimonDirIt(baseDir, ec), paimonDirEnd;
+             paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            if (m_shuttingDown.load(std::memory_order_relaxed)) return;
+            auto const& entry = *paimonDirIt;
+            if (ec || !entry.is_regular_file()) continue;
+
+            auto ext = geode::utils::string::toLower(
+                paimon::paths::toUtf8(entry.path().extension()));
+            if (ext != ".rgb" && ext != ".png" && ext != ".webp" && ext != ".jpg") continue;
+
+            int32_t levelID = parseLevelID(paimon::paths::toUtf8(entry.path().stem()));
+            if (levelID <= 0) continue;
+            if (ext == ".rgb") {
+                if (migrateLegacy) migrateLegacyFile(levelID, entry.path());
+                available.insert(levelID);
             }
-            else {
-                auto underscorePos = stemStr.find_last_of('_');
-                if (underscorePos != std::string::npos) {
-                    auto idPart = stemStr.substr(0, underscorePos);
-                    if (auto idRes = geode::utils::numFromString<int32_t>(idPart); idRes.isOk()) {
-                        m_availableLevels.insert(idRes.unwrap());
-                    }
-                }
+            allIds.insert(levelID);
+        }
+    };
+
+    scan(dir(), true);
+    scan(paimon::quality::cacheDir(), false);
+
+    log::info("[LocalThumbs] initCache: found {} levels", available.size());
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_availableLevels.insert(available.begin(), available.end());
+        bool changed = false;
+        for (auto id : allIds) {
+            if (std::find(m_allLevelIds.begin(), m_allLevelIds.end(), id) == m_allLevelIds.end()) {
+                m_allLevelIds.push_back(id);
+                changed = true;
             }
+        }
+        if (changed || !m_allLevelIdsSnapshot) {
+            m_allLevelIdsSnapshot = std::make_shared<const std::vector<int32_t>>(m_allLevelIds);
         }
     }
-
-    log::info("[LocalThumbs] initCache: found {} levels", m_availableLevels.size());
     {
         std::lock_guard<std::mutex> lock(m_initMutex);
         m_cacheInitialized.store(true, std::memory_order_release);
@@ -100,6 +121,7 @@ bool LocalThumbs::isInitialized() {
 LocalThumbs& LocalThumbs::get() {
     // leaked on purpose: un-awaited initcache would race destruction (shutdown owns teardown).
     static auto* inst = new LocalThumbs();
+
     static std::once_flag loadFlag;
     static std::once_flag initFlag;
     std::call_once(loadFlag, [&]() {
@@ -124,19 +146,26 @@ LocalThumbs& LocalThumbs::get() {
     return *inst;
 }
 
+$on_mod(Loaded) {
+    LocalThumbs::get();
+}
+
 std::filesystem::path LocalThumbs::dir() const {
-    auto d = paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "thumbnails";
-    std::error_code ec;
-    std::error_code ecDir;
-    if (!std::filesystem::exists(d, ecDir)) {
-        std::filesystem::create_directories(d, ec);
-        if (ec) {
-            log::error("no se pudo crear la carpeta thumbnails: {}", ec.message());
-        } else {
-            log::debug("carpeta thumbnails lista en: {}", paimon::paths::toUtf8(d));
+    static std::filesystem::path const cached = [] {
+        auto d = paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "thumbnails";
+        std::error_code ecDir;
+        if (!std::filesystem::exists(d, ecDir)) {
+            std::error_code createEc;
+            std::filesystem::create_directories(d, createEc);
+            if (createEc) {
+                log::error("no se pudo crear la carpeta thumbnails: {}", createEc.message());
+            } else {
+                log::debug("carpeta thumbnails lista en: {}", paimon::paths::toUtf8(d));
+            }
         }
-    }
-    return d;
+        return d;
+    }();
+    return cached;
 }
 
 bool LocalThumbs::has(int32_t levelID) const {
@@ -219,6 +248,10 @@ std::optional<std::string> LocalThumbs::findAnyThumbnail(int32_t levelID) const 
 
     auto store = [this, levelID](std::optional<std::string> value) -> std::optional<std::string> {
         std::lock_guard<std::mutex> lock(m_lookupMutex);
+        if (m_lookupCache.size() >= MAX_LOOKUP_CACHE_ENTRIES &&
+            m_lookupCache.find(levelID) == m_lookupCache.end()) {
+            m_lookupCache.clear();
+        }
         m_lookupCache[levelID] = LookupEntry{value};
         return value;
     };
@@ -311,41 +344,12 @@ LocalThumbs::LoadResult LocalThumbs::loadAsRGBA(int32_t levelID) const {
     return result;
 }
 
-std::vector<int32_t> LocalThumbs::getAllLevelIDs() const {
-    std::vector<int32_t> ids;
-    std::unordered_set<int32_t> uniqueIds;
-
-    auto scanDir = [&](std::filesystem::path const& path) {
-        std::error_code ec;
-        if (!std::filesystem::exists(path, ec)) return;
-        for (std::filesystem::directory_iterator paimonDirIt(path, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
-            auto const& entry = *paimonDirIt;
-            if (ec) break;
-            if (entry.is_regular_file()) {
-                auto ext = paimon::paths::toUtf8(entry.path().extension());
-                if (ext == ".rgb" || ext == ".png" || ext == ".webp" || ext == ".jpg") {
-                    std::string stem = paimon::paths::toUtf8(entry.path().stem());
-                    auto underscorePos = stem.find_last_of('_');
-                    std::string idPart = stem;
-                    if (underscorePos != std::string::npos) {
-                        auto suffix = stem.substr(underscorePos + 1);
-                        if (auto suffixRes = geode::utils::numFromString<int>(suffix); suffixRes.isOk()) {
-                            idPart = stem.substr(0, underscorePos);
-                        }
-                    }
-                    if (auto res = geode::utils::numFromString<int32_t>(idPart); res.isOk()) {
-                         uniqueIds.insert(res.unwrap());
-                    }
-                }
-            }
-        }
-    };
-
-    scanDir(dir());
-    scanDir(paimon::quality::cacheDir());
-
-    ids.assign(uniqueIds.begin(), uniqueIds.end());
-    return ids;
+std::shared_ptr<const std::vector<int32_t>> LocalThumbs::getAllLevelIDs() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_allLevelIdsSnapshot) {
+        m_allLevelIdsSnapshot = std::make_shared<const std::vector<int32_t>>(m_allLevelIds);
+    }
+    return m_allLevelIdsSnapshot;
 }
 
 CCTexture2D* LocalThumbs::getCachedTexture(int32_t levelID) const {
@@ -601,6 +605,10 @@ bool LocalThumbs::saveRGB(int32_t levelID, const uint8_t* data, uint32_t width, 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_availableLevels.insert(levelID);
+        if (std::find(m_allLevelIds.begin(), m_allLevelIds.end(), levelID) == m_allLevelIds.end()) {
+            m_allLevelIds.push_back(levelID);
+            m_allLevelIdsSnapshot = std::make_shared<const std::vector<int32_t>>(m_allLevelIds);
+        }
     }
     invalidateLookup(levelID);
     return true;
@@ -712,6 +720,8 @@ bool LocalThumbs::removeThumb(int32_t levelID, int index) {
     if (count <= 1) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_availableLevels.erase(levelID);
+        std::erase(m_allLevelIds, levelID);
+        m_allLevelIdsSnapshot = std::make_shared<const std::vector<int32_t>>(m_allLevelIds);
     }
     invalidateLookup(levelID);
 

@@ -27,6 +27,7 @@
 #include "HttpUrl.hpp"
 #include "BanVerdict.hpp"
 #include "SafeText.hpp"
+#include "Localization.hpp"
 #include "BoundedFileRead.hpp"
 #include "AtomicFileWrite.hpp"
 #include "../core/BanPolicy.hpp"
@@ -619,7 +620,10 @@ void HttpClient::performRequest(
 
     ExplicitHeaderFlags headerFlags;
     bool trustedHost = isTrustedBackendUrl(url);
-    if (trustedHost) req.followRedirects(false);
+    if (trustedHost) {
+        req.followRedirects(false);
+        req.version(web::HttpVersion::VERSION_2TLS);
+    }
 
     applyHeaderList(req, headers, &headerFlags, trustedHost);
 
@@ -737,6 +741,7 @@ void HttpClient::performBinaryRequestEx(
 
     bool trustedHost = isTrustedBackendUrl(url);
     req.followRedirects(false);
+    if (trustedHost) req.version(web::HttpVersion::VERSION_2TLS);
     ExplicitHeaderFlags headerFlags;
     applyHeaderList(req, headers, &headerFlags, trustedHost);
 
@@ -1537,6 +1542,7 @@ void HttpClient::removeExistsEntry(int levelId) {
 }
 
 void HttpClient::saveManifestToDisk() {
+    if (!m_manifestDiskReady.load(std::memory_order_acquire)) return;
     if (!paimon::settings::general::enableDiskCache()) return;
 
     // serialize under the lock; disk i/o stays off the main thread.
@@ -1584,50 +1590,84 @@ void HttpClient::saveManifestToDisk() {
 }
 
 void HttpClient::loadManifestFromDisk() {
-    if (!paimon::settings::general::enableDiskCache()) return;
-    auto path = paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "manifest_cache.json";
-
-    auto readRes = geode::utils::file::readString(paimon::paths::toSdkPath(path));
-    if (readRes.isErr()) return;
-
-    std::string json = readRes.unwrap();
-    if (json.empty()) return;
-
-    auto parseResult = matjson::parse(json);
-    if (!parseResult.isOk()) {
-        PaimonDebug::warn("[HttpClient] manifest_cache.json parse error");
+    if (!paimon::settings::general::enableDiskCache()) {
+        m_manifestDiskReady.store(true, std::memory_order_release);
         return;
     }
-    auto& root = parseResult.unwrap();
-    if (!root.isObject()) return;
+    auto path = paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "manifest_cache.json";
+    constexpr size_t maxEntries = MAX_MANIFEST_ENTRIES;
 
-    std::lock_guard<std::mutex> lock(m_manifestMutex);
-    int count = 0;
+    struct ParsedManifest {
+        std::string cdn;
+        std::unordered_map<int, ManifestEntry> entries;
+    };
 
-    if (root.contains("_cdnBaseUrl")) {
-        auto keyVal = root["_cdnBaseUrl"].asString();
-        if (keyVal.isOk()) {
-            auto candidate = keyVal.unwrap();
-            trimTrailingSlash(candidate);
-            if (!candidate.empty() && isSafeHttpsUrl(candidate)) {
-                m_cdnBaseURL = std::move(candidate);
+    auto parsedFromDisk = [path, maxEntries]() -> std::shared_ptr<ParsedManifest> {
+        auto readRes = geode::utils::file::readString(paimon::paths::toSdkPath(path));
+        if (readRes.isErr()) return nullptr;
+        std::string json = std::move(readRes).unwrap();
+        if (json.empty()) return nullptr;
+        auto parseResult = matjson::parse(json);
+        if (!parseResult.isOk()) {
+            PaimonDebug::warn("[HttpClient] manifest_cache.json parse error");
+            return nullptr;
+        }
+        auto root = std::move(parseResult).unwrap();
+        if (!root.isObject()) return nullptr;
+
+        auto parsed = std::make_shared<ParsedManifest>();
+        if (root.contains("_cdnBaseUrl")) {
+            auto keyVal = root["_cdnBaseUrl"].asString();
+            if (keyVal.isOk()) {
+                auto candidate = keyVal.unwrap();
+                trimTrailingSlash(candidate);
+                if (!candidate.empty() && isSafeHttpsUrl(candidate)) {
+                    parsed->cdn = std::move(candidate);
+                }
             }
         }
-    }
+        for (auto& [key, val] : root) {
+            ManifestEntry entry;
+            int levelId = 0;
+            if (!parseManifestEntry(key, val, levelId, entry, false)) continue;
+            parsed->entries.emplace(levelId, std::move(entry));
+            if (parsed->entries.size() > maxEntries) break;
+        }
+        return parsed;
+    };
 
-    for (auto& [key, val] : root) {
-        ManifestEntry entry;
-        int levelId = 0;
-        if (!parseManifestEntry(key, val, levelId, entry, false)) continue;
+    auto publish = [this, maxEntries](std::shared_ptr<ParsedManifest> parsed) {
+        int count = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_manifestMutex);
+            if (parsed) {
+                if (m_cdnBaseURL.empty() && !parsed->cdn.empty()) {
+                    m_cdnBaseURL = std::move(parsed->cdn);
+                }
+                // emplace keeps any entry a request already stored.
+                for (auto& [levelId, entry] : parsed->entries) {
+                    if (m_manifestCache.emplace(levelId, std::move(entry)).second) ++count;
+                }
+                while (m_manifestCache.size() > maxEntries) {
+                    m_manifestCache.erase(m_manifestCache.begin());
+                }
+            }
+        }
+        m_manifestDiskReady.store(true, std::memory_order_release);
+        if (count > 0) {
+            PaimonDebug::log("[HttpClient] Manifest loaded from disk: {} entries", count);
+        }
+    };
 
-        m_manifestCache[levelId] = std::move(entry);
-        count++;
-    }
-
-    PaimonDebug::log("[HttpClient] Manifest loaded from disk: {} entries", count);
-
-    while (m_manifestCache.size() > MAX_MANIFEST_ENTRIES) {
-        m_manifestCache.erase(m_manifestCache.begin());
+    if (!paimon::ThreadTracker::get().spawn([parsedFromDisk, publish]() {
+        geode::utils::thread::setName("PaimonManifestLoad");
+        auto parsed = parsedFromDisk();
+        geode::Loader::get()->queueInMainThread([publish, parsed = std::move(parsed)]() {
+            if (paimon::isRuntimeShuttingDown()) return;
+            publish(parsed);
+        });
+    })) {
+        publish(parsedFromDisk());
     }
 }
 
@@ -1886,7 +1926,7 @@ void HttpClient::reorderThumbnails(int levelId, std::vector<std::string> const& 
     std::string username = getSafeAccountUsername();
     int accountID = getSafeAccountID();
     if (username.empty() || accountID <= 0) {
-        callback(false, "Debes estar logueado para reordenar miniaturas.");
+        callback(false, paimon::loc::tx("Debes estar logueado para reordenar miniaturas.", "You must be logged in to reorder thumbnails."));
         return;
     }
 
@@ -1979,12 +2019,13 @@ void HttpClient::checkModeratorAccount(std::string const& username, int accountI
                         roles.authenticated = true;
                         roles.isAdmin = json["isAdmin"].asBool().unwrapOr(false);
                         roles.isModerator = roles.isAdmin || json["isModerator"].asBool().unwrapOr(false);
+                        roles.isDev = json["isDev"].asBool().unwrapOr(false);
                         roles.isVip = roles.isModerator || json["isVip"].asBool().unwrapOr(false);
                         roles.isHelper = json["isHelper"].asBool().unwrapOr(false);
                         roles.isIdea = json["isIdea"].asBool().unwrapOr(false);
                         roles.primaryRole = json["primaryRole"].asString().unwrapOr(
                             roles.isAdmin ? "admin" : roles.isModerator ? "moderator" :
-                            roles.isVip ? "vip" : roles.isHelper ? "helper" : roles.isIdea ? "idea" : "user");
+                            roles.isDev ? "dev" : roles.isVip ? "vip" : roles.isHelper ? "helper" : roles.isIdea ? "idea" : "user");
                         if (json.contains("permissions") && json["permissions"].isArray()) {
                             if (auto arr = json["permissions"].asArray(); arr.isOk()) {
                                 for (auto const& item : arr.unwrap()) {
@@ -2030,7 +2071,7 @@ void HttpClient::getBanList(BanListCallback callback) {
     // admin reads need the volatile, freshly verified moderator session;
     // raw gd fields are not proof of a role.
     if (!paimon::modauth::isVerified()) {
-        if (callback) callback(false, "Verifica tu cuenta de moderador antes de continuar.");
+        if (callback) callback(false, paimon::loc::tx("Verifica tu cuenta de moderador antes de continuar.", "Verify your moderator account before continuing."));
         return;
     }
     std::string const reqUser = paimon::modauth::verifiedUsername();
@@ -2039,7 +2080,7 @@ void HttpClient::getBanList(BanListCallback callback) {
     auto const modCode = activeModCode();
     if (!paimon::text::isSafeAccountName(reqUser) || reqAccountID <= 0 ||
         reqAccountID != getSafeAccountID() || (sessionToken.empty() && modCode.empty())) {
-        if (callback) callback(false, "La cuenta cambio. Verifica la sesion antes de continuar.");
+        if (callback) callback(false, paimon::loc::tx("La cuenta cambio. Verifica la sesion antes de continuar.", "Account changed. Verify your session before continuing."));
         return;
     }
 
@@ -2065,10 +2106,11 @@ void HttpClient::checkBanned(BanCheckCallback callback) {
         return;
     }
     auto attempts = std::make_shared<int>(0);
+    auto transportRetried = std::make_shared<bool>(false);
     auto sharedCb = std::make_shared<BanCheckCallback>(std::move(callback));
     auto tryOnce = std::make_shared<std::function<void()>>();
     std::weak_ptr<std::function<void()>> const weakRetry = tryOnce;
-    *tryOnce = [this, reqUser, reqAccountID, attempts, sharedCb, weakRetry]() {
+    *tryOnce = [this, reqUser, reqAccountID, attempts, transportRetried, sharedCb, weakRetry]() {
         if (paimon::isRuntimeShuttingDown()) return;
         auto retry = weakRetry.lock();
         if (!retry) return;
@@ -2094,6 +2136,16 @@ void HttpClient::checkBanned(BanCheckCallback callback) {
         auto req = web::WebRequest();
         req.timeout(asp::Duration::fromSecs(10));
         req.followRedirects(false);
+        if (*transportRetried) {
+            // Fallback after a stalled pooled socket or zstd decode failure:
+            // force a fresh HTTP/1.1 TCP connection without zstd encoding.
+            req.version(web::HttpVersion::VERSION_1_1);
+            req.header("Connection", "close");
+            req.header("Accept-Encoding", "gzip, deflate");
+        } else {
+            // Avoid HTTP/3 QUIC blackholes under Wine/NAT.
+            req.version(web::HttpVersion::VERSION_2TLS);
+        }
         req.header("X-API-Key", m_apiKey);
         req.header("Accept", "application/json");
         req.header("Cache-Control", "no-cache, no-store");
@@ -2102,7 +2154,7 @@ void HttpClient::checkBanned(BanCheckCallback callback) {
         if (auto const st = activeSessionToken(); !st.empty()) req.header("X-Session-Token", st);
         if (auto const vt = activeViewerToken(); !vt.empty()) req.header("X-Viewer-Token", vt);
         WebHelper::dispatch(std::move(req), "GET", url,
-            [reqUser, reqAccountID, nonce, attempts, sharedCb, retry](web::WebResponse res) {
+            [reqUser, reqAccountID, nonce, attempts, transportRetried, sharedCb, retry](web::WebResponse res) {
             if (paimon::isRuntimeShuttingDown()) return;
             if (getSafeAccountID() != reqAccountID || getSafeAccountUsername() != reqUser) {
                 if (*sharedCb) (*sharedCb)(false, false, "");
@@ -2115,7 +2167,15 @@ void HttpClient::checkBanned(BanCheckCallback callback) {
                 if (*sharedCb) (*sharedCb)(true, verdict->banned, verdict->reason);
                 return;
             }
-            bool const retryable = res.code() <= 0 || res.code() >= 500 || res.ok();
+            if (res.code() <= 0 && !*transportRetried) {
+                *transportRetried = true;
+                paimon::scheduleMainThreadDelay(0.5f, [retry]() { (*retry)(); });
+                return;
+            }
+            // timeouts already waited the full request. another attempt just
+            // stacks another hung request on Geode's web worker. BanGate polls
+            // again on its own.
+            bool const retryable = (res.code() >= 500 || res.ok()) && res.code() > 0;
             if (retryable && *attempts < kVerdictMaxAttempts - 1) {
                 float const delay = kBanCheckRetryDelays[(*attempts)++];
                 paimon::scheduleMainThreadDelay(delay, [retry]() { (*retry)(); });
@@ -2131,23 +2191,23 @@ void HttpClient::banUser(std::string const& username, std::string const& reason,
     // every moderation mutation needs a fresh volatile verification; a
     // persisted flag or raw gd username must never authorize a ban.
     if (!paimon::modauth::isVerified()) {
-        if (callback) callback(false, "Verifica tu cuenta de moderador antes de continuar.");
+        if (callback) callback(false, paimon::loc::tx("Verifica tu cuenta de moderador antes de continuar.", "Verify your moderator account before continuing."));
         return;
     }
     std::string const adminUser = paimon::modauth::verifiedUsername();
     int const accountID = paimon::modauth::verifiedAccountID();
     if (!paimon::text::isSafeAccountName(username) || !paimon::text::isSafeAccountName(adminUser) ||
         accountID <= 0 || accountID != getSafeAccountID() || (activeSessionToken().empty() && activeModCode().empty())) {
-        if (callback) callback(false, "La cuenta cambio. Verifica la sesion antes de continuar.");
+        if (callback) callback(false, paimon::loc::tx("La cuenta cambio. Verifica la sesion antes de continuar.", "Account changed. Verify your session before continuing."));
         return;
     }
     if (paimon::ban::sameAccountName(username, adminUser)) {
-        if (callback) callback(false, "No puedes banearte a ti mismo.");
+        if (callback) callback(false, paimon::loc::tx("No puedes banearte a ti mismo.", "You cannot ban yourself."));
         return;
     }
     std::string const cleanReason = paimon::text::sanitizeDisplayText(reason, 200);
     if (cleanReason.empty()) {
-        if (callback) callback(false, "Ingresa una razon valida.");
+        if (callback) callback(false, paimon::loc::tx("Ingresa una razon valida.", "Enter a valid reason."));
         return;
     }
 
@@ -2168,18 +2228,18 @@ void HttpClient::banUser(std::string const& username, std::string const& reason,
 
 void HttpClient::unbanUser(std::string const& username, BanUserCallback callback) {
     if (!paimon::modauth::isVerified()) {
-        if (callback) callback(false, "Verifica tu cuenta de moderador antes de continuar.");
+        if (callback) callback(false, paimon::loc::tx("Verifica tu cuenta de moderador antes de continuar.", "Verify your moderator account before continuing."));
         return;
     }
     std::string const adminUser = paimon::modauth::verifiedUsername();
     int const accountID = paimon::modauth::verifiedAccountID();
     if (!paimon::text::isSafeAccountName(username) || !paimon::text::isSafeAccountName(adminUser) ||
         accountID <= 0 || accountID != getSafeAccountID() || (activeSessionToken().empty() && activeModCode().empty())) {
-        if (callback) callback(false, "La cuenta cambio. Verifica la sesion antes de continuar.");
+        if (callback) callback(false, paimon::loc::tx("La cuenta cambio. Verifica la sesion antes de continuar.", "Account changed. Verify your session before continuing."));
         return;
     }
     if (paimon::ban::sameAccountName(username, adminUser)) {
-        if (callback) callback(false, "No puedes desbanearte a ti mismo.");
+        if (callback) callback(false, paimon::loc::tx("No puedes desbanearte a ti mismo.", "You cannot unban yourself."));
         return;
     }
 
@@ -2252,6 +2312,7 @@ void HttpClient::checkUserRoles(std::string const& username, int accountID, User
 
         flags.isMod    = json["isModerator"].asBool().unwrapOr(false);
         flags.isAdmin  = json["isAdmin"].asBool().unwrapOr(false);
+        flags.isDev    = json["isDev"].asBool().unwrapOr(false);
         flags.isVip    = json["isVip"].asBool().unwrapOr(false);
         flags.isHelper = json["isHelper"].asBool().unwrapOr(false);
         flags.isIdea   = json["isIdea"].asBool().unwrapOr(false);
@@ -2286,6 +2347,7 @@ void HttpClient::getRoleDirectory(RoleDirectoryCallback callback) {
         };
         readList("admin", directory.admin);
         readList("mod", directory.mod);
+        readList("dev", directory.dev);
         readList("vip", directory.vip);
         readList("helper", directory.helper);
         readList("idea", directory.idea);
@@ -2695,6 +2757,7 @@ void HttpClient::invalidateCacheForMutationEndpoint(std::string const& endpoint)
         return;
     }
     if (endpoint.find("/api/mods") != std::string::npos) invalidateCachePrefix("/api/mods");
+    if (endpoint.find("/api/compat-mods") != std::string::npos) invalidateCachePrefix("/api/compat-mods");
     if (endpoint.find("/api/ideas") != std::string::npos) invalidateCachePrefix("/api/ideas");
     if (endpoint.find("/api/community") != std::string::npos || endpoint.find("/community/") != std::string::npos) {
         invalidateCachePrefix("/api/community");
@@ -2947,12 +3010,13 @@ void HttpClient::fetchInit(std::string const& username, int accountID, std::vect
                 roles.authenticated = true;
                 roles.isAdmin = result.isAdmin;
                 roles.isModerator = result.isModerator;
+                roles.isDev = mod["isDev"].asBool().unwrapOr(false);
                 roles.isVip = result.isVip || result.isModerator;
                 roles.isHelper = mod["isHelper"].asBool().unwrapOr(false);
                 roles.isIdea = mod["isIdea"].asBool().unwrapOr(false);
                 roles.primaryRole = mod["primaryRole"].asString().unwrapOr(
                     roles.isAdmin ? "admin" : roles.isModerator ? "moderator" :
-                    roles.isVip ? "vip" : roles.isHelper ? "helper" : roles.isIdea ? "idea" : "user");
+                    roles.isDev ? "dev" : roles.isVip ? "vip" : roles.isHelper ? "helper" : roles.isIdea ? "idea" : "user");
                 if (mod.contains("permissions") && mod["permissions"].isArray()) {
                     if (auto arr = mod["permissions"].asArray(); arr.isOk()) {
                         for (auto const& item : arr.unwrap()) {
@@ -3193,7 +3257,7 @@ void HttpClient::postWithAuth(std::string const& endpoint, std::string const& da
     if (moderationAction) {
         auto parsed = matjson::parse(data);
         if ((sessionToken.empty() && modCode.empty()) || !parsed.isOk() || !parsed.unwrap().isObject()) {
-            callback(false, "Inicia sesion y verifica tus permisos antes de continuar.");
+            callback(false, paimon::loc::tx("Inicia sesion y verifica tus permisos antes de continuar.", "Log in and verify your permissions before continuing."));
             return;
         }
         auto const& body = parsed.unwrap();
@@ -3206,7 +3270,7 @@ void HttpClient::postWithAuth(std::string const& endpoint, std::string const& da
         if (!account || !game || account->m_accountID <= 0 ||
             body["accountID"].asInt().unwrapOr(0) != account->m_accountID ||
             geode::utils::string::toLower(actor) != geode::utils::string::toLower(game->m_playerName)) {
-            callback(false, "La cuenta cambio. Verifica la sesion antes de continuar.");
+            callback(false, paimon::loc::tx("La cuenta cambio. Verifica la sesion antes de continuar.", "Account changed. Verify your session before continuing."));
             return;
         }
     }

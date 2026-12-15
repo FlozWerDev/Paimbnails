@@ -8,7 +8,9 @@
 #include "CollabVoice.hpp"
 
 #include "../cursor/services/CursorManager.hpp"
+#include "../achievements/services/AchievementService.hpp"
 #include "../../utils/AccountVerifier.hpp"
+#include "../../utils/Localization.hpp"
 
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/GameLevelManager.hpp>
@@ -36,6 +38,8 @@ using namespace geode::prelude;
 namespace paimon::collab {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr size_t kRemoteApplyMaxPerTick = 1000;
 constexpr auto kRemoteApplyBudget = std::chrono::milliseconds(4);
@@ -278,7 +282,8 @@ CollabManager::~CollabManager() {
 void CollabManager::connect(std::string const& roomCode, std::string const& username, ConnectMode mode, GJGameLevel* hostLevel) {
     if (mode == ConnectMode::Join && m_isHost && m_state == ConnState::Connected && m_roomCode == roomCode) {
         log::info("[Collab] already hosting room={}, reopening host editor instead of self-join", roomCode);
-        setStatus("Ya eres el host de esta sala. Volviendo a tu editor...");
+        setStatus(tx("Ya eres el host de esta sala. Volviendo a tu editor...",
+                     "You are already the host of this room. Returning to your editor..."));
         openHostEditor();
         return;
     }
@@ -400,7 +405,8 @@ void CollabManager::connect(std::string const& roomCode, std::string const& user
     );
 
     m_state = ConnState::Connecting;
-    setStatus("Conectando... (puede tardar si el servidor estaba dormido)", StatusKind::Syncing);
+    setStatus(tx("Conectando... (puede tardar si el servidor estaba dormido)",
+                 "Connecting... (may take a moment if server was asleep)"), StatusKind::Syncing);
     log::info("[Collab] connect room={} mode={} host={}", m_roomCode,
               mode == ConnectMode::Create ? "create" : "join", m_hostLevel != nullptr);
     m_net.start(base, m_roomCode, m_username, localPeerAppearance(), mode);
@@ -433,7 +439,7 @@ void CollabManager::disconnect() {
     m_typingPeers.clear();
     m_lastSelectedObjects.clear();
     if (wasActive) {
-        m_status = "Collab apagado";
+        m_status = tx("Collab apagado", "Collab disconnected");
         m_statusKind = StatusKind::Idle;
     }
 }
@@ -464,7 +470,7 @@ void CollabManager::closeRoom() {
     m_stats = {};
     m_typingPeers.clear();
     m_lastSelectedObjects.clear();
-    m_status = "Sala cerrada";
+    m_status = tx("Sala cerrada", "Room closed");
     m_statusKind = StatusKind::Idle;
     log::info("[Collab] {}", m_status);
 }
@@ -530,7 +536,8 @@ void CollabManager::clearEditor(LevelEditorLayer* editor) {
     if (connected() && m_isHost) {
         resetEditorState();
         m_needsResyncOnEntry = true;
-        setStatus(fmt::format("Sala '{}' activa (fuera del editor)", m_roomCode));
+        setStatus(fmt::format(fmt::runtime(tx("Sala '{}' activa (fuera del editor)",
+                                              "Room '{}' active (outside editor)")), m_roomCode));
     } else {
         disconnect();
     }
@@ -710,6 +717,9 @@ namespace paimon::collab {
 
 void CollabManager::onState(ConnState st, std::string const& message) {
     m_state = st;
+    if (st != ConnState::Connected) {
+        CollabVoice::get().stopAll();
+    }
     StatusKind kind = st == ConnState::Connecting ? StatusKind::Syncing
                     : st == ConnState::Disconnected ? StatusKind::Idle
                     : StatusKind::Info;
@@ -718,6 +728,10 @@ void CollabManager::onState(ConnState st, std::string const& message) {
     if (st == ConnState::Disconnected) {
         m_clientId = 0;
         m_isHost = false;
+    } else if (st == ConnState::Connected) {
+        paimon::achievements::AchievementService::get().claimEventAchievement(
+            "collab_editor_session", "session_connected", m_isHost ? "host" : "guest", false
+        );
     }
 }
 
@@ -905,8 +919,10 @@ void CollabManager::tick(float dt) {
         }
 
         if (m_wasPlaytesting && !playtesting && isViewOnly() && connected()) {
-            pushChatMessage({0, "", "Modo solo lectura: cambios locales descartados"});
-            setStatus("Solo lectura - resincronizando el nivel del host...", StatusKind::Syncing);
+            pushChatMessage({0, "", tx("Modo solo lectura: cambios locales descartados",
+                                       "View-only mode: local changes discarded")});
+            setStatus(tx("Solo lectura - resincronizando el nivel del host...",
+                         "View-only - resyncing host level..."), StatusKind::Syncing);
             beginResync();
         }
         m_wasPlaytesting = playtesting;
@@ -1013,23 +1029,28 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
         m_rttTimer = kRttProbeInterval; // trigger immediate telemetry probe
         recordRecentRoom(m_roomCode);
         if (m_isHost) {
-            setStatus(fmt::format("En sala '{}' como host #{}", m_roomCode, m_clientId), StatusKind::Info);
+            setStatus(fmt::format(fmt::runtime(tx("En sala '{}' como host #{}",
+                                                  "In room '{}' as host #{}")), m_roomCode, m_clientId), StatusKind::Info);
         } else if (m_permissions.viewOnly) {
-            setStatus(fmt::format("En sala '{}' en solo lectura #{}", m_roomCode, m_clientId), StatusKind::Warning);
+            setStatus(fmt::format(fmt::runtime(tx("En sala '{}' en solo lectura #{}",
+                                                  "In room '{}' as view-only #{}")), m_roomCode, m_clientId), StatusKind::Warning);
         } else {
-            setStatus(fmt::format("En sala '{}' como editor #{}", m_roomCode, m_clientId), StatusKind::Info);
+            setStatus(fmt::format(fmt::runtime(tx("En sala '{}' como editor #{}",
+                                                  "In room '{}' as editor #{}")), m_roomCode, m_clientId), StatusKind::Info);
         }
         if (m_recovering) {
             m_recovering = false;
             m_recoverAttempts = 0;
-            pushChatMessage({0, "", "Conexion restablecida"});
+            pushChatMessage({0, "", tx("Conexion restablecida", "Connection restored")});
         } else {
-            pushChatMessage({0, "", fmt::format("Conectado a la sala {}", m_roomCode)});
+            pushChatMessage({0, "", fmt::format(fmt::runtime(tx("Conectado a la sala {}", "Connected to room {}")), m_roomCode)});
             if (!m_isHost && m_permissions.viewOnly) {
-                pushChatMessage({0, "", "Sala en solo lectura: tus edits no se comparten"});
+                pushChatMessage({0, "", tx("Sala en solo lectura: tus edits no se comparten",
+                                           "Room is view-only: your edits are not shared")});
             }
             if (!m_isHost && m_permissions.strictLayers) {
-                pushChatMessage({0, "", "Layers exclusivas: cada editor reclama la layer al editar"});
+                pushChatMessage({0, "", tx("Layers exclusivas: cada editor reclama la layer al editar",
+                                           "Exclusive layers: each editor claims a layer when editing")});
             }
         }
         m_recoverAttempts = 0;
@@ -1083,7 +1104,7 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
         if (idx >= cnt - 1) {
             m_snapshotComplete = true;
             if (!m_isHost && m_snapshotReceived > 0) {
-                setStatus(fmt::format("Nivel recibido: {} objetos", m_snapshotReceived), StatusKind::Info);
+                setStatus(fmt::format(fmt::runtime(tx("Nivel recibido: {} objetos", "Level received: {} objects")), m_snapshotReceived), StatusKind::Info);
             }
             if (m_isHost && m_snapshotReceived == 0 && !m_seeded) {
                 m_seeded = true;
@@ -1253,21 +1274,27 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
         bool nowViewOnly = isViewOnly();
         if (nowViewOnly != wasViewOnly) {
             if (nowViewOnly) {
-                pushChatMessage({0, "", "El host te puso en solo lectura. Tus edits no se comparten."});
-                setStatus("Modo solo lectura (view only)", StatusKind::Warning);
+                pushChatMessage({0, "", tx("El host te puso en solo lectura. Tus edits no se comparten.",
+                                           "The host set you to view-only. Your edits are not shared.")});
+                setStatus(tx("Modo solo lectura (view only)", "View-only mode"), StatusKind::Warning);
                 auto popup = PopupManager::get().alert(
                     "Collab Editor",
-                    "Estas en <cy>solo lectura</c>. Puedes editar en local pero no se comparte. "
-                    "Al salir del playtest se descartan tus cambios locales."
+                    tx("Estas en <cy>solo lectura</c>. Puedes editar en local pero no se comparte. "
+                       "Al salir del playtest se descartan tus cambios locales.",
+                       "You are in <cy>view-only mode</c>. You can edit locally, but changes are not shared. "
+                       "Local changes are discarded after exiting playtest.")
                 );
                 popup.setPriority(true);
                 popup.showQueue();
             } else {
-                pushChatMessage({0, "", "El host te dio modo editor. Tus edits se comparten."});
-                setStatus(fmt::format("En sala '{}' como editor #{}", m_roomCode, m_clientId));
+                pushChatMessage({0, "", tx("El host te dio modo editor. Tus edits se comparten.",
+                                           "The host granted editor mode. Your edits are shared.")});
+                setStatus(fmt::format(fmt::runtime(tx("En sala '{}' como editor #{}",
+                                                      "In room '{}' as editor #{}")), m_roomCode, m_clientId));
                 auto popup = PopupManager::get().alert(
                     "Collab Editor",
-                    "Estas en <cg>modo editor</c>. Todos tus cambios se comparten con la sala."
+                    tx("Estas en <cg>modo editor</c>. Todos tus cambios se comparten con la sala.",
+                       "You are in <cg>editor mode</c>. All your changes are shared with the room.")
                 );
                 popup.setPriority(true);
                 popup.showQueue();
@@ -1277,7 +1304,7 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
     }
 
     if (t == "kicked") {
-        teardownAndNotify("El host te expulso de la sala.");
+        teardownAndNotify(tx("El host te expulso de la sala.", "The host kicked you from the room."));
         return;
     }
 
@@ -1294,7 +1321,8 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
         if (code == "not_joined") {
             if (m_state == ConnState::Disconnected) return;
             if (tryRecoverSession()) return;
-            teardownAndNotify("Se perdio la conexion con la sala y no se pudo recuperar. Vuelve a conectar.");
+            teardownAndNotify(tx("Se perdio la conexion con la sala y no se pudo recuperar. Vuelve a conectar.",
+                                 "Lost connection to the room and could not recover. Reconnect."));
             return;
         }
 
@@ -1312,8 +1340,8 @@ void CollabManager::handleMessage(matjson::Value const& msg) {
     if (t == "room_closed") {
         std::string reason = msg["reason"].asString().unwrapOr("");
         std::string text = (reason == "host_closed")
-            ? "El host cerro la sala."
-            : "El host se fue, la sala se cerro.";
+            ? tx("El host cerro la sala.", "The host closed the room.")
+            : tx("El host se fue, la sala se cerro.", "The host left; the room was closed.");
         teardownAndNotify(text);
         return;
     }
@@ -1340,6 +1368,14 @@ void CollabManager::queueRemote(ApplyObj op) {
             if (!current.kind.empty() && order <= remoteOrderKey(current.version, current.origin)) return;
             current.kind.clear(); // tombstone older slot; push newest at tail
         }
+    }
+    constexpr size_t kMaxQueuedRemoteOps = 4096;
+    if (m_applyQueue.size() >= kMaxQueuedRemoteOps && queued == m_queuedRemoteByGid.end()) {
+        static size_t droppedQueue = 0;
+        if ((++droppedQueue % 64) == 1) {
+            log::warn("[Collab] remote apply queue full ({} entries); dropping gid={}", m_applyQueue.size(), op.gid);
+        }
+        return;
     }
     uint64_t newIdx = m_applyBaseIdx + m_applyQueue.size();
     m_queuedRemoteByGid[op.gid] = newIdx;
@@ -1383,12 +1419,12 @@ void CollabManager::handlePeerList(matjson::Value const& peersJson) {
     if (!m_peers.empty()) {
         for (auto const& [id, info] : next) {
             if (id != m_clientId && !m_peers.count(id)) {
-                pushChatMessage({0, "", fmt::format("{} se unio a la sala", info.username)});
+                pushChatMessage({0, "", fmt::format(fmt::runtime(tx("{} se unio a la sala", "{} joined the room")), info.username)});
             }
         }
         for (auto const& [id, info] : m_peers) {
             if (id != m_clientId && !next.count(id)) {
-                pushChatMessage({0, "", fmt::format("{} salio de la sala", info.username)});
+                pushChatMessage({0, "", fmt::format(fmt::runtime(tx("{} salio de la sala", "{} left the room")), info.username)});
                 CollabVoice::get().dropPeer(id);
                 clearPeerSelection(id);
                 clearPeerCamera(id);
@@ -1478,11 +1514,11 @@ void CollabManager::setPresenceVisible(bool visible) {
 
 void CollabManager::inviteUser(int accountId, InviteCb cb) {
     if (!connected() || !m_isHost) {
-        if (cb) cb(false, false, "Solo el host puede invitar");
+        if (cb) cb(false, false, tx("Solo el host puede invitar", "Only the host can invite"));
         return;
     }
     if (accountId <= 0) {
-        if (cb) cb(false, false, "Cuenta invalida");
+        if (cb) cb(false, false, tx("Cuenta invalida", "Invalid account"));
         return;
     }
     m_net.sendInvite(accountId, m_username, std::move(cb));
@@ -1519,8 +1555,8 @@ bool CollabManager::tryRecoverSession() {
     log::info("[Collab] session lost, recovery attempt {} as {} room={}",
               m_recoverAttempts, asHost ? "host" : "peer", m_roomCode);
     m_net.restart(asHost ? ConnectMode::Create : ConnectMode::Join);
-    setStatus(asHost ? "Se perdio la sesion; recreando tu sala..."
-                     : "Se perdio la sesion; reconectando a la sala...", StatusKind::Syncing);
+    setStatus(asHost ? tx("Se perdio la sesion; recreando tu sala...", "Session lost; recreating your room...")
+                     : tx("Se perdio la sesion; reconectando a la sala...", "Session lost; reconnecting to room..."), StatusKind::Syncing);
     return true;
 }
 
@@ -1771,7 +1807,7 @@ void CollabManager::pumpOutbox() {
     m_opTokens -= static_cast<float>(m_inflight.size());
 
     if (m_syncTotal > 800) {
-        setStatus(fmt::format("Sincronizando objetos... faltan {}", m_outbox.size() + m_inflight.size()), StatusKind::Syncing);
+        setStatus(fmt::format(fmt::runtime(tx("Sincronizando objetos... faltan {}", "Syncing objects... {} left")), m_outbox.size() + m_inflight.size()), StatusKind::Syncing);
     }
     sendInflightChunk();
 }
@@ -1807,7 +1843,7 @@ void CollabManager::onOpsAck(bool ok, int status) {
         m_sendFailures = 0;
         if (m_outbox.empty()) {
             if (m_syncTotal > 800) {
-                setStatus(fmt::format("Sincronizacion completa ({} objetos)", m_syncTotal), StatusKind::Info);
+                setStatus(fmt::format(fmt::runtime(tx("Sincronizacion completa ({} objetos)", "Sync complete ({} objects)")), m_syncTotal), StatusKind::Info);
             }
             m_syncTotal = 0;
         } else {
@@ -1819,7 +1855,7 @@ void CollabManager::onOpsAck(bool ok, int status) {
     if (status == 409) {
         log::warn("[Collab] /api/ops devolvio 409 (not_joined); iniciando recuperacion");
         if (!tryRecoverSession()) {
-            teardownAndNotify("Se perdio la sesion con la sala. Vuelve a conectar.");
+            teardownAndNotify(tx("Se perdio la sesion con la sala. Vuelve a conectar.", "Lost session with the room. Reconnect."));
         }
         return;
     }
@@ -1883,10 +1919,10 @@ void CollabManager::openJoinerEditor() {
             log::error("[Collab] openJoinerEditor failed (glm={} level={} scene=null)",
                        (void*)glm, (void*)level);
             mgr.m_joinerEditorOpened = false;
-            mgr.setStatus("No se pudo abrir el editor. Reintenta conectar.");
+            mgr.setStatus(tx("No se pudo abrir el editor. Reintenta conectar.", "Could not open editor. Try reconnecting."));
             auto popup = PopupManager::get().alert(
                 "Collab Editor",
-                "No se pudo abrir el editor de la sala. Vuelve a intentarlo."
+                tx("No se pudo abrir el editor de la sala. Vuelve a intentarlo.", "Could not open room editor. Try again.")
             );
             popup.setPriority(true);
             popup.showQueue();
@@ -1907,7 +1943,8 @@ void CollabManager::openHostEditor() {
     if (!m_isHost || LevelEditorLayer::get()) return;
     if (!m_hostLevel) {
         log::warn("[Collab] openHostEditor: no host level to open");
-        setStatus(fmt::format("Sala '{}' creada. Abre un nivel para editar.", m_roomCode));
+        setStatus(fmt::format(fmt::runtime(tx("Sala '{}' creada. Abre un nivel para editar.",
+                                              "Room '{}' created. Open a level to edit.")), m_roomCode));
         return;
     }
 
@@ -2119,7 +2156,8 @@ size_t CollabManager::seedFromEditor() {
     size_t remaining = total > m_seedCursor ? total - m_seedCursor : 0;
     if (added > 0 || serializeDone) {
         setStatus(fmt::format(
-            "Subiendo nivel a la sala... {}/{} (faltan {})",
+            fmt::runtime(tx("Subiendo nivel a la sala... {}/{} (faltan {})",
+                            "Uploading level to room... {}/{} ({} left)")),
             m_seedUploaded + m_seedChunk.size(),
             m_seedTotal,
             remaining
@@ -2183,7 +2221,8 @@ void CollabManager::onSeedAck(bool ok, int status, int accepted, int roomTotal, 
             return;
         }
         log::warn("[Collab] seed chunk agoto reintentos HTTP {}; resincronizando desde cero", status);
-        setStatus("Error subiendo el nivel; resincronizando desde el principio...", StatusKind::Syncing);
+        setStatus(tx("Error subiendo el nivel; resincronizando desde el principio...",
+                     "Error uploading level; resyncing from the start..."), StatusKind::Syncing);
         beginResync();
         return;
     }
@@ -2196,14 +2235,16 @@ void CollabManager::onSeedAck(bool ok, int status, int accepted, int roomTotal, 
     if (wasFinal) {
         m_seeding = false;
         m_seedCursor = 0;
-        setStatus(fmt::format("Nivel cargado en la sala ({} objetos)", roomTotal > 0 ? roomTotal : static_cast<int>(m_seedUploaded)), StatusKind::Info);
+        setStatus(fmt::format(
+            fmt::runtime(tx("Nivel cargado en la sala ({} objetos)", "Level loaded in room ({} objects)")),
+            roomTotal > 0 ? roomTotal : static_cast<int>(m_seedUploaded)), StatusKind::Info);
         log::info("[Collab] seed completo: roomTotal={} localMaps={}", roomTotal, m_objects.size());
         sendLevelSettings(true);
         return;
     }
 
     setStatus(fmt::format(
-        "Subiendo nivel a la sala... {}/{}",
+        fmt::runtime(tx("Subiendo nivel a la sala... {}/{}", "Uploading level to room... {}/{}")),
         m_seedUploaded,
         m_seedTotal > 0 ? m_seedTotal : m_seedUploaded
     ), StatusKind::Syncing);
@@ -2718,7 +2759,7 @@ void CollabManager::onReconcileBucketsResult(bool ok, int status, matjson::Value
         if (status == 409) {
             tryRecoverSession();
         } else {
-            setStatus("Desync detectado; resincronizando...", StatusKind::Syncing);
+            setStatus(tx("Desync detectado; resincronizando...", "Desync detected; resyncing..."), StatusKind::Syncing);
             beginResync();
         }
         return;
@@ -2727,7 +2768,7 @@ void CollabManager::onReconcileBucketsResult(bool ok, int status, matjson::Value
     if (body.contains("inSync") && body["inSync"].asBool().unwrapOr(false)) return;
     if (body.contains("fullResync") && body["fullResync"].asBool().unwrapOr(false)) {
         log::info("[Collab] bucket reconcile solicita resync completo");
-        setStatus("Desync detectado; resincronizando...", StatusKind::Syncing);
+        setStatus(tx("Desync detectado; resincronizando...", "Desync detected; resyncing..."), StatusKind::Syncing);
         beginResync();
         return;
     }
@@ -2900,6 +2941,17 @@ void CollabManager::supersedePendingLocal(std::string const& gid, uint64_t remot
 void CollabManager::applyRemoteAddBatch(std::vector<ApplyObj> const& batch) {
     if (batch.empty() || !m_editor) return;
 
+    auto singleObjectSave = [](std::string const& save) {
+        auto semi = save.find(';');
+        return semi == std::string::npos || save.find_first_not_of(';', semi) == std::string::npos;
+    };
+    for (auto const& op : batch) {
+        if (!singleObjectSave(op.save)) {
+            for (auto const& item : batch) applyRemoteAdd(item);
+            return;
+        }
+    }
+
     std::string joined;
     size_t totalBytes = batch.size();
     for (auto const& op : batch) totalBytes += op.save.size();
@@ -2958,13 +3010,19 @@ void CollabManager::applyRemoteAdd(ApplyObj const& op) {
     {
         TrackerGuard guard(m_applyingRemote);
         CCArray* created = m_editor->createObjectsFromString(std::string(op.save), true, true);
-        if (created && created->count() > 0) {
-            if (auto* obj = typeinfo_cast<GameObject*>(created->objectAtIndex(created->count() - 1))) {
+        if (created && created->count() == 1) {
+            if (auto* obj = typeinfo_cast<GameObject*>(created->objectAtIndex(0))) {
                 mapObject(op.gid, obj, op.version, op.origin,
                           objectSyncHash(op.gid, op.version, op.save), 0, false);
                 mapped = obj;
             }
             m_editor->updateObjectColors(created);
+        } else if (created) {
+            for (auto* item : CCArrayExt<CCObject*>(created)) {
+                if (auto* obj = typeinfo_cast<GameObject*>(item)) {
+                    if (obj->getParent()) m_editor->removeObject(obj, true);
+                }
+            }
         }
     }
 
@@ -2997,13 +3055,19 @@ void CollabManager::applyRemoteUpdate(ApplyObj const& op) {
         }
         if (existing) unmapGid(op.gid);
         CCArray* created = m_editor->createObjectsFromString(std::string(op.save), true, true);
-        if (created && created->count() > 0) {
-            if (auto* obj = typeinfo_cast<GameObject*>(created->objectAtIndex(created->count() - 1))) {
+        if (created && created->count() == 1) {
+            if (auto* obj = typeinfo_cast<GameObject*>(created->objectAtIndex(0))) {
                 mapObject(op.gid, obj, op.version, op.origin,
                           objectSyncHash(op.gid, op.version, op.save), 0, false);
                 mapped = obj;
             }
             m_editor->updateObjectColors(created);
+        } else if (created) {
+            for (auto* item : CCArrayExt<CCObject*>(created)) {
+                if (auto* obj = typeinfo_cast<GameObject*>(item)) {
+                    if (obj->getParent()) m_editor->removeObject(obj, true);
+                }
+            }
         }
     }
 
@@ -3155,7 +3219,8 @@ void CollabManager::kickPeer(int targetClientId) {
         {"target", static_cast<int64_t>(targetClientId)},
     }));
     auto name = peerName(targetClientId);
-    pushChatMessage({0, "", fmt::format("Expulsaste a {}", name.empty() ? fmt::format("#{}", targetClientId) : name)});
+    pushChatMessage({0, "", fmt::format(fmt::runtime(tx("Expulsaste a {}", "You kicked {}")),
+                                        name.empty() ? fmt::format("#{}", targetClientId) : name)});
 }
 
 bool CollabManager::clientCanOpenSong() const {
@@ -3387,13 +3452,13 @@ void CollabManager::sendPing(float x, float y) {
     }));
     PeerPing local;
     local.clientId = m_clientId;
-    local.name = m_username.empty() ? "Tu" : m_username;
+    local.name = m_username.empty() ? std::string(tx("Tu", "You")) : m_username;
     local.x = x;
     local.y = y;
     local.age = 0.f;
     m_peerPings.push_back(local);
     if (m_overlay) m_overlay->onPeerPing(local.clientId, local.name, x, y);
-    pushChatMessage({0, "", fmt::format("Ping en ({:.0f}, {:.0f})", x, y), true, x, y});
+    pushChatMessage({0, "", fmt::format(fmt::runtime(tx("Ping en ({:.0f}, {:.0f})", "Ping at ({:.0f}, {:.0f})")), x, y), true, x, y});
     recordHeat(x, y, 1.4f);
 }
 
@@ -3409,7 +3474,7 @@ void CollabManager::handlePeerPing(matjson::Value const& msg) {
     if (m_peerPings.size() >= 24) m_peerPings.erase(m_peerPings.begin());
     m_peerPings.push_back(p);
     if (m_overlay) m_overlay->onPeerPing(p.clientId, p.name, p.x, p.y);
-    pushChatMessage({0, "", fmt::format("{}: mira aqui ({:.0f}, {:.0f})", p.name, p.x, p.y), true, p.x, p.y});
+    pushChatMessage({0, "", fmt::format(fmt::runtime(tx("{}: mira aqui ({:.0f}, {:.0f})", "{}: look here ({:.0f}, {:.0f})")), p.name, p.x, p.y), true, p.x, p.y});
     recordHeat(p.x, p.y, 1.2f);
 }
 
@@ -3454,7 +3519,8 @@ std::string CollabManager::cycleFollowPeer() {
     }
     m_followClientId = next;
     auto name = peerName(next);
-    setStatus(fmt::format("Siguiendo a {}", name.empty() ? fmt::format("#{}", next) : name), StatusKind::LiveFollow);
+    setStatus(fmt::format(fmt::runtime(tx("Siguiendo a {}", "Following {}")),
+                          name.empty() ? fmt::format("#{}", next) : name), StatusKind::LiveFollow);
     return name;
 }
 
@@ -3466,7 +3532,8 @@ void CollabManager::followPeer(int clientId) {
     if (!m_peers.count(clientId)) return;
     m_followClientId = clientId;
     auto name = peerName(clientId);
-    setStatus(fmt::format("Siguiendo a {}", name.empty() ? fmt::format("#{}", clientId) : name), StatusKind::LiveFollow);
+    setStatus(fmt::format(fmt::runtime(tx("Siguiendo a {}", "Following {}")),
+                          name.empty() ? fmt::format("#{}", clientId) : name), StatusKind::LiveFollow);
 }
 
 void CollabManager::jumpToPosition(float x, float y) {
@@ -3508,7 +3575,7 @@ void CollabManager::releaseLayers(int layer) {
 
 void CollabManager::manualResync() {
     if (!connected() || !m_editor) return;
-    setStatus("Resincronizando sala...", StatusKind::Syncing);
+    setStatus(tx("Resincronizando sala...", "Resyncing room..."), StatusKind::Syncing);
     beginResync();
 }
 
@@ -3516,7 +3583,7 @@ void CollabManager::clearFollow() {
     if (m_followClientId == 0) return;
     m_followClientId = 0;
     if (connected()) {
-        setStatus(fmt::format("En sala '{}' #{}", m_roomCode, m_clientId),
+        setStatus(fmt::format(fmt::runtime(tx("En sala '{}' #{}", "In room '{}' #{}")), m_roomCode, m_clientId),
                   isViewOnly() ? StatusKind::Warning : StatusKind::Info);
     }
 }
@@ -3763,8 +3830,9 @@ void CollabManager::handleLevelSettings(matjson::Value const& msg) {
     int from = static_cast<int>(msg["from"].asInt().unwrapOr(0));
     if (from > 0 && from == m_clientId) return;
     if (from > 0) {
-        auto host = m_peers.find(from);
-        if (host == m_peers.end() || !host->second.isHost) return;
+        // server enforces allowLevelSettings/allowColors/allowSong; live changes
+        // from authorised peers are relayed with their own clientId.
+        if (m_peers.find(from) == m_peers.end()) return;
     }
     if (!m_editor) {
         m_pendingLevelMeta = msg;

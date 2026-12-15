@@ -7,8 +7,11 @@
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
 
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../utils/MainThread.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../editor-suite/EditorAssets.hpp"
 #include "../../editor-suite/EditorHelpers.hpp"
 #include "../../menu-music/services/MenuMusicLibrary.hpp"
@@ -46,6 +49,17 @@ void openMusicMenu() {
     }
 }
 
+// songStateChanged walks every music delegate. an EditorUI kept alive by that
+// list after the editor closes still has m_editorLayer set, and vanilla
+// updatePlaybackBtn reads it with no null check (LevelEditorLayer+0x89c).
+bool editorUiIsCurrent(EditorUI* ui) {
+    if (!ui) return false;
+    auto* live = LevelEditorLayer::get();
+    return live && live->isRunning() && live->getParent() &&
+        ui->m_editorLayer == live && live->m_editorUI == ui &&
+        paimon::isDirectChildOf(live, ui);
+}
+
 } // namespace
 
 class $modify(PaimonEditorMusicLayer, LevelEditorLayer) {
@@ -74,14 +88,18 @@ class $modify(PaimonEditorMusicLayer, LevelEditorLayer) {
     // Asymmetric on purpose: suspend before the engine takes the channel, resume after it gives it back.
     $override
     void onPlaytest() {
-        paimon::editormusic::EditorMusicPlayer::get().suspend();
+        if (!paimon::isRuntimeShuttingDown()) {
+            paimon::editormusic::EditorMusicPlayer::get().suspend();
+        }
         LevelEditorLayer::onPlaytest();
     }
 
     $override
     void onStopPlaytest() {
         LevelEditorLayer::onStopPlaytest();
-        paimon::editormusic::syncEditorMusicSuspend(this);
+        if (!paimon::isRuntimeShuttingDown()) {
+            paimon::editormusic::syncEditorMusicSuspend(this);
+        }
     }
 };
 
@@ -117,18 +135,40 @@ class $modify(PaimonEditorMusicUI, EditorUI) {
 
     $override
     void onPlayback(CCObject* sender) {
+        if (paimon::isRuntimeShuttingDown() || !editorUiIsCurrent(this)) return;
         // Suspend before vanilla playback starts the level track so they never overlap.
         if (!paimon::editormusic::isEditorVanillaAudioActive(m_editorLayer)) {
             paimon::editormusic::EditorMusicPlayer::get().suspend();
         }
         EditorUI::onPlayback(sender);
-        paimon::editormusic::syncEditorMusicSuspend(m_editorLayer);
+        if (editorUiIsCurrent(this)) {
+            paimon::editormusic::syncEditorMusicSuspend(m_editorLayer);
+        }
     }
 
     $override
     void updatePlaybackBtn() {
+        if (paimon::isRuntimeShuttingDown()) return;
+        if (!paimon::isMainThread()) {
+            // FMOD channel-end callbacks can reach MusicDownloadManager::songStateChanged
+            // -> EditorUI::updatePlaybackBtn from the FMOD audio thread. Never touch
+            // Cocos2d nodes or EditorMusicPlayer off the main thread.
+            Loader::get()->queueInMainThread([] {
+                if (paimon::isRuntimeShuttingDown()) return;
+                auto* live = LevelEditorLayer::get();
+                if (!live || !editorUiIsCurrent(live->m_editorUI) || !live->m_editorUI->m_playbackBtn) return;
+                live->m_editorUI->updatePlaybackBtn();
+            });
+            return;
+        }
+        // FMOD channel stop during PlayLayer::resetLevelFromStart notifies this
+        // while the stored editor is already gone. vanilla then reads
+        // [m_editorLayer+0x89c] and access-violates.
+        if (!editorUiIsCurrent(this) || !m_playbackBtn) return;
         EditorUI::updatePlaybackBtn();
-        paimon::editormusic::syncEditorMusicSuspend(m_editorLayer);
+        if (editorUiIsCurrent(this)) {
+            paimon::editormusic::syncEditorMusicSuspend(m_editorLayer);
+        }
     }
 
     $override

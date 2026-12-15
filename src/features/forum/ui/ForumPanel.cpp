@@ -221,10 +221,15 @@ ForumPanel* ForumPanel::create(CCSize size, bool gdMode) {
 ForumPanel::~ForumPanel() = default;
 
 void ForumPanel::onExit() {
+    paimon::ui::unfocusGeodeTextInput(m_searchInput);
+    CCNodeRGBA::onExit();
+}
+
+void ForumPanel::cleanup() {
     this->unscheduleUpdate();
     paimon::ui::detachGeodeTextInput(m_searchInput);
     m_searchInput = nullptr;
-    CCNodeRGBA::onExit();
+    CCNodeRGBA::cleanup();
 }
 
 bool ForumPanel::init(CCSize size, bool gdMode) {

@@ -11,6 +11,8 @@
 #include "../../../../utils/ImageLoadHelper.hpp"
 #include "../../../../utils/Localization.hpp"
 #include "../../../../utils/PaimonNotification.hpp"
+#include "../../../../utils/ThreadTracker.hpp"
+#include "../../../../core/RuntimeLifecycle.hpp"
 
 #include <Geode/ui/TextInput.hpp>
 #include <algorithm>
@@ -24,11 +26,14 @@ namespace {
 
 constexpr size_t kMaxUploadBytes = 860 * 1024;
 
-std::vector<std::string> const& suggestedTags() {
-    static std::vector<std::string> const tags = {
+std::vector<std::string> const& suggestedTags(bool es) {
+    static std::vector<std::string> const esTags = {
         "hud", "efectos", "menu", "audio", "blur", "miniaturas", "mascota", "gameplay", "humor", "util", "assets", "tema",
     };
-    return tags;
+    static std::vector<std::string> const enTags = {
+        "hud", "fx", "menu", "audio", "blur", "thumbnails", "pet", "gameplay", "humor", "utility", "assets", "theme",
+    };
+    return es ? esTags : enTags;
 }
 
 std::vector<std::string> splitTags(std::string const& raw) {
@@ -118,6 +123,7 @@ bool ModPublishPopup::init(PmodDocument doc, std::function<void()> onPublished) 
         l->setPosition({16.f, y});
         m_mainLayer->addChild(l);
         auto* inp = TextInput::create(200.f, label, "chatFont.fnt");
+        if (!inp) return static_cast<TextInput*>(nullptr);
         inp->setString(initial);
         inp->setMaxCharCount(maxLen);
         inp->setScale(0.8f);
@@ -130,10 +136,12 @@ bool ModPublishPopup::init(PmodDocument doc, std::function<void()> onPublished) 
     m_descInput = addField(m_es ? "Descripcion:" : "Description:", m_doc.manifest.description, 182.f, 1600);
     m_changelogInput = addField(m_es ? "Notas:" : "Notes:", m_es ? "Lanzamiento inicial" : "Initial release", 157.f, 400);
     m_tagsInput = addField(m_es ? "Etiquetas:" : "Tags:", joinTags(m_doc.manifest.tags), 132.f, 200);
-    m_tagsInput->setCallback([this](std::string const&) {
-        Ref<ModPublishPopup> self = this;
-        queueInMainThread([self] { if (self->getParent()) self->rebuildTagChips(); });
-    });
+    if (m_tagsInput) {
+        m_tagsInput->setCallback([this](std::string const&) {
+            Ref<ModPublishPopup> self = this;
+            queueInMainThread([self] { if (self->getParent()) self->rebuildTagChips(); });
+        });
+    }
 
     m_chipMenu = paimon::ui::makeZeroMenu();
     m_mainLayer->addChild(m_chipMenu, 5);
@@ -182,14 +190,14 @@ void ModPublishPopup::rebuildTagChips() {
     auto tags = currentTags();
     float x = 18.f;
     float y = 110.f;
-    for (auto const& t : suggestedTags()) {
+    for (auto const& t : suggestedTags(m_es)) {
         bool on = std::find(tags.begin(), tags.end(), t) != tags.end();
         auto* btn = paimon::ui::makeButton(t.c_str(), [this, t] {
             auto cur = currentTags();
             auto it = std::find(cur.begin(), cur.end(), t);
             if (it != cur.end()) cur.erase(it);
             else if (cur.size() < 8) cur.push_back(t);
-            m_tagsInput->setString(joinTags(cur));
+            if (m_tagsInput) m_tagsInput->setString(joinTags(cur));
             Ref<ModPublishPopup> self = this;
             queueInMainThread([self] { if (self->getParent()) self->rebuildTagChips(); });
         }, on ? paimon::ui::Btn::Green : paimon::ui::Btn::Gray, 0.f, 0.26f);
@@ -271,86 +279,112 @@ void ModPublishPopup::pickImage(int slot) {
         auto popup = self.lock();
         if (!popup || res.isErr() || !res.unwrap().has_value()) return;
         auto path = *res.unwrap();
-        auto img = ImageLoadHelper::loadStaticImage(path, 12, true);
-        if (!img.success || !img.buffer) {
-            if (img.texture) img.texture->release();
-            PaimonNotify::show(popup->m_es ? "No se pudo abrir la imagen." : "Could not open the image.", NotificationIcon::Error);
-            return;
-        }
-        Ref<CCTexture2D> tex = img.texture;
-        if (img.texture) img.texture->release(); // the Ref keeps it alive
-        std::vector<uint8_t> encoded;
-        std::string mime;
-        int w = 0;
-        int h = 0;
-        bool anyEncoded = false;
-
-        auto tryCompress = [&](auto&& encodeFn, char const* targetMime,
-                               std::initializer_list<int> dims,
-                               std::initializer_list<float> quals) -> bool {
-            for (int maxDim : dims) {
-                auto ds = ImageLoadHelper::downsampleForCache(img.buffer.get(), img.width, img.height, maxDim);
-                if (ds.pixels.empty()) break;
-                for (float q : quals) {
-                    std::vector<uint8_t> candidate;
-                    if (!encodeFn(ds.pixels.data(), static_cast<uint32_t>(ds.width), static_cast<uint32_t>(ds.height), candidate, q)) {
-                        return false;
-                    }
-                    if (!candidate.empty()) {
-                        anyEncoded = true;
-                        encoded = std::move(candidate);
-                        mime = targetMime;
-                        w = ds.width;
-                        h = ds.height;
-                        if (encoded.size() <= kMaxUploadBytes) return true;
-                    }
+        bool const es = popup->m_es;
+        if (!paimon::ThreadTracker::get().spawn(
+            [self, path, slot, es]() mutable {
+                auto fail = [self, es](std::string const& message) {
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    Loader::get()->queueInMainThread([self, es, message] {
+                        if (paimon::isRuntimeShuttingDown()) return;
+                        auto popup = self.lock();
+                        if (!popup || !popup->getParent()) return;
+                        PaimonNotify::show(es ? message : message, NotificationIcon::Error);
+                    });
+                };
+                auto bytes = paimon::file::readBytes(paimon::assets::pathFromUtf8(path), 12ull * 1024ull * 1024ull);
+                if (bytes.empty()) { fail(es ? "No se pudo abrir la imagen." : "Could not open the image."); return; }
+                int iw = 0, ih = 0;
+                auto px = ImageLoadHelper::decodeRGBAFromMemory(bytes.data(), bytes.size(), iw, ih);
+                if (!px || iw <= 0 || ih <= 0) {
+                    fail(es ? "No se pudo abrir la imagen." : "Could not open the image.");
+                    return;
                 }
-            }
-            return false;
-        };
+                auto rgba = std::shared_ptr<uint8_t>(px.release(), &stbi_image_free);
+                std::vector<uint8_t> encoded;
+                std::string mime;
+                int w = 0;
+                int h = 0;
+                bool anyEncoded = false;
 
-        bool ready = tryCompress(
-            [](uint8_t const* px, uint32_t dw, uint32_t dh, std::vector<uint8_t>& out, float q) {
-                return ImageConverter::rgbaToWebpBuffer(px, dw, dh, out, q);
-            },
-            "image/webp", {1280, 1024, 800, 640}, {82.f, 70.f, 58.f, 45.f});
+                auto tryCompress = [&](auto&& encodeFn, char const* targetMime,
+                                       std::initializer_list<int> dims,
+                                       std::initializer_list<float> quals) -> bool {
+                    for (int maxDim : dims) {
+                        auto ds = ImageLoadHelper::downsampleForCache(rgba.get(), iw, ih, maxDim);
+                        if (ds.pixels.empty()) break;
+                        for (float q : quals) {
+                            std::vector<uint8_t> candidate;
+                            if (!encodeFn(ds.pixels.data(), static_cast<uint32_t>(ds.width), static_cast<uint32_t>(ds.height), candidate, q)) {
+                                return false;
+                            }
+                            if (!candidate.empty()) {
+                                anyEncoded = true;
+                                encoded = std::move(candidate);
+                                mime = targetMime;
+                                w = ds.width;
+                                h = ds.height;
+                                if (encoded.size() <= kMaxUploadBytes) return true;
+                            }
+                        }
+                    }
+                    return false;
+                };
 
-        if (!ready) {
-            ready = tryCompress(
-                [](uint8_t const* px, uint32_t dw, uint32_t dh, std::vector<uint8_t>& out, float q) {
-                    return ImageConverter::rgbaToJpegBuffer(px, dw, dh, out, static_cast<int>(q));
-                },
-                "image/jpeg", {1280, 1024, 800, 640}, {85.f, 72.f, 60.f, 48.f});
-        }
+                bool ready = tryCompress(
+                    [](uint8_t const* px, uint32_t dw, uint32_t dh, std::vector<uint8_t>& out, float q) {
+                        return ImageConverter::rgbaToWebpBuffer(px, dw, dh, out, q);
+                    },
+                    "image/webp", {1280, 1024, 800, 640}, {82.f, 70.f, 58.f, 45.f});
+                if (!ready) {
+                    ready = tryCompress(
+                        [](uint8_t const* px, uint32_t dw, uint32_t dh, std::vector<uint8_t>& out, float q) {
+                            return ImageConverter::rgbaToJpegBuffer(px, dw, dh, out, static_cast<int>(q));
+                        },
+                        "image/jpeg", {1280, 1024, 800, 640}, {85.f, 72.f, 60.f, 48.f});
+                }
+                if (!ready) {
+                    tryCompress(
+                        [](uint8_t const* px, uint32_t dw, uint32_t dh, std::vector<uint8_t>& out, float) {
+                            return ImageConverter::rgbaToPngBuffer(px, dw, dh, out);
+                        },
+                        "image/png", {1280, 1024, 800, 640}, {0.f});
+                }
 
-        if (!ready) {
-            tryCompress(
-                [](uint8_t const* px, uint32_t dw, uint32_t dh, std::vector<uint8_t>& out, float) {
-                    return ImageConverter::rgbaToPngBuffer(px, dw, dh, out);
-                },
-                "image/png", {1280, 1024, 800, 640}, {0.f});
-        }
-
-        if (!anyEncoded || encoded.empty()) {
-            PaimonNotify::show(popup->m_es ? "No se pudo comprimir la imagen." : "Could not compress the image.",
-                NotificationIcon::Error);
-            return;
-        }
-        if (encoded.size() > kMaxUploadBytes) {
-            PaimonNotify::show(popup->m_es ? "La imagen es demasiado grande incluso comprimida." : "The image is too large even when compressed.",
-                NotificationIcon::Error);
-            return;
-        }
-        auto& s = popup->m_images[static_cast<size_t>(slot)];
-        s.bytes = std::move(encoded);
-        s.mime = std::move(mime);
-        s.width = w;
-        s.height = h;
-        s.preview = tex;
-        popup->rebuildSlots();
-        if (popup->m_statusLabel) {
-            popup->m_statusLabel->setString(fmt::format("{} {}: {}x{}, {} KB", popup->m_es ? "Imagen" : "Image", slot == 0 ? "0 (portada)" : std::to_string(slot),
-                w, h, (s.bytes.size() + 1023) / 1024).c_str());
+                if (!anyEncoded || encoded.empty()) {
+                    fail(es ? "No se pudo comprimir la imagen." : "Could not compress the image.");
+                    return;
+                }
+                if (encoded.size() > kMaxUploadBytes) {
+                    fail(es ? "La imagen es demasiado grande incluso comprimida." : "The image is too large even when compressed.");
+                    return;
+                }
+                if (paimon::isRuntimeShuttingDown()) return;
+                Loader::get()->queueInMainThread(
+                    [self, slot, es, rgba, iw, ih, encoded = std::move(encoded), mime = std::move(mime), w, h]() mutable {
+                        if (paimon::isRuntimeShuttingDown()) return;
+                        auto popup = self.lock();
+                        if (!popup || !popup->getParent()) return;
+                        auto loaded = ImageLoadHelper::createFromRGBA(rgba.get(), iw, ih, false);
+                        Ref<CCTexture2D> tex;
+                        if (loaded.success && loaded.texture) {
+                            tex = loaded.texture;
+                            loaded.texture->release();
+                        }
+                        auto& s = popup->m_images[static_cast<size_t>(slot)];
+                        s.bytes = std::move(encoded);
+                        s.mime = std::move(mime);
+                        s.width = w;
+                        s.height = h;
+                        s.preview = tex;
+                        popup->rebuildSlots();
+                        if (popup->m_statusLabel) {
+                            popup->m_statusLabel->setString(fmt::format("{} {}: {}x{}, {} KB", es ? "Imagen" : "Image",
+                                slot == 0 ? (es ? "0 (portada)" : "0 (cover)") : std::to_string(slot),
+                                w, h, (s.bytes.size() + 1023) / 1024).c_str());
+                        }
+                    });
+            })) {
+            PaimonNotify::show(popup->m_es ? "No se pudo iniciar la compresion." : "Could not start compression.", NotificationIcon::Error);
         }
     });
 }

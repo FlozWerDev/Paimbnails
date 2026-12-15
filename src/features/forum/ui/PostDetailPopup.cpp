@@ -1,5 +1,6 @@
 #include "PostDetailPopup.hpp"
 #include "../services/ForumHelpers.hpp"
+#include "../../user-status/services/UserStatusService.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
@@ -169,7 +170,7 @@ bool PostDetailPopup::init(Post const& post, PostDetailCallbacks callbacks) {
     m_post = post;
     m_callbacks = std::move(callbacks);
 
-    this->setTitle(m_post.title.empty() ? "(untitled)" : m_post.title.c_str());
+    this->setTitle(m_post.title.empty() ? (isSpanish() ? "(sin titulo)" : "(untitled)") : m_post.title.c_str());
     this->addInfoButton(
         tf("pai.hub.forum.detail.info_title", "Post Details", "Detalles del Post"),
         isSpanish()
@@ -193,25 +194,33 @@ bool PostDetailPopup::init(Post const& post, PostDetailCallbacks callbacks) {
 void PostDetailPopup::fetchAuthorStatus() {
     if (m_post.author.accountID <= 0) return;
     WeakRef<PostDetailPopup> self = this;
-    ForumApi::get().getUserStatus(m_post.author.accountID, [self](paimon::forum::Result<paimon::forum::UserStatus> res) {
-        auto popup = self.lock();
-        if (!popup || !popup->getParent() || !res.ok) return;
-        bool const es = isSpanish();
-        if (res.data.online) {
-            popup->m_authorStatusText = es ? "En linea" : "Online";
-            popup->m_authorStatusColor = paimon::ui::palette::success;
-        } else if (res.data.lastSeen > 0) {
-            popup->m_authorStatusText = paimon::forum::formatTimeShort(res.data.lastSeen, es);
-            popup->m_authorStatusColor = paimon::ui::palette::dim;
-        } else {
-            popup->m_authorStatusText = es ? "Desconectado" : "Offline";
-            popup->m_authorStatusColor = paimon::ui::palette::dim;
-        }
-        if (popup->m_authorStatusLabel) {
-            popup->m_authorStatusLabel->setString(popup->m_authorStatusText.c_str());
-            popup->m_authorStatusLabel->setColor(popup->m_authorStatusColor);
-        }
-    });
+    paimon::status::UserStatusService::get().getUserStatus(
+        m_post.author.accountID,
+        [self](bool ok, paimon::status::UserStatusInfo const& info) {
+            auto popup = self.lock();
+            if (!popup || !popup->getParent() || !ok) return;
+            bool const es = isSpanish();
+            if (info.online) {
+                popup->m_authorStatusText = paimon::status::stateLabel(info.state, es);
+                if (auto act = info.activity.formatLine(es); !act.empty()) {
+                    popup->m_authorStatusText += " - " + act;
+                } else if (!info.customText.empty()) {
+                    popup->m_authorStatusText += " - " + info.customText;
+                }
+                popup->m_authorStatusColor = paimon::status::stateColor3B(info.state);
+            } else if (info.lastSeen > 0) {
+                popup->m_authorStatusText = paimon::status::formatRelativeTime(info.lastSeen, es);
+                popup->m_authorStatusColor = paimon::ui::palette::dim;
+            } else {
+                popup->m_authorStatusText = es ? "Desconectado" : "Offline";
+                popup->m_authorStatusColor = paimon::ui::palette::dim;
+            }
+            if (popup->m_authorStatusLabel) {
+                popup->m_authorStatusLabel->setString(popup->m_authorStatusText.c_str());
+                popup->m_authorStatusLabel->setColor(popup->m_authorStatusColor);
+                popup->m_authorStatusLabel->limitLabelWidth(135.f, 0.23f, 0.14f);
+            }
+        });
 }
 
 void PostDetailPopup::refreshFromServer() {
@@ -754,6 +763,7 @@ CCNode* PostDetailPopup::makeAuthorRow(Author const& author, int64_t when, float
 
     m_authorStatusLabel = CCLabelBMFont::create(m_authorStatusText.c_str(), "bigFont.fnt");
     m_authorStatusLabel->setScale(0.23f);
+    m_authorStatusLabel->limitLabelWidth(135.f, 0.23f, 0.14f);
     m_authorStatusLabel->setColor(m_authorStatusColor);
     m_authorStatusLabel->setAnchorPoint({1.f, 0.5f});
     m_authorStatusLabel->setPosition({rx, h / 2.f});

@@ -42,27 +42,28 @@ int g_failures = 0;
     } \
 } while (0)
 
-// mismos numeros que el selftest del motor: gris 200 con brillo 160
-// (factor 1.25) a traves de tinte (160,80,40) da (200,100,50).
+// mismos numeros que el selftest del motor: gris 200 con brillo 160 esta
+// sobre el pivote y rueda hacia blanco: (160,80,40) da (196,147,122).
 bool tint_scale_known_value() {
     PrecomputedTint spec = PrecomputedTint::make(160, 80, 40, 160.0f, 1.0f, 0.0f);
     std::uint8_t r, g, b;
     tintPixelFast(200, 200, 200, spec, r, g, b);
-    CHECK(r == 200 && g == 100 && b == 50);
+    CHECK(r == 196 && g == 147 && b == 122);
 
     std::uint8_t er, eg, eb;
     tintByLuminance(200, 200, 200, cocos2d::ccColor3B(160, 80, 40),
                     160.0f, 1.0f, 0.0f, er, eg, eb);
-    CHECK(er == 200 && eg == 100 && eb == 50);
+    CHECK(er == 196 && eg == 147 && eb == 122);
     CHECK(r == er && g == eg && b == eb);
     return true;
 }
 
 bool tint_red_clamps() {
+    // sobre el pivote el rojo rueda hacia blanco (255,98,98), como el shader live.
     PrecomputedTint spec = PrecomputedTint::make(255, 0, 0, 160.0f, 1.0f, 0.0f);
     std::uint8_t r, g, b;
     tintPixelFast(200, 200, 200, spec, r, g, b);
-    CHECK(r == 255 && g == 0 && b == 0);
+    CHECK(r == 255 && g == 98 && b == 98);
 
     // negro puro: luminancia 0 -> factor 0 -> negro.
     tintPixelFast(0, 0, 0, spec, r, g, b);
@@ -115,7 +116,7 @@ bool transparent_and_dark_skipped() {
     auto d = dst.at(2, 0);
     CHECK(d.r == 10 && d.g == 10 && d.b == 10);
     auto v = dst.at(1, 0);
-    CHECK(v.r == 200 && v.g == 100 && v.b == 50);
+    CHECK(v.r == 196 && v.g == 147 && v.b == 122);
     return true;
 }
 

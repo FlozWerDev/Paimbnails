@@ -21,9 +21,10 @@ struct RoleVisual {
     ccColor3B color;       // pill fallback color
 };
 
-constexpr std::array<RoleVisual, 5> kVisuals = {{
+constexpr std::array<RoleVisual, 6> kVisuals = {{
     {"admin",  "paimon-admin-badge",     "paim_Admin.png",     "A",   {230,  64,  64}},
     {"mod",    "paimon-moderator-badge", "paim_Moderador.png", "M",   { 74, 134, 255}},
+    {"dev",    "paimon-dev-badge",       "paim_Dev.png",       "D",   { 56, 189, 248}},
     {"helper", "paimon-helper-badge",    "paim_Helper.png",    "H",   { 58, 200, 130}},
     {"idea",   "paimon-idea-badge",      "paim_Idea.png",      "i",   {255, 196,  64}},
     {"vip",    "paimon-vip-badge",       "paim_Vip.png",       "V",   {196, 108, 255}},
@@ -99,6 +100,7 @@ void applyRoleBadges(
     std::vector<std::string> toShow;
     if (roles.admin)      toShow.push_back("admin");
     else if (roles.mod)   toShow.push_back("mod");
+    if (roles.dev)        toShow.push_back("dev");
     if (roles.helper)     toShow.push_back("helper");
     if (roles.idea)       toShow.push_back("idea");
     if (roles.vip && !roles.mod && !roles.admin) toShow.push_back("vip");

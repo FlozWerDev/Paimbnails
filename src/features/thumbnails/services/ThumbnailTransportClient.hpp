@@ -76,6 +76,9 @@ public:
     static cocos2d::CCTexture2D* webpToTexture(std::vector<uint8_t> const& data);
     static cocos2d::CCTexture2D* bytesToTexture(std::vector<uint8_t> const& data);
     static bool isGIFData(std::vector<uint8_t> const& data);
+    // decodes off the main thread and creates the texture on the main thread.
+    using DecodedTextureCallback = geode::CopyableFunction<void(cocos2d::CCTexture2D*)>;
+    static void decodeTextureAsync(std::vector<uint8_t> const& data, DecodedTextureCallback callback);
 
 private:
     struct GalleryMetadataEntry {
@@ -99,6 +102,7 @@ private:
     int  m_uploadCount   = 0;
     std::unordered_map<int, GalleryMetadataEntry> m_galleryCache;
     std::unordered_map<int, std::vector<ThumbnailListCallback>> m_galleryInFlight;
+    std::unordered_set<int> m_forceRefreshInFlight;
     std::unordered_map<int, uint64_t> m_galleryGenerations;
     std::mutex m_galleryMutex;
 

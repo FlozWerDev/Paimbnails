@@ -7,6 +7,7 @@
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../ui/PaimonUI.hpp"
@@ -959,7 +960,11 @@ void DeathEffectPopup::onOpenFolder(CCObject*) {
     auto dir = DeathEffectManager::get().libraryDir();
 #if defined(GEODE_IS_MOBILE)
     geode::utils::clipboard::write(paimon::paths::toUtf8(dir));
-    PaimonNotify::show(fmt::format("Efectos de muerte (ruta copiada): {}", paimon::paths::toUtf8(dir)),
+    PaimonNotify::show(
+        fmt::format(
+            fmt::runtime(paimon::loc::tx("Efectos de muerte (ruta copiada): {}", "Death effects (path copied): {}")),
+            paimon::paths::toUtf8(dir)
+        ),
         NotificationIcon::Info, 3.0f);
 #else
     geode::utils::file::openFolder(paimon::paths::toSdkPath(dir));

@@ -64,6 +64,30 @@ TextArea* findCommentTextArea(CCNode* root) {
     return best;
 }
 
+bool containsLiveNode(CCNode* root, CCNode const* target) {
+    if (!root || !target) return false;
+    if (root == target) return true;
+    if (auto* children = root->getChildren()) {
+        for (auto* child : CCArrayExt<CCNode*>(children)) {
+            if (containsLiveNode(child, target)) return true;
+        }
+    }
+    return false;
+}
+
+CCLabelBMFont* findLiveLikeLabel(CommentCell* cell) {
+    if (!cell) return nullptr;
+    if (cell->m_mainLayer) {
+        if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(cell->m_mainLayer->getChildByIDRecursive("likes-label"))) {
+            return lbl;
+        }
+    }
+    if (cell->m_likeLabel && containsLiveNode(cell, cell->m_likeLabel)) {
+        return cell->m_likeLabel;
+    }
+    return nullptr;
+}
+
 }
 
 class $modify(PaimonCommentTranslatorCell, CommentCell) {
@@ -98,7 +122,7 @@ public:
         }
         resetButtonState();
 
-        if (!comment || paimon::isRuntimeShuttingDown()) return;
+        if (!comment || comment->m_commentDeleted || paimon::isRuntimeShuttingDown()) return;
 
         m_fields->commentID = comment->m_commentID;
         m_fields->original = comment->m_commentString;
@@ -179,13 +203,14 @@ private:
 
         auto const cellSize = this->getContentSize();
         auto const half = button->getScaledContentSize() * .5f;
+        auto* likeLabel = findLiveLikeLabel(this);
         bool const haveLikeLabel =
-            m_likeLabel && m_likeLabel->getParent() && m_likeLabel->isVisible();
+            likeLabel && likeLabel->getParent() && likeLabel->isVisible();
 
         float rowY = cellSize.height - 20.f;
         float rowRight = cellSize.width - 24.f;
         if (haveLikeLabel) {
-            auto const labelBounds = boundsInNode(m_likeLabel, this);
+            auto const labelBounds = boundsInNode(likeLabel, this);
             rowY = labelBounds.origin.y + labelBounds.size.height * .5f;
             rowRight = labelBounds.origin.x;
         }

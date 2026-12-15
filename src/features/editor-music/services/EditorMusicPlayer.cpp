@@ -3,6 +3,9 @@
 #include "EditorMusicPlayer.hpp"
 
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/Localization.hpp"
+#include "../../../utils/MainThread.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../menu-music/services/MenuMusicCopy.hpp"
 #include "../../menu-music/services/MenuMusicLibrary.hpp"
 #include "../../menu-music/services/SongCoverCache.hpp"
@@ -147,24 +150,24 @@ EditorFxConfig fxPresetConfig(EditorFxPreset preset) {
 
 char const* queueSourceName(EditorQueueSource source) {
     switch (source) {
-        case EditorQueueSource::All:          return "Todas";
-        case EditorQueueSource::Favorites:    return "Favoritas";
-        case EditorQueueSource::Playlist:     return "Playlist";
+        case EditorQueueSource::All:          return paimon::loc::tx("Todas", "All");
+        case EditorQueueSource::Favorites:    return paimon::loc::tx("Favoritas", "Favorites");
+        case EditorQueueSource::Playlist:     return paimon::loc::tx("Playlist", "Playlist");
         case EditorQueueSource::GeometryDash: return "GD Songs";
-        case EditorQueueSource::Local:        return "Locales";
+        case EditorQueueSource::Local:        return paimon::loc::tx("Locales", "Local");
         case EditorQueueSource::Count:        break;
     }
-    return "Todas";
+    return paimon::loc::tx("Todas", "All");
 }
 
 char const* playtestBehaviorName(PlaytestBehavior behavior) {
     switch (behavior) {
-        case PlaytestBehavior::PauseAndResume: return "Pausar y reanudar";
-        case PlaytestBehavior::DuckVolume:     return "Bajar volumen";
-        case PlaytestBehavior::KeepPlaying:    return "Seguir sonando";
+        case PlaytestBehavior::PauseAndResume: return paimon::loc::tx("Pausar y reanudar", "Pause & resume");
+        case PlaytestBehavior::DuckVolume:     return paimon::loc::tx("Bajar volumen", "Duck volume");
+        case PlaytestBehavior::KeepPlaying:    return paimon::loc::tx("Seguir sonando", "Keep playing");
         case PlaytestBehavior::Count:          break;
     }
-    return "Pausar y reanudar";
+    return paimon::loc::tx("Pausar y reanudar", "Pause & resume");
 }
 
 EditorMusicPlayer& EditorMusicPlayer::get() {
@@ -333,8 +336,8 @@ std::string EditorMusicPlayer::trackArtist() const {
     if (!track->artist.empty()) return track->artist;
     switch (track->source) {
         case TrackSource::GeometryDash: return "Newgrounds / GD";
-        case TrackSource::Downloaded:   return "Descargada";
-        case TrackSource::Local:        return "Archivo local";
+        case TrackSource::Downloaded:   return paimon::loc::tx("Descargada", "Downloaded");
+        case TrackSource::Local:        return paimon::loc::tx("Archivo local", "Local file");
         default:                        return "";
     }
 }
@@ -656,12 +659,14 @@ void EditorMusicPlayer::seekMs(int ms) {
 
 bool EditorMusicPlayer::playLevelSong(GJGameLevel* level, std::string* outStatus) {
     if (!level) {
-        if (outStatus) *outStatus = "No hay nivel activo.";
+        if (outStatus) *outStatus = paimon::loc::tx("No hay nivel activo.", "No active level.");
         return false;
     }
     int songId = level->m_songID;
     if (songId <= 0) {
-        if (outStatus) *outStatus = "Este nivel usa una cancion oficial de GD (no descargable como archivo).";
+        if (outStatus) *outStatus = paimon::loc::tx(
+            "Este nivel usa una cancion oficial de GD (no descargable como archivo).",
+            "This level uses an official GD song (not downloadable as a file).");
         return false;
     }
 
@@ -675,21 +680,27 @@ bool EditorMusicPlayer::playLevelSong(GJGameLevel* level, std::string* outStatus
 
     auto* mdm = MusicDownloadManager::sharedState();
     if (!mdm) {
-        if (outStatus) *outStatus = "MusicDownloadManager no disponible.";
+        if (outStatus) *outStatus = paimon::loc::tx(
+            "MusicDownloadManager no disponible.",
+            "MusicDownloadManager unavailable.");
         return false;
     }
     auto path = mdm->pathForSong(songId);
     std::error_code ec;
     if (path.empty() || !std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(path), ec) || ec) {
-        if (outStatus) *outStatus = fmt::format("La cancion #{} no esta descargada aun.", songId);
+        if (outStatus) *outStatus = fmt::format(
+            fmt::runtime(paimon::loc::tx("La cancion #{} no esta descargada aun.", "Song #{} is not downloaded yet.")),
+            songId);
         return false;
     }
 
-    lib.syncDownloadedSongs(true);
+    lib.adoptDownloadedSong(songId);
     refreshQueue();
     if (play(expectedId)) return true;
 
-    if (outStatus) *outStatus = fmt::format("No se pudo reproducir la cancion #{}.", songId);
+    if (outStatus) *outStatus = fmt::format(
+        fmt::runtime(paimon::loc::tx("No se pudo reproducir la cancion #{}.", "Could not play song #{}.")),
+        songId);
     return false;
 }
 
@@ -773,16 +784,19 @@ float EditorMusicPlayer::outputPeak() const {
 }
 
 bool isEditorVanillaAudioActive(LevelEditorLayer* editor) {
-    if (!editor) return false;
+    if (!editor || paimon::isRuntimeShuttingDown() || !paimon::isMainThread()) return false;
+    if (LevelEditorLayer::get() != editor) return false;
+    if (!editor->isRunning() || !editor->getParent()) return false;
     if (editor->m_playbackMode != PlaybackMode::Not) return true;
     if (editor->m_playbackActive) return true;
-    if (auto* ui = editor->m_editorUI) {
+    if (auto* ui = editor->m_editorUI; ui && paimon::isDirectChildOf(editor, ui)) {
         if (ui->m_isPlayingMusic || ui->m_playbackActive) return true;
     }
     return false;
 }
 
 void syncEditorMusicSuspend(LevelEditorLayer* editor) {
+    if (paimon::isRuntimeShuttingDown() || !paimon::isMainThread()) return;
     auto& player = EditorMusicPlayer::get();
     bool const active = isEditorVanillaAudioActive(editor);
     if (active && !player.isSuspended()) {

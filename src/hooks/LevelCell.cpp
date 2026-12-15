@@ -432,38 +432,38 @@ class $modify(PaimonLevelCell, LevelCell) {
         WeakRef<PaimonLevelCell> self = this;
         return {
             .refreshScheduling = [self]() {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->refreshRuntimeScheduling();
                 }
             },
             .applyThumbTexture = [self](CCTexture2D* tex) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->addOrUpdateThumb(tex);
                 }
             },
             .hideSpinner = [self]() {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->hideLoadingSpinner();
                 }
             },
             .storePlayer = [self](std::unique_ptr<paimon::video::VideoPlayer> player) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) f->m_videoPlayer = std::move(player);
                 }
             },
             .getPlayer = [self]() -> paimon::video::VideoPlayer* {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) return f->m_videoPlayer.get();
                 }
                 return nullptr;
             },
             .setHasVideo = [self](bool value) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) f->m_hasVideo = value;
                 }
             },
             .setThumbnailApplied = [self](bool value) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) {
                         f->m_thumbnailApplied = value;
                         if (value) f->m_thumbInvalidated = false;
@@ -477,44 +477,44 @@ class $modify(PaimonLevelCell, LevelCell) {
         WeakRef<PaimonLevelCell> self = this;
         return {
             .shouldHandle = [self](int32_t levelID, int requestId) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     return cell->shouldHandleThumbnailCallback(levelID, requestId);
                 }
                 return false;
             },
             .showSpinner = [self]() {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->showLoadingSpinner();
                 }
             },
             .hideSpinner = [self]() {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->hideLoadingSpinner();
                 }
             },
             .retryThumbnailLoad = [self]() {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) f->m_thumbnailRequested = false;
                     cell->tryLoadThumbnail();
                 }
             },
             .applyThumb = [self](CCTexture2D* tex, VideoThumbnailSprite* driver) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->addOrUpdateThumb(tex, driver);
                 }
             },
             .attachPendingDriver = [self](VideoThumbnailSprite* sprite) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->addChild(sprite, -1000);
                 }
             },
             .setHasVideo = [self](bool value) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) f->m_hasVideo = value;
                 }
             },
             .setThumbnailApplied = [self](bool value) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) {
                         f->m_thumbnailApplied = value;
                         if (value) f->m_thumbInvalidated = false;
@@ -522,23 +522,23 @@ class $modify(PaimonLevelCell, LevelCell) {
                 }
             },
             .setGalleryIndex = [self](int index) {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) f->m_galleryIndex = index;
                 }
             },
             .scheduleGalleryCycle = [self]() {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     cell->scheduleGalleryAutocycle();
                 }
             },
             .galleryThumbCount = [self]() -> size_t {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) return f->m_galleryThumbnails.size();
                 }
                 return 0;
             },
             .galleryAutocycle = [self]() -> bool {
-                if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                     if (auto f = cell->m_fields.self()) return f->m_cachedGalleryAutocycle;
                 }
                 return false;
@@ -3359,50 +3359,50 @@ return;
             fieldRefs,
             {
                 .ensureMaintenance = [self]() {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         cell->ensureMaintenanceTickScheduled();
                     }
                 },
                 .ensureInvalidationListener = [self]() {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         cell->ensureInvalidationListener();
                     }
                 },
                 .resetForLevelChange = [self](int32_t levelID) {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         cell->resetThumbnailStateForLevelChange(levelID);
                     }
                 },
                 .tryReuseApplied = [self](int32_t levelID) {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         return cell->tryReuseAppliedThumbnail(levelID);
                     }
                     return false;
                 },
                 .applyStatic = [self](int32_t levelID, int requestId, CCTexture2D* tex, bool spinners) {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         cell->applyStaticThumbnailTexture(levelID, requestId, tex, spinners);
                     }
                 },
                 .requestGallery = [self](int32_t levelID) {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         cell->requestGalleryData(levelID);
                     }
                 },
                 .tryLocalVideo = [self](int32_t levelID, bool spinners) {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         return cell->tryStartLocalVideoThumbnail(levelID, spinners);
                     }
                     return false;
                 },
                 .tryServerVideo = [self](int32_t levelID, int requestId, bool spinners) {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         return cell->tryStartServerVideoThumbnail(levelID, requestId, spinners);
                     }
                     return false;
                 },
                 .requestStatic = [self](int32_t levelID, int requestId, bool spinners, bool onScreen) {
-                    if (auto* cell = static_cast<PaimonLevelCell*>(self.lock().data())) {
+                    if (auto cellRef = self.lock()) { auto* cell = static_cast<PaimonLevelCell*>(cellRef.data());
                         cell->requestStaticThumbnailLoad(levelID, requestId, spinners, onScreen);
                     }
                 },

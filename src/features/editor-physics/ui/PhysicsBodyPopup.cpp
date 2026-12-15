@@ -2,6 +2,7 @@
 
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -56,11 +57,25 @@ enum Field {
     FieldCount,
 };
 
-char const* const kFieldNames[FieldCount] = {
-    "Modo", "Masa", "Escala de gravedad", "Friccion", "Rebote",
-    "Velocidad X", "Velocidad Y", "Giro inicial",
-    "Friccion del objeto", "Rebote del objeto",
+using paimon::loc::tx;
+
+struct FieldLabelPair {
+    char const* es;
+    char const* en;
 };
+
+constexpr std::array<FieldLabelPair, FieldCount> kFieldNames{{
+    {"Modo", "Mode"},
+    {"Masa", "Mass"},
+    {"Escala de gravedad", "Gravity scale"},
+    {"Friccion", "Friction"},
+    {"Rebote", "Bounce"},
+    {"Velocidad X", "Velocity X"},
+    {"Velocidad Y", "Velocity Y"},
+    {"Giro inicial", "Initial spin"},
+    {"Friccion del objeto", "Object friction"},
+    {"Rebote del objeto", "Object bounce"},
+}};
 
 class ViewportClippedMenu : public CCMenu {
 public:
@@ -175,14 +190,22 @@ bool PhysicsBodyPopup::init() {
 
     paimon::markDynamicPopup(this);
     setID("physics-body-popup"_spr);
-    setTitle(fmt::format("Cuerpo {}", bodyName(m_body)), "goldFont.fnt", 0.7f, 20.f);
-    addInfoButton("Ajustes del cuerpo",
-        "En <cy>Propiedades</c> ajustas los parametros fisicos del cuerpo (masa, "
-        "gravedad, friccion, rebote y velocidad inicial); un valor en <cy>lab</c> "
-        "usa lo que diga el simulador.\n\n"
-        "En <cy>Salida nativa GD</c> configuras el compilador (triggers o keyframes), "
-        "el preset, la fuerza, el sensor y a que jugador afecta.\n\n"
-        "<cr>Volver al lab</c> descarta los cambios locales de este cuerpo.");
+    setTitle(fmt::format("{} {}", tx("Cuerpo", "Body"), bodyName(m_body)), "goldFont.fnt", 0.7f, 20.f);
+    addInfoButton(tx("Ajustes del cuerpo", "Body Settings"),
+        tx(
+            "En <cy>Propiedades</c> ajustas los parametros fisicos del cuerpo (masa, "
+            "gravedad, friccion, rebote y velocidad inicial); un valor en <cy>lab</c> "
+            "usa lo que diga el simulador.\n\n"
+            "En <cy>Salida nativa GD</c> configuras el compilador (triggers o keyframes), "
+            "el preset, la fuerza, el sensor y a que jugador afecta.\n\n"
+            "<cr>Volver al lab</c> descarta los cambios locales de este cuerpo.",
+            "In <cy>Properties</c> you adjust the body's physics parameters (mass, "
+            "gravity, friction, bounce, and initial velocity); a <cy>lab</c> value "
+            "uses the simulator setting.\n\n"
+            "In <cy>Native GD Output</c> you configure the compiler (triggers or keyframes), "
+            "preset, strength, sensor, and which player is affected.\n\n"
+            "<cr>Reset to lab</c> discards local overrides for this body."
+        ));
 
     auto const& captured = workspace.bodies()[m_body];
     WeakRef<PhysicsBodyPopup> self = this;
@@ -199,7 +222,7 @@ bool PhysicsBodyPopup::init() {
         summary->addChild(icon, 2);
     }
 
-    m_summaryMotionLabel = CCLabelBMFont::create("DINAMICO", "bigFont.fnt");
+    m_summaryMotionLabel = CCLabelBMFont::create(tx("DINAMICO", "DYNAMIC"), "bigFont.fnt");
     m_summaryMotionLabel->setScale(0.38f);
     m_summaryMotionLabel->setAnchorPoint({1.f, 0.5f});
     m_summaryMotionLabel->setPosition({kListW - 10.f, 25.f});
@@ -219,8 +242,8 @@ bool PhysicsBodyPopup::init() {
     float const leftMaxW = std::max(40.f, rightEdgeX - leftTextX - 10.f);
 
     std::string countTitle = captured.objects.size() == 1
-        ? "1 objeto en el cuerpo"
-        : fmt::format("{} objetos en el cuerpo", captured.objects.size());
+        ? tx("1 objeto en el cuerpo", "1 object in body")
+        : fmt::format(fmt::runtime(tx("{} objetos en el cuerpo", "{} objects in body")), captured.objects.size());
     auto* countLbl = CCLabelBMFont::create(countTitle.c_str(), "bigFont.fnt");
     countLbl->setScale(0.44f);
     countLbl->setAnchorPoint({0.f, 0.5f});
@@ -231,9 +254,9 @@ bool PhysicsBodyPopup::init() {
     std::string subText;
     if (m_object >= 0 && static_cast<std::size_t>(m_object) < captured.objects.size()) {
         auto locked = captured.objects[static_cast<std::size_t>(m_object)].lock();
-        subText = fmt::format("Objeto #{}{}", m_object + 1, locked ? fmt::format(" (ID {})", locked->m_objectID) : "");
+        subText = fmt::format("{} #{}{}", tx("Objeto", "Object"), m_object + 1, locked ? fmt::format(" (ID {})", locked->m_objectID) : "");
     } else {
-        subText = "Toca un objeto en la vista para afinarlo";
+        subText = tx("Toca un objeto en la vista para afinarlo", "Tap an object in the preview to fine-tune it");
     }
     auto* subLbl = CCLabelBMFont::create(subText.c_str(), "goldFont.fnt");
     subLbl->setScale(0.36f);
@@ -249,14 +272,14 @@ bool PhysicsBodyPopup::init() {
 
     constexpr float kTabW = 189.f;
     m_tabPropsBtn = ui::makeButton(
-        "Propiedades", [self] { if (auto p = self.lock()) p->selectTab(0); },
+        tx("Propiedades", "Properties"), [self] { if (auto p = self.lock()) p->selectTab(0); },
         ui::Btn::Cyan, kTabW, 0.66f, "goldFont.fnt"
     );
     m_tabPropsBtn->setPosition({kLeftX + kTabW * 0.5f, kToolbarY});
     chromeMenu->addChild(m_tabPropsBtn);
 
     m_tabNativeBtn = ui::makeButton(
-        "Salida nativa GD", [self] { if (auto p = self.lock()) p->selectTab(1); },
+        tx("Salida nativa GD", "Native GD Output"), [self] { if (auto p = self.lock()) p->selectTab(1); },
         ui::Btn::Gray, kTabW, 0.66f, "goldFont.fnt"
     );
     m_tabNativeBtn->setPosition({kLeftX + kTabW + 6.f + kTabW * 0.5f, kToolbarY});
@@ -291,7 +314,7 @@ bool PhysicsBodyPopup::init() {
         bool const isObjField = (field == FieldObjectFriction || field == FieldObjectBounce);
         bool const fieldEnabled = !isObjField || hasObject;
 
-        auto* nameLbl = CCLabelBMFont::create(kFieldNames[field], "bigFont.fnt");
+        auto* nameLbl = CCLabelBMFont::create(tx(kFieldNames[field].es, kFieldNames[field].en), "bigFont.fnt");
         nameLbl->setAnchorPoint({0.f, 0.5f});
         nameLbl->setScale(0.35f);
         nameLbl->setColor(fieldEnabled ? ccColor3B{255, 255, 255} : ccColor3B{200, 185, 175});
@@ -343,8 +366,12 @@ bool PhysicsBodyPopup::init() {
     auto* nativeMenu = ViewportClippedMenu::create(m_nativePanel);
     m_nativePanel->addChild(nativeMenu, 4);
 
-    char const* const kNativeNames[5] = {
-        "Compilador", "Preset", "Fuerza", "Sensor", "Jugador"
+    std::array<char const*, 5> const nativeNames = {
+        tx("Compilador", "Compiler"),
+        tx("Preset", "Preset"),
+        tx("Fuerza", "Strength"),
+        tx("Sensor", "Sensor"),
+        tx("Jugador", "Player"),
     };
     std::array<CCNode*, 5> nativeRows{};
     for (int r = 0; r < 5; ++r) {
@@ -354,7 +381,7 @@ bool PhysicsBodyPopup::init() {
         m_nativePanel->addChild(row, 2);
         nativeRows[static_cast<std::size_t>(r)] = row;
 
-        auto* lbl = CCLabelBMFont::create(kNativeNames[r], "bigFont.fnt");
+        auto* lbl = CCLabelBMFont::create(nativeNames[r], "bigFont.fnt");
         lbl->setAnchorPoint({0.f, 0.5f});
         lbl->setScale(0.35f);
         lbl->setColor({255, 255, 255});
@@ -375,7 +402,7 @@ bool PhysicsBodyPopup::init() {
     nativeMenu->addChild(m_backendBtn);
 
     m_presetBtn = ui::makeButton(
-        "empujable", [self] { if (auto p = self.lock()) p->cycleNativePreset(1); },
+        tx("empujable", "pushable"), [self] { if (auto p = self.lock()) p->cycleNativePreset(1); },
         ui::Btn::Cyan, 128.f, 0.56f, "goldFont.fnt"
     );
     m_presetBtn->setPosition({310.f, rowMidY(1)});
@@ -420,7 +447,7 @@ bool PhysicsBodyPopup::init() {
     // Zone 4: Footer (y = 22.f)
     constexpr float kResetW = 112.f;
     auto* resetBtn = ui::makeButton(
-        "Volver al lab",
+        tx("Volver al lab", "Reset to lab"),
         [self] { if (auto p = self.lock()) p->resetOverrides(); },
         ui::Btn::Red, kResetW, 0.62f, "goldFont.fnt"
     );
@@ -428,7 +455,7 @@ bool PhysicsBodyPopup::init() {
     resetBtn->setPosition({resetX, kFooterY});
     chromeMenu->addChild(resetBtn);
 
-    auto* footerHint = CCLabelBMFont::create("Valores 'lab' siguen al simulador", "goldFont.fnt");
+    auto* footerHint = CCLabelBMFont::create(tx("Valores 'lab' siguen al simulador", "'lab' values follow the simulator"), "goldFont.fnt");
     footerHint->setScale(0.40f);
     footerHint->setAnchorPoint({0.f, 0.5f});
     footerHint->setPosition({kLeftX + 4.f, kFooterY});
@@ -448,8 +475,8 @@ void PhysicsBodyPopup::selectTab(int tab) {
     if (m_propsScrollbar) m_propsScrollbar->setVisible(showProps);
     if (m_nativePanel) m_nativePanel->setVisible(!showProps);
 
-    updateButtonInPlace(m_tabPropsBtn, "Propiedades", showProps ? ui::Btn::Cyan : ui::Btn::Gray);
-    updateButtonInPlace(m_tabNativeBtn, "Salida nativa GD", !showProps ? ui::Btn::Cyan : ui::Btn::Gray);
+    updateButtonInPlace(m_tabPropsBtn, tx("Propiedades", "Properties"), showProps ? ui::Btn::Cyan : ui::Btn::Gray);
+    updateButtonInPlace(m_tabNativeBtn, tx("Salida nativa GD", "Native GD Output"), !showProps ? ui::Btn::Cyan : ui::Btn::Gray);
 }
 
 void PhysicsBodyPopup::adjust(int field, int direction) {
@@ -583,12 +610,12 @@ void PhysicsBodyPopup::refreshValues() {
 
     bool const isDynamic = workspace.bodies()[m_body].motion == Motion::Dynamic;
     if (m_summaryMotionLabel) {
-        m_summaryMotionLabel->setString(isDynamic ? "DINAMICO" : "FIJO");
+        m_summaryMotionLabel->setString(isDynamic ? tx("DINAMICO", "DYNAMIC") : tx("FIJO", "STATIC"));
         m_summaryMotionLabel->setColor(isDynamic ? kCPColor : kHostColor);
     }
 
     std::array<std::string, FieldCount> const values{
-        isDynamic ? "dinamico" : "fijo",
+        isDynamic ? tx("dinamico", "dynamic") : tx("fijo", "static"),
         material->mass > 0.f ? fmt::format("{:.1f}", material->mass) : "auto",
         fmt::format("x{:.1f}", material->gravityScale),
         materialText(material->friction),

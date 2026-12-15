@@ -1,4 +1,5 @@
 #include "AchievementToast.hpp"
+#include "AchievementArtwork.hpp"
 
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaimonUI.hpp"
@@ -27,42 +28,21 @@ bool isSpanish() {
     return Localization::get().getLanguage() == Localization::Language::SPANISH;
 }
 
-CCNode* makeMiniSnowmanBadge(float size) {
-    auto* root = CCNode::create();
-    root->setContentSize({size, size});
-    root->setAnchorPoint({0.5f, 0.5f});
-
-    if (auto* bg = paimon::ui::makeInset({size, size}, 120, {24, 52, 86})) {
-        root->addChild(bg, 0);
-    }
-
-    if (auto* icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_snowball_001.png")) {
-        icon->setScale(std::min((size * 0.65f) / std::max(1.f, icon->getContentWidth()), 1.f));
-        icon->setPosition({size * 0.5f, size * 0.5f});
-        root->addChild(icon, 1);
-    } else if (auto* star = paimon::SpriteHelper::safeCreateWithFrameName("GJ_achBtn_001.png")) {
-        star->setScale(std::min((size * 0.72f) / std::max(1.f, star->getContentWidth()), 1.f));
-        star->setPosition({size * 0.5f, size * 0.5f});
-        root->addChild(star, 1);
-    } else if (auto* fallback = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png")) {
-        fallback->setColor({120, 235, 255});
-        fallback->setScale(std::min((size * 0.68f) / std::max(1.f, fallback->getContentWidth()), 1.f));
-        fallback->setPosition({size * 0.5f, size * 0.5f});
-        root->addChild(fallback, 1);
-    }
-    return root;
-}
-
 } // namespace
 
-void AchievementToast::present(std::string const& title, int points, bool seasonal) {
+void AchievementToast::present(
+    std::string const& title,
+    int points,
+    bool seasonal,
+    std::string const& iconId
+) {
     if (paimon::isRuntimeShuttingDown()) return;
     auto* dir = CCDirector::sharedDirector();
     if (!dir) return;
     auto* scene = dir->getRunningScene();
     if (!scene) return;
 
-    auto* toast = create(title, points, seasonal);
+    auto* toast = create(title, points, seasonal, iconId);
     if (!toast) return;
 
     auto const win = dir->getWinSize();
@@ -79,9 +59,14 @@ void AchievementToast::present(std::string const& title, int points, bool season
     });
 }
 
-AchievementToast* AchievementToast::create(std::string const& title, int points, bool seasonal) {
+AchievementToast* AchievementToast::create(
+    std::string const& title,
+    int points,
+    bool seasonal,
+    std::string const& iconId
+) {
     auto* ret = new AchievementToast();
-    if (ret && ret->init(title, points, seasonal)) {
+    if (ret && ret->init(title, points, seasonal, iconId)) {
         ret->autorelease();
         return ret;
     }
@@ -89,7 +74,12 @@ AchievementToast* AchievementToast::create(std::string const& title, int points,
     return nullptr;
 }
 
-bool AchievementToast::init(std::string const& title, int points, bool seasonal) {
+bool AchievementToast::init(
+    std::string const& title,
+    int points,
+    bool seasonal,
+    std::string const& iconId
+) {
     if (!CCNode::init()) return false;
 
     bool const es = isSpanish();
@@ -110,12 +100,14 @@ bool AchievementToast::init(std::string const& title, int points, bool seasonal)
         this->addChild(inset, -2);
     }
 
-    ccColor3B const accent = seasonal ? ccColor3B{95, 230, 255} : paimon::ui::palette::gold;
+    std::string_view const rarity = inferAchievementRarity(iconId, seasonal);
+    ccColor3B const accent = accentColorForAchievement(iconId, rarity, seasonal);
     auto* strip = CCLayerColor::create({accent.r, accent.g, accent.b, 210}, kToastW - 22.f, 2.5f);
     strip->setPosition({11.f, 8.f});
     this->addChild(strip, -1);
 
-    if (auto* badge = makeMiniSnowmanBadge(38.f)) {
+    if (auto* badge = makeAchievementBadgeNode(
+            iconId, rarity, seasonal ? "seasonal" : "", true, false, 40.f, false)) {
         badge->setPosition({34.f, kToastH * 0.5f + 1.f});
         this->addChild(badge, 2);
     }

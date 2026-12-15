@@ -35,12 +35,14 @@ class $modify(PaimonAudioAssetsBrowser, AudioAssetsBrowser) {
         return true;
     }
 
+#if !defined(GEODE_IS_IOS)
     $override
     void onClose(CCObject* sender) {
         bool const resume = takeResumeFlag();
         AudioAssetsBrowser::onClose(sender);
         resumeIfNeeded(resume);
     }
+#endif
 
     $override
     void keyBackClicked() {

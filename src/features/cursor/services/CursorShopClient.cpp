@@ -1,4 +1,5 @@
 #include "CursorShopClient.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/HttpClient.hpp"
 #include "../../../utils/HttpUrl.hpp"
 #include "../../../utils/WebHelper.hpp"
@@ -495,12 +496,13 @@ Detail parseCcDetail(std::string const& html, std::string const& fallbackName) {
     if (blockEnd == std::string::npos) blockEnd = html.size();
 
     struct Slot {
-        char const* name;
+        char const* nameEs;
+        char const* nameEn;
         CursorState state;
     };
     constexpr Slot kSlots[] = {
-        {"Flecha",  CursorState::Idle},
-        {"Puntero", CursorState::Hover},
+        {"Flecha",  "Arrow",   CursorState::Idle},
+        {"Puntero", "Pointer", CursorState::Hover},
     };
 
     std::size_t at = blockAt;
@@ -516,7 +518,7 @@ Detail parseCcDetail(std::string const& html, std::string const& fallbackName) {
         if (url.empty()) continue;
 
         DetailCursor cursor;
-        cursor.name = slot.name;
+        cursor.name = paimon::loc::tx(slot.nameEs, slot.nameEn);
         cursor.suggested = slot.state;
         cursor.hasSuggested = true;
         cursor.previewUrl = url;
@@ -535,23 +537,24 @@ Detail parseCcDetail(std::string const& html, std::string const& fallbackName) {
 
 void fetchHtml(std::string const& url, int timeoutSeconds,
                geode::CopyableFunction<void(Result<std::string>)> cb) {
+    using paimon::loc::tx;
     if (!url.starts_with("https://") || !paimon::net::isPublicHttpUrl(url)) {
-        cb(Err("URL de tienda no permitida"));
+        cb(Err("{}", tx("URL de tienda no permitida", "Store URL not allowed")));
         return;
     }
     WebHelper::dispatch(makeRequest(timeoutSeconds), "GET", url,
                         [cb, url](web::WebResponse res) mutable {
         if (!res.ok()) {
-            cb(Err("La tienda respondio {}", res.code()));
+            cb(Err("{}", fmt::format(fmt::runtime(tx("La tienda respondio {}", "Store returned {}")), res.code())));
             return;
         }
         auto body = res.string().unwrapOr("");
         if (body.empty()) {
-            cb(Err("Respuesta vacia"));
+            cb(Err("{}", tx("Respuesta vacia", "Empty response")));
             return;
         }
         if (body.size() > kMaxHtmlBytes) {
-            cb(Err("Respuesta demasiado grande"));
+            cb(Err("{}", tx("Respuesta demasiado grande", "Response too large")));
             return;
         }
         cb(Ok(std::move(body)));
@@ -577,29 +580,30 @@ char const* ShopClient::storeCredit(Store store) {
 }
 
 std::vector<Category> ShopClient::builtinCategories(Store store) {
+    using paimon::loc::tx;
     if (store == Store::RwDesigner) {
         return {
-            {"sets",  "Sets destacados",  true, kRwSetsPerPage},
-            {"loose", "Cursores sueltos", true, kRwLoosePerPage},
+            {"sets",  tx("Sets destacados",  "Featured sets"),  true, kRwSetsPerPage},
+            {"loose", tx("Cursores sueltos", "Loose cursors"),  true, kRwLoosePerPage},
         };
     }
     return {
-        {"/en/packs", "Novedades", false},
-        {"/en/tops",  "Mas populares", false},
+        {"/en/packs", tx("Novedades",     "Newest"), false},
+        {"/en/tops",  tx("Mas populares", "Most popular"), false},
         {"/en/collection/geometry-dash",           "Geometry Dash", false},
-        {"/en/collection/games",                   "Videojuegos", false},
+        {"/en/collection/games",                   tx("Videojuegos", "Video games"), false},
         {"/en/collection/minecraft",               "Minecraft", false},
         {"/en/collection/among-us",                "Among Us", false},
         {"/en/collection/roblox",                  "Roblox", false},
         {"/en/collection/anime",                   "Anime", false},
-        {"/en/collection/cartoons",                "Dibujos", false},
+        {"/en/collection/cartoons",                tx("Dibujos", "Cartoons"), false},
         {"/en/collection/pokemon",                 "Pokemon", false},
         {"/en/collection/super-mario",             "Mario", false},
         {"/en/collection/five-nights-at-freddys",  "FNAF", false},
         {"/en/collection/undertale-and-deltarune", "Undertale", false},
-        {"/en/collection/animals",                 "Animales", false},
-        {"/en/collection/sport",                   "Deportes", false},
-        {"/en/collection/holidays",                "Fiestas", false},
+        {"/en/collection/animals",                 tx("Animales", "Animals"), false},
+        {"/en/collection/sport",                   tx("Deportes", "Sports"), false},
+        {"/en/collection/holidays",                tx("Fiestas", "Holidays"), false},
         {"/en/collection/hello-kitty",             "Hello Kitty", false},
         {"/en/collection/harry-potter",            "Harry Potter", false},
     };
@@ -634,19 +638,20 @@ bool ShopClient::supportsSearch(Store store) {
 Category ShopClient::searchCategory(Store store, std::string const& query) {
     Category category;
     category.id = std::string(kSearchPrefix) + query;
-    category.name = "Resultados: " + query;
+    category.name = std::string(paimon::loc::tx("Resultados: ", "Results: ")) + query;
     category.paged = supportsSearch(store);
     category.fetchSize = category.paged ? kRwSearchPerPage : 0;
     return category;
 }
 
 void ShopClient::fetchListing(Store store, Category const& category, int page, ListingCallback cb) {
+    using paimon::loc::tx;
     int safePage = std::max(0, page);
 
     if (category.id.rfind(kSearchPrefix, 0) == 0) {
         auto query = category.id.substr(kSearchPrefix.size());
         if (!supportsSearch(store) || query.empty()) {
-            cb(Err("Esta tienda no tiene buscador"));
+            cb(Err("{}", tx("Esta tienda no tiene buscador", "This store has no search")));
             return;
         }
 
@@ -663,7 +668,7 @@ void ShopClient::fetchListing(Store store, Category const& category, int page, L
             }
             auto parsed = parseRwMixed(res.unwrap(), safePage);
             if (parsed.items.empty()) {
-                cb(Err("Sin resultados"));
+                cb(Err("{}", tx("Sin resultados", "No results")));
                 return;
             }
             cb(Ok(std::move(parsed)));
@@ -684,7 +689,7 @@ void ShopClient::fetchListing(Store store, Category const& category, int page, L
             auto html = res.unwrap();
             auto parsed = loose ? parseRwLoose(html, safePage) : parseRwSets(html, safePage);
             if (parsed.items.empty()) {
-                cb(Err("rw-designer no devolvio cursores"));
+                cb(Err("{}", tx("rw-designer no devolvio cursores", "rw-designer returned no cursors")));
                 return;
             }
             cb(Ok(std::move(parsed)));
@@ -700,7 +705,7 @@ void ShopClient::fetchListing(Store store, Category const& category, int page, L
         }
         auto parsed = parseCcPacks(res.unwrap(), 0);
         if (parsed.items.empty()) {
-            cb(Err("custom-cursor no devolvio packs"));
+            cb(Err("{}", tx("custom-cursor no devolvio packs", "custom-cursor returned no packs")));
             return;
         }
         cb(Ok(std::move(parsed)));
@@ -708,6 +713,7 @@ void ShopClient::fetchListing(Store store, Category const& category, int page, L
 }
 
 void ShopClient::fetchDetail(Listing const& listing, DetailCallback cb) {
+    using paimon::loc::tx;
     // a single already carries everything needed.
     if (listing.single && !listing.directUrl.empty()) {
         Detail detail;
@@ -737,7 +743,7 @@ void ShopClient::fetchDetail(Listing const& listing, DetailCallback cb) {
             }
             auto detail = parseRwDetail(res.unwrap(), slug);
             if (detail.cursors.empty()) {
-                cb(Err("Ese set no trae cursores descargables"));
+                cb(Err("{}", tx("Ese set no trae cursores descargables", "That set has no downloadable cursors")));
                 return;
             }
             detail.sourceUrl = std::move(sourceUrl);
@@ -756,7 +762,7 @@ void ShopClient::fetchDetail(Listing const& listing, DetailCallback cb) {
         }
         auto detail = parseCcDetail(res.unwrap(), name);
         if (detail.cursors.empty()) {
-            cb(Err("Ese pack no trae imagenes"));
+            cb(Err("{}", tx("Ese pack no trae imagenes", "That pack has no images")));
             return;
         }
         detail.sourceUrl = std::move(sourceUrl);
@@ -769,12 +775,13 @@ void ShopClient::download(std::string const& url, BytesCallback cb) {
 }
 
 void ShopClient::download(std::string const& url, std::string const& fallbackUrl, BytesCallback cb) {
+    using paimon::loc::tx;
     if (!url.starts_with("https://") || !paimon::net::isPublicHttpUrl(url)) {
         if (!fallbackUrl.empty()) {
             ShopClient::download(fallbackUrl, "", std::move(cb));
             return;
         }
-        cb(Err("URL de descarga no permitida"));
+        cb(Err("{}", tx("URL de descarga no permitida", "Download URL not allowed")));
         return;
     }
     WebHelper::dispatch(makeRequest(40), "GET", url,
@@ -786,11 +793,11 @@ void ShopClient::download(std::string const& url, std::string const& fallbackUrl
             return;
         }
         if (!failed && data.size() > kMaxDownloadBytes) {
-            cb(Err("El archivo pesa demasiado"));
+            cb(Err("{}", tx("El archivo pesa demasiado", "File is too large")));
             return;
         }
         if (fallbackUrl.empty()) {
-            cb(Err("La descarga fallo ({})", res.code()));
+            cb(Err("{}", fmt::format(fmt::runtime(tx("La descarga fallo ({})", "Download failed ({})")), res.code())));
             return;
         }
         ShopClient::download(fallbackUrl, "", cb);

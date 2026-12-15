@@ -55,12 +55,13 @@ def main():
     assert "float y = kFooterH * .5f;" in live
 
     hub = read("src/features/community/ui/CommunityHubLayer.cpp")
-    # title icon parked fully left of the title, search icon fitted to the
-    # toolbar strip, podium crowns capped inside the podium panel.
-    assert "winSize.width / 2.f - half - iconHalf - 6.f" in hub
-    assert "magnifier->setScale(22.f / magH);" in hub
+    # the centered title is clamped and the toolbar/search/podium stay inside
+    # their zones in the current card layout.
+    assert "m_title->setPosition({winSize.width / 2.f, headerY});" in hub
+    assert "m_title->limitLabelWidth(std::max(120.f, winSize.width - 160.f), 0.8f, 0.4f);" in hub
+    assert "glass->setScale(12.f / std::max(glass->getContentSize().height, 1.f));" in hub
     assert "crown->setScale(30.f / crownH * iconScale[i]);" in hub
-    assert "float tabsY = winSize.height - 78.f;" in hub
+    assert "m_toolbarY = m_tabBaseY - kTabsH / 2.f - 5.f - kToolbarH / 2.f;" in hub
 
     emotes = read("src/features/emotes/ui/EmotePickerPopup.cpp")
     # slider zone must cover the ~97px groove; tab strip shrinks to fit;

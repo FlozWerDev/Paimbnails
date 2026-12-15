@@ -5,6 +5,7 @@
 #include "../../../utils/GeodeTextInputSafe.hpp"
 #include "../../../utils/InfoButton.hpp"
 #include "../../../utils/SpriteHelper.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <algorithm>
@@ -17,6 +18,7 @@ using namespace paimon::cursorshop;
 namespace {
 
 namespace kit = paimon::configkit;
+using paimon::loc::tx;
 
 constexpr float kCellWidth  = 108.f;
 constexpr float kCellHeight = 86.f;
@@ -33,7 +35,7 @@ std::string toLower(std::string value) {
 }
 
 std::string buildShopInfo() {
-    return
+    return tx(
         "<cy>Tienda de cursores</c> - catalogos publicos de dos webs:\n\n"
         "<cg>RW-Designer</c>: sets completos de Windows (.cur/.ani). Cada cursor "
         "trae su rol, asi que <cj>Instalar set</c> rellena los estados solo.\n\n"
@@ -41,7 +43,15 @@ std::string buildShopInfo() {
         "<cy>Buscar</c>: el cuadro filtra lo que ya esta en pantalla. Si no hay "
         "nada, sale un boton para rastrear mas paginas de la tienda.\n\n"
         "Toca una ficha para ver sus cursores, previsualizarlos y elegir a que "
-        "estado va cada uno. Solo se descarga lo que instalas.";
+        "estado va cada uno. Solo se descarga lo que instalas.",
+        "<cy>Cursor Shop</c> - public catalogs from two sites:\n\n"
+        "<cg>RW-Designer</c>: full Windows cursor sets (.cur/.ani). Each cursor "
+        "tags its role, so <cj>Install set</c> fills in states automatically.\n\n"
+        "<cb>Custom-Cursor</c>: two-piece packs (arrow + pointer) in PNG.\n\n"
+        "<cy>Search</c>: the input filters what's currently on screen. If nothing "
+        "matches, a button appears to scan more pages in the store.\n\n"
+        "Tap an item to view its cursors, preview them, and pick which state "
+        "each goes to. Only what you install is downloaded.");
 }
 
 } // namespace
@@ -95,7 +105,7 @@ void CursorShopTab::buildChrome(CCSize size) {
         m_storeSprites[i] = sprite;
     }
 
-    m_search = TextInput::create(150.f, "Buscar...", "chatFont.fnt");
+    m_search = TextInput::create(150.f, tx("Buscar...", "Search..."), "chatFont.fnt");
     m_search->setMaxCharCount(24);
     m_search->setAlignment(Label::Alignment::Left);
     m_search->setScale(0.85f);
@@ -118,7 +128,7 @@ void CursorShopTab::buildChrome(CCSize size) {
     });
     this->addChild(m_search, 5);
 
-    if (auto* info = PaimonInfo::createInfoBtn("Tienda de Cursores", buildShopInfo(), this, 0.5f)) {
+    if (auto* info = PaimonInfo::createInfoBtn(tx("Tienda de Cursores", "Cursor Shop"), buildShopInfo(), this, 0.5f)) {
         info->setPosition({size.width - 16.f, storeRowY});
         menu->addChild(info);
     }
@@ -165,7 +175,7 @@ void CursorShopTab::buildChrome(CCSize size) {
     m_overlayLabel->setPosition({centerX, gridMidY + 14.f});
     this->addChild(m_overlayLabel, 3);
 
-    m_overlayButtonSprite = ButtonSprite::create("Buscar en la tienda", "goldFont.fnt",
+    m_overlayButtonSprite = ButtonSprite::create(tx("Buscar en la tienda", "Search store"), "goldFont.fnt",
                                                  "GJ_button_01.png", 0.7f);
     m_overlayButtonSprite->setScale(0.55f);
     m_overlayButton = CCMenuItemSpriteExtra::create(
@@ -191,7 +201,7 @@ void CursorShopTab::buildChrome(CCSize size) {
         menu->addChild(button);
     }
 
-    auto* searchSprite = ButtonSprite::create("Buscar web", "goldFont.fnt",
+    auto* searchSprite = ButtonSprite::create(tx("Buscar web", "Web search"), "goldFont.fnt",
                                               "GJ_button_01.png", 0.7f);
     searchSprite->setScale(0.42f);
     m_searchButton = CCMenuItemSpriteExtra::create(
@@ -330,7 +340,7 @@ void CursorShopTab::fetchListing() {
     m_filtered.clear();
     m_localPage = 0;
     rebuildGrid();
-    setOverlay("Cargando catalogo...", kit::kValueColor);
+    setOverlay(tx("Cargando catalogo...", "Loading catalog..."), kit::kValueColor);
     setOverlayAction("", false);
     updateChrome();
 
@@ -353,8 +363,11 @@ void CursorShopTab::fetchListing() {
         if (key != tab->listingKey()) return;
 
         if (!res) {
-            tab->setOverlay(fmt::format("{}\nToca otra categoria para reintentar.",
-                                        res.unwrapErr()), ccc3(255, 130, 130));
+            tab->setOverlay(
+                fmt::format(fmt::runtime(tx("{}\nToca otra categoria para reintentar.",
+                                            "{}\nTap another category to retry.")),
+                            res.unwrapErr()),
+                ccc3(255, 130, 130));
             tab->updateChrome();
             return;
         }
@@ -409,8 +422,8 @@ void CursorShopTab::rebuildGrid() {
     if (visible == 0) {
         // stepdeepsearch owns the message while scanning.
         if (!m_scanning && !m_loading && !m_items.empty()) {
-            setOverlay("Nada coincide en esta pagina.", kit::kDescColor);
-            setOverlayAction("Buscar en la tienda", !m_query.empty());
+            setOverlay(tx("Nada coincide en esta pagina.", "Nothing matches on this page."), kit::kDescColor);
+            setOverlayAction(tx("Buscar en la tienda", "Search store"), !m_query.empty());
         }
         m_grid->scrollToTop();
         m_gridScrollTargetSet = false;
@@ -516,14 +529,14 @@ void CursorShopTab::updateChrome() {
         int total = m_searchResults || !category.paged
             ? localPageCount()
             : m_serverPageCount * perFetch;
-        m_pageLabel->setString(fmt::format("Pag {}/{}", page, std::max(page, total)).c_str());
+        m_pageLabel->setString(fmt::format(fmt::runtime(tx("Pag {}/{}", "Page {}/{}")), page, std::max(page, total)).c_str());
     }
 
     if (m_statusLabel) {
         if (m_loading) {
-            m_statusLabel->setString("Cargando...");
+            m_statusLabel->setString(tx("Cargando...", "Loading..."));
         } else if (m_scanning) {
-            m_statusLabel->setString("Buscando...");
+            m_statusLabel->setString(tx("Buscando...", "Searching..."));
         } else if (m_filtered.empty()) {
             m_statusLabel->setString("");
         } else {
@@ -531,7 +544,7 @@ void CursorShopTab::updateChrome() {
             int last = std::min<int>((m_localPage + 1) * kPageSize,
                                      static_cast<int>(m_filtered.size()));
             m_statusLabel->setString(
-                fmt::format("{}-{} de {}", first, last, m_filtered.size()).c_str());
+                fmt::format(fmt::runtime(tx("{}-{} de {}", "{}-{} of {}")), first, last, m_filtered.size()).c_str());
         }
     }
 
@@ -605,10 +618,11 @@ void CursorShopTab::stepDeepSearch() {
         return;
     }
 
-    setOverlay(fmt::format("Buscando \"{}\"...\n{}/{} paginas  -  {} encontradas",
+    setOverlay(fmt::format(fmt::runtime(tx("Buscando \"{}\"...\n{}/{} paginas  -  {} encontradas",
+                                           "Searching \"{}\"...\n{}/{} pages  -  {} found")),
                            m_query, m_scanIndex, m_scanTargets.size(), m_filtered.size()),
                kit::kValueColor);
-    setOverlayAction("Parar", true);
+    setOverlayAction(tx("Parar", "Stop"), true);
     updateChrome();
 
     auto target = m_scanTargets[m_scanIndex];
@@ -645,7 +659,8 @@ void CursorShopTab::finishDeepSearch() {
     rebuildGrid();
 
     if (m_filtered.empty()) {
-        setOverlay(fmt::format("Sin resultados para \"{}\".\nPrueba otra palabra u otra categoria.",
+        setOverlay(fmt::format(fmt::runtime(tx("Sin resultados para \"{}\".\nPrueba otra palabra u otra categoria.",
+                                               "No results for \"{}\".\nTry another word or category.")),
                                m_query), kit::kDescColor);
         setOverlayAction("", false);
     }

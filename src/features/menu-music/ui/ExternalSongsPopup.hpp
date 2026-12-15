@@ -17,6 +17,7 @@ protected:
 
     void buildHeader();
     void buildList();
+    void refreshSongs();
     void rebuildList();
 
     void playSongPath(const std::string& path);
@@ -29,6 +30,7 @@ protected:
     geode::TextInput* m_searchBar = nullptr;
     cocos2d::CCLabelBMFont* m_summaryLabel = nullptr;
     std::string m_query;
+    std::size_t m_libToken = 0;
 
     struct Row {
         std::string path;

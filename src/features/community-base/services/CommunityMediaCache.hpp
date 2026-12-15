@@ -29,6 +29,7 @@ public:
 private:
     CommunityMediaCache() = default;
     void finish(std::string const& key, std::vector<uint8_t> const& data, bool ok);
+    void finishTexture(std::string const& key, cocos2d::CCTexture2D* texture);
 
     static constexpr size_t kMaxEntries = 48;
     std::list<std::pair<std::string, geode::Ref<cocos2d::CCTexture2D>>> m_entries;

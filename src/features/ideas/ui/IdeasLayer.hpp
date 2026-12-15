@@ -21,6 +21,7 @@ protected:
     bool init() override;
     ~IdeasLayer() override;
     void onExit() override;
+    void cleanup() override;
     void onEnterTransitionDidFinish() override;
     void keyBackClicked() override;
     bool scrollWheel(float x, float y) override;

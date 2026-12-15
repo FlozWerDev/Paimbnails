@@ -7,7 +7,9 @@
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/string.hpp>
 #include "../../../utils/AtomicFileWrite.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/ProjectStorage.hpp"
+#include <fmt/format.h>
 #include <matjson.hpp>
 
 #include <algorithm>
@@ -137,7 +139,7 @@ geode::Result<> IconProjectStore::setFavorite(std::string_view id, bool favorite
         entry.favorite = favorite;
         return saveIndex();
     }
-    return Err("No existe ese icono");
+    return Err(std::string(paimon::loc::tx("No existe ese icono", "That icon does not exist")));
 }
 
 std::string IconProjectStore::canonicalId(std::string_view id) const {
@@ -228,7 +230,13 @@ geode::Result<IconProject> IconProjectStore::loadProject(std::string_view id) {
     auto path = IconPaths::projectFile(id);
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
-        return Err("el icono '{}' no tiene project.json", id);
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "el icono '{}' no tiene project.json",
+            "icon '{}' has no project.json")), id));
+    }
+    auto fileSize = std::filesystem::file_size(path, ec);
+    if (ec || fileSize > 8ULL * 1024ULL * 1024ULL) {
+        return Err("project.json exceeds the 8 MiB limit");
     }
     auto rd = geode::utils::file::readJson(paimon::paths::toSdkPath(path));
     if (!rd) {
@@ -287,7 +295,7 @@ geode::Result<std::string> IconProjectStore::duplicateProject(std::string_view i
 
     auto sourceDir = IconPaths::slotDir(id);
     project.id.clear();
-    project.name += " (copia)";
+    project.name += paimon::loc::tx(" (copia)", " (copy)");
     project.createdAt = 0;
     project.modifiedAt = 0;
     project.hasBuiltOnce = false;

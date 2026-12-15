@@ -1,12 +1,18 @@
 """Validate native hook availability and the complete UI inventory without building."""
 
+import argparse
 import json
 import re
 from collections import defaultdict
 from pathlib import Path
-from build_paths import build_directory
+from build_paths import (
+    bindings_directory as resolve_bindings_directory,
+    build_directory as resolve_build_directory,
+    strip_inactive_platform_blocks,
+    target_platform,
+)
 
-from audit_dynamic_transition_bindings import ROOT, bindings_directory, collect, inventory, markdown
+from audit_dynamic_transition_bindings import ROOT, collect, inventory, markdown
 
 
 def blocks(source):
@@ -18,10 +24,12 @@ def blocks(source):
         yield match[1], source[match.end():end - 1]
 
 
-def run():
-    directory = bindings_directory()
+def run(build_arg=None):
+    build = resolve_build_directory(build_arg)
+    directory = resolve_bindings_directory(build)
     classes, _ = collect(directory)
-    generated = build_directory() / "bindings/bindings/Geode/modify"
+    generated = build / "bindings/bindings/Geode/modify"
+    platform = target_platform(build)
     hooks = defaultdict(list)
     count = 0
     for path in (
@@ -31,7 +39,7 @@ def run():
         ROOT / "src/hooks/DynamicPopupHook.cpp",
     ):
         source = path.read_text(encoding="utf-8-sig")
-        source = re.sub(r'#ifdef GEODE_IS_MACOS\n.*?#endif', "", source, flags=re.S)
+        source = strip_inactive_platform_blocks(source, platform)
         for name, body in blocks(source):
             qualified = name if name in classes else f"cocos2d::{name}"
             assert qualified in classes, f"Unknown native class: {qualified}"
@@ -84,4 +92,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path)
+    run(parser.parse_args().build_dir)

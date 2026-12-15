@@ -205,227 +205,234 @@ float smoothStep(float t) {
 
 
 char const* clickBurstName(ClickBurst effect) {
+    using paimon::loc::tx;
     switch (effect) {
-        case ClickBurst::None:        return "Ninguno";
-        case ClickBurst::Ripple:      return "Onda";
-        case ClickBurst::Shockwave:   return "Impacto";
-        case ClickBurst::Hearts:      return "Corazones";
-        case ClickBurst::Stars:       return "Estrellas";
-        case ClickBurst::Confetti:    return "Confeti";
-        case ClickBurst::Sparks:      return "Chispas";
-        case ClickBurst::Firework:    return "Fuego artificial";
-        case ClickBurst::Bubbles:     return "Burbujas";
-        case ClickBurst::Snow:        return "Nieve";
-        case ClickBurst::Ink:         return "Tinta";
-        case ClickBurst::Lightning:   return "Rayos";
-        case ClickBurst::MagicCircle: return "Circulo magico";
-        case ClickBurst::Pixels:      return "Pixeles";
-        case ClickBurst::Smoke:       return "Humo";
-        case ClickBurst::Coins:       return "Monedas";
-        case ClickBurst::Notes:       return "Notas";
-        case ClickBurst::Petals:      return "Petalos";
-        case ClickBurst::Bloom:       return "Flor";
-        case ClickBurst::Galaxy:      return "Galaxia";
-        case ClickBurst::Fireball:    return "Bola de fuego";
-        default:                      return "Ninguno";
+        case ClickBurst::None:        return tx("Ninguno", "None");
+        case ClickBurst::Ripple:      return tx("Onda", "Ripple");
+        case ClickBurst::Shockwave:   return tx("Impacto", "Shockwave");
+        case ClickBurst::Hearts:      return tx("Corazones", "Hearts");
+        case ClickBurst::Stars:       return tx("Estrellas", "Stars");
+        case ClickBurst::Confetti:    return tx("Confeti", "Confetti");
+        case ClickBurst::Sparks:      return tx("Chispas", "Sparks");
+        case ClickBurst::Firework:    return tx("Fuego artificial", "Firework");
+        case ClickBurst::Bubbles:     return tx("Burbujas", "Bubbles");
+        case ClickBurst::Snow:        return tx("Nieve", "Snow");
+        case ClickBurst::Ink:         return tx("Tinta", "Ink");
+        case ClickBurst::Lightning:   return tx("Rayos", "Lightning");
+        case ClickBurst::MagicCircle: return tx("Circulo magico", "Magic Circle");
+        case ClickBurst::Pixels:      return tx("Pixeles", "Pixels");
+        case ClickBurst::Smoke:       return tx("Humo", "Smoke");
+        case ClickBurst::Coins:       return tx("Monedas", "Coins");
+        case ClickBurst::Notes:       return tx("Notas", "Notes");
+        case ClickBurst::Petals:      return tx("Petalos", "Petals");
+        case ClickBurst::Bloom:       return tx("Flor", "Bloom");
+        case ClickBurst::Galaxy:      return tx("Galaxia", "Galaxy");
+        case ClickBurst::Fireball:    return tx("Bola de fuego", "Fireball");
+        default:                      return tx("Ninguno", "None");
     }
 }
 
 char const* clickBurstDesc(ClickBurst effect) {
+    using paimon::loc::tx;
     switch (effect) {
-        case ClickBurst::None:        return "Sin estallido.";
-        case ClickBurst::Ripple:      return "Una onda circular que se abre y se apaga.";
-        case ClickBurst::Shockwave:   return "Tres ondas seguidas con chispas: pega fuerte.";
-        case ClickBurst::Hearts:      return "Explosion de corazones que salen y flotan.";
-        case ClickBurst::Stars:       return "Estrellas que saltan, titilan y caen.";
-        case ClickBurst::Confetti:    return "Papelitos que giran y caen con gravedad.";
-        case ClickBurst::Sparks:      return "Chispas cortas y rapidas, tipo pedernal.";
-        case ClickBurst::Firework:    return "Destello y chispas que titilan al caer.";
-        case ClickBurst::Bubbles:     return "Burbujas que se van meciendo hacia arriba.";
-        case ClickBurst::Snow:        return "Copos que bajan flotando despacio.";
-        case ClickBurst::Ink:         return "Salpicadura de tinta que se abre y queda.";
-        case ClickBurst::Lightning:   return "Rayos que salen en todas direcciones.";
-        case ClickBurst::MagicCircle: return "Un circulo de invocacion que gira y se abre.";
-        case ClickBurst::Pixels:      return "Cuadraditos retro que se dispersan y encogen.";
-        case ClickBurst::Smoke:       return "Una bocanada de humo que crece.";
-        case ClickBurst::Coins:       return "Monedas que saltan hacia arriba y caen.";
-        case ClickBurst::Notes:       return "Notas musicales que suben meciendose.";
-        case ClickBurst::Petals:      return "Petalos que se van con el viento.";
-        case ClickBurst::Bloom:       return "Una flor que se abre de golpe y se cierra.";
-        case ClickBurst::Galaxy:      return "Polvo estelar girando en espiral.";
-        case ClickBurst::Fireball:    return "Una bola de fuego que revienta hacia arriba.";
+        case ClickBurst::None:        return tx("Sin estallido.", "No burst effect.");
+        case ClickBurst::Ripple:      return tx("Una onda circular que se abre y se apaga.", "A circular wave that expands and fades.");
+        case ClickBurst::Shockwave:   return tx("Tres ondas seguidas con chispas: pega fuerte.", "Three rapid rings with sparks: hits hard.");
+        case ClickBurst::Hearts:      return tx("Explosion de corazones que salen y flotan.", "Burst of hearts that float outward.");
+        case ClickBurst::Stars:       return tx("Estrellas que saltan, titilan y caen.", "Stars that pop, twinkle, and fall.");
+        case ClickBurst::Confetti:    return tx("Papelitos que giran y caen con gravedad.", "Spinning confetti that falls with gravity.");
+        case ClickBurst::Sparks:      return tx("Chispas cortas y rapidas, tipo pedernal.", "Short, fast flint-like sparks.");
+        case ClickBurst::Firework:    return tx("Destello y chispas que titilan al caer.", "Flash and twinkling sparks as they fall.");
+        case ClickBurst::Bubbles:     return tx("Burbujas que se van meciendo hacia arriba.", "Bubbles swaying gently upward.");
+        case ClickBurst::Snow:        return tx("Copos que bajan flotando despacio.", "Snowflakes drifting slowly downward.");
+        case ClickBurst::Ink:         return tx("Salpicadura de tinta que se abre y queda.", "Ink splatter that spreads and lingers.");
+        case ClickBurst::Lightning:   return tx("Rayos que salen en todas direcciones.", "Lightning bolts shooting in all directions.");
+        case ClickBurst::MagicCircle: return tx("Un circulo de invocacion que gira y se abre.", "A summoning ring that spins and expands.");
+        case ClickBurst::Pixels:      return tx("Cuadraditos retro que se dispersan y encogen.", "Retro squares that scatter and shrink.");
+        case ClickBurst::Smoke:       return tx("Una bocanada de humo que crece.", "A puff of smoke that expands.");
+        case ClickBurst::Coins:       return tx("Monedas que saltan hacia arriba y caen.", "Coins that pop upward and fall.");
+        case ClickBurst::Notes:       return tx("Notas musicales que suben meciendose.", "Music notes floating upward with sway.");
+        case ClickBurst::Petals:      return tx("Petalos que se van con el viento.", "Petals drifting away in the wind.");
+        case ClickBurst::Bloom:       return tx("Una flor que se abre de golpe y se cierra.", "A flower that blooms open and closes.");
+        case ClickBurst::Galaxy:      return tx("Polvo estelar girando en espiral.", "Stardust swirling in a spiral.");
+        case ClickBurst::Fireball:    return tx("Una bola de fuego que revienta hacia arriba.", "A fireball bursting upward.");
         default:                      return "";
     }
 }
 
 char const* clickHoldName(ClickHold effect) {
+    using paimon::loc::tx;
     switch (effect) {
-        case ClickHold::None:       return "Ninguno";
-        case ClickHold::Aura:       return "Aura";
-        case ClickHold::ChargeRing: return "Carga";
-        case ClickHold::Orbit:      return "Orbita";
-        case ClickHold::Vortex:     return "Vortice";
-        case ClickHold::Drip:       return "Goteo";
-        case ClickHold::Electric:   return "Electrico";
-        case ClickHold::Flame:      return "Llama";
-        case ClickHold::Sparkle:    return "Destellos";
-        case ClickHold::Pulse:      return "Pulsos";
-        default:                    return "Ninguno";
+        case ClickHold::None:       return tx("Ninguno", "None");
+        case ClickHold::Aura:       return tx("Aura", "Aura");
+        case ClickHold::ChargeRing: return tx("Carga", "Charge Ring");
+        case ClickHold::Orbit:      return tx("Orbita", "Orbit");
+        case ClickHold::Vortex:     return tx("Vortice", "Vortex");
+        case ClickHold::Drip:       return tx("Goteo", "Drip");
+        case ClickHold::Electric:   return tx("Electrico", "Electric");
+        case ClickHold::Flame:      return tx("Llama", "Flame");
+        case ClickHold::Sparkle:    return tx("Destellos", "Sparkle");
+        case ClickHold::Pulse:      return tx("Pulsos", "Pulse");
+        default:                    return tx("Ninguno", "None");
     }
 }
 
 char const* clickHoldDesc(ClickHold effect) {
+    using paimon::loc::tx;
     switch (effect) {
-        case ClickHold::None:       return "Sin efecto mientras mantienes.";
-        case ClickHold::Aura:       return "Un halo que late alrededor del cursor.";
-        case ClickHold::ChargeRing: return "Un anillo que se cierra como si cargara energia.";
-        case ClickHold::Orbit:      return "Satelites que giran alrededor del cursor.";
-        case ClickHold::Vortex:     return "Particulas absorbidas hacia el cursor.";
-        case ClickHold::Drip:       return "Gotas que caen del cursor.";
-        case ClickHold::Electric:   return "Arcos electricos que chisporrotean.";
-        case ClickHold::Flame:      return "Una llama constante que sube.";
-        case ClickHold::Sparkle:    return "Destellos que aparecen y se apagan alrededor.";
-        case ClickHold::Pulse:      return "Ondas concentricas que se repiten sin parar.";
+        case ClickHold::None:       return tx("Sin efecto mientras mantienes.", "No effect while holding.");
+        case ClickHold::Aura:       return tx("Un halo que late alrededor del cursor.", "A halo pulsing around the cursor.");
+        case ClickHold::ChargeRing: return tx("Un anillo que se cierra como si cargara energia.", "A ring closing in as if charging energy.");
+        case ClickHold::Orbit:      return tx("Satelites que giran alrededor del cursor.", "Satellites orbiting around the cursor.");
+        case ClickHold::Vortex:     return tx("Particulas absorbidas hacia el cursor.", "Particles pulled inward toward the cursor.");
+        case ClickHold::Drip:       return tx("Gotas que caen del cursor.", "Drops falling from the cursor.");
+        case ClickHold::Electric:   return tx("Arcos electricos que chisporrotean.", "Crackling electric arcs.");
+        case ClickHold::Flame:      return tx("Una llama constante que sube.", "A steady flame rising upward.");
+        case ClickHold::Sparkle:    return tx("Destellos que aparecen y se apagan alrededor.", "Sparkles twinkling around the cursor.");
+        case ClickHold::Pulse:      return tx("Ondas concentricas que se repiten sin parar.", "Concentric rings repeating continuously.");
         default:                    return "";
     }
 }
 
 char const* clickAnimName(ClickAnim anim) {
+    using paimon::loc::tx;
     switch (anim) {
-        case ClickAnim::None:   return "Ninguna";
-        case ClickAnim::Squash: return "Aplastar";
-        case ClickAnim::Pop:    return "Agrandar";
-        case ClickAnim::Sink:   return "Hundir";
-        case ClickAnim::Tilt:   return "Inclinar";
-        case ClickAnim::Spin:   return "Girar";
-        case ClickAnim::Shake:  return "Vibrar";
-        case ClickAnim::Bounce: return "Saltito";
-        case ClickAnim::Wobble: return "Tambalear";
-        default:                return "Ninguna";
+        case ClickAnim::None:   return tx("Ninguna", "None");
+        case ClickAnim::Squash: return tx("Aplastar", "Squash");
+        case ClickAnim::Pop:    return tx("Agrandar", "Pop");
+        case ClickAnim::Sink:   return tx("Hundir", "Sink");
+        case ClickAnim::Tilt:   return tx("Inclinar", "Tilt");
+        case ClickAnim::Spin:   return tx("Girar", "Spin");
+        case ClickAnim::Shake:  return tx("Vibrar", "Shake");
+        case ClickAnim::Bounce: return tx("Saltito", "Bounce");
+        case ClickAnim::Wobble: return tx("Tambalear", "Wobble");
+        default:                return tx("Ninguna", "None");
     }
 }
 
 char const* clickAnimDesc(ClickAnim anim) {
+    using paimon::loc::tx;
     switch (anim) {
-        case ClickAnim::None:   return "El cursor no reacciona al click.";
-        case ClickAnim::Squash: return "Se achata a lo ancho mientras aprietas.";
-        case ClickAnim::Pop:    return "Pega un tiron de tamaño al apretar.";
-        case ClickAnim::Sink:   return "Se hunde y encoge, como un boton fisico.";
-        case ClickAnim::Tilt:   return "Se inclina hacia un lado.";
-        case ClickAnim::Spin:   return "Da una vuelta completa.";
-        case ClickAnim::Shake:  return "Vibra mientras el boton sigue abajo.";
-        case ClickAnim::Bounce: return "Rebota hacia arriba una vez.";
-        case ClickAnim::Wobble: return "Se tuerce de un lado al otro.";
+        case ClickAnim::None:   return tx("El cursor no reacciona al click.", "Cursor does not animate on click.");
+        case ClickAnim::Squash: return tx("Se achata a lo ancho mientras aprietas.", "Squashes wider while pressed.");
+        case ClickAnim::Pop:    return tx("Pega un tiron de tamaño al apretar.", "Pops larger when pressed.");
+        case ClickAnim::Sink:   return tx("Se hunde y encoge, como un boton fisico.", "Sinks and shrinks like a physical button.");
+        case ClickAnim::Tilt:   return tx("Se inclina hacia un lado.", "Tilts to one side.");
+        case ClickAnim::Spin:   return tx("Da una vuelta completa.", "Completes a full spin.");
+        case ClickAnim::Shake:  return tx("Vibra mientras el boton sigue abajo.", "Shakes while the button is held.");
+        case ClickAnim::Bounce: return tx("Rebota hacia arriba una vez.", "Bounces upward once.");
+        case ClickAnim::Wobble: return tx("Se tuerce de un lado al otro.", "Wobbles side to side.");
         default:                return "";
     }
 }
 
 char const* clickSoundName(ClickSound sound) {
+    using paimon::loc::tx;
     switch (sound) {
-        case ClickSound::None:        return "Ninguno";
-        case ClickSound::Click:       return "Click";
-        case ClickSound::Pop:         return "Pop";
-        case ClickSound::Coin:        return "Moneda";
-        case ClickSound::Crystal:     return "Cristal";
-        case ClickSound::Achievement: return "Logro";
-        case ClickSound::Explosion:   return "Explosion";
-        case ClickSound::Magic:       return "Magia";
-        case ClickSound::Key:         return "Llave";
-        case ClickSound::Chest:       return "Cofre";
-        case ClickSound::Score:       return "Puntaje";
-        default:                      return "Ninguno";
+        case ClickSound::None:        return tx("Ninguno", "None");
+        case ClickSound::Click:       return tx("Click", "Click");
+        case ClickSound::Pop:         return tx("Pop", "Pop");
+        case ClickSound::Coin:        return tx("Moneda", "Coin");
+        case ClickSound::Crystal:     return tx("Cristal", "Crystal");
+        case ClickSound::Achievement: return tx("Logro", "Achievement");
+        case ClickSound::Explosion:   return tx("Explosion", "Explosion");
+        case ClickSound::Magic:       return tx("Magia", "Magic");
+        case ClickSound::Key:         return tx("Llave", "Key");
+        case ClickSound::Chest:       return tx("Cofre", "Chest");
+        case ClickSound::Score:       return tx("Puntaje", "Score");
+        default:                      return tx("Ninguno", "None");
     }
 }
 
 
 namespace {
 const ClickPreset kClickPresets[] = {
-    {"Onda simple", {ClickBurst::Ripple, ClickBurst::None, ClickHold::None,
+    {"Onda simple", "Simple Ripple", {ClickBurst::Ripple, ClickBurst::None, ClickHold::None,
         ClickAnim::Squash, ClickSound::None, ClickSound::None,
         TrailColorMode::Solid, {255,255,255}, {110,200,255},
         1.0f, 1.0f, 1.0f, 0.55f, 1.0f, 225, true, 1.0f, 0.14f, 0.55f, 1.0f, false, true}},
 
-    {"Amor", {ClickBurst::Hearts, ClickBurst::None, ClickHold::Aura,
+    {"Amor", "Love", {ClickBurst::Hearts, ClickBurst::None, ClickHold::Aura,
         ClickAnim::Pop, ClickSound::Click, ClickSound::None,
         TrailColorMode::Gradient, {255,120,170}, {255,40,90},
         1.0f, 1.0f, 1.2f, 0.95f, 1.0f, 235, false, 1.2f, 0.16f, 0.5f, 1.2f, true, true}},
 
-    {"Fiesta", {ClickBurst::Confetti, ClickBurst::None, ClickHold::None,
+    {"Fiesta", "Party", {ClickBurst::Confetti, ClickBurst::None, ClickHold::None,
         ClickAnim::Bounce, ClickSound::Pop, ClickSound::None,
         TrailColorMode::Random, {255,255,255}, {255,255,255},
         1.0f, 1.0f, 1.4f, 1.1f, 1.1f, 240, false, 1.0f, 0.18f, 0.5f, 1.0f, true, true}},
 
-    {"Chispazo", {ClickBurst::Sparks, ClickBurst::None, ClickHold::Electric,
+    {"Chispazo", "Spark", {ClickBurst::Sparks, ClickBurst::None, ClickHold::Electric,
         ClickAnim::Shake, ClickSound::Click, ClickSound::None,
         TrailColorMode::Gradient, {255,250,190}, {255,130,20},
         1.0f, 0.9f, 1.2f, 0.6f, 1.2f, 240, true, 1.0f, 0.12f, 0.5f, 1.3f, true, true}},
 
-    {"Tormenta", {ClickBurst::Lightning, ClickBurst::None, ClickHold::Electric,
+    {"Tormenta", "Storm", {ClickBurst::Lightning, ClickBurst::None, ClickHold::Electric,
         ClickAnim::Shake, ClickSound::Explosion, ClickSound::None,
         TrailColorMode::Gradient, {200,240,255}, {110,140,255},
         1.0f, 1.0f, 1.0f, 0.45f, 1.2f, 245, true, 1.3f, 0.10f, 0.45f, 1.0f, true, true}},
 
-    {"Invocacion", {ClickBurst::MagicCircle, ClickBurst::Firework, ClickHold::ChargeRing,
+    {"Invocacion", "Summoning", {ClickBurst::MagicCircle, ClickBurst::Firework, ClickHold::ChargeRing,
         ClickAnim::Spin, ClickSound::Magic, ClickSound::Crystal,
         TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255},
         1.6f, 1.1f, 1.0f, 1.1f, 0.9f, 235, true, 1.0f, 0.30f, 0.5f, 1.0f, false, true}},
 
-    {"Estrellita", {ClickBurst::Stars, ClickBurst::None, ClickHold::Sparkle,
+    {"Estrellita", "Little Star", {ClickBurst::Stars, ClickBurst::None, ClickHold::Sparkle,
         ClickAnim::Pop, ClickSound::Crystal, ClickSound::None,
         TrailColorMode::Gradient, {255,255,215}, {255,205,80},
         1.0f, 1.0f, 1.0f, 0.9f, 1.0f, 240, true, 1.1f, 0.15f, 0.45f, 1.1f, true, true}},
 
-    {"Monedas", {ClickBurst::Coins, ClickBurst::None, ClickHold::None,
+    {"Monedas", "Coins", {ClickBurst::Coins, ClickBurst::None, ClickHold::None,
         ClickAnim::Sink, ClickSound::Coin, ClickSound::None,
         TrailColorMode::Gradient, {255,230,130}, {225,150,30},
         1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 245, false, 1.0f, 0.14f, 0.5f, 1.0f, true, true}},
 
-    {"Melodia", {ClickBurst::Notes, ClickBurst::None, ClickHold::None,
+    {"Melodia", "Melody", {ClickBurst::Notes, ClickBurst::None, ClickHold::None,
         ClickAnim::Wobble, ClickSound::Pop, ClickSound::None,
         TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255},
         1.3f, 1.0f, 0.9f, 1.2f, 0.9f, 235, false, 1.0f, 0.20f, 0.45f, 1.0f, true, true}},
 
-    {"Jardin", {ClickBurst::Bloom, ClickBurst::Petals, ClickHold::None,
+    {"Jardin", "Garden", {ClickBurst::Bloom, ClickBurst::Petals, ClickHold::None,
         ClickAnim::Pop, ClickSound::Click, ClickSound::None,
         TrailColorMode::Gradient, {255,170,210}, {255,90,140},
         1.0f, 1.1f, 1.0f, 1.0f, 1.0f, 235, false, 1.0f, 0.18f, 0.4f, 1.2f, false, true}},
 
-    {"Volcan", {ClickBurst::Fireball, ClickBurst::Smoke, ClickHold::Flame,
+    {"Volcan", "Volcano", {ClickBurst::Fireball, ClickBurst::Smoke, ClickHold::Flame,
         ClickAnim::Squash, ClickSound::Explosion, ClickSound::None,
         TrailColorMode::Gradient, {255,225,120}, {255,60,0},
         1.2f, 1.0f, 1.1f, 0.9f, 1.0f, 230, true, 1.1f, 0.16f, 0.5f, 0.9f, true, true}},
 
-    {"Retro", {ClickBurst::Pixels, ClickBurst::None, ClickHold::None,
+    {"Retro", "Retro", {ClickBurst::Pixels, ClickBurst::None, ClickHold::None,
         ClickAnim::Sink, ClickSound::Pop, ClickSound::Click,
         TrailColorMode::Gradient, {160,255,160}, {10,140,30},
         0.8f, 1.2f, 0.7f, 1.0f, 1.0f, 245, false, 0.9f, 0.10f, 0.45f, 1.4f, false, true}},
 
-    {"Cosmos", {ClickBurst::Galaxy, ClickBurst::None, ClickHold::Orbit,
+    {"Cosmos", "Cosmos", {ClickBurst::Galaxy, ClickBurst::None, ClickHold::Orbit,
         ClickAnim::Tilt, ClickSound::Crystal, ClickSound::None,
         TrailColorMode::Gradient, {215,170,255}, {90,140,255},
         1.0f, 1.2f, 1.3f, 0.8f, 1.0f, 235, true, 1.0f, 0.20f, 0.4f, 1.0f, true, true}},
 
-    {"Sereno", {ClickBurst::Bubbles, ClickBurst::None, ClickHold::Pulse,
+    {"Sereno", "Serene", {ClickBurst::Bubbles, ClickBurst::None, ClickHold::Pulse,
         ClickAnim::None, ClickSound::None, ClickSound::None,
         TrailColorMode::Gradient, {205,245,255}, {120,190,255},
         1.1f, 0.8f, 1.4f, 0.7f, 1.0f, 205, false, 1.0f, 0.18f, 0.4f, 1.0f, false, true}},
 
-    {"Impacto", {ClickBurst::Shockwave, ClickBurst::None, ClickHold::None,
+    {"Impacto", "Impact", {ClickBurst::Shockwave, ClickBurst::None, ClickHold::None,
         ClickAnim::Shake, ClickSound::Explosion, ClickSound::None,
         TrailColorMode::Solid, {255,255,255}, {255,120,60},
         1.2f, 1.0f, 0.6f, 1.2f, 1.0f, 240, true, 1.4f, 0.12f, 0.5f, 1.0f, false, true}},
 
-    {"Tinta", {ClickBurst::Ink, ClickBurst::None, ClickHold::Drip,
+    {"Tinta", "Ink", {ClickBurst::Ink, ClickBurst::None, ClickHold::Drip,
         ClickAnim::Sink, ClickSound::Click, ClickSound::None,
         TrailColorMode::Solid, {25,25,35}, {255,255,255},
         1.1f, 1.0f, 1.5f, 0.8f, 1.0f, 220, false, 0.9f, 0.16f, 0.4f, 0.8f, false, true}},
 
-    {"Nevada", {ClickBurst::Snow, ClickBurst::None, ClickHold::Vortex,
+    {"Nevada", "Snowfall", {ClickBurst::Snow, ClickBurst::None, ClickHold::Vortex,
         ClickAnim::None, ClickSound::Crystal, ClickSound::None,
         TrailColorMode::Gradient, {255,255,255}, {150,225,255},
         1.0f, 1.0f, 1.7f, 0.7f, 1.0f, 220, false, 1.0f, 0.18f, 0.4f, 1.3f, false, true}},
 
-    {"Arcoiris", {ClickBurst::Firework, ClickBurst::Ripple, ClickHold::Aura,
+    {"Arcoiris", "Rainbow", {ClickBurst::Firework, ClickBurst::Ripple, ClickHold::Aura,
         ClickAnim::Pop, ClickSound::Achievement, ClickSound::None,
         TrailColorMode::RainbowCycle, {255,255,255}, {255,255,255},
         1.8f, 1.0f, 1.3f, 1.0f, 1.1f, 240, true, 1.2f, 0.18f, 0.5f, 1.0f, true, true}},

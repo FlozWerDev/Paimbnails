@@ -2,12 +2,14 @@
 #include "StingerConfigPopup.hpp"
 #include "../services/TransitionTimeline.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../ui/PaimonUI.hpp"
 using namespace geode::prelude;
 using namespace paimon::transitions;
 
 namespace ui = paimon::ui;
+using paimon::loc::tx;
 
 StingerConfigPopup* StingerConfigPopup::create(TransitionConfig config, std::function<void(TransitionConfig)> save) {
     auto* popup = new StingerConfigPopup();
@@ -18,9 +20,12 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
     if (!PaimonPopup::init(400.f, 300.f)) return false;
     setTitle("Stinger / OBS");
     addInfoButton("Stinger / OBS",
-        "Imagen, GIF o video convertidos a hojas PNG para cortar la escena, como un stinger de OBS.\n\n"
-        "Ajusta la <cy>duracion</c> y el <cy>punto de corte</c>: el cambio de escena debe quedar oculto tras el medio. "
-        "Video sin audio ni alpha; GIF/PNG mantienen transparencia.");
+        tx("Imagen, GIF o video convertidos a hojas PNG para cortar la escena, como un stinger de OBS.\n\n"
+           "Ajusta la <cy>duracion</c> y el <cy>punto de corte</c>: el cambio de escena debe quedar oculto tras el medio. "
+           "Video sin audio ni alpha; GIF/PNG mantienen transparencia.",
+           "Image, GIF, or video converted to PNG sprite sheets to cut between scenes, like an OBS stinger.\n\n"
+           "Adjust <cy>duration</c> and <cy>cut point</c>: the scene cut should happen while covered by the media. "
+           "Video has no audio or alpha; GIF/PNG preserve transparency."));
     m_config = std::move(config); m_save = std::move(save);
     TransitionManager::sanitizeConfig(m_config);
     WeakRef<StingerConfigPopup> self = this;
@@ -31,7 +36,7 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
         node->setPosition({200.f, y}); node->setScale(scale); m_mainLayer->addChild(node); return node;
     };
 
-    auto previewPanel = ui::makePanel({ws.width - 24.f, 136.f}, "Vista previa", 95);
+    auto previewPanel = ui::makePanel({ws.width - 24.f, 136.f}, tx("Vista previa", "Preview"), 95);
     previewPanel->setPosition({12.f, 118.f});
     m_mainLayer->addChild(previewPanel);
 
@@ -52,8 +57,8 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
         subTag->setScale(.3f); subTag->setPosition({x + 80.f, 36.f});
         m_split->addChild(subTag);
     };
-    half(0.f, {45, 90, 160, 255}, "ESCENA A", "(la que sale)");
-    half(160.f, {45, 160, 90, 255}, "ESCENA B", "(la que entra)");
+    half(0.f, {45, 90, 160, 255}, tx("ESCENA A", "SCENE A"), tx("(la que sale)", "(outgoing)"));
+    half(160.f, {45, 160, 90, 255}, tx("ESCENA B", "SCENE B"), tx("(la que entra)", "(incoming)"));
     // playback view: the current scene fills the box, B takes over at the cut.
     auto fullPane = [this](ccColor4B col, char const* name) {
         auto* pane = CCLayerColor::create(col, 320.f, 96.f);
@@ -64,9 +69,9 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
         m_preview->addChild(pane, 2);
         return pane;
     };
-    m_fullA = fullPane({45, 90, 160, 255}, "ESCENA A");
-    m_fullB = fullPane({45, 160, 90, 255}, "ESCENA B");
-    m_hint = CCLabelBMFont::create("Importa una imagen, GIF o video para verla aqui", "chatFont.fnt");
+    m_fullA = fullPane({45, 90, 160, 255}, tx("ESCENA A", "SCENE A"));
+    m_fullB = fullPane({45, 160, 90, 255}, tx("ESCENA B", "SCENE B"));
+    m_hint = CCLabelBMFont::create(tx("Importa una imagen, GIF o video para verla aqui", "Import an image, GIF, or video to view it here"), "chatFont.fnt");
     m_hint->setScale(.3f); m_hint->setPosition({160.f, 14.f});
     m_preview->addChild(m_hint, 15);
     auto* progressTrack = CCLayerColor::create({0, 0, 0, 130}, 320.f, 7.f);
@@ -76,7 +81,7 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
     m_preview->addChild(m_progress, 19);
     m_cutMark = CCLayerColor::create({255, 255, 255, 255}, 2.f, 12.f);
     m_preview->addChild(m_cutMark, 20);
-    m_stateTag = CCLabelBMFont::create("SIN MEDIO", "chatFont.fnt");
+    m_stateTag = CCLabelBMFont::create(tx("SIN MEDIO", "NO MEDIA"), "chatFont.fnt");
     m_stateTag->setScale(.3f); m_stateTag->setAnchorPoint({0.f, 1.f});
     m_stateTag->setPosition({6.f, 92.f});
     m_preview->addChild(m_stateTag, 21);
@@ -84,7 +89,7 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
     m_timing = label("", 108.f, .32f);
     m_timing->setColor(ui::palette::gold);
 
-    auto stepPanel = ui::makePanel({ws.width - 24.f, 56.f}, "Ajustes", 95);
+    auto stepPanel = ui::makePanel({ws.width - 24.f, 56.f}, tx("Ajustes", "Settings"), 95);
     stepPanel->setPosition({12.f, 56.f});
     m_mainLayer->addChild(stepPanel);
 
@@ -117,12 +122,12 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
         auto* item = CCMenuItemExt::createSpriteExtra(ui::makeButtonSprite(title, skin, 0.f, .55f, "bigFont.fnt"), callback);
         item->setPosition(pos); menu->addChild(item);
     };
-    button("Importar", {80, 32}, ui::Btn::Cyan, [self](auto*) { if (auto p = self.lock()) p->import(); });
+    button(tx("Importar", "Import"), {80, 32}, ui::Btn::Cyan, [self](auto*) { if (auto p = self.lock()) p->import(); });
     button("Preview", {160, 32}, ui::Btn::Cyan, [self](auto*) { if (auto p = self.lock()) p->preview(); });
     button("Original", {240, 32}, ui::Btn::Gray, [self](auto*) { if (auto p = self.lock(); p && p->m_media) { p->m_config.duration = p->m_media->duration(); p->refresh(); } });
-    button("Guardar", {330, 32}, ui::Btn::Green, [self](auto*) {
+    button(tx("Guardar", "Save"), {330, 32}, ui::Btn::Green, [self](auto*) {
         if (auto p = self.lock()) {
-            if (p->m_busy || !p->m_media) { p->m_status->setString("Espera a que el medio este preparado."); return; }
+            if (p->m_busy || !p->m_media) { p->m_status->setString(tx("Espera a que el medio este preparado.", "Wait until media is ready.")); return; }
             p->m_config.type = TransitionType::Stinger;
             p->m_config.mediaPath = p->m_media->manifest;
             if (p->m_save) p->m_save(p->m_config);
@@ -130,23 +135,23 @@ bool StingerConfigPopup::init(TransitionConfig config, std::function<void(Transi
         }
     });
 
-    m_status = label("Elige un medio. El corte debe quedar cubierto.", 12.f, .25f);
+    m_status = label(tx("Elige un medio. El corte debe quedar cubierto.", "Pick media. Keep the cut covered."), 12.f, .25f);
     m_status->setColor(ui::palette::muted);
 
     refresh();
     if (!m_config.mediaPath.empty()) {
-        m_busy = true; m_status->setString("Cargando hojas...");
+        m_busy = true; m_status->setString(tx("Cargando hojas...", "Loading sheets..."));
         prepareTransitionMedia(m_config.mediaPath, [self](auto media, auto error) {
             if (auto p = self.lock()) {
                 p->m_busy = false; p->m_media = std::move(media);
-                p->m_status->setString(p->m_media ? "Listo. Ajusta el corte y prueba." : error.c_str()); p->refresh();
+                p->m_status->setString(p->m_media ? tx("Listo. Ajusta el corte y prueba.", "Ready. Adjust cut point and preview.") : error.c_str()); p->refresh();
             }
         });
     }
     return true;
 }
 void StingerConfigPopup::refresh() {
-    m_timing->setString(fmt::format("Corte {:.0f}% ({:.0f}ms)  |  Duracion {:.2f}s",
+    m_timing->setString(fmt::format(fmt::runtime(tx("Corte {:.0f}% ({:.0f}ms)  |  Duracion {:.2f}s", "Cut {:.0f}% ({:.0f}ms)  |  Duration {:.2f}s")),
         m_config.cutPoint * 100, m_config.duration * m_config.cutPoint * 1000, m_config.duration).c_str());
     if (m_cutVal) m_cutVal->setString(fmt::format("{:.0f}%", m_config.cutPoint * 100.f).c_str());
     if (m_durVal) m_durVal->setString(fmt::format("{:.2f}s", m_config.duration).c_str());
@@ -161,7 +166,7 @@ void StingerConfigPopup::showIdle() {
     if (m_fullB) m_fullB->setVisible(false);
     if (m_progress) m_progress->setScaleX(0.f);
     if (m_hint) m_hint->setVisible(!m_media);
-    if (m_stateTag) m_stateTag->setString(m_media ? "LISTO - PULSA PREVIEW" : "SIN MEDIO");
+    if (m_stateTag) m_stateTag->setString(m_media ? tx("LISTO - PULSA PREVIEW", "READY - PRESS PREVIEW") : tx("SIN MEDIO", "NO MEDIA"));
     if (m_media) {
         if (!m_overlay) { m_overlay = CCSprite::create(); m_preview->addChild(m_overlay, 10); }
         m_media->apply(m_overlay, 0);
@@ -179,16 +184,16 @@ void StingerConfigPopup::import() {
     WeakRef<StingerConfigPopup> self = this;
     pt::pickMedia([self](Result<std::optional<std::filesystem::path>> result) {
         auto p = self.lock(); if (!p) return;
-        if (!result) { p->m_busy = false; p->m_status->setString("No se pudo abrir el selector."); return; }
+        if (!result) { p->m_busy = false; p->m_status->setString(tx("No se pudo abrir el selector.", "Could not open file picker.")); return; }
         auto path = result.unwrap(); if (!path) { p->m_busy = false; return; }
-        p->m_busy = true; p->m_status->setString("Convirtiendo a hojas... Puedes cerrar esta ventana.");
+        p->m_busy = true; p->m_status->setString(tx("Convirtiendo a hojas... Puedes cerrar esta ventana.", "Converting to sheets... You can close this window."));
         prepareTransitionMedia(paimon::paths::toUtf8(*path), [self](auto media, auto error) {
             if (auto p = self.lock()) {
                 p->m_busy = false;
                 if (media) {
                     p->m_media = std::move(media); p->m_config.mediaPath = p->m_media->manifest;
                     p->m_config.duration = p->m_media->duration();
-                    p->m_status->setString(fmt::format("{} frames | {} hojas | {:.1f} MB",
+                    p->m_status->setString(fmt::format(fmt::runtime(tx("{} frames | {} hojas | {:.1f} MB", "{} frames | {} sheets | {:.1f} MB")),
                         p->m_media->endsMs.size(), p->m_media->pages.size(), p->m_media->bytes / 1048576.f).c_str());
                     p->refresh(); p->preview();
                 } else p->m_status->setString(error.c_str());
@@ -199,7 +204,7 @@ void StingerConfigPopup::import() {
 }
 void StingerConfigPopup::preview() {
     if (m_busy) return;
-    if (!m_media) { m_status->setString("Primero importa una imagen, GIF o video."); return; }
+    if (!m_media) { m_status->setString(tx("Primero importa una imagen, GIF o video.", "Import an image, GIF, or video first.")); return; }
     if (!m_overlay) { m_overlay = CCSprite::create(); m_preview->addChild(m_overlay, 10); }
     m_media->apply(m_overlay, 0);
     float s = std::max(320.f / std::max(1, m_media->width), 96.f / std::max(1, m_media->height));
@@ -222,14 +227,14 @@ void StingerConfigPopup::update(float dt) {
     if (m_progress)
         m_progress->setScaleX(320.f * std::clamp(m_elapsed / std::max(.01f, m_config.duration), 0.f, 1.f));
     if (m_stateTag)
-        m_stateTag->setString(fmt::format("{} - ESCENA {}", "REPRODUCIENDO", beforeCut ? "A" : "B").c_str());
+        m_stateTag->setString(fmt::format(fmt::runtime(tx("{} - ESCENA {}", "{} - SCENE {}")), tx("REPRODUCIENDO", "PLAYING"), beforeCut ? "A" : "B").c_str());
     if (m_status)
-        m_status->setString(fmt::format("Vista previa: {:.2f}s / {:.2f}s - {}",
+        m_status->setString(fmt::format(fmt::runtime(tx("Vista previa: {:.2f}s / {:.2f}s - {}", "Preview: {:.2f}s / {:.2f}s - {}")),
             std::min(m_elapsed, m_config.duration), m_config.duration,
-            beforeCut ? "Escena A (azul) -> el corte cambia a B" : "Escena B (verde)").c_str());
+            beforeCut ? tx("Escena A (azul) -> el corte cambia a B", "Scene A (blue) -> cut switches to B") : tx("Escena B (verde)", "Scene B (green)")).c_str());
     if (m_elapsed >= m_config.duration) {
         m_playing = false; unscheduleUpdate();
         showIdle();
-        if (m_status) m_status->setString("Vista previa terminada. Ajusta el corte y prueba otra vez.");
+        if (m_status) m_status->setString(tx("Vista previa terminada. Ajusta el corte y prueba otra vez.", "Preview finished. Adjust the cut point and try again."));
     }
 }

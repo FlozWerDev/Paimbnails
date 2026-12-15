@@ -26,6 +26,7 @@
 #include "../utils/DominantColors.hpp"
 #include "../features/thumbnails/services/LevelColors.hpp"
 #include "../utils/Localization.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../features/moderation/services/PendingQueue.hpp"
 #include "../managers/ThumbnailAPI.hpp"
 #include "../utils/LevelMetadata.hpp"
@@ -49,6 +50,8 @@
 #include "../utils/SceneIdentity.hpp"
 
 #include "../utils/SpriteHelper.hpp"
+#include "../features/status-dock/StatusDock.hpp"
+#include "../core/modules/ModuleRegistry.hpp"
 
 using namespace geode::prelude;
 
@@ -220,7 +223,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
         int m_actionDepth = 0;
         uint64_t m_captureGeneration = 0;
         paimon::NodeIdentity<PlayLayer> m_playLayer;
-        WeakRef<PaimonLoadingOverlay> m_loadingOverlay;
+        paimon::SafeNodeHandle<PaimonLoadingOverlay> m_loadingOverlay;
     };
 
     void onPauseEnter() {
@@ -240,6 +243,16 @@ class $modify(PaimonPauseLayer, PauseLayer) {
         if (!playLayer) return;
 
         paimon::setPauseZoomHidden(false);
+
+        // Quick Control dock lives in pause too (pill top-right), so the Wine /
+        // system volume sliders are reachable without leaving the level.
+        if (paimon::modules::isEnabled("paimbnails.statusdock.menu")
+            && !paimon::statusdock::findDockIn(this)) {
+            if (auto* dock = paimon::statusdock::createDock()) {
+                addChild(dock, 280);
+                paimon::statusdock::relayoutDock(dock);
+            }
+        }
 
         if (!playLayer->m_level) {
             log::warn("Level not available in PlayLayer");
@@ -459,7 +472,10 @@ class $modify(PaimonPauseLayer, PauseLayer) {
                     self->finishPauseCapture(false, true);
                     if (!self->canPresentCapturePopup()) return;
                     if (!success || !held || !rgba) {
-                        PaimonNotify::show("No se pudo capturar el nivel", NotificationIcon::Error);
+                        PaimonNotify::show(
+                            paimon::loc::tx("No se pudo capturar el nivel", "Could not capture the level"),
+                            NotificationIcon::Error
+                        );
                         return;
                     }
                     auto* popup = paimon::twitch::WebFeedbackPopup::create(

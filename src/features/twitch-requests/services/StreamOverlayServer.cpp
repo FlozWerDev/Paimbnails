@@ -11,6 +11,7 @@
 #include "../TwitchRequestManager.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../utils/JoinWithWarning.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 
 #include <Geode/binding/GJGameLevel.hpp>
@@ -62,63 +63,64 @@ std::string urlFor(char const* path) {
 
 struct OptionInfo {
     char const* key;
-    char const* name;
+    char const* nameEs;
+    char const* nameEn;
 };
 
 constexpr OptionInfo kStyles[] = {
-    {"glass", "Cristal"},
-    {"gd", "Geometry Dash"},
-    {"neon", "Neon"},
-    {"synthwave", "Synthwave"},
-    {"arcade", "Arcade 8-bit"},
-    {"terminal", "Terminal"},
-    {"minimal", "Minimalista"},
-    {"comic", "Comic"},
-    {"glitch", "Glitch"},
-    {"holo", "Holografico"},
-    {"aurora", "Aurora"},
-    {"inferno", "Infierno"},
-    {"frost", "Hielo"},
-    {"galaxy", "Galaxia"},
-    {"royal", "Real dorado"},
-    {"pastel", "Pastel kawaii"},
-    {"brutal", "Brutalista"},
-    {"cozy", "Lo-fi calido"},
-    {"esports", "Esports HUD"},
-    {"gameboy", "Consola de bolsillo"},
-    {"retro95", "Retro OS 95"},
-    {"blueprint", "Plano tecnico"},
-    {"cyberpunk", "Cyberpunk"},
-    {"ticket", "Ticket de cine"},
-    {"vhs", "VHS"},
-    {"notebook", "Cuaderno"},
-    {"quest", "Tablon de misiones"},
+    {"glass", "Cristal", "Glass"},
+    {"gd", "Geometry Dash", "Geometry Dash"},
+    {"neon", "Neon", "Neon"},
+    {"synthwave", "Synthwave", "Synthwave"},
+    {"arcade", "Arcade 8-bit", "Arcade 8-bit"},
+    {"terminal", "Terminal", "Terminal"},
+    {"minimal", "Minimalista", "Minimal"},
+    {"comic", "Comic", "Comic"},
+    {"glitch", "Glitch", "Glitch"},
+    {"holo", "Holografico", "Holographic"},
+    {"aurora", "Aurora", "Aurora"},
+    {"inferno", "Infierno", "Inferno"},
+    {"frost", "Hielo", "Frost"},
+    {"galaxy", "Galaxia", "Galaxy"},
+    {"royal", "Real dorado", "Royal Gold"},
+    {"pastel", "Pastel kawaii", "Pastel Kawaii"},
+    {"brutal", "Brutalista", "Brutalist"},
+    {"cozy", "Lo-fi calido", "Cozy Lo-fi"},
+    {"esports", "Esports HUD", "Esports HUD"},
+    {"gameboy", "Consola de bolsillo", "Handheld Console"},
+    {"retro95", "Retro OS 95", "Retro OS 95"},
+    {"blueprint", "Plano tecnico", "Blueprint"},
+    {"cyberpunk", "Cyberpunk", "Cyberpunk"},
+    {"ticket", "Ticket de cine", "Movie Ticket"},
+    {"vhs", "VHS", "VHS"},
+    {"notebook", "Cuaderno", "Notebook"},
+    {"quest", "Tablon de misiones", "Quest Board"},
 };
 static_assert(std::size(kStyles) == kStreamOverlayStyleCount);
 
 constexpr OptionInfo kLayouts[] = {
-    {"cards", "Tarjetas"},
-    {"compact", "Compacto"},
-    {"ticker", "Cinta inferior"},
-    {"sidebar", "Lateral derecho"},
-    {"spotlight", "Solo nivel actual"},
-    {"corner", "Esquina mini"},
-    {"banner", "Banner superior"},
+    {"cards", "Tarjetas", "Cards"},
+    {"compact", "Compacto", "Compact"},
+    {"ticker", "Cinta inferior", "Bottom Ticker"},
+    {"sidebar", "Lateral derecho", "Right Sidebar"},
+    {"spotlight", "Solo nivel actual", "Current Level Only"},
+    {"corner", "Esquina mini", "Mini Corner"},
+    {"banner", "Banner superior", "Top Banner"},
 };
 static_assert(std::size(kLayouts) == kStreamOverlayLayoutCount);
 
 constexpr OptionInfo kAnimations[] = {
-    {"flow", "Flotante"},
-    {"slide", "Deslizar"},
-    {"pulse", "Pulso"},
-    {"none", "Sin animacion"},
-    {"bounce", "Rebote"},
-    {"flip", "Giro 3D"},
-    {"zoom", "Zoom"},
-    {"glitch", "Glitch"},
-    {"drop", "Caida"},
-    {"blur", "Desenfoque"},
-    {"typewriter", "Maquina de escribir"},
+    {"flow", "Flotante", "Floating"},
+    {"slide", "Deslizar", "Slide"},
+    {"pulse", "Pulso", "Pulse"},
+    {"none", "Sin animacion", "No animation"},
+    {"bounce", "Rebote", "Bounce"},
+    {"flip", "Giro 3D", "3D Flip"},
+    {"zoom", "Zoom", "Zoom"},
+    {"glitch", "Glitch", "Glitch"},
+    {"drop", "Caida", "Drop"},
+    {"blur", "Desenfoque", "Blur"},
+    {"typewriter", "Maquina de escribir", "Typewriter"},
 };
 static_assert(std::size(kAnimations) == kStreamOverlayAnimationCount);
 
@@ -143,7 +145,9 @@ template <size_t N>
 std::vector<std::string> optionNames(OptionInfo const (&options)[N]) {
     std::vector<std::string> names;
     names.reserve(N);
-    for (auto const& option : options) names.emplace_back(option.name);
+    for (auto const& option : options) {
+        names.emplace_back(paimon::loc::tx(option.nameEs, option.nameEn));
+    }
     return names;
 }
 
@@ -151,7 +155,10 @@ template <size_t N>
 matjson::Value optionJson(OptionInfo const (&options)[N]) {
     auto list = matjson::Value::array();
     for (auto const& option : options) {
-        list.push(matjson::makeObject({{"key", option.key}, {"name", option.name}}));
+        list.push(matjson::makeObject({
+            {"key", option.key},
+            {"name", paimon::loc::tx(option.nameEs, option.nameEn)},
+        }));
     }
     return list;
 }
@@ -370,10 +377,10 @@ std::string_view contentTypeFor(std::string_view name) {
 }
 
 constexpr char const* kMissingFilesHtml = R"HTML(<!doctype html>
-<html lang="es"><head><meta charset="utf-8"><title>Paimbnails overlay</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Paimbnails overlay</title></head>
 <body style="font-family:system-ui,sans-serif;color:#fff;background:#151826;padding:32px">
-<h2>Faltan los archivos del overlay</h2>
-<p>No se encontro stream-overlay.html en los recursos del mod. Reinstala Paimbnails.</p>
+<h2>Overlay files are missing</h2>
+<p>stream-overlay.html was not found in the mod resources. Reinstall Paimbnails.</p>
 </body></html>)HTML";
 
 #ifdef GEODE_IS_WINDOWS
@@ -526,7 +533,13 @@ struct StreamOverlayServer::Impl {
             return httpResponse(200, "OK", "application/json; charset=utf-8", payload);
         }
         if (path == "/api/styles") {
-            return httpResponse(200, "OK", "application/json; charset=utf-8", catalog);
+            auto payload = matjson::makeObject({
+                {"language", Localization::get().getCurrentLanguageId()},
+                {"styles", optionJson(kStyles)},
+                {"layouts", optionJson(kLayouts)},
+                {"animations", optionJson(kAnimations)},
+            }).dump(matjson::NO_INDENTATION);
+            return httpResponse(200, "OK", "application/json; charset=utf-8", payload);
         }
         if (path.starts_with("/gd/")) {
             auto it = gdAssets.find(path.substr(4));
@@ -626,14 +639,14 @@ struct StreamOverlayServer::Impl {
 #ifdef GEODE_IS_WINDOWS
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
-            setStatus("Windows no pudo iniciar la red local");
+            setStatus(paimon::loc::tx("Windows no pudo iniciar la red local", "Windows could not start local networking"));
             return;
         }
 #endif
 
         auto socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (socket == kInvalidSocket) {
-            setStatus("No se pudo crear el servidor local");
+            setStatus(paimon::loc::tx("No se pudo crear el servidor local", "Could not create local server"));
 #ifdef GEODE_IS_WINDOWS
             WSACleanup();
 #endif
@@ -658,7 +671,7 @@ struct StreamOverlayServer::Impl {
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         if (bind(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0
             || listen(socket, kListenBacklog) != 0) {
-            setStatus("El puerto 21680 ya esta ocupado");
+            setStatus(paimon::loc::tx("El puerto 21680 ya esta ocupado", "Port 21680 is already in use"));
             closeListener();
 #ifdef GEODE_IS_WINDOWS
             WSACleanup();
@@ -667,7 +680,7 @@ struct StreamOverlayServer::Impl {
         }
 
         running = true;
-        setStatus("Activo en localhost:21680");
+        setStatus(paimon::loc::tx("Activo en localhost:21680", "Active at localhost:21680"));
         while (!stopping) {
 #ifdef GEODE_IS_WINDOWS
             fd_set readSet;
@@ -798,13 +811,15 @@ void StreamOverlayServer::waitShutdown(std::chrono::steady_clock::time_point dea
         );
         if (joined) {
             m_impl->finished = true;
+        } else {
+            m_impl = std::make_shared<Impl>();
         }
     } else {
         m_impl->finished = true;
     }
     m_impl->running = false;
     m_restartClock = 0.f;
-    m_impl->setStatus("Apagado");
+    m_impl->setStatus(paimon::loc::tx("Apagado", "Off"));
 #else
     (void)deadline;
 #endif
@@ -829,7 +844,7 @@ void StreamOverlayServer::start() {
     m_impl->running = false;
     m_impl->finished = false;
     m_restartClock = 0.f;
-    m_impl->setStatus("Iniciando servidor local...");
+    m_impl->setStatus(paimon::loc::tx("Iniciando servidor local...", "Starting local server..."));
     // cocos file lookups are main-thread only; resolve everything before the worker runs.
     m_impl->resourcesDir = paimon::paths::toStdPath(Mod::get()->getResourcesDir());
     m_impl->gdAssets = resolveGdAssets();
@@ -844,7 +859,7 @@ void StreamOverlayServer::start() {
         m_impl->worker = std::thread([impl] { impl->run(); });
     } catch (...) {
         m_impl->finished = true;
-        m_impl->setStatus("No se pudo iniciar el hilo del servidor");
+        m_impl->setStatus(paimon::loc::tx("No se pudo iniciar el hilo del servidor", "Could not start server thread"));
     }
 #endif
 }
@@ -861,13 +876,15 @@ void StreamOverlayServer::stopServer() {
         );
         if (joined) {
             m_impl->finished = true;
+        } else {
+            m_impl = std::make_shared<Impl>();
         }
     } else {
         m_impl->finished = true;
     }
     m_impl->running = false;
     m_restartClock = 0.f;
-    m_impl->setStatus("Apagado");
+    m_impl->setStatus(paimon::loc::tx("Apagado", "Off"));
 #endif
 }
 
@@ -1021,6 +1038,7 @@ void StreamOverlayServer::refreshSnapshot() {
     auto payload = matjson::makeObject({
         {"revision", static_cast<int64_t>(++m_revision)},
         {"serverTime", unixNow()},
+        {"language", Localization::get().getCurrentLanguageId()},
         {"playing", playing},
         {"queue", queue},
         {"latest", latest},
@@ -1045,7 +1063,7 @@ bool StreamOverlayServer::isRunning() const {
 }
 
 std::string StreamOverlayServer::statusText() const {
-    if (!supported()) return "Solo disponible en Windows y macOS";
+    if (!supported()) return paimon::loc::tx("Solo disponible en Windows y macOS", "Only available on Windows and macOS");
     std::lock_guard lock(m_impl->mutex);
     return m_impl->status;
 }

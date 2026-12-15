@@ -44,16 +44,17 @@ const PIXEL_BURST = new Set(['gd', 'arcade', 'gameboy']);
 
 const agoEs = sec => sec < 60 ? 'ahora' : sec < 3600 ? `hace ${Math.floor(sec / 60)} min` : `hace ${Math.floor(sec / 3600)} h`;
 const agoEn = sec => sec < 60 ? 'now' : sec < 3600 ? `${Math.floor(sec / 60)}m ago` : `${Math.floor(sec / 3600)}h ago`;
-const COPY = {
+const COPY_EN = {
   base: {
-    brand: 'Level Requests', now: 'Jugando ahora', waiting: 'En espera', waitTitle: 'Esperando el proximo nivel…',
-    next: 'Siguientes niveles', random: 'Cola aleatoria', randomHint: 'el orden se elige al jugar',
-    empty: 'La cola esta lista para recibir nuevos niveles', complete: '¡Nivel completado!', best: '¡Nuevo récord!',
-    newReq: 'Nuevo request', by: 'por ', req: 'pedido por ', progress: 'Progreso', bestLabel: 'Mejor',
-    attempt: 'Intento', practice: 'Práctica', platformer: 'Plataformas', closed: 'Cola cerrada',
-    count: (n, q) => `${n} en cola - ${q || 'Todas'}`,
-    stats: s => `Recibidos ${s.received}  ·  Jugados ${s.played}  ·  Espera media ${fmtWait(s.averageWait)}`,
-    ago: agoEs,
+    brand: 'Level Requests', now: 'Now Playing', waiting: 'Waiting', waitTitle: 'Waiting for the next level...',
+    next: 'Up Next', random: 'Random Order', randomHint: 'picked when played',
+    empty: 'The queue is ready for new requests', complete: 'Level Complete!', best: 'New Best!',
+    newReq: 'New Request', by: 'by ', req: 'requested by ', progress: 'Progress', bestLabel: 'Best',
+    attempt: 'Attempt', practice: 'Practice', platformer: 'Platformer', closed: 'Queue closed',
+    level: 'Level', previewBadge: 'PREVIEW MODE',
+    count: (n, q) => `${n} in queue - ${q || 'All'}`,
+    stats: s => `Received ${s.received}  ·  Played ${s.played}  ·  Avg wait ${fmtWait(s.averageWait)}`,
+    ago: agoEn,
   },
   gd: {
     now: 'Now Playing', waiting: 'Waiting', waitTitle: 'Waiting for a level...', next: 'Up Next',
@@ -64,8 +65,8 @@ const COPY = {
     stats: s => `Received ${s.received}  ·  Played ${s.played}  ·  Avg wait ${fmtWait(s.averageWait)}`,
   },
   neon: {
-    brand: 'Level Requests', now: 'En el aire', waiting: 'Apagado', next: 'Proximos', newReq: 'Nuevo neon',
-    count: n => `${n} en cola`,
+    brand: 'Level Requests', now: 'On Air', waiting: 'Standby', next: 'Up Next', newReq: 'New Neon Drop',
+    count: n => `${n} queued`,
   },
   arcade: {
     brand: '1UP  LEVEL REQUESTS', now: 'NOW PLAYING', waiting: 'INSERT COIN', waitTitle: 'PRESS START', next: 'NEXT STAGE',
@@ -75,12 +76,12 @@ const COPY = {
   },
   terminal: {
     brand: 'paimbnails@obs:~$ queue', now: 'now_playing', waiting: 'idle', waitTitle: 'awaiting input', next: 'queue --next',
-    complete: 'exit 0: nivel completado', best: 'record++', newReq: 'incoming request', progress: 'progress',
+    complete: 'exit 0: level complete', best: 'record++', newReq: 'incoming request', progress: 'progress',
     by: 'author=', req: 'from=', bestLabel: 'best', attempt: 'tries', ago: agoEn, closed: 'queue: closed', count: n => `[${n} pending]`,
     empty: '# queue empty. waiting for requests...',
   },
   minimal: {
-    brand: 'Requests', now: 'Ahora', waiting: 'En espera', next: 'Despues', count: n => `${String(n).padStart(2, '0')} en cola`,
+    brand: 'Requests', now: 'Now', waiting: 'Waiting', next: 'Next', count: n => `${String(n).padStart(2, '0')} queued`,
     by: '', req: '',
   },
   gameboy: {
@@ -88,6 +89,73 @@ const COPY = {
     best: 'NEW RECORD!', newReq: 'NEW ITEM!', progress: 'LV', attempt: 'TRY', bestLabel: 'HI', by: 'BY ', req: 'FROM ', ago: agoEn,
     count: n => `${n} QUEUED`, empty: 'NO ITEMS. PRESS A.',
   },
+  retro95: {
+    brand: 'Requests.exe', now: 'Playing', waiting: 'Idle', waitTitle: 'Waiting for a level...', next: 'Level Queue',
+    complete: 'Operation completed', best: 'New record', newReq: 'New message', count: n => `${n} items`,
+    empty: 'This folder is empty.',
+  },
+  blueprint: {
+    brand: 'LEVEL-REQ BLUEPRINT', now: 'FIG. 1 - CURRENT', waiting: 'NO DATA', waitTitle: 'awaiting specification', next: 'PARTS LIST',
+    complete: 'APPROVED', best: 'IMPROVED REV.', newReq: 'NEW PART', progress: 'PROGRESS', count: n => `${n} PARTS`,
+  },
+  cyberpunk: {
+    brand: 'NET//REQUESTS', now: 'LIVE FEED', waiting: 'OFFLINE', waitTitle: 'AWAITING UPLINK', next: 'INCOMING',
+    complete: 'MISSION COMPLETE', best: 'NEW PEAK', newReq: 'INCOMING GIG', progress: 'SYNC', attempt: 'RUN',
+    count: n => `${n} IN BUFFER`, closed: 'LINK CLOSED', ago: agoEn, by: 'BY ', req: 'FROM ',
+  },
+  ticket: {
+    brand: 'Level Requests', now: 'Now Showing', waiting: 'Empty House', waitTitle: 'Next feature shortly', next: 'Coming Attractions',
+    complete: 'FEATURE COMPLETE', best: 'NEW RECORD', newReq: 'New Ticket', count: n => `${n} tickets`,
+    attempt: 'Row', empty: 'No tickets yet. Request yours in chat!',
+  },
+  vhs: {
+    brand: 'REC', now: 'PLAY', waiting: 'PAUSE', waitTitle: 'NO SIGNAL', next: 'NEXT TAPE', complete: 'END OF TAPE',
+    best: 'NEW BEST', newReq: 'NEW TAPE', progress: 'TRACKING', count: n => `SP ${n} TAPES`, by: 'DIR ', req: 'FROM ',
+    attempt: 'TAKE', ago: agoEn, empty: 'NO TAPES IN QUEUE',
+  },
+  notebook: {
+    brand: 'My Requests', now: 'Playing now', waiting: 'Taking a break', waitTitle: 'waiting for another level...', next: 'To-Do',
+    complete: 'Got it!', best: 'New best!', newReq: 'New request!', count: n => `${n} pending`,
+    empty: 'Nothing pending. All done.',
+  },
+  quest: {
+    brand: 'Quest Board', now: 'Active Quest', waiting: 'No Quest', waitTitle: 'The herald brings news...', next: 'Available Quests',
+    complete: 'Quest Complete!', best: 'New Feat!', newReq: 'New Quest', progress: 'Progress', attempt: 'Attempt',
+    count: n => `${n} quests`, by: 'forged by ', req: 'posted by ', empty: 'The quest board is empty.',
+  },
+  esports: { now: 'LIVE // NOW', waiting: 'STANDBY', next: 'UP NEXT', newReq: 'INCOMING', complete: 'GG!', best: 'PERSONAL BEST' },
+  comic: { complete: 'BOOM! Cleared!', best: 'POW! New Best!', newReq: 'ZAP! New Request' },
+  brutal: { now: 'NOW', next: 'NEXT', newReq: 'NEW', complete: 'DONE.', best: 'BEST.' },
+  royal: { now: 'At Court', next: 'Pending Audiences', newReq: 'New Royal Petition' },
+  cozy: { now: 'Playing now', next: 'Up next', newReq: 'New request' },
+};
+const COPY_ES = {
+  base: {
+    brand: 'Level Requests', now: 'Jugando ahora', waiting: 'En espera', waitTitle: 'Esperando el proximo nivel…',
+    next: 'Siguientes niveles', random: 'Cola aleatoria', randomHint: 'el orden se elige al jugar',
+    empty: 'La cola esta lista para recibir nuevos niveles', complete: '¡Nivel completado!', best: '¡Nuevo récord!',
+    newReq: 'Nuevo request', by: 'por ', req: 'pedido por ', progress: 'Progreso', bestLabel: 'Mejor',
+    attempt: 'Intento', practice: 'Práctica', platformer: 'Plataformas', closed: 'Cola cerrada',
+    level: 'Nivel', previewBadge: 'MODO VISTA PREVIA',
+    count: (n, q) => `${n} en cola - ${q || 'Todas'}`,
+    stats: s => `Recibidos ${s.received}  ·  Jugados ${s.played}  ·  Espera media ${fmtWait(s.averageWait)}`,
+    ago: agoEs,
+  },
+  gd: COPY_EN.gd,
+  neon: {
+    brand: 'Level Requests', now: 'En el aire', waiting: 'Apagado', next: 'Proximos', newReq: 'Nuevo neon',
+    count: n => `${n} en cola`,
+  },
+  arcade: COPY_EN.arcade,
+  terminal: {
+    ...COPY_EN.terminal,
+    complete: 'exit 0: nivel completado',
+  },
+  minimal: {
+    brand: 'Requests', now: 'Ahora', waiting: 'En espera', next: 'Despues', count: n => `${String(n).padStart(2, '0')} en cola`,
+    by: '', req: '',
+  },
+  gameboy: COPY_EN.gameboy,
   retro95: {
     brand: 'Requests.exe', now: 'Reproduciendo', waiting: 'Inactivo', waitTitle: 'Esperando un nivel…', next: 'Cola de niveles',
     complete: 'Operacion completada', best: 'Nuevo record', newReq: 'Nuevo mensaje', count: n => `${n} elementos`,
@@ -97,21 +165,13 @@ const COPY = {
     brand: 'PLANO NIVEL-REQ', now: 'FIG. 1 - ACTUAL', waiting: 'SIN DATOS', waitTitle: 'esperando especificacion', next: 'LISTA DE PIEZAS',
     complete: 'APROBADO', best: 'REV. MEJORADA', newReq: 'NUEVA PIEZA', progress: 'AVANCE', count: n => `${n} PIEZAS`,
   },
-  cyberpunk: {
-    brand: 'NET//REQUESTS', now: 'LIVE FEED', waiting: 'OFFLINE', waitTitle: 'AWAITING UPLINK', next: 'INCOMING',
-    complete: 'MISSION COMPLETE', best: 'NEW PEAK', newReq: 'INCOMING GIG', progress: 'SYNC', attempt: 'RUN',
-    count: n => `${n} IN BUFFER`, closed: 'LINK CLOSED', ago: agoEn, by: 'BY ', req: 'FROM ',
-  },
+  cyberpunk: COPY_EN.cyberpunk,
   ticket: {
     brand: 'Level Requests', now: 'En cartelera', waiting: 'Sala vacia', waitTitle: 'Proxima funcion en breve', next: 'Proximas funciones',
     complete: 'FUNCION COMPLETA', best: 'NUEVO RECORD', newReq: 'Nueva entrada', count: n => `${n} entradas`,
     attempt: 'Fila', empty: 'Sin entradas. ¡Pide la tuya en el chat!',
   },
-  vhs: {
-    brand: 'REC', now: 'PLAY', waiting: 'PAUSE', waitTitle: 'NO SIGNAL', next: 'NEXT TAPE', complete: 'END OF TAPE',
-    best: 'NEW BEST', newReq: 'NEW TAPE', progress: 'TRACKING', count: n => `SP ${n} TAPES`, by: 'DIR ', req: 'FROM ',
-    attempt: 'TAKE', ago: agoEn, empty: 'NO TAPES IN QUEUE',
-  },
+  vhs: COPY_EN.vhs,
   notebook: {
     brand: 'Mis requests', now: 'Estoy jugando', waiting: 'Descansando', waitTitle: 'a la espera de otro nivel…', next: 'Pendientes',
     complete: '¡Lo logre!', best: '¡Nuevo record!', newReq: '¡Nuevo pedido!', count: n => `${n} pendientes`,
@@ -122,12 +182,18 @@ const COPY = {
     complete: '¡Mision cumplida!', best: '¡Nueva hazaña!', newReq: 'Nueva mision', progress: 'Avance', attempt: 'Intento',
     count: n => `${n} encargos`, by: 'forjado por ', req: 'encargo de ', empty: 'El tablon esta vacio.',
   },
-  esports: { now: 'LIVE // NOW', waiting: 'STANDBY', next: 'UP NEXT', newReq: 'INCOMING', complete: 'GG!', best: 'PERSONAL BEST' },
+  esports: COPY_EN.esports,
   comic: { complete: '¡BOOM! ¡Completado!', best: '¡POW! ¡Récord!', newReq: '¡ZAS! Nuevo request' },
   brutal: { now: 'AHORA', next: 'DESPUÉS', newReq: 'NUEVO', complete: 'HECHO.', best: 'RÉCORD.' },
   royal: { now: 'En la corte', next: 'Audiencias pendientes', newReq: 'Nueva petición real' },
   cozy: { now: 'Sonando ahora', next: 'Para despues', newReq: 'Nuevo pedido' },
 };
+function resolveLang(state) {
+  const q = (params.get('lang') || '').toLowerCase();
+  if (q === 'es' || q === 'spanish') return 'spanish';
+  if (q === 'en' || q === 'english') return 'english';
+  return state?.language === 'spanish' ? 'spanish' : 'english';
+}
 
 const fmtWait = sec => !sec ? '-' : sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.round(sec / 60)} min` : `${(sec / 3600).toFixed(1)} h`;
 const hexRgb = hex => {
@@ -153,7 +219,7 @@ const restart = (el, cls) => {
   el.classList.add(cls);
 };
 
-let S = null, C = null, copy = COPY.base, styleKey = 'glass';
+let S = null, C = null, copy = COPY_EN.base, styleKey = 'glass', activeLang = 'english';
 let lastConfig = '', nowKey = '', nowLevel = '', queueKey = '', swapToken = 0;
 let prevPercent = null, celebratedKey = '', bestKey = '', lastMilestone = 0;
 let seenLatest = null, pendingToast = null;
@@ -618,7 +684,7 @@ function buildNow(s) {
   if (C.showAttempts && p.practice) eyebrow.append(node('span', 'badge practice-badge', copy.practice));
   if (p.platformer) eyebrow.append(node('span', 'badge plat-badge', copy.platformer));
   const title = node('h1', 'level-name marquee');
-  title.append(label(node('span', 'txt'), p.name || `Nivel ${p.id}`, 'big'));
+  title.append(label(node('span', 'txt'), p.name || `${copy.level} ${p.id}`, 'big'));
 
   const meta = node('div', 'meta');
   if (C.showAuthor && p.author) meta.append(metaSpan('', `${copy.by}${p.author}`, 'author', 'gold'));
@@ -742,7 +808,7 @@ function buildItem(item, index, s) {
 
   const copyEl = node('div', 'queue-copy');
   const name = node('div', 'queue-name marquee');
-  name.append(label(node('span', 'txt'), item.name || `Nivel ${item.id}`, 'big'));
+  name.append(label(node('span', 'txt'), item.name || `${copy.level} ${item.id}`, 'big'));
   const meta = node('div', 'queue-meta');
   if (C.showAuthor && item.author) meta.append(label(node('span', 'q-author'), `${copy.by}${item.author}`, 'gold'));
   if (C.showLevelID) meta.append(node('span', 'q-id', `ID ${item.id}`));
@@ -895,13 +961,22 @@ function withOverrides(config) {
   return c;
 }
 
-function applyConfig(c) {
-  const key = JSON.stringify(c);
+function applyCopy() {
+  const dict = activeLang === 'spanish' ? COPY_ES : COPY_EN;
+  copy = { ...dict.base, ...(dict[styleKey] || {}) };
+  document.documentElement.lang = activeLang === 'spanish' ? 'es' : 'en';
+  const badge = $('preview-badge');
+  if (badge) badge.textContent = copy.previewBadge;
+}
+
+function applyConfig(c, lang = activeLang) {
+  const key = JSON.stringify([c, lang]);
   if (key === lastConfig) return false;
   lastConfig = key;
   C = c;
+  activeLang = lang;
   styleKey = c.style || 'glass';
-  copy = { ...COPY.base, ...(COPY[styleKey] || {}) };
+  applyCopy();
 
   const rootStyle = document.documentElement.style;
   rootStyle.setProperty('--alpha', c.opacity);
@@ -1014,7 +1089,7 @@ function update(raw, forced = false) {
   const s = forced ? raw : useDemo ? demoState(raw) : raw;
   s.config = withOverrides(s.config);
   S = s;
-  const restyled = applyConfig(s.config);
+  const restyled = applyConfig(s.config, resolveLang(s));
   if (restyled) {
     nowKey = '';
     queueKey = '';

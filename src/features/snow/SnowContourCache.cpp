@@ -22,7 +22,11 @@ namespace {
 
 constexpr int kFboWidth = 96;
 constexpr int kFboHeight = 32;
-constexpr int kMaxSamplesPerFrame = 3;
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+constexpr int kMaxSamplesPerFrame = 1;
+#else
+constexpr int kMaxSamplesPerFrame = 2;
+#endif
 
 struct SampleVertex {
     float x;

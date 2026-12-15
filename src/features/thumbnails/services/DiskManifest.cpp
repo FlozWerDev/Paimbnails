@@ -15,20 +15,39 @@ namespace paimon::cache {
 
 static constexpr const char* MANIFEST_FILENAME = "manifest.json";
 
-void DiskManifest::load(std::filesystem::path const& cacheDir) {
-    std::lock_guard publishLock(m_flushMutex);
+void DiskManifest::publishLoadedEntries(
+        std::unordered_map<std::string, DiskManifestEntry>&& parsed, bool dirtyFromDisk) {
     std::lock_guard<std::recursive_mutex> lock(mutex);
-    m_cacheDir = cacheDir;
-    m_manifestPath = cacheDir / MANIFEST_FILENAME;
-    m_entries.clear();
+    for (auto& [key, entry] : parsed) {
+        m_entries.try_emplace(key, std::move(entry));
+    }
+
     m_urlToKey.clear();
     m_totalBytes = 0;
-    m_dirty = false;
+    for (auto const& [key, entry] : m_entries) {
+        if (!entry.sourceUrl.empty()) m_urlToKey[entry.sourceUrl] = key;
+        m_totalBytes += entry.byteSize;
+    }
+    if (dirtyFromDisk) m_dirty = true;
+    log::info("[DiskManifest] disk index ready: {} entries", m_entries.size());
+}
+
+void DiskManifest::load(std::filesystem::path const& cacheDir) {
+    std::lock_guard publishLock(m_flushMutex);
+    {
+        std::lock_guard<std::recursive_mutex> lock(mutex);
+        m_cacheDir = cacheDir;
+        m_manifestPath = cacheDir / MANIFEST_FILENAME;
+    }
+
+    std::unordered_map<std::string, DiskManifestEntry> discovered;
+    bool dirty = false;
 
     std::error_code ec;
     if (!std::filesystem::exists(m_manifestPath, ec)) {
         // no manifest yet: scan the folder to migrate from the pre-manifest version.
-        rebuildFromDirectory(cacheDir);
+        rebuildFromDirectory(cacheDir, discovered, dirty);
+        publishLoadedEntries(std::move(discovered), dirty);
         return;
     }
 
@@ -67,14 +86,16 @@ void DiskManifest::load(std::filesystem::path const& cacheDir) {
     auto parseResult = matjson::parse(readRes.unwrap());
     if (!parseResult.isOk()) {
         log::warn("[DiskManifest] manifest parse error, rebuilding from directory scan");
-        rebuildFromDirectory(cacheDir);
+        rebuildFromDirectory(cacheDir, discovered, dirty);
+        publishLoadedEntries(std::move(discovered), dirty);
         return;
     }
     auto& root = parseResult.unwrap();
 
     if (!root.isObject()) {
         log::warn("[DiskManifest] manifest root is not object, rebuilding from directory scan");
-        rebuildFromDirectory(cacheDir);
+        rebuildFromDirectory(cacheDir, discovered, dirty);
+        publishLoadedEntries(std::move(discovered), dirty);
         return;
     }
 
@@ -112,25 +133,17 @@ void DiskManifest::load(std::filesystem::path const& cacheDir) {
                 || me.filename.find('\\') != std::string::npos;
             if (badName) {
                 orphans++;
-                m_dirty = true;
+                dirty = true;
                 continue;
             }
             if (!presentFiles.contains(me.filename)) {
                 orphans++;
-                m_dirty = true;
+                dirty = true;
                 continue;
             }
         }
 
-        if (auto old = m_entries.find(key); old != m_entries.end()) {
-            m_totalBytes = old->second.byteSize <= m_totalBytes
-                ? m_totalBytes - old->second.byteSize : 0;
-        }
-        m_totalBytes += me.byteSize;
-        m_entries[key] = std::move(me);
-        if (!m_entries[key].sourceUrl.empty()) {
-            m_urlToKey[m_entries[key].sourceUrl] = key;
-        }
+        discovered[key] = std::move(me);
         loaded++;
     }
 
@@ -139,6 +152,7 @@ void DiskManifest::load(std::filesystem::path const& cacheDir) {
     } else {
         log::info("[DiskManifest] loaded {} entries", loaded);
     }
+    publishLoadedEntries(std::move(discovered), dirty);
 }
 
 void DiskManifest::flush() {
@@ -187,7 +201,7 @@ void DiskManifest::flush() {
     } catch (...) {
         std::lock_guard lock(mutex);
         m_dirty = true;
-        throw;
+        log::error("[DiskManifest] flush failed with exception; keeping dirty state");
     }
 }
 
@@ -287,7 +301,8 @@ size_t DiskManifest::applyPrune(PruneResult const& result) {
     return quarantined.size();
 }
 
-void DiskManifest::rebuildFromDirectory(std::filesystem::path const& cacheDir) {
+void DiskManifest::rebuildFromDirectory(std::filesystem::path const& cacheDir,
+        std::unordered_map<std::string, DiskManifestEntry>& out, bool& dirty) const {
     std::error_code ec;
     if (!std::filesystem::exists(cacheDir, ec)) return;
 
@@ -324,20 +339,14 @@ void DiskManifest::rebuildFromDirectory(std::filesystem::path const& cacheDir) {
         me.touchAccess();
         me.touchValidated();
 
-        auto const key = makeKey(id, isGif);
-        if (auto old = m_entries.find(key); old != m_entries.end()) {
-            m_totalBytes = old->second.byteSize <= m_totalBytes
-                ? m_totalBytes - old->second.byteSize : 0;
-        }
-        m_totalBytes += me.byteSize;
-        m_entries[key] = std::move(me);
+        out[makeKey(id, isGif)] = std::move(me);
     }
 
-    m_dirty = true;
+    dirty = true;
     if (tmpCleaned > 0) {
         log::info("[DiskManifest] cleaned {} orphaned .tmp files", tmpCleaned);
     }
-    log::info("[DiskManifest] rebuilt {} entries from directory scan", m_entries.size());
+    log::info("[DiskManifest] rebuilt {} entries from directory scan", out.size());
 }
 
 } // namespace paimon::cache

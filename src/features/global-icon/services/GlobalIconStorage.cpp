@@ -342,6 +342,11 @@ void GlobalIconStorage::pruneCache() {
               [](Entry const& a, Entry const& b) { return a.when > b.when; });
 
     for (size_t i = kMaxCachedAccounts; i < accounts.size(); i++) {
+        std::string prefix = "globalicon-" + accounts[i].path.filename().string() + "-";
+        for (auto it = m_registered.begin(); it != m_registered.end();) {
+            if (it->rfind(prefix, 0) == 0) it = m_registered.erase(it);
+            else ++it;
+        }
         std::error_code rmEc;
         std::filesystem::remove_all(accounts[i].path, rmEc);
     }

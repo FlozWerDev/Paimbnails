@@ -224,11 +224,16 @@ bool IdeasLayer::init() {
 }
 
 void IdeasLayer::onExit() {
+    paimon::ui::unfocusGeodeTextInputsRecursive(this);
+    CCLayer::onExit();
+}
+
+void IdeasLayer::cleanup() {
     m_isExiting = true;
     this->unscheduleUpdate();
     paimon::ui::detachGeodeTextInputsRecursive(this);
     m_searchInput = nullptr;
-    CCLayer::onExit();
+    CCLayer::cleanup();
 }
 
 void IdeasLayer::onEnterTransitionDidFinish() {

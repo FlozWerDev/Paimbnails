@@ -13,10 +13,10 @@ bool g_shiftHeld = false;
 
 // badges alive right now. entries whose node lost its parent are dropped on the
 // next sweep, so cells recycled by the table view do not pile up.
-std::vector<Ref<CCLabelBMFont>>& badges() {
+std::vector<WeakRef<CCLabelBMFont>>& badges() {
     // leaked on purpose: a label freed by a static destructor would delete its
     // atlas buffers and textures after the gl context is gone.
-    static auto& list = *new std::vector<Ref<CCLabelBMFont>>();
+    static auto& list = *new std::vector<WeakRef<CCLabelBMFont>>();
     return list;
 }
 
@@ -24,16 +24,20 @@ bool revealMode() {
     return moduleSetting<bool>("info-ids-shift-reveal", false);
 }
 
-void applyVisibility() {
-    bool visible = idBadgesVisible();
+void pruneBadges() {
     auto& list = badges();
     list.erase(std::remove_if(list.begin(), list.end(),
-        [](Ref<CCLabelBMFont> const& badge) {
+        [](WeakRef<CCLabelBMFont> const& weak) {
+            auto badge = weak.lock();
             return !badge || !badge->getParent();
         }), list.end());
+}
 
-    for (auto& badge : list) {
-        badge->setVisible(visible);
+void applyVisibility() {
+    bool visible = idBadgesVisible();
+    pruneBadges();
+    for (auto& weak : badges()) {
+        if (auto badge = weak.lock()) badge->setVisible(visible);
     }
 }
 
@@ -61,6 +65,7 @@ void setShiftHeld(bool held) {
 
 CCLabelBMFont* makeIdBadge(std::string const& text, float scale) {
     if (text.empty()) return nullptr;
+    pruneBadges();
 
     auto label = CCLabelBMFont::create(text.c_str(), "chatFont.fnt");
     if (!label) return nullptr;
@@ -70,14 +75,25 @@ CCLabelBMFont* makeIdBadge(std::string const& text, float scale) {
     label->setOpacity(idBadgeOpacity());
     label->setVisible(idBadgesVisible());
 
-    badges().push_back(label);
+    WeakRef<CCLabelBMFont> weak = label;
+    badges().push_back(std::move(weak));
     return label;
 }
 
 CCLabelBMFont* attachIdBadge(CCNode* parent, char const* nodeID,
                              std::string const& text, float scale,
                              CCPoint anchor, CCPoint position) {
-    if (!parent || parent->getChildByID(nodeID)) return nullptr;
+    if (!parent || !nodeID) return nullptr;
+    if (auto* existing = typeinfo_cast<CCLabelBMFont*>(parent->getChildByID(nodeID))) {
+        existing->setString(text.c_str());
+        existing->setScale(scale);
+        existing->setColor(idBadgeColor());
+        existing->setOpacity(idBadgeOpacity());
+        existing->setVisible(idBadgesVisible());
+        existing->setAnchorPoint(anchor);
+        existing->setPosition(position);
+        return existing;
+    }
 
     auto* badge = makeIdBadge(text, scale);
     if (!badge) return nullptr;

@@ -14,8 +14,6 @@
 
 #ifdef _WIN32
 #include <malloc.h>
-#elif defined(__ANDROID__)
-#include <malloc.h>
 #else
 #include <cstdlib>
 #endif
@@ -65,10 +63,10 @@ struct VideoFrame {
         size = ((size + 31) / 32) * 32;
 #ifdef _WIN32
         return static_cast<uint8_t*>(_aligned_malloc(size, 32));
-#elif defined(__ANDROID__)
-        return static_cast<uint8_t*>(memalign(32, size));
 #else
-        return static_cast<uint8_t*>(std::aligned_alloc(32, size));
+        void* ptr = nullptr;
+        if (::posix_memalign(&ptr, 32, size) != 0) return nullptr;
+        return static_cast<uint8_t*>(ptr);
 #endif
     }
 
@@ -214,6 +212,7 @@ public:
 
     void commitRead() {
         if (!m_slots) return;
+        std::lock_guard<std::mutex> lk(m_writableMtx);
         auto idx = m_readIdx.load(std::memory_order_relaxed);
         m_slots[idx].ready.store(false, std::memory_order_release);
         m_readIdx.store((idx + 1) % m_capacity, std::memory_order_release);
@@ -221,6 +220,7 @@ public:
     }
 
     bool skipRead() {
+        std::lock_guard<std::mutex> lk(m_writableMtx);
         int r = m_readIdx.load(std::memory_order_relaxed);
         if (r == m_writeIdx.load(std::memory_order_acquire)) return false;
         if (!m_slots[r].ready.load(std::memory_order_acquire)) return false;

@@ -255,10 +255,14 @@ private:
     bool m_persistDirty = false;
     uint16_t m_lastSrcIdx = 0xFFFF;
     ModProfilerStats m_stats;
+    IKernelHost const* m_sensorHost = nullptr;
+    KernelSensorSnapshot m_sensorSnapshot;
+    bool m_sensorSnapshotValid = false;
 
     void spawnFiber(uint32_t entryPc, KernelEventPayload const* evt = nullptr);
     void runFibers(IKernelHost& host);
     bool stepFiber(Fiber& f, IKernelHost& host, uint32_t& opsBudget);
+    KernelSensorSnapshot const& sensorSnapshot(IKernelHost& host);
     void fault(std::string const& blockId, std::string const& reason, IKernelHost& host);
     PaiValue pop(Fiber& f);
     void push(Fiber& f, PaiValue v);

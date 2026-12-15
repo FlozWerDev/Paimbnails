@@ -8,6 +8,10 @@
 #include <vector>
 #include <matjson.hpp>
 
+#ifndef GEODE_IS_DESKTOP
+#define GEODE_IS_DESKTOP 1
+#endif
+
 bool mainThread = true, shuttingDown = false;
 bool s_menuServicesScheduled = true, s_menuServicesInitialized = false;
 std::vector<std::function<void()>> workers, completions;
@@ -27,10 +31,12 @@ struct CursorManager {
 };
 struct PetManager : CursorManager {
     static PetManager& get() { static PetManager instance; return instance; }
+    void applyLoadedConfig() { assert(mainThread); ++applies; }
 };
 struct Mod {
     static Mod* get() { static Mod instance; return &instance; }
     std::filesystem::path getSaveDir() { assert(mainThread); return "config"; }
+    bool hasSetting(char const*) { assert(mainThread); return true; }
     template<class T> void setSettingValue(char const*, T) { assert(mainThread); }
 };
 namespace paimon {

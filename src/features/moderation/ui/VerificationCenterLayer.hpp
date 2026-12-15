@@ -5,6 +5,7 @@
 class PaimonLoadingOverlay;
 #include "../services/PendingQueue.hpp"
 #include "../../../utils/ThumbnailTypes.hpp"
+#include <cstdint>
 #include <deque>
 #include <unordered_map>
 #include <unordered_set>
@@ -27,6 +28,7 @@ protected:
     PaimonLoadingOverlay* m_previewSpinner = nullptr;
 
     int m_currentSuggestionIndex = 0;
+    std::uint64_t m_previewRequest = 0;
     cocos2d::CCMenu* m_previewNavMenu = nullptr;
     CCMenuItemSpriteExtra* m_prevArrowBtn = nullptr;
     CCMenuItemSpriteExtra* m_nextArrowBtn = nullptr;

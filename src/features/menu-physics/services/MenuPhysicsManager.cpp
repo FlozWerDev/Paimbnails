@@ -50,7 +50,12 @@ bool MenuPhysicsManager::enabled() const {
 
 void MenuPhysicsManager::attach(CCNode* host) {
     if (!host) return;
-    if (host->getChildByID("paim-menu-physics-node"_spr)) return;
+    if (host->getID() == "paimon-multisettings-panel"_spr) return;
+    if (auto* existing = host->getChildByID("paim-menu-physics-node"_spr)) {
+        auto* physics = typeinfo_cast<MenuPhysicsNode*>(existing);
+        if (!physics || !physics->isDetaching()) return;
+        physics->removeFromParent();
+    }
     if (!hasMenuButtons(host)) return;
 
     if (auto* node = MenuPhysicsNode::create()) {

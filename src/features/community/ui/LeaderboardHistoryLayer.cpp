@@ -517,6 +517,10 @@ void LeaderboardHistoryLayer::onCellClick(CCObject* sender) {
     TransitionManager::get().pushScene(infoScene);
 }
 
+void LeaderboardHistoryLayer::loadLevelsFinished(CCArray* levels, char const* key, int) {
+    loadLevelsFinished(levels, key);
+}
+
 void LeaderboardHistoryLayer::loadLevelsFinished(CCArray* levels, char const*) {
     if (!levels) return;
 
@@ -531,6 +535,10 @@ void LeaderboardHistoryLayer::loadLevelsFinished(CCArray* levels, char const*) {
     }
 
     createList();
+}
+
+void LeaderboardHistoryLayer::loadLevelsFailed(char const* key, int) {
+    loadLevelsFailed(key);
 }
 
 void LeaderboardHistoryLayer::loadLevelsFailed(char const*) {

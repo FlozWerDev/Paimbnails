@@ -3,6 +3,7 @@
 
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/FilesystemPath.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/stb_image.h"
 
@@ -16,6 +17,8 @@
 using namespace geode::prelude;
 
 namespace paimon::gifimport {
+
+using paimon::loc::tx;
 
 namespace kit = paimon::editor::kit;
 
@@ -71,18 +74,18 @@ private:
 
 char const* modeDisplayName(ImportMode mode) {
     switch (mode) {
-        case ImportMode::Blocks: return "Bloques";
+        case ImportMode::Blocks: return tx("Bloques", "Blocks");
         case ImportMode::Art: return "Art";
-        case ImportMode::Paint: return "Pintura";
+        case ImportMode::Paint: return tx("Pintura", "Paint");
         case ImportMode::Render: return "Render";
-        case ImportMode::Free: return "Libre";
-        case ImportMode::Circles: return "Circulos";
+        case ImportMode::Free: return tx("Libre", "Free");
+        case ImportMode::Circles: return tx("Circulos", "Circles");
         case ImportMode::Blur: return "Blur";
         case ImportMode::Vert: return "Vert";
         case ImportMode::VertX: return "VertX";
         case ImportMode::Svg: return "SVG";
     }
-    return "Bloques";
+    return tx("Bloques", "Blocks");
 }
 
 ccColor3B mediaTypeColor(std::string const& type) {
@@ -103,13 +106,13 @@ std::string formatRelativeAge(std::int64_t epochSeconds) {
     if (epochSeconds <= 0) return {};
     auto const now = static_cast<std::int64_t>(std::time(nullptr));
     auto const diff = std::max<std::int64_t>(0, now - epochSeconds);
-    if (diff < 60) return "ahora";
-    if (diff < 3600) return fmt::format("hace {} min", diff / 60);
-    if (diff < 86400) return fmt::format("hace {} h", diff / 3600);
+    if (diff < 60) return tx("ahora", "now");
+    if (diff < 3600) return fmt::format(fmt::runtime(tx("hace {} min", "{}m ago")), diff / 60);
+    if (diff < 86400) return fmt::format(fmt::runtime(tx("hace {} h", "{}h ago")), diff / 3600);
     auto const days = diff / 86400;
-    if (days < 30) return fmt::format("hace {} d", days);
+    if (days < 30) return fmt::format(fmt::runtime(tx("hace {} d", "{}d ago")), days);
     auto const months = days / 30;
-    return months == 1 ? "hace 1 mes" : fmt::format("hace {} meses", months);
+    return months == 1 ? tx("hace 1 mes", "1mo ago") : fmt::format(fmt::runtime(tx("hace {} meses", "{}mo ago")), months);
 }
 
 CCSprite* loadThumbnailSprite(std::filesystem::path const& thumbPath, bool pixelAlias) {
@@ -160,15 +163,21 @@ bool GifHistoryPopup::init(SelectCallback onSelect) {
     m_onSelect = std::move(onSelect);
 
     setID("gif-history-popup"_spr);
-    setTitle("Historial de imagenes");
+    setTitle(tx("Historial de imagenes", "Image History"));
     addCorners(SideArtStyle::PopupGold);
-    addInfoButton("Historial de imagenes",
-        "Guarda automaticamente los archivos cargados e importados con su miniatura y "
-        "configuracion.\n\n"
-        "- Pulsa <cg>Cargar</c> para abrir de nuevo una imagen en el importador.\n"
-        "- Activa <cy>Restaurar ajustes guardados</c> para recuperar tambien el modo y "
-        "parametros que usaste con ella.\n"
-        "- Pulsa la <cy>estrella</c> para fijar favoritos y evitar que se borren al limpiar.");
+    addInfoButton(tx("Historial de imagenes", "Image History"),
+        tx("Guarda automaticamente los archivos cargados e importados con su miniatura y "
+           "configuracion.\n\n"
+           "- Pulsa <cg>Cargar</c> para abrir de nuevo una imagen en el importador.\n"
+           "- Activa <cy>Restaurar ajustes guardados</c> para recuperar tambien el modo y "
+           "parametros que usaste con ella.\n"
+           "- Pulsa la <cy>estrella</c> para fijar favoritos y evitar que se borren al limpiar.",
+           "Automatically saves loaded and imported files with their thumbnail and "
+           "settings.\n\n"
+           "- Press <cg>Load</c> to reopen an image in the importer.\n"
+           "- Enable <cy>Restore saved settings</c> to also recover the mode and "
+           "parameters you used with it.\n"
+           "- Press the <cy>star</c> to pin favorites and keep them from being deleted when clearing."));
 
     historyStore().load();
 
@@ -188,13 +197,14 @@ void GifHistoryPopup::buildTopBar() {
     constexpr float kTopY = 240.f;
     struct TabSpec {
         Filter filter;
-        char const* label;
+        char const* es;
+        char const* en;
     };
     constexpr std::array<TabSpec, 4> kTabs{{
-        {Filter::All, "Todos"},
-        {Filter::Pinned, "Favoritos"},
-        {Filter::Animated, "GIF / Video"},
-        {Filter::Svg, "SVG"},
+        {Filter::All, "Todos", "All"},
+        {Filter::Pinned, "Favoritos", "Favorites"},
+        {Filter::Animated, "GIF / Video", "GIF / Video"},
+        {Filter::Svg, "SVG", "SVG"},
     }};
 
     float x = kMarginX;
@@ -205,11 +215,11 @@ void GifHistoryPopup::buildTopBar() {
         auto const filter = kTabs[i].filter;
         float const w = kTabWidths[i];
         m_filterPills[i] = kit::pill(
-            nullptr, nullptr, kTabs[i].label,
+            nullptr, nullptr, tx(kTabs[i].es, kTabs[i].en),
             filter == m_filter ? "GJ_button_01.png" : "GJ_button_04.png",
             {w, kTabHeight},
             [self, filter] {
-                if (auto* popup = self.lock().data()) popup->setFilter(filter);
+                if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->setFilter(filter);
             },
             "bigFont.fnt");
         m_filterPills[i].button->setPosition({x + w * 0.5f, kTopY});
@@ -218,10 +228,10 @@ void GifHistoryPopup::buildTopBar() {
     }
 
     auto clearBtn = kit::pill(
-        "paim_ui_trash.png", "GJ_trashBtn_001.png", "Limpiar", "GJ_button_06.png",
+        "paim_ui_trash.png", "GJ_trashBtn_001.png", tx("Limpiar", "Clear"), "GJ_button_06.png",
         {84.f, kTabHeight},
         [self] {
-            if (auto* popup = self.lock().data()) popup->onClearHistory();
+            if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->onClearHistory();
         },
         "goldFont.fnt");
     clearBtn.button->setPosition({kPopupWidth - kMarginX - 42.f, kTopY});
@@ -255,7 +265,7 @@ void GifHistoryPopup::buildFooter() {
 
     constexpr float kFooterY = 21.f;
     auto* toggle = paimon::ui::makeToggle(historyStore().restoreOptions(), [self](bool on) {
-        if (auto* popup = self.lock().data()) popup->onToggleRestoreOptions(on);
+        if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->onToggleRestoreOptions(on);
     }, 0.58f);
     if (toggle) {
         toggle->setPosition({kMarginX + 10.f, kFooterY});
@@ -263,7 +273,7 @@ void GifHistoryPopup::buildFooter() {
     }
 
     auto* toggleLabel = kit::label(
-        "Restaurar ajustes guardados", "bigFont.fnt", 0.3f, kit::tint::label);
+        tx("Restaurar ajustes guardados", "Restore saved settings"), "bigFont.fnt", 0.3f, kit::tint::label);
     toggleLabel->setAnchorPoint({0.f, 0.5f});
     toggleLabel->setPosition({kMarginX + 24.f, kFooterY + 0.5f});
     m_mainLayer->addChild(toggleLabel, 4);
@@ -308,7 +318,7 @@ void GifHistoryPopup::rebuildRows() {
     }
 
     std::array<std::string, 4> tabLabels{
-        fmt::format("Todos ({})", allEntries.size()),
+        fmt::format(fmt::runtime(tx("Todos ({})", "All ({})")), allEntries.size()),
         fmt::format("Favs ({})", pinnedCount),
         fmt::format("Anim ({})", animCount),
         fmt::format("SVG ({})", svgCount),
@@ -321,7 +331,7 @@ void GifHistoryPopup::rebuildRows() {
 
     if (m_summaryLabel) {
         m_summaryLabel->setString(
-            fmt::format("{} / {} guardadas · {} fav",
+            fmt::format(fmt::runtime(tx("{} / {} guardadas · {} fav", "{} / {} saved · {} fav")),
                 allEntries.size(), kMaxHistoryUnpinned + pinnedCount, pinnedCount).c_str());
     }
 
@@ -332,9 +342,12 @@ void GifHistoryPopup::rebuildRows() {
     if (shown.empty()) {
         content->setContentSize({kScrollWidth, kScrollHeight});
         char const* msg = m_filter == Filter::All
-            ? "Todavia no hay imagenes en el historial.\n"
-              "Carga un GIF, video, SVG o imagen para guardarlo aqui."
-            : "No hay elementos guardados en esta categoria.";
+            ? tx("Todavia no hay imagenes en el historial.\n"
+                 "Carga un GIF, video, SVG o imagen para guardarlo aqui.",
+                 "No images in history yet.\n"
+                 "Load a GIF, video, SVG, or image to save it here.")
+            : tx("No hay elementos guardados en esta categoria.",
+                 "No saved items in this category.");
         auto* emptyLabel = kit::label(msg, "bigFont.fnt", 0.34f, kit::tint::muted);
         emptyLabel->setAlignment(kCCTextAlignmentCenter);
         emptyLabel->setPosition({kScrollWidth * 0.5f, kScrollHeight * 0.5f});
@@ -419,7 +432,7 @@ void GifHistoryPopup::rebuildRows() {
         bool const available = store.isSourceAvailable(entry);
         std::string metaText;
         if (!available) {
-            metaText = "Archivo no disponible en disco";
+            metaText = tx("Archivo no disponible en disco", "File unavailable on disk");
         } else {
             std::string dims = (entry.width > 0 && entry.height > 0)
                 ? fmt::format("{}x{}", entry.width, entry.height)
@@ -459,11 +472,11 @@ void GifHistoryPopup::rebuildRows() {
         // Action buttons
         std::string const entryId = entry.id;
         auto loadBtn = kit::pill(
-            "paim_ui_import.png", "GJ_playBtn2_001.png", "Cargar",
+            "paim_ui_import.png", "GJ_playBtn2_001.png", tx("Cargar", "Load"),
             available ? "GJ_button_01.png" : "GJ_button_04.png",
             {62.f, 22.f},
             [self, entryId] {
-                if (auto* popup = self.lock().data()) popup->onSelectEntry(entryId);
+                if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->onSelectEntry(entryId);
             });
         loadBtn.button->setPosition({kRowWidth - 82.f, rowCenterY});
         rowMenu->addChild(loadBtn.button);
@@ -473,7 +486,7 @@ void GifHistoryPopup::rebuildRows() {
             entry.pinned ? kit::tint::gold : kit::tint::off);
         if (!entry.pinned) pinSprite->setOpacity(125);
         auto* pinBtn = CCMenuItemExt::createSpriteExtra(pinSprite, [self, entryId](auto*) {
-            if (auto* popup = self.lock().data()) popup->onTogglePin(entryId);
+            if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->onTogglePin(entryId);
         });
         pinBtn->setSizeMult(1.4f);
         pinBtn->setPosition({kRowWidth - 36.f, rowCenterY});
@@ -482,7 +495,7 @@ void GifHistoryPopup::rebuildRows() {
         auto* delSprite = kit::glyph(
             "paim_ui_trash.png", "GJ_trashBtn_001.png", 15.f, {255, 130, 130});
         auto* delBtn = CCMenuItemExt::createSpriteExtra(delSprite, [self, entryId](auto*) {
-            if (auto* popup = self.lock().data()) popup->onDeleteEntry(entryId);
+            if (auto popupRef = self.lock(); auto* popup = popupRef.data()) popup->onDeleteEntry(entryId);
         });
         delBtn->setSizeMult(1.4f);
         delBtn->setPosition({kRowWidth - 14.f, rowCenterY});
@@ -501,7 +514,8 @@ void GifHistoryPopup::onSelectEntry(std::string const& id) {
     }
     if (!store.isSourceAvailable(*entryOpt)) {
         PaimonNotify::show(
-            "El archivo ya no esta disponible en disco.", NotificationIcon::Warning);
+            tx("El archivo ya no esta disponible en disco.", "The file is no longer available on disk."),
+            NotificationIcon::Warning);
         rebuildRows();
         return;
     }
@@ -528,7 +542,7 @@ void GifHistoryPopup::onDeleteEntry(std::string const& id) {
 void GifHistoryPopup::onClearHistory() {
     auto const all = historyStore().entries();
     if (all.empty()) {
-        PaimonNotify::show("El historial ya esta vacio.", NotificationIcon::Info);
+        PaimonNotify::show(tx("El historial ya esta vacio.", "History is already empty."), NotificationIcon::Info);
         return;
     }
     bool hasUnpinned = false;
@@ -540,15 +554,17 @@ void GifHistoryPopup::onClearHistory() {
     }
     bool const keepPinned = hasUnpinned;
     std::string const msg = keepPinned
-        ? "Se eliminaran todas las imagenes no fijadas del historial.\nLos favoritos se conservaran."
-        : "Solo quedan imagenes fijadas en favoritos.\nDeseas limpiar tambien los favoritos?";
+        ? tx("Se eliminaran todas las imagenes no fijadas del historial.\nLos favoritos se conservaran.",
+             "All unpinned images will be removed from history.\nFavorites will be kept.")
+        : tx("Solo quedan imagenes fijadas en favoritos.\nDeseas limpiar tambien los favoritos?",
+             "Only pinned favorites remain.\nDo you want to clear favorites too?");
 
     WeakRef<GifHistoryPopup> self = this;
     geode::createQuickPopup(
-        "Limpiar historial",
+        tx("Limpiar historial", "Clear history"),
         msg,
-        "Cancelar",
-        "Limpiar",
+        tx("Cancelar", "Cancel"),
+        tx("Limpiar", "Clear"),
         [self, keepPinned](auto*, bool confirm) {
             if (!confirm || paimon::isRuntimeShuttingDown()) return;
             auto popup = self.lock();
@@ -556,7 +572,7 @@ void GifHistoryPopup::onClearHistory() {
             auto const removed = historyStore().clear(keepPinned);
             popup->rebuildRows();
             PaimonNotify::show(
-                fmt::format("Historial limpiado ({} entradas).", removed),
+                fmt::format(fmt::runtime(tx("Historial limpiado ({} entradas).", "History cleared ({} entries).")), removed),
                 NotificationIcon::Info);
         });
 }

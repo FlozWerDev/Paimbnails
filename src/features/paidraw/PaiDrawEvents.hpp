@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "PaiDrawModels.hpp"
 
@@ -7,7 +7,8 @@ namespace paidraw {
 struct ConnectionEvent {
     bool connected = false;
     bool authenticated = false;
-    bool offlinePreview = false;
+    bool soloStudio = false;
+    int pingMs = 0;
     std::string message;
 };
 
@@ -25,8 +26,24 @@ struct ChatUpdatedEvent {
     std::vector<ChatMessage> messages;
 };
 
-struct StrokeEvent {
-    StrokeSegment stroke;
+struct CanvasResetEvent {
+    std::vector<DrawOp> ops;
+};
+
+struct CanvasOpsAddedEvent {
+    std::vector<DrawOp> ops;
+};
+
+struct CanvasOpsRemovedEvent {
+    std::vector<uint64_t> opIds;
+};
+
+struct LiveStrokesEvent {
+    std::vector<LiveStrokeCursor> liveStrokes;
+};
+
+struct ReactionsEvent {
+    std::vector<ReactionBadge> reactions;
 };
 
 struct RoundUpdatedEvent {

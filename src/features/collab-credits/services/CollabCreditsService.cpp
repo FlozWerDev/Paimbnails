@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <deque>
 
 using namespace geode::prelude;
@@ -345,6 +346,8 @@ private:
     Request m_current;
     bool m_inFlight = false;
     bool m_pumpScheduled = false;
+    bool m_delegateWaiting = false;
+    std::chrono::steady_clock::time_point m_delegateWaitStart{};
 
     bool isCurrentRequest(char const* key) const {
         return m_inFlight && key && !m_current.key.empty() && m_current.key == key;
@@ -392,6 +395,31 @@ private:
             schedulePump(0.f);
             return;
         }
+
+        // m_levelManagerDelegate is a single shared slot used by GD and other
+        // lookup clients. Wait for the current owner instead of overwriting it;
+        // clearing it later would drop their in-flight callbacks.
+        if (glm->m_levelManagerDelegate && glm->m_levelManagerDelegate != this) {
+            auto const now = std::chrono::steady_clock::now();
+            if (!m_delegateWaiting) {
+                m_delegateWaiting = true;
+                m_delegateWaitStart = now;
+            }
+            if (now - m_delegateWaitStart < std::chrono::seconds(5)) {
+                schedulePump(0.1f);
+                return;
+            }
+            m_delegateWaiting = false;
+            auto req = std::move(m_queue.front());
+            m_queue.pop_front();
+            failRequest(req, tx(
+                "El buscador de Geometry Dash esta ocupado. Intenta de nuevo.",
+                "The Geometry Dash search is busy. Try again."
+            ));
+            schedulePump(0.f);
+            return;
+        }
+        m_delegateWaiting = false;
 
         m_current = std::move(m_queue.front());
         m_queue.pop_front();

@@ -24,6 +24,7 @@
 #include <Geode/binding/SimplePlayer.hpp>
 
 #include "../../../utils/ExtendedKeybind.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../framework/HookConventions.hpp"
 #include "../../editor-suite/EditorHelpers.hpp"
 
@@ -44,7 +45,8 @@ bool collabActive() {
 void showBlocked(std::string const& name) {
     auto popup = PopupManager::get().alertFormat(
         "Collab Editor",
-        "El host no permitio cambiar <cy>{}</c> en esta sala.",
+        paimon::loc::tx("El host no permitio cambiar <cy>{}</c> en esta sala.",
+                        "The host did not allow changing <cy>{}</c> in this room."),
         name
     );
     popup.setPriority(true);
@@ -229,7 +231,7 @@ class $modify(PaimonCollabEditorUI, EditorUI) {
         auto& mgr = paimon::collab::CollabManager::get();
         if (object && !mgr.canEditObjectLayer(object)) {
             // local-only placement, skip cross-layer sync.
-            Notification::create("No es tu layer", NotificationIcon::Warning)->show();
+            Notification::create(paimon::loc::tx("No es tu layer", "Not your layer"), NotificationIcon::Warning)->show();
         } else {
             mgr.sendCreatedObject(object);
         }
@@ -325,6 +327,7 @@ class $modify(PaimonCollabEditorUI, EditorUI) {
         if (collabActive()) paimon::collab::CollabManager::get().sendRotatedObjects(objects);
     }
 
+#if !defined(GEODE_IS_MACOS)
     $override
     void flipObjectsX(CCArray* objects) {
         EditorUI::flipObjectsX(objects);
@@ -336,6 +339,7 @@ class $modify(PaimonCollabEditorUI, EditorUI) {
         EditorUI::flipObjectsY(objects);
         if (collabActive()) paimon::collab::CollabManager::get().sendFlippedObjects(objects);
     }
+#endif
 
     $override
     void onPasteState(CCObject* sender) {
@@ -471,11 +475,12 @@ class $modify(PaimonCollabEditorPauseLayer, EditorPauseLayer) {
     }
 };
 
+#if !defined(GEODE_IS_IOS)
 class $modify(PaimonCollabSongSelect, SongSelectNode) {
     $override
     void showCustomSongSelect() {
         if (collabActive() && !paimon::collab::CollabManager::get().clientCanOpenSong()) {
-            showBlocked("musica");
+            showBlocked(paimon::loc::tx("musica", "music"));
             return;
         }
         SongSelectNode::showCustomSongSelect();
@@ -485,7 +490,7 @@ class $modify(PaimonCollabSongSelect, SongSelectNode) {
 class $modify(PaimonCollabLevelSettingsLayer, LevelSettingsLayer) {
     bool collabModeBlocked() {
         if (paimon::collab::CollabManager::get().clientCanOpenLevelSettings()) return false;
-        showBlocked("mode / ajustes del nivel");
+        showBlocked(paimon::loc::tx("mode / ajustes del nivel", "mode / level settings"));
         return true;
     }
 
@@ -523,6 +528,7 @@ class $modify(PaimonCollabLevelSettingsLayer, LevelSettingsLayer) {
         }
     }
 };
+#endif
 
 namespace {
 

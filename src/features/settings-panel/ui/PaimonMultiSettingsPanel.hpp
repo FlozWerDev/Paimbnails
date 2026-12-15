@@ -81,8 +81,10 @@ protected:
     void onExit() override;
 
 public:
+    ~PaimonMultiSettingsPanel() override;
     static PaimonMultiSettingsPanel* create(cocos2d::CCSprite* blurBg, int initialCategory = 0);
     void animateClose();
     void onCloseFinished();
     void setSelectedCategory(int index);
+    bool isClosing() const { return m_isClosing; }
 };

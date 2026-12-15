@@ -2,6 +2,7 @@
 
 #include "../GifImportTypes.hpp"
 
+#include <atomic>
 #include <functional>
 
 namespace paimon::gifimport {
@@ -13,7 +14,8 @@ BuildResult buildPlan(
     SourceAnimation const& source,
     Options const& options,
     BuildProgressCallback progress = {},
-    BuildPreviewCallback preview = {}
+    BuildPreviewCallback preview = {},
+    std::atomic<bool> const* cancel = nullptr
 );
 
 } // namespace paimon::gifimport

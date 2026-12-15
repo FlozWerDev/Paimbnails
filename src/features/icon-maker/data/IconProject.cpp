@@ -1,8 +1,10 @@
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/ProjectStorage.hpp"
 #include "IconProject.hpp"
 #include "IconAnatomy.hpp"
 
 #include <algorithm>
+#include <mutex>
 #include <random>
 
 using namespace geode::prelude;
@@ -66,6 +68,7 @@ GradientSpec gradientFromJson(matjson::Value const& v) {
     if (auto arr = v["stops"].asArray(); arr.isOk() && !arr.unwrap().empty()) {
         g.stops.clear();
         for (auto const& sVal : arr.unwrap()) {
+            if (g.stops.size() >= 8) break;
             GradientStop s;
             s.pos   = clampedF(sVal["pos"], 0.f, 0.f, 1.f);
             s.color = color4FromJson(sVal["color"], s.color);
@@ -307,7 +310,7 @@ matjson::Value pieceToJson(IconPiece const& p) {
 IconPiece pieceFromJson(matjson::Value const& v) {
     IconPiece p;
     p.id        = v["id"].asString().unwrapOr("");
-    p.name      = v["name"].asString().unwrapOr("Capa");
+    p.name      = v["name"].asString().unwrapOr(paimon::loc::tx("Capa", "Layer"));
     p.visible   = v["visible"].asBool().unwrapOr(true);
     p.locked    = v["locked"].asBool().unwrapOr(false);
     p.transform = transformFromJson(v["transform"]);
@@ -342,7 +345,9 @@ bool IconProject::hasSafeAssetReferences() const {
 }
 
 std::string IconProject::makePieceId() const {
+    static std::mutex rngMutex;
     static std::mt19937 rng{std::random_device{}()};
+    std::lock_guard lock(rngMutex);
     static constexpr char kChars[] = "abcdefghijklmnopqrstuvwxyz0123456789";
     for (int attempt = 0; attempt < 64; ++attempt) {
         std::string candidate(4, 'a');
@@ -398,16 +403,19 @@ geode::Result<IconProject> matjson::Serialize<IconProject>::fromJson(matjson::Va
     project.exactColors   = v["exactColors"].asBool().unwrapOr(true);
 
     if (project.id.empty()) {
-        return geode::Err("project.json sin id");
+        return geode::Err(std::string(paimon::loc::tx("project.json sin id", "project.json missing id")));
     }
 
     if (v["slots"].isObject()) {
+        size_t slotCount = 0;
         for (auto const& slotVal : v["slots"]) {
             auto key = slotVal.getKey();
             if (!key || key->empty()) continue;
+            if (++slotCount > 64) break;
             IconSlotContent content;
             if (auto arr = slotVal["pieces"].asArray(); arr.isOk()) {
                 for (auto const& pieceVal : arr.unwrap()) {
+                    if (content.pieces.size() >= 2048) break;
                     auto piece = pieceFromJson(pieceVal);
                     if (!piece.id.empty()) content.pieces.push_back(std::move(piece));
                 }
@@ -415,6 +423,10 @@ geode::Result<IconProject> matjson::Serialize<IconProject>::fromJson(matjson::Va
             project.slots[*key] = std::move(content);
         }
     }
-    if (!project.hasSafeAssetReferences()) return geode::Err("project.json contiene rutas de imagen no validas");
+    if (!project.hasSafeAssetReferences()) {
+        return geode::Err(std::string(paimon::loc::tx(
+            "project.json contiene rutas de imagen no validas",
+            "project.json contains invalid image paths")));
+    }
     return geode::Ok(std::move(project));
 }

@@ -2,6 +2,7 @@
 #include "GifVideoSource.hpp"
 
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../video/VideoDecoder.hpp"
 
 #include <Geode/loader/Log.hpp>
@@ -20,6 +21,8 @@
 #include <thread>
 
 namespace paimon::gifimport {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -138,13 +141,17 @@ std::shared_ptr<SourceAnimation> decodeVideo(
     auto decoder = IVideoDecoder::create(paimon::paths::toUtf8(path));
     if (!decoder) {
 #if defined(USE_MEDIA_NDK)
-        error = "Este dispositivo no pudo abrir el video (codec no soportado o archivo danado).";
+        error = tx("Este dispositivo no pudo abrir el video (codec no soportado o archivo danado).",
+                   "This device could not open the video (unsupported codec or damaged file).");
 #elif defined(USE_AV_FOUNDATION)
-        error = "No se pudo abrir el video (formato no soportado o archivo danado).";
+        error = tx("No se pudo abrir el video (formato no soportado o archivo danado).",
+                   "Could not open the video (unsupported format or damaged file).");
 #elif defined(USE_MEDIA_FOUNDATION)
-        error = "No se pudo abrir el video. Si es HEVC/H.265 instala la extension HEVC, o el archivo esta danado.";
+        error = tx("No se pudo abrir el video. Si es HEVC/H.265 instala la extension HEVC, o el archivo esta danado.",
+                   "Could not open the video. If it is HEVC/H.265 install the HEVC extension, or the file is damaged.");
 #else
-        error = "No se pudo abrir el video (sin decodificador para este formato o archivo danado).";
+        error = tx("No se pudo abrir el video (sin decodificador para este formato o archivo danado).",
+                   "Could not open the video (no decoder for this format or damaged file).");
 #endif
         return nullptr;
     }
@@ -153,14 +160,16 @@ std::shared_ptr<SourceAnimation> decodeVideo(
     bool const finiteDuration = (std::bit_cast<std::uint64_t>(reportedDuration) & 0x7ff0000000000000ull) != 0x7ff0000000000000ull;
     if (maxDurationSeconds > 0.0 &&
         (!finiteDuration || !(reportedDuration > 0.0) || reportedDuration > maxDurationSeconds)) {
-        error = "El video debe tener duracion conocida y no superar 30 segundos.";
+        error = tx("El video debe tener duracion conocida y no superar 30 segundos.",
+                   "The video must have a known duration and not exceed 30 seconds.");
         return nullptr;
     }
     double const duration = finiteDuration && reportedDuration > 0.0 ? reportedDuration : 0.0;
     int const sourceWidth = decoder->getWidth();
     int const sourceHeight = decoder->getHeight();
     if (sourceWidth <= 0 || sourceHeight <= 0) {
-        error = "El video no expone un tamaño de imagen valido.";
+        error = tx("El video no expone un tamaño de imagen valido.",
+                   "The video does not expose a valid image size.");
         return nullptr;
     }
 
@@ -268,14 +277,17 @@ std::shared_ptr<SourceAnimation> decodeVideo(
     decoder->stopDecoding();
     if (aborted) return nullptr;
     if (conversionFailed) {
-        error = "No se pudo convertir un fotograma del video.";
+        error = tx("No se pudo convertir un fotograma del video.",
+                   "Could not convert a video frame.");
         return nullptr;
     }
     if (animation->frames.empty()) {
         if (maxDurationSeconds > 0.0 && stalled) {
-            error = "El decodificador no pudo completar el video.";
+            error = tx("El decodificador no pudo completar el video.",
+                       "The decoder could not finish the video.");
         } else {
-            error = "No se pudo decodificar ningun fotograma del video.";
+            error = tx("No se pudo decodificar ningun fotograma del video.",
+                       "Could not decode any video frames.");
         }
         return nullptr;
     }

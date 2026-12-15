@@ -38,6 +38,10 @@ protected:
     void onRefresh();
     void onVerifyAccount();
     void onInspectAchievement(AchievementEntry const& entry);
+    void onActionJoinDiscord();
+    void onActionFollowCreator();
+    void onActionVisitUrl(std::string const& achievementId, std::string const& url);
+    void onActionSyncServer();
 
     int m_accountID = 0;
     std::string m_username;

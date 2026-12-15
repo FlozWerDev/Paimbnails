@@ -9,6 +9,7 @@
 #include "../editor-suite/EditorModule.hpp"
 #include "../editor-suite/EditorEvents.hpp"
 #include "../../utils/ImageLoadHelper.hpp"
+#include "../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/EditorUI.hpp>
@@ -28,6 +29,8 @@ using namespace geode::prelude;
 namespace paimon::collab {
 
 namespace {
+
+using paimon::loc::tx;
 
 constexpr float kTagBaseScale = 0.45f;
 constexpr size_t kMaxConcurrentFlashes = 48;
@@ -359,7 +362,7 @@ void CollabEditorOverlay::rebuildDock() {
         micBtn->setID("collab-mic-button"_spr);
         m_controls->addChild(micBtn);
 
-        m_deafenSpr = makeDockBtnSprite("Voz", "GJ_button_02.png", 0.35f);
+        m_deafenSpr = makeDockBtnSprite(tx("Voz", "Voice"), "GJ_button_02.png", 0.35f);
         auto* deafBtn = CCMenuItemSpriteExtra::create(
             m_deafenSpr, this, menu_selector(CollabEditorOverlay::onDeafenButton)
         );
@@ -373,14 +376,14 @@ void CollabEditorOverlay::rebuildDock() {
         pingBtn->setID("collab-ping-button"_spr);
         m_controls->addChild(pingBtn);
 
-        m_followSpr = makeDockBtnSprite("Seguir", "GJ_button_04.png", 0.33f);
+        m_followSpr = makeDockBtnSprite(tx("Seguir", "Follow"), "GJ_button_04.png", 0.33f);
         auto* followBtn = CCMenuItemSpriteExtra::create(
             m_followSpr, this, menu_selector(CollabEditorOverlay::onFollowButton)
         );
         followBtn->setID("collab-follow-button"_spr);
         m_controls->addChild(followBtn);
 
-        m_eyeSpr = makeDockBtnSprite("Ver", "GJ_button_02.png", 0.35f);
+        m_eyeSpr = makeDockBtnSprite(tx("Ver", "View"), "GJ_button_02.png", 0.35f);
         auto* eyeBtn = CCMenuItemSpriteExtra::create(
             m_eyeSpr, this, menu_selector(CollabEditorOverlay::onEyeButton)
         );
@@ -489,7 +492,8 @@ void CollabEditorOverlay::toggleDock() {
     layoutHudBar();
     applyVisibility();
     Notification::create(
-        m_showDock ? "Barra Collab visible" : "Barra Collab oculta",
+        m_showDock ? tx("Barra Collab visible", "Collab bar visible")
+                   : tx("Barra Collab oculta", "Collab bar hidden"),
         NotificationIcon::Info
     )->show();
 }
@@ -542,13 +546,16 @@ void CollabEditorOverlay::onChatButton(CCObject*) {
 
 void CollabEditorOverlay::onMicButton(CCObject*) {
     if (!Mod::get()->getSettingValue<bool>("collab-voice")) {
-        Notification::create("El chat de voz esta desactivado en los ajustes", NotificationIcon::Warning)->show();
+        Notification::create(
+            tx("El chat de voz esta desactivado en los ajustes", "Voice chat is disabled in settings"),
+            NotificationIcon::Warning)->show();
         return;
     }
     auto& voice = CollabVoice::get();
     voice.setMicEnabled(!voice.micEnabled());
     Notification::create(
-        voice.micEnabled() ? "Microfono activado" : "Microfono silenciado",
+        voice.micEnabled() ? tx("Microfono activado", "Microphone enabled")
+                           : tx("Microfono silenciado", "Microphone muted"),
         NotificationIcon::Info
     )->show();
     updateDockState();
@@ -558,7 +565,8 @@ void CollabEditorOverlay::onDeafenButton(CCObject*) {
     auto& voice = CollabVoice::get();
     voice.setDeafened(!voice.deafened());
     Notification::create(
-        voice.deafened() ? "Audio de sala silenciado" : "Audio de sala activado",
+        voice.deafened() ? tx("Audio de sala silenciado", "Room audio muted")
+                         : tx("Audio de sala activado", "Room audio enabled"),
         NotificationIcon::Info
     )->show();
     updateDockState();
@@ -575,7 +583,9 @@ void CollabEditorOverlay::onFollowButton(CCObject*) {
     if (name.empty()) {
         Notification::create("Follow off", NotificationIcon::Info)->show();
     } else {
-        Notification::create(fmt::format("Siguiendo a {}", name), NotificationIcon::Info)->show();
+        Notification::create(
+            fmt::format(fmt::runtime(tx("Siguiendo a {}", "Following {}")), name),
+            NotificationIcon::Info)->show();
     }
     updateDockState();
 }
@@ -584,7 +594,8 @@ void CollabEditorOverlay::onEyeButton(CCObject*) {
     auto& mgr = CollabManager::get();
     mgr.setPresenceVisible(!mgr.presenceVisible());
     Notification::create(
-        mgr.presenceVisible() ? "Presencia visible" : "Presencia oculta",
+        mgr.presenceVisible() ? tx("Presencia visible", "Presence visible")
+                              : tx("Presencia oculta", "Presence hidden"),
         NotificationIcon::Info
     )->show();
     applyVisibility();
@@ -1091,7 +1102,7 @@ void CollabEditorOverlay::onPeerWorkZone(int clientId, std::string const& name,
         }
     }
     if (label) {
-        auto text = fmt::format("{} - zona", name);
+        auto text = fmt::format(fmt::runtime(tx("{} - zona", "{} - zone")), name);
         if (slot->lastText != text) {
             slot->lastText = text;
             label->setString(text.c_str());
@@ -1125,7 +1136,7 @@ void CollabEditorOverlay::onPeerPing(int clientId, std::string const& name, floa
         ));
     }
     if (auto* label = CCLabelBMFont::create(
-            fmt::format("{} - mira aqui", name).c_str(), "chatFont.fnt")) {
+            fmt::format(fmt::runtime(tx("{} - mira aqui", "{} - look here")), name).c_str(), "chatFont.fnt")) {
         label->setZOrder(9006);
         label->setColor(color);
         label->setPosition({x, y + 28.f / zoom});
@@ -1258,16 +1269,18 @@ void CollabEditorOverlay::updateStatusBanner() {
 
     std::string text;
     if (recovering) {
-        text = "Reconectando a la sala...";
+        text = tx("Reconectando a la sala...", "Reconnecting to room...");
     } else if (mgr.followClientId() > 0) {
-        text = status + "  (Esc para soltar)";
+        text = status + tx("  (Esc para soltar)", "  (Esc to stop)");
     } else if (kind == StatusKind::Syncing || kind == StatusKind::Warning ||
                kind == StatusKind::Error || st == static_cast<int>(ConnState::Connecting)) {
-        text = status.empty() ? "Conectando..." : status;
+        text = status.empty() ? std::string(tx("Conectando...", "Connecting...")) : status;
     } else if (showStrictLayer) {
         int curLayer = mgr.currentLayer();
         int owner = curLayer >= 0 ? mgr.layerOwner(curLayer) : 0;
-        std::string ownerText = owner == 0 ? "Libre" : (owner == mgr.clientId() ? "Tuya" : mgr.peerName(owner));
+        std::string ownerText = owner == 0
+            ? std::string(tx("Libre", "Free"))
+            : (owner == mgr.clientId() ? std::string(tx("Tuya", "Yours")) : mgr.peerName(owner));
         text = fmt::format("Layer {}: {}", curLayer, ownerText);
     }
 
@@ -1644,7 +1657,7 @@ void CollabEditorOverlay::updateVoice(float dt) {
     std::vector<SpeakingInfo> want;
     if (CollabManager::get().connected()) {
         want = voice.speakingNow();
-        if (voice.transmitting()) want.push_back({0, "Tu", voice.localLevel()});
+        if (voice.transmitting()) want.push_back({0, tx("Tu", "You"), voice.localLevel()});
     }
 
     bool changed = false;

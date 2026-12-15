@@ -3,6 +3,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
@@ -12,6 +13,8 @@
 using namespace geode::prelude;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -62,19 +65,23 @@ bool SearchPresetsPopup::init(bool saveMode, AdvancedQuery query,
     auto const content = m_mainLayer->getContentSize();
     float const cx = content.width / 2.f;
 
-    this->setTitle(m_saveMode ? "Guardar preset" : "Presets guardados");
-    this->addInfoButton(m_saveMode ? "Guardar preset" : "Presets guardados",
+    this->setTitle(m_saveMode ? tx("Guardar preset", "Save preset") : tx("Presets guardados", "Saved presets"));
+    this->addInfoButton(m_saveMode ? tx("Guardar preset", "Save preset") : tx("Presets guardados", "Saved presets"),
         m_saveMode
-            ? "Dale un <cy>nombre</c> a la busqueda actual para reutilizarla luego "
-              "con un toque desde <cg>Presets guardados</c>."
-            : "Tus busquedas guardadas. <cg>Usar</c> aplica el preset; "
-              "el icono <cr>papelera</c> lo borra.");
+            ? tx("Dale un <cy>nombre</c> a la busqueda actual para reutilizarla luego "
+                 "con un toque desde <cg>Presets guardados</c>.",
+                 "Give the current search a <cy>name</c> to reuse it later "
+                 "with one tap from <cg>Saved presets</c>.")
+            : tx("Tus busquedas guardadas. <cg>Usar</c> aplica el preset; "
+                 "el icono <cr>papelera</c> lo borra.",
+                 "Your saved searches. <cg>Use</c> applies the preset; "
+                 "the <cr>trash</c> icon deletes it."));
 
     float listTop = content.height - 46.f;
 
     if (m_saveMode) {
         CCSize const panelSize{kListW, 92.f};
-        auto panel = paimon::ui::makePanel(panelSize, "Nuevo preset");
+        auto panel = paimon::ui::makePanel(panelSize, tx("Nuevo preset", "New preset"));
         panel->setPosition({cx - panelSize.width / 2.f, listTop - panelSize.height});
         m_mainLayer->addChild(panel);
 
@@ -85,12 +92,12 @@ bool SearchPresetsPopup::init(bool saveMode, AdvancedQuery query,
         summary->setPosition({panelCx, panelSize.height - paimon::ui::kPanelHeader - 14.f});
         panel->addChild(summary);
 
-        m_nameInput = TextInput::create(kListW - 40.f, "Nombre del preset", "chatFont.fnt");
+        m_nameInput = TextInput::create(kListW - 40.f, tx("Nombre del preset", "Preset name"), "chatFont.fnt");
         m_nameInput->setMaxCharCount(28);
         m_nameInput->setPosition({panelCx, 24.f});
         panel->addChild(m_nameInput);
 
-        auto saveBtn = paimon::ui::makeButton("Guardar",
+        auto saveBtn = paimon::ui::makeButton(tx("Guardar", "Save"),
             [this] { this->onSave(nullptr); }, paimon::ui::Btn::Green, 0.f, 0.7f);
         saveBtn->setPosition({cx, 30.f});
         m_buttonMenu->addChild(saveBtn);
@@ -110,7 +117,7 @@ bool SearchPresetsPopup::init(bool saveMode, AdvancedQuery query,
     m_scroll->setPosition({cx - kListW / 2.f, listCenterY - listH / 2.f});
     m_mainLayer->addChild(m_scroll);
 
-    m_emptyLabel = paimon::ui::makeText("Todavia no guardaste ninguno",
+    m_emptyLabel = paimon::ui::makeText(tx("Todavia no guardaste ninguno", "None saved yet"),
         kListW - 20.f, 0.46f, paimon::ui::palette::dim, kCCTextAlignmentCenter);
     m_emptyLabel->setPosition({cx, listCenterY});
     m_mainLayer->addChild(m_emptyLabel);
@@ -163,7 +170,7 @@ void SearchPresetsPopup::rebuildList() {
         content->addChild(desc, 1);
 
         if (!m_saveMode) {
-            auto useSpr = paimon::ui::makeButtonSprite("Usar", paimon::ui::Btn::Green, 0.f, 0.6f, "bigFont.fnt");
+            auto useSpr = paimon::ui::makeButtonSprite(tx("Usar", "Use"), paimon::ui::Btn::Green, 0.f, 0.6f, "bigFont.fnt");
             auto useBtn = CCMenuItemSpriteExtra::create(
                 useSpr, this, menu_selector(SearchPresetsPopup::onPick));
             useBtn->setPosition({kListW - 56.f, y + kRowH / 2.f});
@@ -185,6 +192,15 @@ void SearchPresetsPopup::rebuildList() {
     m_scroll->moveToTop();
 }
 
+void SearchPresetsPopup::queueRebuild() {
+    this->unschedule(schedule_selector(SearchPresetsPopup::onRebuildTick));
+    this->scheduleOnce(schedule_selector(SearchPresetsPopup::onRebuildTick), 0.f);
+}
+
+void SearchPresetsPopup::onRebuildTick(float) {
+    rebuildList();
+}
+
 void SearchPresetsPopup::onPick(CCObject* sender) {
     if (!moduleEnabled("info-mod-search-presets")) return;
     int index = static_cast<CCNode*>(sender)->getTag();
@@ -201,10 +217,10 @@ void SearchPresetsPopup::onDelete(CCObject* sender) {
     if (!moduleEnabled("info-mod-search-presets")) return;
     int index = static_cast<CCNode*>(sender)->getTag();
     if (!removePreset(index)) {
-        PaimonNotify::show("No se pudo guardar el cambio de presets", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudo guardar el cambio de presets", "Could not save preset changes"), NotificationIcon::Error);
         return;
     }
-    rebuildList();
+    queueRebuild();
 }
 
 void SearchPresetsPopup::onSave(CCObject*) {
@@ -213,12 +229,12 @@ void SearchPresetsPopup::onSave(CCObject*) {
 
     std::string name(m_nameInput->getString());
     if (name.empty()) {
-        PaimonNotify::show("Ponle un nombre al preset", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Ponle un nombre al preset", "Give the preset a name"), NotificationIcon::Warning);
         return;
     }
 
     if (!addPreset(name, m_query)) {
-        PaimonNotify::show("No se pudo guardar el preset", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudo guardar el preset", "Could not save preset"), NotificationIcon::Error);
         return;
     }
 

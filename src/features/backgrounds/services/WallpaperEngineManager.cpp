@@ -4,12 +4,14 @@
 #include "WallpaperPlayback.hpp"
 #include "WebWallpaperRenderer.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
+#include "../../../utils/Localization.hpp"
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
 #include <Geode/utils/string.hpp>
 #include <matjson.hpp>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 
 #ifdef GEODE_IS_WINDOWS
 #include <windows.h>
@@ -94,7 +96,39 @@ std::vector<std::filesystem::path> WallpaperEngineManager::collectScanDirectorie
 
 std::vector<std::filesystem::path> WallpaperEngineManager::findSteamLibraries() const {
     std::vector<std::filesystem::path> libraries;
-#ifdef GEODE_IS_WINDOWS
+#if defined(GEODE_IS_MACOS)
+    std::error_code ec;
+    std::vector<std::filesystem::path> baseSteamCandidates;
+    if (char const* home = std::getenv("HOME"); home && *home) {
+        baseSteamCandidates.push_back(std::filesystem::path(home) / "Library" / "Application Support" / "Steam");
+    }
+    baseSteamCandidates.push_back("/Applications/Steam.app/Contents/MacOS");
+    for (auto const& candidate : baseSteamCandidates) {
+        if (!std::filesystem::exists(candidate, ec) || !std::filesystem::is_directory(candidate, ec)) continue;
+        if (std::find(libraries.begin(), libraries.end(), candidate) == libraries.end()) {
+            libraries.push_back(candidate);
+        }
+        auto vdfPath = candidate / "steamapps" / "libraryfolders.vdf";
+        if (!std::filesystem::exists(vdfPath, ec)) continue;
+        auto vdfRes = geode::utils::file::readString(paimon::paths::toSdkPath(vdfPath));
+        if (!vdfRes.isOk()) continue;
+        std::string const& vdfContent = vdfRes.unwrap();
+        size_t pos = 0;
+        while ((pos = vdfContent.find("\"path\"", pos)) != std::string::npos) {
+            pos += 6;
+            while (pos < vdfContent.size() && (vdfContent[pos] == ' ' || vdfContent[pos] == '\t' || vdfContent[pos] == '\"')) ++pos;
+            size_t endQuote = vdfContent.find('\"', pos);
+            if (endQuote == std::string::npos) break;
+            std::filesystem::path libP = vdfContent.substr(pos, endQuote - pos);
+            if (std::filesystem::exists(libP, ec) && std::filesystem::is_directory(libP, ec)) {
+                if (std::find(libraries.begin(), libraries.end(), libP) == libraries.end()) {
+                    libraries.push_back(libP);
+                }
+            }
+            pos = endQuote + 1;
+        }
+    }
+#elif defined(GEODE_IS_WINDOWS)
     std::error_code ec;
 
     std::vector<std::filesystem::path> baseSteamCandidates = {
@@ -197,7 +231,7 @@ std::optional<WallpaperItem> WallpaperEngineManager::inspectWallpaperFolder(std:
     item.rootPath = dir;
     item.id = dir.filename().string();
     item.title = item.id;
-    item.author = "Desconocido";
+    item.author = paimon::loc::tx("Desconocido", "Unknown");
 
     // check if directory name is numeric (standard steam workshop publishedfileid)
     bool isNumeric = !item.id.empty();
@@ -497,9 +531,9 @@ char const* WallpaperEngineManager::typeToString(WallpaperType type) {
         case WallpaperType::Web: return "WEB";
         case WallpaperType::Scene: return "SCENE";
         case WallpaperType::Gif: return "GIF";
-        case WallpaperType::Image: return "IMAGEN";
+        case WallpaperType::Image: return paimon::loc::tx("IMAGEN", "IMAGE");
         case WallpaperType::Procedural: return "SHADER";
-        default: return "OTROS";
+        default: return paimon::loc::tx("OTROS", "OTHER");
     }
 }
 

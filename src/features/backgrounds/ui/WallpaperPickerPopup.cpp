@@ -3,6 +3,7 @@
 #include "WallpaperPickerPopup.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
@@ -21,6 +22,7 @@ using namespace cocos2d;
 namespace wp = paimon::wallpaper;
 
 namespace {
+using paimon::loc::tx;
 
 constexpr float kRowHeight = 30.f;
 constexpr float kRowGap = 3.f;
@@ -30,8 +32,12 @@ constexpr float kThumbH = 25.f;
 constexpr int kRowThumbMaxDim = 128;
 constexpr int kPreviewMaxDim = 320;
 
-struct FitMode { char const* id; char const* label; };
-constexpr FitMode kFitModes[] = {{"cover", "Cubrir"}, {"contain", "Contener"}, {"stretch", "Estirar"}};
+struct FitMode { char const* id; char const* es; char const* en; };
+constexpr FitMode kFitModes[] = {
+    {"cover", "Cubrir", "Cover"},
+    {"contain", "Contener", "Contain"},
+    {"stretch", "Estirar", "Stretch"},
+};
 
 int fitIndexOf(std::string const& id) {
     for (int i = 0; i < 3; ++i) if (id == kFitModes[i].id) return i;
@@ -53,10 +59,17 @@ char const* tabName(wp::WallpaperType type) {
     switch (type) {
         case wp::WallpaperType::Video: return "Videos";
         case wp::WallpaperType::Web: return "Web";
-        case wp::WallpaperType::Scene: return "Escenas";
+        case wp::WallpaperType::Scene: return tx("Escenas", "Scenes");
         case wp::WallpaperType::Gif: return "GIF/Img";
-        default: return "Todos";
+        default: return tx("Todos", "All");
     }
+}
+
+std::string formatAuthorLabel(std::string const& author) {
+    std::string display = (author.empty() || author == "Desconocido" || author == "Unknown")
+        ? tx("Desconocido", "Unknown")
+        : author;
+    return std::string(tx("por ", "by ")) + display;
 }
 
 bool matchesFilter(wp::WallpaperItem const& item, wp::WallpaperType filter) {
@@ -125,20 +138,30 @@ bool WallpaperPickerPopup::init(
     float const popupH = std::clamp(winSize.height - 24.f, 250.f, 290.f);
     if (!PaimonPopup::init(popupW, popupH)) return false;
 
-    this->setTitle("Fondos Responsivos");
+    this->setTitle(tx("Fondos Responsivos", "Live Wallpapers"));
     this->addCorners(geode::SideArtStyle::PopupGold);
     this->addInfoButton(
-        "Fondos Responsivos",
-        "Explora y aplica fondos de <cy>Wallpaper Engine</c> o tus propios archivos. "
-        "<cy>No necesitas abrir Wallpaper Engine</c>.\n\n"
-        "<cg>Videos, GIF e imagenes</c>: se reproducen directamente.\n"
-        "<cg>Web</c>: navegador integrado de Windows (WebView2). Los cuadros se comparten por la "
-        "<cy>GPU</c>, con mouse, clics y el audio del juego. Se pausa solo cuando no se ve.\n"
-        "<cg>Escenas</c>: motor 2D propio con capas, jerarquias, videos, particulas, sprites animados, "
-        "mascaras de opacidad, relojes y parallax. Los shaders animados y scripts de Wallpaper Engine aun no se reproducen.\n\n"
-        "<cy>Steam</c>: detecta los fondos suscritos en tu biblioteca.\n"
-        "<cr>Seguridad</c>: los ejecutables (.exe) se descartan.\n"
-        "<cl>Creditos</c>: 'Steam' abre la pagina original del autor."
+        tx("Fondos Responsivos", "Live Wallpapers"),
+        tx("Explora y aplica fondos de <cy>Wallpaper Engine</c> o tus propios archivos. "
+           "<cy>No necesitas abrir Wallpaper Engine</c>.\n\n"
+           "<cg>Videos, GIF e imagenes</c>: se reproducen directamente.\n"
+           "<cg>Web</c>: navegador integrado de Windows (WebView2). Los cuadros se comparten por la "
+           "<cy>GPU</c>, con mouse, clics y el audio del juego. Se pausa solo cuando no se ve.\n"
+           "<cg>Escenas</c>: motor 2D propio con capas, jerarquias, videos, particulas, sprites animados, "
+           "mascaras de opacidad, relojes y parallax. Los shaders animados y scripts de Wallpaper Engine aun no se reproducen.\n\n"
+           "<cy>Steam</c>: detecta los fondos suscritos en tu biblioteca.\n"
+           "<cr>Seguridad</c>: los ejecutables (.exe) se descartan.\n"
+           "<cl>Creditos</c>: 'Steam' abre la pagina original del autor.",
+           "Browse and apply <cy>Wallpaper Engine</c> backgrounds or your own files. "
+           "<cy>No need to run Wallpaper Engine</c>.\n\n"
+           "<cg>Videos, GIFs & images</c>: play directly.\n"
+           "<cg>Web</c>: built-in Windows browser (WebView2). Frames are shared on the "
+           "<cy>GPU</c>, with mouse, clicks, and game audio. Pauses automatically when hidden.\n"
+           "<cg>Scenes</c>: custom 2D engine with layers, hierarchies, videos, particles, animated sprites, "
+           "opacity masks, clocks, and parallax. Wallpaper Engine shaders and scripts are not supported yet.\n\n"
+           "<cy>Steam</c>: detects subscribed wallpapers in your library.\n"
+           "<cr>Security</c>: executables (.exe) are skipped.\n"
+           "<cl>Credits</c>: 'Steam' opens the author's original workshop page.")
     );
 
     auto const content = m_mainLayer->getContentSize();
@@ -176,11 +199,11 @@ bool WallpaperPickerPopup::init(
     bottomMenu->setLayout(RowLayout::create()->setGap(8.f)->setAxisAlignment(AxisAlignment::Center));
     bottomMenu->setID("bottom-action-menu"_spr);
     m_mainLayer->addChild(bottomMenu, 2);
-    bottomMenu->addChild(paimon::ui::makeButton("Importar...", [this] { onImportFolder(); },
+    bottomMenu->addChild(paimon::ui::makeButton(tx("Importar...", "Import..."), [this] { onImportFolder(); },
         paimon::ui::Btn::Green, 80.f, 0.48f));
-    bottomMenu->addChild(paimon::ui::makeButton("Abrir Carpeta", [this] { onOpenFolder(); },
+    bottomMenu->addChild(paimon::ui::makeButton(tx("Abrir Carpeta", "Open Folder"), [this] { onOpenFolder(); },
         paimon::ui::Btn::Cyan, 85.f, 0.48f));
-    bottomMenu->addChild(paimon::ui::makeButton("Refrescar", [this] { onRefresh(); },
+    bottomMenu->addChild(paimon::ui::makeButton(tx("Refrescar", "Refresh"), [this] { onRefresh(); },
         paimon::ui::Btn::Gray, 70.f, 0.48f));
     bottomMenu->updateLayout();
 
@@ -290,7 +313,7 @@ void WallpaperPickerPopup::buildList(float width, float height) {
         m_rowMenu->addChild(row.button);
     }
 
-    m_emptyLabel = CCLabelBMFont::create("Buscando fondos...", "chatFont.fnt");
+    m_emptyLabel = CCLabelBMFont::create(tx("Buscando fondos...", "Scanning wallpapers..."), "chatFont.fnt");
     m_emptyLabel->setAlignment(kCCTextAlignmentCenter);
     m_emptyLabel->setScale(0.5f);
     m_emptyLabel->setPosition({width / 2.f, height / 2.f});
@@ -300,7 +323,7 @@ void WallpaperPickerPopup::buildList(float width, float height) {
 void WallpaperPickerPopup::buildDetail(float width, float height) {
     m_detailWidth = width;
 
-    m_detailTitle = CCLabelBMFont::create("Selecciona un fondo", "goldFont.fnt");
+    m_detailTitle = CCLabelBMFont::create(tx("Selecciona un fondo", "Select a wallpaper"), "goldFont.fnt");
     m_detailTitle->setPosition({width / 2.f, height - 12.f});
     m_detailTitle->setScale(0.5f);
     m_detailPanel->addChild(m_detailTitle, 2);
@@ -368,13 +391,14 @@ void WallpaperPickerPopup::buildDetail(float width, float height) {
     m_parallaxToggle->setVisible(false);
     menu->addChild(m_parallaxToggle);
 
-    m_fitLabel = CCLabelBMFont::create("Ajuste:", "chatFont.fnt");
+    m_fitLabel = CCLabelBMFont::create(tx("Ajuste:", "Fit:"), "chatFont.fnt");
     m_fitLabel->setScale(0.4f);
     m_fitLabel->setAnchorPoint({0.f, 0.5f});
     m_fitLabel->setPosition({12.f, 39.f});
     m_fitLabel->setVisible(false);
     m_detailPanel->addChild(m_fitLabel, 2);
-    m_fitButton = paimon::ui::makeButton(kFitModes[fitIndexOf(cfg.fitMode)].label, [this] { onCycleFitMode(); },
+    auto const& fit = kFitModes[fitIndexOf(cfg.fitMode)];
+    m_fitButton = paimon::ui::makeButton(tx(fit.es, fit.en), [this] { onCycleFitMode(); },
         paimon::ui::Btn::Gray, 64.f, 0.45f);
     m_fitButton->setPosition({width - 40.f, 39.f});
     m_fitButton->setVisible(false);
@@ -386,7 +410,7 @@ void WallpaperPickerPopup::buildDetail(float width, float height) {
     m_workshopBtn->setVisible(false);
     menu->addChild(m_workshopBtn);
 
-    m_applyBtn = paimon::ui::makeButton("Aplicar Fondo", [this] { onApplyCurrent(); },
+    m_applyBtn = paimon::ui::makeButton(tx("Aplicar Fondo", "Apply Wallpaper"), [this] { onApplyCurrent(); },
         paimon::ui::Btn::Green, width - 76.f, 0.6f);
     m_applyBtn->setPosition({width / 2.f, 16.f});
     m_applyBtn->setEnabled(false);
@@ -487,11 +511,12 @@ void WallpaperPickerPopup::updateStatusLabel() {
         return;
     }
     if (m_scanning) {
-        m_emptyLabel->setString("Buscando fondos...");
+        m_emptyLabel->setString(tx("Buscando fondos...", "Scanning wallpapers..."));
     } else if (m_allWallpapers.empty()) {
-        m_emptyLabel->setString("No se encontraron fondos.\nUsa 'Importar' o copia fondos\na la carpeta del mod.");
+        m_emptyLabel->setString(tx("No se encontraron fondos.\nUsa 'Importar' o copia fondos\na la carpeta del mod.",
+                                   "No wallpapers found.\nUse 'Import' or copy wallpapers\ninto the mod folder."));
     } else {
-        m_emptyLabel->setString("No hay fondos de este tipo.");
+        m_emptyLabel->setString(tx("No hay fondos de este tipo.", "No wallpapers of this type."));
     }
     m_emptyLabel->setVisible(true);
 }
@@ -544,7 +569,7 @@ void WallpaperPickerPopup::bindRow(Row& row, int index) {
         row.title->setString(item.title.empty() ? item.id.c_str() : item.title.c_str());
         row.title->setScale(0.45f);
         paimon::ui::shrinkLabelToFit(row.title, textW);
-        row.author->setString(("por " + item.author).c_str());
+        row.author->setString(formatAuthorLabel(item.author).c_str());
         row.author->setScale(0.34f);
         paimon::ui::shrinkLabelToFit(row.author, textW);
         row.badge->setString(wp::WallpaperEngineManager::typeToString(item.type));
@@ -585,10 +610,10 @@ void WallpaperPickerPopup::refreshRowState(Row& row) {
     bool const inUse = !m_appliedPath.empty() && playbackKey(item) == m_appliedPath;
     bool const blocked = !item.playable || (item.type == wp::WallpaperType::Web && !m_webAvailable);
     if (inUse) {
-        row.status->setString("EN USO");
+        row.status->setString(tx("EN USO", "IN USE"));
         row.status->setColor(paimon::ui::palette::success);
     } else if (blocked) {
-        row.status->setString("NO COMPATIBLE");
+        row.status->setString(tx("NO COMPATIBLE", "UNSUPPORTED"));
         row.status->setColor(paimon::ui::palette::danger);
     } else {
         row.status->setString("");
@@ -628,7 +653,7 @@ void WallpaperPickerPopup::select(int index) {
 
     auto const* item = selectedItem();
     if (!item) {
-        m_detailTitle->setString(m_scanning ? "Buscando..." : "Sin fondos");
+        m_detailTitle->setString(m_scanning ? tx("Buscando...", "Scanning...") : tx("Sin fondos", "No wallpapers"));
         m_detailTitle->setScale(0.5f);
         m_detailAuthor->setString("");
         m_detailInfo->setString("");
@@ -652,7 +677,7 @@ void WallpaperPickerPopup::select(int index) {
     m_detailTitle->setString(item->title.empty() ? item->id.c_str() : item->title.c_str());
     m_detailTitle->setScale(0.5f);
     paimon::ui::shrinkLabelToFit(m_detailTitle, textW);
-    m_detailAuthor->setString(("por " + item->author).c_str());
+    m_detailAuthor->setString(formatAuthorLabel(item->author).c_str());
     m_detailAuthor->setScale(0.38f);
     paimon::ui::shrinkLabelToFit(m_detailAuthor, textW);
     m_previewBadge->setString(wp::WallpaperEngineManager::typeToString(item->type));
@@ -671,30 +696,30 @@ void WallpaperPickerPopup::select(int index) {
     switch (item->type) {
         case wp::WallpaperType::Web:
             canApply = canApply && m_webAvailable;
-            info = !m_webAvailable ? "Requiere Microsoft Edge WebView2 Runtime."
-                : canApply ? "Navegador integrado con aceleracion GPU.\nMouse, clics y audio del juego."
-                : "No se encontro el HTML del fondo.";
+            info = !m_webAvailable ? tx("Requiere Microsoft Edge WebView2 Runtime.", "Requires Microsoft Edge WebView2 Runtime.")
+                : canApply ? tx("Navegador integrado con aceleracion GPU.\nMouse, clics y audio del juego.", "Built-in GPU-accelerated browser.\nMouse, clicks, and game audio.")
+                : tx("No se encontro el HTML del fondo.", "Wallpaper HTML file not found.");
             break;
         case wp::WallpaperType::Scene:
-            info = canApply ? "Escena 2D: capas, videos, particulas y relojes.\nShaders y scripts de WE: no disponibles."
-                : item->scene3D ? "Escena 3D: el motor 2D no puede mostrarla."
-                : "La escena no tiene un paquete legible.";
+            info = canApply ? tx("Escena 2D: capas, videos, particulas y relojes.\nShaders y scripts de WE: no disponibles.", "2D scene: layers, videos, particles, and clocks.\nWE shaders and scripts: unavailable.")
+                : item->scene3D ? tx("Escena 3D: el motor 2D no puede mostrarla.", "3D scene: the 2D engine cannot display it.")
+                : tx("La escena no tiene un paquete legible.", "The scene has no readable package.");
             break;
         case wp::WallpaperType::Video:
-            info = canApply ? "Video con el reproductor integrado." : "No se encontro el archivo de video.";
+            info = canApply ? tx("Video con el reproductor integrado.", "Video using the built-in player.") : tx("No se encontro el archivo de video.", "Video file not found.");
             break;
         case wp::WallpaperType::Gif:
-            info = canApply ? "GIF animado." : "No se encontro el GIF.";
+            info = canApply ? tx("GIF animado.", "Animated GIF.") : tx("No se encontro el GIF.", "GIF file not found.");
             break;
         case wp::WallpaperType::Image:
-            info = canApply ? "Imagen estatica." : "No se encontro la imagen.";
+            info = canApply ? tx("Imagen estatica.", "Static image.") : tx("No se encontro la imagen.", "Image file not found.");
             break;
         default:
-            info = "Tipo no compatible.\nImporta un video, GIF o imagen.";
+            info = tx("Tipo no compatible.\nImporta un video, GIF o imagen.", "Unsupported type.\nImport a video, GIF, or image.");
             canApply = false;
             break;
     }
-    if (playbackKey(*item) == m_appliedPath && canApply) info += "\nEste fondo ya esta en uso.";
+    if (playbackKey(*item) == m_appliedPath && canApply) info += tx("\nEste fondo ya esta en uso.", "\nThis wallpaper is already active.");
     m_detailInfo->setString(info.c_str());
     m_detailInfo->setScale(0.33f);
     paimon::ui::shrinkLabelToFit(m_detailInfo, textW);
@@ -712,7 +737,7 @@ void WallpaperPickerPopup::refreshOptions(wp::WallpaperItem const& item) {
     bool const web = item.type == wp::WallpaperType::Web;
     bool const scene = item.type == wp::WallpaperType::Scene;
     m_optionLabel->setVisible(web || scene);
-    m_optionLabel->setString(web ? "Audio reactivo" : "Parallax de la escena");
+    m_optionLabel->setString(web ? tx("Audio reactivo", "Audio reactive") : tx("Parallax de la escena", "Scene parallax"));
     m_audioToggle->setVisible(web);
     m_parallaxToggle->setVisible(scene);
     m_fitLabel->setVisible(web || scene);
@@ -748,11 +773,11 @@ void WallpaperPickerPopup::onApplyCurrent() {
     if (!selected) return;
     auto const item = *selected;
     if (wp::WallpaperEngineManager::get().applyWallpaper(m_targetLayerKey, item)) {
-        PaimonNotify::show(fmt::format("Fondo '{}' configurado.", item.title), geode::NotificationIcon::Success, 2.5f);
+        PaimonNotify::show(fmt::format(fmt::runtime(tx("Fondo '{}' configurado.", "Wallpaper '{}' applied.")), item.title), geode::NotificationIcon::Success, 2.5f);
         if (m_onPick) m_onPick(item);
         this->onClose(nullptr);
     } else {
-        PaimonNotify::show("No hay un renderizador integrado compatible con este fondo.", geode::NotificationIcon::Error);
+        PaimonNotify::show(tx("No hay un renderizador integrado compatible con este fondo.", "No compatible built-in renderer for this wallpaper."), geode::NotificationIcon::Error);
     }
 }
 
@@ -769,11 +794,11 @@ void WallpaperPickerPopup::onImportFolder() {
         if (!pathOpt || pathOpt->empty()) return;
         auto itemOpt = wp::WallpaperEngineManager::get().importWallpaperFolder(*pathOpt);
         if (itemOpt) {
-            PaimonNotify::show(fmt::format("Fondo '{}' detectado!", itemOpt->title), geode::NotificationIcon::Success);
+            PaimonNotify::show(fmt::format(fmt::runtime(tx("Fondo '{}' detectado!", "Wallpaper '{}' detected!")), itemOpt->title), geode::NotificationIcon::Success);
             self->m_pendingSelectPath = paimon::paths::toUtf8(itemOpt->rootPath.lexically_normal());
             self->startScan(true);
         } else {
-            PaimonNotify::show("No se encontro un fondo valido en esa carpeta.", geode::NotificationIcon::Warning);
+            PaimonNotify::show(tx("No se encontro un fondo valido en esa carpeta.", "No valid wallpaper found in that folder."), geode::NotificationIcon::Warning);
         }
     });
 }
@@ -782,7 +807,7 @@ void WallpaperPickerPopup::onOpenFolder() {
     auto path = wp::WallpaperEngineManager::get().getPortableWallpaperDir();
 #if defined(GEODE_IS_MOBILE)
     geode::utils::clipboard::write(paimon::paths::toUtf8(path));
-    PaimonNotify::show(fmt::format("Carpeta de fondos (ruta copiada): {}", paimon::paths::toUtf8(path)),
+    PaimonNotify::show(fmt::format(fmt::runtime(tx("Carpeta de fondos (ruta copiada): {}", "Wallpapers folder (path copied): {}")), paimon::paths::toUtf8(path)),
         NotificationIcon::Info, 3.0f);
 #else
     geode::utils::file::openFolder(paimon::paths::toSdkPath(path));
@@ -790,7 +815,7 @@ void WallpaperPickerPopup::onOpenFolder() {
 }
 
 void WallpaperPickerPopup::onRefresh() {
-    PaimonNotify::show("Actualizando lista de fondos...", geode::NotificationIcon::Info, 1.5f);
+    PaimonNotify::show(tx("Actualizando lista de fondos...", "Refreshing wallpaper list..."), geode::NotificationIcon::Info, 1.5f);
     startScan(true);
 }
 
@@ -819,5 +844,5 @@ void WallpaperPickerPopup::onCycleFitMode() {
     int const next = (fitIndexOf(cfg.fitMode) + 1) % 3;
     cfg.fitMode = kFitModes[next].id;
     mgr.saveConfig(m_targetLayerKey, cfg);
-    if (auto* sprite = buttonSpriteOf(m_fitButton)) sprite->setString(kFitModes[next].label);
+    if (auto* sprite = buttonSpriteOf(m_fitButton)) sprite->setString(tx(kFitModes[next].es, kFitModes[next].en));
 }

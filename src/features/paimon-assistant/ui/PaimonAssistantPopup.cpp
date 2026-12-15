@@ -4,6 +4,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/GLSLLoader.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
@@ -674,22 +675,26 @@ void PaimonAssistantPopup::buildContent() {
     m_content->setID("paimon-assistant-content"_spr);
     this->addChild(m_content, 50);
 
+    using paimon::loc::tx;
     // Titulo dorado con sombra sutil para legibilidad.
-    auto* shadow = CCLabelBMFont::create("Preguntale a Paimon", "goldFont.fnt");
+    auto* shadow = CCLabelBMFont::create(tx("Preguntale a Paimon", "Ask Paimon"), "goldFont.fnt");
     shadow->setScale(0.72f);
     shadow->setColor({0, 0, 0});
     shadow->setOpacity(165);
     shadow->setPosition({cx + 1.5f, cy + 76.5f});
     m_content->addChild(shadow, 49);
 
-    auto* goldLabel = CCLabelBMFont::create("Preguntale a Paimon", "goldFont.fnt");
+    auto* goldLabel = CCLabelBMFont::create(tx("Preguntale a Paimon", "Ask Paimon"), "goldFont.fnt");
     goldLabel->setScale(0.72f);
     goldLabel->setColor(paimon::ui::palette::gold);
     goldLabel->setPosition({cx, cy + 78.f});
     goldLabel->setID("paimon-assistant-gold"_spr);
     m_content->addChild(goldLabel, 50);
 
-    auto* subtitle = CCLabelBMFont::create("Computer Use  -  Ctrl+J para ocultar", "chatFont.fnt");
+    auto* subtitle = CCLabelBMFont::create(
+        tx("Computer Use  -  Ctrl+J para ocultar", "Computer Use  -  Ctrl+J to hide"),
+        "chatFont.fnt"
+    );
     subtitle->setScale(0.36f);
     subtitle->setColor(paimon::ui::palette::muted);
     subtitle->setOpacity(210);
@@ -720,7 +725,7 @@ void PaimonAssistantPopup::buildContent() {
     }
 
     float const inputW = panelW - 24.f;
-    m_input = geode::TextInput::create(inputW, "Escribele a Paimon...", "chatFont.fnt");
+    m_input = geode::TextInput::create(inputW, tx("Escribele a Paimon...", "Ask Paimon anything..."), "chatFont.fnt");
     if (auto* innerBg = m_input->getBGSprite()) {
         innerBg->setVisible(false);
     }
@@ -773,7 +778,10 @@ void PaimonAssistantPopup::buildContent() {
     refreshEffortButtons();
 
     m_statusLabel = CCLabelBMFont::create(
-        fmt::format("Effort: {}  -  Enter para preguntar", effortName()).c_str(),
+        fmt::format(
+            fmt::runtime(tx("Effort: {}  -  Enter para preguntar", "Effort: {}  -  Enter to ask")),
+            effortName()
+        ).c_str(),
         "chatFont.fnt"
     );
     m_statusLabel->limitLabelWidth(panelW, 0.36f, 0.22f);
@@ -783,7 +791,7 @@ void PaimonAssistantPopup::buildContent() {
     m_content->addChild(m_statusLabel, 53);
 
     m_askBtn = paimon::ui::makeButton(
-        "Preguntar",
+        tx("Preguntar", "Ask"),
         [this]() { this->onAsk(nullptr); },
         paimon::ui::Btn::Green, 144.f, 0.62f
     );
@@ -865,7 +873,10 @@ void PaimonAssistantPopup::setEffort(Effort effort) {
     refreshEffortButtons();
     if (!m_working && m_statusLabel) {
         m_statusLabel->setString(
-            fmt::format("Effort: {}  -  Enter para preguntar", effortName()).c_str());
+            fmt::format(
+                fmt::runtime(paimon::loc::tx("Effort: {}  -  Enter para preguntar", "Effort: {}  -  Enter to ask")),
+                effortName()
+            ).c_str());
         m_statusLabel->limitLabelWidth(430.f, 0.36f, 0.22f);
     }
 }
@@ -875,10 +886,11 @@ void PaimonAssistantPopup::onAsk(CCObject*) {
 }
 
 void PaimonAssistantPopup::runComputerUse() {
+    using paimon::loc::tx;
     if (m_working || m_closing) return;
     std::string const prompt = m_input ? std::string(m_input->getString()) : std::string{};
     if (prompt.empty()) {
-        PaimonNotify::show("Escribele algo a Paimon primero", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Escribele algo a Paimon primero", "Write something to Paimon first"), NotificationIcon::Warning);
         if (m_input) m_input->focus();
         return;
     }
@@ -888,7 +900,10 @@ void PaimonAssistantPopup::runComputerUse() {
 
     // efecto computer-use: esquinas glow y fondo aceleran + estado pulsante.
     m_statusLabel->setString(
-        fmt::format("Paimon mirando tu pantalla... ({})", effortName()).c_str());
+        fmt::format(
+            fmt::runtime(tx("Paimon mirando tu pantalla... ({})", "Paimon is viewing your screen... ({})")),
+            effortName()
+        ).c_str());
     m_statusLabel->limitLabelWidth(430.f, 0.36f, 0.22f);
     m_statusLabel->stopAllActions();
     m_statusLabel->setOpacity(255);
@@ -914,6 +929,7 @@ void PaimonAssistantPopup::runComputerUse() {
 }
 
 void PaimonAssistantPopup::finishComputerUse(CCNode*) {
+    using paimon::loc::tx;
     m_working = false;
     if (m_statusLabel) {
         m_statusLabel->stopAllActions();
@@ -921,7 +937,10 @@ void PaimonAssistantPopup::finishComputerUse(CCNode*) {
     }
     std::string const prompt = m_input ? std::string(m_input->getString()) : std::string{};
     if (m_statusLabel) {
-        std::string reply = fmt::format("Paimon ({}) entendio: \"{}\"", effortName(), prompt);
+        std::string reply = fmt::format(
+            fmt::runtime(tx("Paimon ({}) entendio: \"{}\"", "Paimon ({}) understood: \"{}\"")),
+            effortName(), prompt
+        );
         m_statusLabel->setString(reply.c_str());
         m_statusLabel->limitLabelWidth(480.f, 0.36f, 0.22f);
         m_statusLabel->setOpacity(0);
@@ -929,7 +948,7 @@ void PaimonAssistantPopup::finishComputerUse(CCNode*) {
     }
     if (m_askBtn) m_askBtn->setEnabled(true);
     PaimonNotify::show(
-        fmt::format("Paimon ({}) listo", effortName()).c_str(),
+        fmt::format(fmt::runtime(tx("Paimon ({}) listo", "Paimon ({}) ready")), effortName()).c_str(),
         NotificationIcon::Success
     );
 }

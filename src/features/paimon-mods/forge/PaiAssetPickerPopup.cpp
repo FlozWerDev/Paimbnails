@@ -3,6 +3,7 @@
 
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/FileDialog.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <algorithm>
@@ -13,6 +14,8 @@ using namespace geode::prelude;
 namespace paimon::mods {
 
 namespace {
+
+using paimon::loc::tx;
 
 ccColor3B sourceColor(std::string const& src) {
     if (src == "Custom") return paimon::ui::palette::success;
@@ -40,13 +43,13 @@ bool PaiAssetPickerPopup::init(PmodDocument* doc, std::function<void(std::string
     m_doc = doc;
     m_onPicked = std::move(onPicked);
 
-    setTitle("Assets de GD, Geode y PNG Custom", "goldFont.fnt", 0.62f, 16.f);
+    setTitle(tx("Assets de GD, Geode y PNG Custom", "GD, Geode & Custom PNG Assets"), "goldFont.fnt", 0.62f, 16.f);
 
     auto size = m_mainLayer->getContentSize();
 
     // Search input + Import PNG button
     float searchW = m_doc ? 278.f : 416.f;
-    m_searchInput = TextInput::create(searchW, "Buscar sprite (ej. star, btn, icon, geode, custom)...");
+    m_searchInput = TextInput::create(searchW, tx("Buscar sprite (ej. star, btn, icon, geode, custom)...", "Search sprite (e.g. star, btn, icon, geode, custom)..."));
     m_searchInput->setAnchorPoint({0.f, 0.5f});
     m_searchInput->setPosition({16.f, size.height - 46.f});
     m_searchInput->setCallback([this](std::string const& text) {
@@ -58,7 +61,7 @@ bool PaiAssetPickerPopup::init(PmodDocument* doc, std::function<void(std::string
     if (m_doc) {
         auto* topMenu = paimon::ui::makeZeroMenu();
         m_mainLayer->addChild(topMenu, 5);
-        auto* importBtn = paimon::ui::makeButton("+ Importar PNG", [this] {
+        auto* importBtn = paimon::ui::makeButton(tx("+ Importar PNG", "+ Import PNG"), [this] {
             onImportCustomPng();
         }, paimon::ui::Btn::Green, 128.f, 0.44f);
         importBtn->setPosition({size.width - 80.f, size.height - 46.f});
@@ -97,14 +100,14 @@ void PaiAssetPickerPopup::rebuildCategoryButtons() {
     m_catMenu->removeAllChildren();
 
     auto size = m_mainLayer->getContentSize();
-    struct CatDef { char const* key; char const* label; };
+    struct CatDef { char const* key; char const* es; char const* en; };
     static constexpr std::array<CatDef, 6> kCats = {{
-        {"all", "Todos"},
-        {"buttons", "Botones"},
-        {"icons", "Iconos"},
-        {"geode", "Geode"},
-        {"paimon", "Paimbnails"},
-        {"custom", "Custom PNG"},
+        {"all", "Todos", "All"},
+        {"buttons", "Botones", "Buttons"},
+        {"icons", "Iconos", "Icons"},
+        {"geode", "Geode", "Geode"},
+        {"paimon", "Paimbnails", "Paimbnails"},
+        {"custom", "Custom PNG", "Custom PNG"},
     }};
 
     float x = 16.f;
@@ -113,7 +116,7 @@ void PaiAssetPickerPopup::rebuildCategoryButtons() {
     for (auto const& c : kCats) {
         bool active = (m_category == c.key);
         std::string key = c.key;
-        auto* btn = paimon::ui::makeButton(c.label, [this, key] {
+        auto* btn = paimon::ui::makeButton(tx(c.es, c.en), [this, key] {
             m_category = key;
             Ref<PaiAssetPickerPopup> self = this;
             geode::queueInMainThread([self] {
@@ -136,7 +139,8 @@ void PaiAssetPickerPopup::rebuildGrid() {
     auto entries = enumerateAssets(m_query, m_category, m_doc, 220);
     if (m_countLabel) {
         m_countLabel->setString(fmt::format(
-            "Mostrando {} recursos cargados (haz clic en cualquiera para usarlo)", entries.size()).c_str());
+            fmt::runtime(tx("Mostrando {} recursos cargados (haz clic en cualquiera para usarlo)", "Showing {} loaded assets (click any to use)")),
+            entries.size()).c_str());
     }
 
     constexpr int kCols = 4;
@@ -151,8 +155,8 @@ void PaiAssetPickerPopup::rebuildGrid() {
         content->setContentSize({viewW, viewH});
         auto* emptyLbl = paimon::ui::makeLabel(
             m_category == "custom"
-                ? "Aun no hay PNGs custom. Pulsa '+ Importar PNG' arriba."
-                : "Sin coincidencias en los recursos cargados.",
+                ? tx("Aun no hay PNGs custom. Pulsa '+ Importar PNG' arriba.", "No custom PNGs yet. Press '+ Import PNG' above.")
+                : tx("Sin coincidencias en los recursos cargados.", "No matching loaded assets."),
             viewW - 24.f, 0.38f, paimon::ui::palette::muted);
         emptyLbl->setPosition({viewW * 0.5f, viewH * 0.55f});
         content->addChild(emptyLbl);
@@ -227,7 +231,7 @@ void PaiAssetPickerPopup::onImportCustomPng() {
         std::string spec;
         std::string err;
         if (importCustomAssetFile(*res.unwrap(), *self->m_doc, spec, err)) {
-            PaimonNotify::show("PNG custom importado en el .pmod!", NotificationIcon::Success);
+            PaimonNotify::show(tx("PNG custom importado en el .pmod!", "Custom PNG imported into .pmod!"), NotificationIcon::Success);
             self->m_category = "custom";
             self->m_query.clear();
             if (self->m_searchInput) self->m_searchInput->setString("");

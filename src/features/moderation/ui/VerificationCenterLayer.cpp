@@ -331,7 +331,7 @@ void VerificationCenterLayer::switchTo(PendingCategory cat) {
 
         if (!success) {
             layer->m_allItems.clear();
-            PaimonNotify::show("No se pudo cargar la cola. Verifica la sesion y reintenta.", NotificationIcon::Warning);
+            PaimonNotify::show(paimon::loc::tx("No se pudo cargar la cola. Verifica la sesion y reintenta.", "Could not load queue. Check your session and retry."), NotificationIcon::Warning);
         } else {
             layer->m_allItems = items;
         }
@@ -876,6 +876,7 @@ void VerificationCenterLayer::prefetchPreviewNeighbors(int index) {
 
 void VerificationCenterLayer::showPreviewForItem(int index) {
     if (index < 0 || index >= static_cast<int>(m_items.size())) return;
+    auto const requestId = ++m_previewRequest;
 
     auto const& item = m_items[index];
     std::string previewUrl = resolvePreviewUrl(item, m_currentSuggestionIndex);
@@ -900,12 +901,13 @@ void VerificationCenterLayer::showPreviewForItem(int index) {
     WeakRef<VerificationCenterLayer> self = this;
     int savedIndex = index;
 
-    auto onRawLoaded = [self, savedIndex, previewUrl](bool success, std::vector<uint8_t> const& data, int, int) {
+    auto onRawLoaded = [self, savedIndex, previewUrl, requestId](bool success, std::vector<uint8_t> const& data, int, int) {
         auto layer = self.lock();
         if (!layer) return;
         if (success && !data.empty() && !previewUrl.empty()) {
             layer->cachePreviewBytes(previewUrl, data);
         }
+        if (layer->m_previewRequest != requestId) return;
         if (layer->m_selectedIndex != savedIndex) return;
 
         layer->dismissPreviewSpinner();
@@ -919,9 +921,10 @@ void VerificationCenterLayer::showPreviewForItem(int index) {
         layer->prefetchPreviewNeighbors(savedIndex);
     };
 
-    auto onLoaded = [self, savedIndex](bool success, CCTexture2D* tex) {
+    auto onLoaded = [self, savedIndex, requestId](bool success, CCTexture2D* tex) {
         auto layer = self.lock();
         if (!layer) return;
+        if (layer->m_previewRequest != requestId) return;
         if (layer->m_selectedIndex != savedIndex) return;
 
         layer->dismissPreviewSpinner();
@@ -1035,7 +1038,7 @@ void VerificationCenterLayer::runQueueAction(int levelID, bool acceptAll, bool r
     }
     if (accountID <= 0) {
         m_actionPending = false;
-        PaimonNotify::show("Tienes que tener cuenta para subir", NotificationIcon::Error);
+        PaimonNotify::show(paimon::loc::tx("Tienes que tener cuenta para subir", "You must have an account to upload"), NotificationIcon::Error);
         return;
     }
 
@@ -1083,7 +1086,7 @@ void VerificationCenterLayer::runQueueAction(int levelID, bool acceptAll, bool r
     };
 
     if (reject) {
-        ThumbnailAPI::get().rejectQueueItem(levelID, cat, username, "Rechazado por moderador",
+        ThumbnailAPI::get().rejectQueueItem(levelID, cat, username, paimon::loc::tx("Rechazado por moderador", "Rejected by moderator"),
                                             done, itemType, targetFilename);
     } else {
         ThumbnailAPI::get().acceptQueueItem(levelID, cat, username, done,

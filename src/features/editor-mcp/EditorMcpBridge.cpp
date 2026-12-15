@@ -27,6 +27,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -48,6 +49,12 @@ using namespace cocos2d;
 namespace paimon::editormcp {
 
 namespace {
+
+std::atomic<bool> s_abortRequests{false};
+
+bool requestsAborted() {
+    return s_abortRequests.load(std::memory_order_acquire);
+}
 
 constexpr int kTextObjectID = 914;
 constexpr int kMaxBatchObjects = 2500;
@@ -76,12 +83,15 @@ matjson::Value errorResult(std::string_view msg) {
 template <typename Fn>
 auto runOnMainThread(Fn&& fn) -> decltype(fn()) {
     using Ret = decltype(fn());
-    if (paimon::isRuntimeShuttingDown()) {
+    auto abortResult = []() -> Ret {
         if constexpr (std::is_same_v<Ret, matjson::Value>) {
-            return errorResult("Game is shutting down.");
+            return errorResult("Aborted: MCP server stopping.");
         } else {
             return Ret{};
         }
+    };
+    if (paimon::isRuntimeShuttingDown() || requestsAborted()) {
+        return abortResult();
     }
     if (paimon::isMainThread()) {
         return fn();
@@ -96,6 +106,14 @@ auto runOnMainThread(Fn&& fn) -> decltype(fn()) {
     auto state = std::make_shared<SharedState>();
 
     Loader::get()->queueInMainThread([state, f = std::forward<Fn>(fn)]() mutable {
+        if (paimon::isRuntimeShuttingDown() || requestsAborted()) {
+            {
+                std::lock_guard lock(state->mutex);
+                state->done = true;
+            }
+            state->cv.notify_one();
+            return;
+        }
         Ret r = f();
         {
             std::lock_guard lock(state->mutex);
@@ -108,12 +126,8 @@ auto runOnMainThread(Fn&& fn) -> decltype(fn()) {
     auto const deadline = std::chrono::steady_clock::now() + kMainThreadTimeout;
     std::unique_lock lock(state->mutex);
     while (!state->done) {
-        if (paimon::isRuntimeShuttingDown()) {
-            if constexpr (std::is_same_v<Ret, matjson::Value>) {
-                return errorResult("Aborted: game shutting down.");
-            } else {
-                return Ret{};
-            }
+        if (paimon::isRuntimeShuttingDown() || requestsAborted()) {
+            return abortResult();
         }
         if (state->cv.wait_until(lock, deadline) == std::cv_status::timeout) {
             if constexpr (std::is_same_v<Ret, matjson::Value>) {
@@ -2850,6 +2864,10 @@ matjson::Value toolMirrorOrCloneStructure(matjson::Value const& args) {
 
 } // namespace
 
+void setMcpRequestAbort(bool abort) {
+    s_abortRequests.store(abort, std::memory_order_release);
+}
+
 matjson::Value invokeMcpTool(std::string_view name, matjson::Value const& args) {
     EditorMcpServer::get().recordToolCall(name);
 
@@ -2872,10 +2890,25 @@ matjson::Value invokeMcpTool(std::string_view name, matjson::Value const& args) 
     std::string const toolName(name);
     matjson::Value const argsCopy = args;
     if (toolName == "open_level_in_editor") {
-        std::shared_ptr<SceneSwapWaiter> waiter;
-        auto res = runOnMainThread([argsCopy, &waiter]() {
-            return toolOpenLevelInEditor(argsCopy, waiter);
+        struct WaiterBox {
+            std::mutex mutex;
+            std::shared_ptr<SceneSwapWaiter> waiter;
+        };
+        auto box = std::make_shared<WaiterBox>();
+        auto res = runOnMainThread([argsCopy, box]() {
+            std::shared_ptr<SceneSwapWaiter> created;
+            auto result = toolOpenLevelInEditor(argsCopy, created);
+            {
+                std::lock_guard lock(box->mutex);
+                box->waiter = std::move(created);
+            }
+            return result;
         });
+        std::shared_ptr<SceneSwapWaiter> waiter;
+        {
+            std::lock_guard lock(box->mutex);
+            waiter = box->waiter;
+        }
         if (waiter) {
             waiter->waitFor(std::chrono::milliseconds(2500));
         }

@@ -5,6 +5,7 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/GLSLLoader.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
@@ -235,7 +236,7 @@ bool LiveWallpaperNode::initProject(std::filesystem::path const& project, CCSize
     m_quad->ignoreAnchorPointForPosition(false);
     m_quad->setVisible(false);
     addChild(m_quad, 1);
-    m_status = CCLabelBMFont::create("Cargando fondo Web...", "chatFont.fnt");
+    m_status = CCLabelBMFont::create(paimon::loc::tx("Cargando fondo Web...", "Loading Web wallpaper..."), "chatFont.fnt");
     if (m_status) {
         m_status->setPosition(viewport / 2.f);
         m_status->setScale(std::min(.6f, viewport.width / 500.f));
@@ -274,20 +275,20 @@ void LiveWallpaperNode::acquireRenderer() {
         }
     }
     auto contents = utils::file::readString(paimon::paths::toSdkPath(m_project));
-    if (!contents) { reportError("No se encontro el proyecto del fondo."); return; }
+    if (!contents) { reportError(paimon::loc::tx("No se encontro el proyecto del fondo.", "Wallpaper project not found.")); return; }
     auto project = matjson::parse(contents.unwrap());
-    if (!project || !project.unwrap().isObject()) { reportError("El proyecto del fondo no es valido."); return; }
+    if (!project || !project.unwrap().isObject()) { reportError(paimon::loc::tx("El proyecto del fondo no es valido.", "Wallpaper project is invalid.")); return; }
     auto type = project.unwrap()["type"].asString().unwrapOr("");
     for (auto& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (type != "web") { reportError("Este proyecto no es un fondo Web."); return; }
+    if (type != "web") { reportError(paimon::loc::tx("Este proyecto no es un fondo Web.", "This project is not a Web wallpaper.")); return; }
     auto const entry = project.unwrap()["file"].asString().unwrapOr("index.html");
     auto const relative = paimon::assets::pathFromUtf8(entry).lexically_normal();
     if (relative.is_absolute() || relative.empty() || *relative.begin() == "..") {
-        reportError("La ruta HTML del proyecto no es valida."); return;
+        reportError(paimon::loc::tx("La ruta HTML del proyecto no es valida.", "The project's HTML path is invalid.")); return;
     }
     auto const bridgePath = paimon::paths::toStdPath(Mod::get()->getResourcesDir()) / "bridge.js";
     auto bridge = utils::file::readString(paimon::paths::toSdkPath(bridgePath));
-    if (!bridge) { reportError("No se encontro el puente de audio del fondo Web."); return; }
+    if (!bridge) { reportError(paimon::loc::tx("No se encontro el puente de audio del fondo Web.", "Web wallpaper audio bridge not found.")); return; }
     WebWallpaperOptions options;
     options.root = m_project.parent_path();
     options.browserStorage = paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "web-wallpaper-browser";
@@ -479,7 +480,7 @@ void LiveWallpaperNode::dropFailedUpload(WallpaperFrame const& frame) {
     m_sequence = frame.sequence;
     if (++m_failedUploads >= 3 && !m_uploadDisabled) {
         m_uploadDisabled = true;
-        reportError("El fondo Web no pudo crear su textura.");
+        reportError(paimon::loc::tx("El fondo Web no pudo crear su textura.", "Web wallpaper could not create its texture."));
     }
 }
 
@@ -539,7 +540,12 @@ void LiveWallpaperNode::releaseAudio() {
     auto* attached = m_fftChannel;
     m_fftChannel = nullptr;
     if (!m_fft) return;
-    if (attached) attached->removeDSP(m_fft);
+    if (attached) {
+        auto* engine = FMODAudioEngine::sharedEngine();
+        if (engine && engine->m_backgroundMusicChannel == attached) {
+            attached->removeDSP(m_fft);
+        }
+    }
     m_fft->release();
     m_fft = nullptr;
 }

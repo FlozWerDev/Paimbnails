@@ -10,6 +10,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/FilesystemPath.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
@@ -29,6 +30,7 @@ namespace {
 
 namespace kit = paimon::configkit;
 namespace ui = paimon::ui;
+using paimon::loc::tx;
 
 constexpr float kPopupW = 470.f;
 constexpr float kPopupH = 290.f;
@@ -151,22 +153,34 @@ bool ButtonSkinPopup::init() {
     ButtonSkinRuntime::markSkinUi(this);
     this->setID("button-skin-editor"_spr);
 
-    this->setTitle(m_editing ? "Editar estilo del boton" : "Personalizar boton");
+    this->setTitle(m_editing ? tx("Editar estilo del boton", "Edit Button Style")
+                             : tx("Personalizar boton", "Customize Button"));
     this->addCorners();
-    this->addInfoButton("Personalizar boton",
-        "Cambia como se ve y suena este boton del juego.\n\n"
-        "<cy>Relleno</c>: pinta una <cg>imagen</c>, un <cg>color</c> o un <cg>degradado</c> "
-        "que se acopla a la forma del boton, como si lo pintaras. Ajusta encaje, tamaño, "
-        "posicion, giro, mezcla y opacidad.\n"
-        "<cj>Original</c>: tine, aclara u oculta el dibujo del juego.\n"
-        "<co>Forma</c>: tamaño, giro y posicion del boton entero.\n"
-        "<cy>Sonido</c>: sonido propio al pulsar o silencio.\n\n"
-        "<cg>Aplicar a</c> elige si cambia solo este boton, los iguales de esta pantalla "
-        "o los iguales de todo el juego.");
+    this->addInfoButton(tx("Personalizar boton", "Customize Button"),
+        tx("Cambia como se ve y suena este boton del juego.\n\n"
+           "<cy>Relleno</c>: pinta una <cg>imagen</c>, un <cg>color</c> o un <cg>degradado</c> "
+           "que se acopla a la forma del boton, como si lo pintaras. Ajusta encaje, tamaño, "
+           "posicion, giro, mezcla y opacidad.\n"
+           "<cj>Original</c>: tine, aclara u oculta el dibujo del juego.\n"
+           "<co>Forma</c>: tamaño, giro y posicion del boton entero.\n"
+           "<cy>Sonido</c>: sonido propio al pulsar o silencio.\n\n"
+           "<cg>Aplicar a</c> elige si cambia solo este boton, los iguales de esta pantalla "
+           "o los iguales de todo el juego.",
+           "Customize how this game button looks and sounds.\n\n"
+           "<cy>Fill</c>: paint an <cg>image</c>, <cg>color</c>, or <cg>gradient</c> "
+           "that fits the button shape, as if painted onto it. Adjust fit, size, "
+           "position, rotation, blend, and opacity.\n"
+           "<cj>Original</c>: tint, fade, or hide the game sprite.\n"
+           "<co>Shape</c>: size, rotation, and position of the whole button.\n"
+           "<cy>Sound</c>: custom click sound or mute.\n\n"
+           "<cg>Apply to</c> chooses whether to change only this button, matching ones on this screen, "
+           "or matching ones across the whole game."));
 
     buildLeftColumn();
 
-    auto* tabs = kit::makeTabBar(kRightW, {"Relleno", "Original", "Forma", "Sonido"}, m_tab,
+    auto* tabs = kit::makeTabBar(kRightW,
+        {tx("Relleno", "Fill"), tx("Original", "Original"), tx("Forma", "Shape"), tx("Sonido", "Sound")},
+        m_tab,
         [this](int index) {
             m_tab = index;
             scheduleRebuild(false);
@@ -174,7 +188,7 @@ bool ButtonSkinPopup::init() {
     tabs->setPosition({kRightX, kTabY});
     m_mainLayer->addChild(tabs, 3);
 
-    auto* saveButton = ui::makeButton("Guardar", [this] { this->onSave(); }, ui::Btn::Green, 0.f, 0.66f);
+    auto* saveButton = ui::makeButton(tx("Guardar", "Save"), [this] { this->onSave(); }, ui::Btn::Green, 0.f, 0.66f);
     m_buttonMenu->addChildAtPosition(saveButton, Anchor::BottomRight, ccp(-58.f, 22.f));
 
     rebuildTab(false);
@@ -228,7 +242,7 @@ void ButtonSkinPopup::buildLeftColumn() {
     std::string screen = quickhub::friendlyScreenName(id.ownerClass.empty() ? id.sceneClass : id.ownerClass);
     std::string button = !id.targetNodeId.empty() ? id.targetNodeId
                        : !id.labelText.empty()    ? id.labelText
-                                                  : std::string("sin id");
+                                                  : std::string(tx("sin id", "no id"));
 
     auto addLine = [&](std::string const& text, ccColor3B color, float y) {
         auto* label = CCLabelBMFont::create(text.c_str(), "chatFont.fnt");
@@ -238,24 +252,24 @@ void ButtonSkinPopup::buildLeftColumn() {
         label->setPosition({kLeftX + 2.f, y});
         m_mainLayer->addChild(label, 2);
     };
-    addLine(fmt::format("Pantalla: {}", screen), {190, 200, 220}, kPreviewY - 11.f);
-    addLine(fmt::format("Boton: {}", button), {150, 160, 185}, kPreviewY - 24.f);
+    addLine(fmt::format(fmt::runtime(tx("Pantalla: {}", "Screen: {}")), screen), {190, 200, 220}, kPreviewY - 11.f);
+    addLine(fmt::format(fmt::runtime(tx("Boton: {}", "Button: {}")), button), {150, 160, 185}, kPreviewY - 24.f);
 
-    auto* heading = ui::makeTitle("Aplicar a", kLeftW, 0.42f);
+    auto* heading = ui::makeTitle(tx("Aplicar a", "Apply to"), kLeftW, 0.42f);
     heading->setAnchorPoint({0.f, 0.5f});
     heading->setPosition({kLeftX + 2.f, kPreviewY - 40.f});
     m_mainLayer->addChild(heading, 2);
 
-    struct ScopeOption { char const* label; SkinScope scope; };
+    struct ScopeOption { char const* es; char const* en; SkinScope scope; };
     static ScopeOption const options[] = {
-        {"Solo este boton", SkinScope::Exact},
-        {"Iguales en pantalla", SkinScope::SameScreen},
-        {"Todo el juego", SkinScope::Everywhere},
+        {"Solo este boton", "Only this button", SkinScope::Exact},
+        {"Iguales en pantalla", "Same on screen", SkinScope::SameScreen},
+        {"Todo el juego", "Whole game", SkinScope::Everywhere},
     };
     float y = kPreviewY - 57.f;
     for (auto const& option : options) {
         auto scope = option.scope;
-        auto* button = ui::makeButton(option.label, [this, scope] {
+        auto* button = ui::makeButton(tx(option.es, option.en), [this, scope] {
             if (!scopeAvailable(scope)) return;
             m_skin.scope = scope;
             refreshScopeButtons();
@@ -269,7 +283,7 @@ void ButtonSkinPopup::buildLeftColumn() {
     refreshScopeButtons();
 
     if (m_editing) {
-        auto* remove = ui::makeButton("Quitar estilo", [this] { this->onRemove(); },
+        auto* remove = ui::makeButton(tx("Quitar estilo", "Remove Style"), [this] { this->onRemove(); },
             ui::Btn::Red, 0.f, 0.5f, "bigFont.fnt");
         remove->setPosition({kLeftCx, 20.f});
         m_buttonMenu->addChild(remove);
@@ -295,7 +309,7 @@ void ButtonSkinPopup::rebuildPreview() {
     if (!m_preview) return;
     m_preview->removeAllChildren();
     if (!m_target.shape) {
-        auto* label = CCLabelBMFont::create("Sin vista previa", "chatFont.fnt");
+        auto* label = CCLabelBMFont::create(tx("Sin vista previa", "No preview"), "chatFont.fnt");
         label->setScale(0.45f);
         label->setColor({150, 160, 185});
         m_preview->addChild(label);
@@ -357,7 +371,8 @@ std::vector<CCNode*> ButtonSkinPopup::buildFillTab(float width) {
     std::vector<CCNode*> items;
 
     std::vector<CCNode*> rows;
-    rows.push_back(makeChoiceRow(inner, "Tipo de relleno", {"Nada", "Imagen", "Color", "Degradado"},
+    rows.push_back(makeChoiceRow(inner, tx("Tipo de relleno", "Fill Type"),
+        {tx("Nada", "None"), tx("Imagen", "Image"), tx("Color", "Color"), tx("Degradado", "Gradient")},
         static_cast<int>(m_skin.fill), [this](int index) {
             m_skin.fill = static_cast<SkinFill>(index);
             markDirty();
@@ -367,70 +382,78 @@ std::vector<CCNode*> ButtonSkinPopup::buildFillTab(float width) {
 
     if (m_skin.fill == SkinFill::Image) {
         std::string name = quickhub::fileNameOf(m_skin.imagePath);
-        rows.push_back(kit::makeButtonRow(inner, "Imagen",
-            name.empty() ? "PNG, JPG o WEBP, hasta 8 MB." : name.c_str(),
-            name.empty() ? "Elegir" : "Cambiar", [this] { this->onChooseImage(); }, ui::Btn::Cyan));
+        rows.push_back(kit::makeButtonRow(inner, tx("Imagen", "Image"),
+            name.empty() ? tx("PNG, JPG o WEBP, hasta 8 MB.", "PNG, JPG, or WEBP, up to 8 MB.") : name.c_str(),
+            name.empty() ? tx("Elegir", "Choose") : tx("Cambiar", "Change"), [this] { this->onChooseImage(); }, ui::Btn::Cyan));
     } else if (m_skin.fill == SkinFill::Color) {
-        rows.push_back(kit::makeColorRow(inner, "Color", nullptr, m_skin.fillColor,
+        rows.push_back(kit::makeColorRow(inner, tx("Color", "Color"), nullptr, m_skin.fillColor,
             [this](ccColor3B color) { m_skin.fillColor = color; markDirty(); }));
     } else if (m_skin.fill == SkinFill::Gradient) {
-        rows.push_back(kit::makeColorRow(inner, "Color A", "Arranca en este lado.", m_skin.fillColor,
+        rows.push_back(kit::makeColorRow(inner, tx("Color A", "Color A"),
+            tx("Arranca en este lado.", "Starts on this side."), m_skin.fillColor,
             [this](ccColor3B color) { m_skin.fillColor = color; markDirty(); }));
-        rows.push_back(kit::makeColorRow(inner, "Color B", nullptr, m_skin.fillColorB,
+        rows.push_back(kit::makeColorRow(inner, tx("Color B", "Color B"), nullptr, m_skin.fillColorB,
             [this](ccColor3B color) { m_skin.fillColorB = color; markDirty(); }));
-        rows.push_back(kit::makeSliderRow(inner, "Angulo", "0 = A arriba, 90 = A a la izquierda.",
+        rows.push_back(kit::makeSliderRow(inner, tx("Angulo", "Angle"),
+            tx("0 = A arriba, 90 = A a la izquierda.", "0 = A on top, 90 = A on left."),
             m_skin.fillRotation, -180.0, 180.0, degrees,
             [this](double v) { m_skin.fillRotation = static_cast<float>(v); markDirty(); }));
     }
 
     if (m_skin.fill != SkinFill::None) {
-        rows.push_back(kit::makeToggleRow(inner, "Acoplar a la forma",
-            "Solo pinta donde el boton tiene pixeles. Apagado cubre todo su recuadro.",
+        rows.push_back(kit::makeToggleRow(inner, tx("Acoplar a la forma", "Mask to shape"),
+            tx("Solo pinta donde el boton tiene pixeles. Apagado cubre todo su recuadro.",
+               "Paints only where the button has pixels. Off covers its full bounding box."),
             m_skin.maskToShape, [this](bool v) { m_skin.maskToShape = v; markDirty(); }));
     }
-    items.push_back(kit::makeCard(width, "Relleno", kFillAccent, rows));
+    items.push_back(kit::makeCard(width, tx("Relleno", "Fill"), kFillAccent, rows));
 
     if (m_skin.fill == SkinFill::Image) {
-        items.push_back(kit::makeCard(width, "Encaje de la imagen", kFillAccent, {
-            makeChoiceRow(inner, "Encaje", {"Cubrir", "Contener", "Estirar"},
+        items.push_back(kit::makeCard(width, tx("Encaje de la imagen", "Image Fit"), kFillAccent, {
+            makeChoiceRow(inner, tx("Encaje", "Fit"),
+                {tx("Cubrir", "Cover"), tx("Contener", "Contain"), tx("Estirar", "Stretch")},
                 static_cast<int>(m_skin.fit), [this](int index) {
                     m_skin.fit = static_cast<SkinFit>(index);
                     markDirty();
                 }),
-            kit::makeSliderRow(inner, "Tamaño", nullptr, m_skin.fillScale,
+            kit::makeSliderRow(inner, tx("Tamaño", "Size"), nullptr, m_skin.fillScale,
                 limits::kFillScaleMin, limits::kFillScaleMax, percent,
                 [this](double v) { m_skin.fillScale = static_cast<float>(v); markDirty(); }),
-            kit::makeSliderRow(inner, "Mover X", nullptr, m_skin.fillOffsetX,
+            kit::makeSliderRow(inner, tx("Mover X", "Move X"), nullptr, m_skin.fillOffsetX,
                 -limits::kFillOffsetMax, limits::kFillOffsetMax, signedPercent,
                 [this](double v) { m_skin.fillOffsetX = static_cast<float>(v); markDirty(); }),
-            kit::makeSliderRow(inner, "Mover Y", nullptr, m_skin.fillOffsetY,
+            kit::makeSliderRow(inner, tx("Mover Y", "Move Y"), nullptr, m_skin.fillOffsetY,
                 -limits::kFillOffsetMax, limits::kFillOffsetMax, signedPercent,
                 [this](double v) { m_skin.fillOffsetY = static_cast<float>(v); markDirty(); }),
-            kit::makeSliderRow(inner, "Giro", nullptr, m_skin.fillRotation, -180.0, 180.0, degrees,
+            kit::makeSliderRow(inner, tx("Giro", "Rotation"), nullptr, m_skin.fillRotation, -180.0, 180.0, degrees,
                 [this](double v) { m_skin.fillRotation = static_cast<float>(v); markDirty(); }),
-            kit::makeToggleRow(inner, "Voltear horizontal", nullptr, m_skin.fillFlipX,
+            kit::makeToggleRow(inner, tx("Voltear horizontal", "Flip Horizontal"), nullptr, m_skin.fillFlipX,
                 [this](bool v) { m_skin.fillFlipX = v; markDirty(); }),
-            kit::makeToggleRow(inner, "Voltear vertical", nullptr, m_skin.fillFlipY,
+            kit::makeToggleRow(inner, tx("Voltear vertical", "Flip Vertical"), nullptr, m_skin.fillFlipY,
                 [this](bool v) { m_skin.fillFlipY = v; markDirty(); }),
         }));
     }
 
     if (m_skin.fill != SkinFill::None) {
-        items.push_back(kit::makeCard(width, "Mezcla", kFillAccent, {
-            makeChoiceRow(inner, "Modo", {"Normal", "Multiplicar", "Sumar", "Pantalla"},
+        items.push_back(kit::makeCard(width, tx("Mezcla", "Blend"), kFillAccent, {
+            makeChoiceRow(inner, tx("Modo", "Mode"),
+                {tx("Normal", "Normal"), tx("Multiplicar", "Multiply"), tx("Sumar", "Add"), tx("Pantalla", "Screen")},
                 static_cast<int>(m_skin.blend), [this](int index) {
                     m_skin.blend = static_cast<SkinBlend>(index);
                     markDirty();
                 }),
-            kit::makeSliderRow(inner, "Opacidad", nullptr, m_skin.fillOpacity, 0.0, 1.0, percent,
+            kit::makeSliderRow(inner, tx("Opacidad", "Opacity"), nullptr, m_skin.fillOpacity, 0.0, 1.0, percent,
                 [this](double v) { m_skin.fillOpacity = static_cast<float>(v); markDirty(); }),
         }));
         items.push_back(kit::makeHint(width,
-            "Multiplicar conserva las sombras y bordes del boton; Sumar y Pantalla lo iluminan."));
+            tx("Multiplicar conserva las sombras y bordes del boton; Sumar y Pantalla lo iluminan.",
+               "Multiply preserves button shadows and edges; Add and Screen brighten it.")));
     } else {
         items.push_back(kit::makeHint(width,
-            "Elige Imagen, Color o Degradado para pintar el boton. El relleno toma su forma, "
-            "como si lo pintaras encima."));
+            tx("Elige Imagen, Color o Degradado para pintar el boton. El relleno toma su forma, "
+               "como si lo pintaras encima.",
+               "Pick Image, Color, or Gradient to paint the button. The fill takes its shape, "
+               "as if painted over it.")));
     }
     return items;
 }
@@ -438,10 +461,11 @@ std::vector<CCNode*> ButtonSkinPopup::buildFillTab(float width) {
 std::vector<CCNode*> ButtonSkinPopup::buildOriginalTab(float width) {
     float const inner = kit::cardInnerWidth(width);
     return {
-        kit::makeCard(width, "Dibujo original", kOriginalAccent, {
-            kit::makeToggleRow(inner, "Tenir", "Multiplica los colores del boton por el tinte.",
+        kit::makeCard(width, tx("Dibujo original", "Original Sprite"), kOriginalAccent, {
+            kit::makeToggleRow(inner, tx("Tenir", "Tint"),
+                tx("Multiplica los colores del boton por el tinte.", "Multiplies the button colors by the tint."),
                 m_skin.tintEnabled, [this](bool v) { m_skin.tintEnabled = v; markDirty(); }),
-            kit::makeColorRow(inner, "Color del tinte", nullptr, m_skin.tint,
+            kit::makeColorRow(inner, tx("Color del tinte", "Tint Color"), nullptr, m_skin.tint,
                 [this](ccColor3B color) {
                     m_skin.tint = color;
                     // picking a color means the tint is wanted.
@@ -451,32 +475,35 @@ std::vector<CCNode*> ButtonSkinPopup::buildOriginalTab(float width) {
                     }
                     markDirty();
                 }),
-            kit::makeSliderRow(inner, "Opacidad", nullptr, m_skin.baseOpacity, 0.0, 1.0, percent,
+            kit::makeSliderRow(inner, tx("Opacidad", "Opacity"), nullptr, m_skin.baseOpacity, 0.0, 1.0, percent,
                 [this](double v) { m_skin.baseOpacity = static_cast<float>(v); markDirty(); }),
-            kit::makeToggleRow(inner, "Ocultar original",
-                "Solo queda visible el relleno. Sin relleno, el boton se vuelve invisible.",
+            kit::makeToggleRow(inner, tx("Ocultar original", "Hide Original"),
+                tx("Solo queda visible el relleno. Sin relleno, el boton se vuelve invisible.",
+                   "Only the fill remains visible. Without a fill, the button becomes invisible."),
                 m_skin.hideOriginal, [this](bool v) { m_skin.hideOriginal = v; markDirty(); }),
         }),
-        kit::makeHint(width, "El boton sigue respondiendo al click aunque lo ocultes."),
+        kit::makeHint(width, tx("El boton sigue respondiendo al click aunque lo ocultes.",
+                                "The button still responds to clicks even when hidden.")),
     };
 }
 
 std::vector<CCNode*> ButtonSkinPopup::buildShapeTab(float width) {
     float const inner = kit::cardInnerWidth(width);
     return {
-        kit::makeCard(width, "Boton completo", kShapeAccent, {
-            kit::makeSliderRow(inner, "Tamaño", "El area de click crece con el boton.",
+        kit::makeCard(width, tx("Boton completo", "Whole Button"), kShapeAccent, {
+            kit::makeSliderRow(inner, tx("Tamaño", "Size"),
+                tx("El area de click crece con el boton.", "The click area scales with the button."),
                 m_skin.scale, limits::kScaleMin, limits::kScaleMax, percent,
                 [this](double v) { m_skin.scale = static_cast<float>(v); markDirty(); }),
-            kit::makeSliderRow(inner, "Giro", nullptr, m_skin.rotation, -180.0, 180.0, degrees,
+            kit::makeSliderRow(inner, tx("Giro", "Rotation"), nullptr, m_skin.rotation, -180.0, 180.0, degrees,
                 [this](double v) { m_skin.rotation = static_cast<float>(v); markDirty(); }),
-            kit::makeSliderRow(inner, "Mover X", nullptr, m_skin.offsetX,
+            kit::makeSliderRow(inner, tx("Mover X", "Move X"), nullptr, m_skin.offsetX,
                 -limits::kOffsetMax, limits::kOffsetMax, points,
                 [this](double v) { m_skin.offsetX = static_cast<float>(v); markDirty(); }),
-            kit::makeSliderRow(inner, "Mover Y", nullptr, m_skin.offsetY,
+            kit::makeSliderRow(inner, tx("Mover Y", "Move Y"), nullptr, m_skin.offsetY,
                 -limits::kOffsetMax, limits::kOffsetMax, points,
                 [this](double v) { m_skin.offsetY = static_cast<float>(v); markDirty(); }),
-            kit::makeButtonRow(inner, "Restablecer forma", nullptr, "Restablecer", [this] {
+            kit::makeButtonRow(inner, tx("Restablecer forma", "Reset Shape"), nullptr, tx("Restablecer", "Reset"), [this] {
                 m_skin.scale = 1.f;
                 m_skin.rotation = 0.f;
                 m_skin.offsetX = 0.f;
@@ -485,14 +512,15 @@ std::vector<CCNode*> ButtonSkinPopup::buildShapeTab(float width) {
                 scheduleRebuild(true);
             }, ui::Btn::Gray),
         }),
-        kit::makeHint(width, "Mover usa puntos de la pantalla; la vista previa lo muestra a escala."),
+        kit::makeHint(width, tx("Mover usa puntos de la pantalla; la vista previa lo muestra a escala.",
+                                "Move uses screen points; the preview shows it scaled.")),
     };
 }
 
 std::string ButtonSkinPopup::soundSummary() const {
     auto const& t = m_skin.target;
     auto kind = static_cast<quickhub::QuickButtonSfxKind>(t.sfxKind);
-    if (kind == quickhub::QuickButtonSfxKind::None) return "Ninguno: suena el del juego.";
+    if (kind == quickhub::QuickButtonSfxKind::None) return tx("Ninguno: suena el del juego.", "None: uses the game sound.");
     std::string source = t.sfxPath;
     if (kind == quickhub::QuickButtonSfxKind::File) source = quickhub::fileNameOf(t.sfxPath);
     if (kind == quickhub::QuickButtonSfxKind::Online) source = fmt::format("#{}", t.sfxId);
@@ -503,33 +531,36 @@ std::vector<CCNode*> ButtonSkinPopup::buildSoundTab(float width) {
     float const inner = kit::cardInnerWidth(width);
     auto summary = soundSummary();
     return {
-        kit::makeCard(width, "Al pulsar", kSoundAccent, {
-            kit::makeButtonRow(inner, "Sonido propio", summary.c_str(), "Editar", [this] {
+        kit::makeCard(width, tx("Al pulsar", "On Click"), kSoundAccent, {
+            kit::makeButtonRow(inner, tx("Sonido propio", "Custom Sound"), summary.c_str(), tx("Editar", "Edit"), [this] {
                 if (auto* editor = quickhub::QuickButtonSfxPopup::create(&m_skin.target, [this] {
                         scheduleRebuild(true);
                     })) {
                     editor->show();
                 }
             }, ui::Btn::Cyan),
-            kit::makeToggleRow(inner, "Silenciar el original",
-                "Calla el sonido del juego aunque no pongas uno propio.",
+            kit::makeToggleRow(inner, tx("Silenciar el original", "Mute Original"),
+                tx("Calla el sonido del juego aunque no pongas uno propio.",
+                   "Silences the game sound even without a custom one."),
                 m_skin.muteOriginal, [this](bool v) { m_skin.muteOriginal = v; }),
-            kit::makeButtonRow(inner, "Probar", nullptr, "Probar", [this] { this->onTestSound(); },
+            kit::makeButtonRow(inner, tx("Probar", "Test"), nullptr, tx("Probar", "Test"), [this] { this->onTestSound(); },
                 ui::Btn::Green),
         }),
-        kit::makeHint(width, "El sonido propio reemplaza al del juego cada vez que pulsas el boton."),
+        kit::makeHint(width, tx("El sonido propio reemplaza al del juego cada vez que pulsas el boton.",
+                                "The custom sound replaces the game sound whenever you press the button.")),
     };
 }
 
 void ButtonSkinPopup::onTestSound() {
     if (hasCustomSound(m_skin)) {
         if (!quickhub::playQuickButtonSfx(m_skin.target)) {
-            PaimonNotify::show("No se pudo reproducir: revisa el sonido.", NotificationIcon::Warning);
+            PaimonNotify::show(tx("No se pudo reproducir: revisa el sonido.", "Could not play: check the sound."),
+                               NotificationIcon::Warning);
         }
         return;
     }
-    PaimonNotify::show(m_skin.muteOriginal ? "Silenciado: al pulsar no sonara nada."
-                                           : "Suena el sonido original del juego.",
+    PaimonNotify::show(m_skin.muteOriginal ? tx("Silenciado: al pulsar no sonara nada.", "Muted: nothing will play on click.")
+                                           : tx("Suena el sonido original del juego.", "Plays the original game sound."),
                        NotificationIcon::Info);
 }
 
@@ -548,13 +579,13 @@ void ButtonSkinPopup::importImage(std::filesystem::path const& src) {
     // reject before copying: the copy runs on the main thread.
     auto ext = geode::utils::string::toLower(paimon::paths::toUtf8(src.extension()));
     if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp") {
-        PaimonNotify::show("Usa un PNG, JPG o WEBP.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Usa un PNG, JPG o WEBP.", "Use a PNG, JPG, or WEBP."), NotificationIcon::Warning);
         return;
     }
     std::error_code sizeError;
     auto bytes = std::filesystem::file_size(src, sizeError);
     if (!sizeError && bytes > 8 * 1024 * 1024) {
-        PaimonNotify::show("Imagen muy pesada (max 8 MB).", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Imagen muy pesada (max 8 MB).", "Image too large (max 8 MB)."), NotificationIcon::Warning);
         return;
     }
 
@@ -568,7 +599,8 @@ void ButtonSkinPopup::importImage(std::filesystem::path const& src) {
                 ok = px.width > 2.f || px.height > 2.f;
             }
             if (!ok) {
-                PaimonNotify::show("Ese archivo no es una imagen valida.", NotificationIcon::Error);
+                PaimonNotify::show(tx("Ese archivo no es una imagen valida.", "That file is not a valid image."),
+                                   NotificationIcon::Error);
                 return false;
             }
             return true;
@@ -588,7 +620,9 @@ void ButtonSkinPopup::onSave() {
                       std::filesystem::is_regular_file(m_skin.imagePath, ec) && !ec;
         if (!exists) {
             if (!m_skin.imagePath.empty()) {
-                PaimonNotify::show("La imagen ya no existe: se quito el relleno.", NotificationIcon::Warning);
+                PaimonNotify::show(tx("La imagen ya no existe: se quito el relleno.",
+                                      "Image no longer exists: fill was removed."),
+                                   NotificationIcon::Warning);
             }
             m_skin.imagePath.clear();
             m_skin.fill = SkinFill::None;
@@ -601,12 +635,12 @@ void ButtonSkinPopup::onSave() {
 
     if (!changesAnything(m_skin)) {
         if (!m_editing) {
-            PaimonNotify::show("No hay cambios que guardar.", NotificationIcon::Warning);
+            PaimonNotify::show(tx("No hay cambios que guardar.", "No changes to save."), NotificationIcon::Warning);
             return;
         }
         store.remove(m_skin.id);
         runtime.requestScan();
-        PaimonNotify::show("Boton restaurado.", NotificationIcon::Success);
+        PaimonNotify::show(tx("Boton restaurado.", "Button restored."), NotificationIcon::Success);
         this->keyBackClicked();
         return;
     }
@@ -615,7 +649,7 @@ void ButtonSkinPopup::onSave() {
         m_skin.id = store.makeUniqueId(m_skin.target.name.empty() ? "boton" : m_skin.target.name);
     }
     if (!store.save(m_skin)) {
-        PaimonNotify::show("No se pudo guardar el estilo.", NotificationIcon::Error);
+        PaimonNotify::show(tx("No se pudo guardar el estilo.", "Failed to save style."), NotificationIcon::Error);
         return;
     }
 
@@ -626,25 +660,29 @@ void ButtonSkinPopup::onSave() {
         runtime.requestScan();
     }
 
-    PaimonNotify::show(m_editing ? "Estilo actualizado!" : "Boton personalizado!", NotificationIcon::Success);
+    PaimonNotify::show(m_editing ? tx("Estilo actualizado!", "Style updated!")
+                                 : tx("Boton personalizado!", "Button customized!"),
+                       NotificationIcon::Success);
     this->keyBackClicked();
 }
 
 void ButtonSkinPopup::onRemove() {
     if (!m_editing || m_skin.id.empty()) return;
     WeakRef<ButtonSkinPopup> self = this;
-    geode::createQuickPopup("Quitar estilo",
+    geode::createQuickPopup(tx("Quitar estilo", "Remove Style"),
         m_skin.scope == SkinScope::Exact
-            ? std::string("El boton vuelve a verse y sonar como el original.")
-            : std::string("Todos los botones con este estilo vuelven a ser los originales."),
-        "Cancelar", "Quitar", [self](FLAlertLayer*, bool confirmed) {
+            ? std::string(tx("El boton vuelve a verse y sonar como el original.",
+                             "The button will look and sound like the original again."))
+            : std::string(tx("Todos los botones con este estilo vuelven a ser los originales.",
+                             "All buttons using this style will return to their originals.")),
+        tx("Cancelar", "Cancel"), tx("Quitar", "Remove"), [self](FLAlertLayer*, bool confirmed) {
             if (!confirmed) return;
             auto popup = self.lock();
             if (!popup) return;
             auto* editor = static_cast<ButtonSkinPopup*>(popup.data());
             ButtonSkinStore::get().remove(editor->m_skin.id);
             ButtonSkinRuntime::get().requestScan();
-            PaimonNotify::show("Estilo quitado.", NotificationIcon::Success);
+            PaimonNotify::show(tx("Estilo quitado.", "Style removed."), NotificationIcon::Success);
             editor->keyBackClicked();
         });
 }

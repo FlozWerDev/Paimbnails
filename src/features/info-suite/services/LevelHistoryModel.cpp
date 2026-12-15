@@ -1,6 +1,7 @@
 #include "LevelHistoryModel.hpp"
 #include "LevelFacts.hpp"
 #include "../../../utils/JsonHelper.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/Geode.hpp>
 #include <algorithm>
@@ -8,6 +9,8 @@
 using namespace geode::prelude;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -40,11 +43,11 @@ std::string timestampOf(matjson::Value const& record) {
 }
 
 std::string sourceName(std::string const& type) {
-    if (type == "download") return "Descarga";
-    if (type == "get") return "Consulta";
+    if (type == "download") return tx("Descarga", "Download");
+    if (type == "get") return tx("Consulta", "Query");
     if (type == "manual") return "Manual";
     if (type.rfind("glm_", 0) == 0) return "GLM";
-    return type.empty() ? "Registro" : type;
+    return type.empty() ? tx("Registro", "Record") : type;
 }
 
 // same map the game uses to paint an unrated level's face.
@@ -310,13 +313,13 @@ LevelHistory parseLevelHistory(matjson::Value const& root) {
 
 std::string milestoneLabel(HistoryEntry const& entry, HistoryMilestone milestone) {
     switch (milestone) {
-        case HistoryMilestone::First:      return "PRIMER DATO";
+        case HistoryMilestone::First:      return tx("PRIMER DATO", "FIRST SEEN");
         case HistoryMilestone::Rated:      return fmt::format("RATE {}", entry.stars);
-        case HistoryMilestone::Restarred:  return fmt::format("AHORA {}", entry.stars);
-        case HistoryMilestone::Unrated:    return "SIN RATE";
-        case HistoryMilestone::Difficulty: return "NUEVA DIFICULTAD";
+        case HistoryMilestone::Restarred:  return fmt::format(fmt::runtime(tx("AHORA {}", "NOW {}")), entry.stars);
+        case HistoryMilestone::Unrated:    return tx("SIN RATE", "UNRATED");
+        case HistoryMilestone::Difficulty: return tx("NUEVA DIFICULTAD", "NEW DIFFICULTY");
         case HistoryMilestone::Featured:   return "FEATURED";
-        case HistoryMilestone::Unfeatured: return "SIN FEATURE";
+        case HistoryMilestone::Unfeatured: return tx("SIN FEATURE", "UNFEATURED");
         case HistoryMilestone::Version:    return fmt::format("v{}", entry.version);
         case HistoryMilestone::Epic:       break;
     }
@@ -343,72 +346,72 @@ std::vector<HistoryField> describeEntry(HistoryEntry const& entry) {
     };
     auto addFlag = [&](std::string label, matjson::Value const& value) {
         if (!value.isBool() && !value.isNumber()) return;
-        add(std::move(label), truthy(value) ? "Si" : "No");
+        add(std::move(label), truthy(value) ? tx("Si", "Yes") : "No");
     };
 
-    add("Fecha", entry.clock.empty() ? entry.date : fmt::format("{}  {}", entry.date, entry.clock),
+    add(tx("Fecha", "Date"), entry.clock.empty() ? entry.date : fmt::format("{}  {}", entry.date, entry.clock),
         true);
-    add("Origen", entry.source);
-    add("ID del registro", fmt::format("#{}", entry.recordID));
+    add(tx("Origen", "Source"), entry.source);
+    add(tx("ID del registro", "Record ID"), fmt::format("#{}", entry.recordID));
 
     for (auto milestone : entry.milestones) {
-        add("Hito", milestoneLabel(entry, milestone), true);
+        add(tx("Hito", "Milestone"), milestoneLabel(entry, milestone), true);
     }
 
-    add("Nombre", entry.levelName);
-    if (!truthy(record["description_encoded"])) add("Descripcion", paimon::json::stringOr(record["description"]));
+    add(tx("Nombre", "Name"), entry.levelName);
+    if (!truthy(record["description_encoded"])) add(tx("Descripcion", "Description"), paimon::json::stringOr(record["description"]));
 
-    add("Creador", entry.username);
+    add(tx("Creador", "Creator"), entry.username);
     addCount("User ID", record["real_user_record"]["user_id"]);
     addCount("Account ID", record["cached_user_info"]["account_id"]);
 
-    add("Dificultad", difficultyFaceName(entry.face), true);
-    if (entry.hasRating) add("Estrellas", std::to_string(entry.stars), true);
-    addCount("Estrellas pedidas", record["requested_stars"]);
+    add(tx("Dificultad", "Difficulty"), difficultyFaceName(entry.face), true);
+    if (entry.hasRating) add(tx("Estrellas", "Stars"), std::to_string(entry.stars), true);
+    addCount(tx("Estrellas pedidas", "Requested stars"), record["requested_stars"]);
     if (number(record["rating"]) > 0) {
-        add("Votos de dificultad", fmt::format("{} / {}",
+        add(tx("Votos de dificultad", "Difficulty votes"), fmt::format("{} / {}",
             number(record["rating_sum"]), number(record["rating"])));
     }
-    add("Estado", featureName(static_cast<int>(number(record["feature_score"])),
+    add(tx("Estado", "Status"), featureName(static_cast<int>(number(record["feature_score"])),
                               static_cast<int>(number(record["epic"]))), true);
 
-    addCount("Descargas", record["downloads"]);
+    addCount(tx("Descargas", "Downloads"), record["downloads"]);
     addCount("Likes", record["likes"]);
     addCount("Dislikes", record["dislikes"]);
-    addCount("Objetos", record["objects_count"]);
-    add("Duracion", lengthName(entry.length));
+    addCount(tx("Objetos", "Objects"), record["objects_count"]);
+    add(tx("Duracion", "Length"), lengthName(entry.length));
 
     if (entry.coins > 0) {
-        add("Monedas", fmt::format("{} ({})", entry.coins,
-            entry.coinsVerified ? "verificadas" : "sin verificar"));
+        add(tx("Monedas", "Coins"), fmt::format("{} ({})", entry.coins,
+            entry.coinsVerified ? tx("verificadas", "verified") : tx("sin verificar", "unverified")));
     }
-    addFlag("Dos jugadores", record["two_player"]);
+    addFlag(tx("Dos jugadores", "Two player"), record["two_player"]);
 
-    if (entry.version > 0) add("Version del nivel", fmt::format("v{}", entry.version));
+    if (entry.version > 0) add(tx("Version del nivel", "Level version"), fmt::format("v{}", entry.version));
     auto gameVersion = number(record["game_version"]);
     if (gameVersion > 0) {
         // robtop guarda 2.0 como 20 y 2.1 como 21; por debajo de 10 es un 1.x.
-        add("Version del juego", gameVersion < 10
+        add(tx("Version del juego", "Game version"), gameVersion < 10
             ? fmt::format("1.{}", gameVersion)
             : fmt::format("{}.{}", gameVersion / 10, gameVersion % 10));
     }
     if (number(record["original"]) > 0) {
-        add("Copia de", fmt::format("#{}", number(record["original"])));
+        add(tx("Copia de", "Copy of"), fmt::format("#{}", number(record["original"])));
     }
 
-    add("Cancion", entry.song);
+    add(tx("Cancion", "Song"), entry.song);
     addCount("Song ID", record["song"]["online_id"]);
-    addCount("Track oficial", record["official_song"]);
+    addCount(tx("Track oficial", "Official track"), record["official_song"]);
 
-    add("Tiempo de edicion", formatDuration(number(record["seconds_spent_editing"])));
-    add("Tiempo de edicion (copia)", formatDuration(number(record["seconds_spent_editing_copies"])));
+    add(tx("Tiempo de edicion", "Working time"), formatDuration(number(record["seconds_spent_editing"])));
+    add(tx("Tiempo de edicion (copia)", "Working time (copy)"), formatDuration(number(record["seconds_spent_editing_copies"])));
 
     auto const& stringInfo = record["level_string_info"];
     if (auto fileSize = number(stringInfo["file_size"]); fileSize > 0) {
-        add("Tamaño del archivo", fmt::format("{} KB", formatThousands(fileSize / 1024)));
+        add(tx("Tamaño del archivo", "File size"), fmt::format("{} KB", formatThousands(fileSize / 1024)));
     }
     if (auto rawSize = number(stringInfo["decompressed_file_size"]); rawSize > 0) {
-        add("Tamaño descomprimido", fmt::format("{} KB", formatThousands(rawSize / 1024)));
+        add(tx("Tamaño descomprimido", "Uncompressed size"), fmt::format("{} KB", formatThousands(rawSize / 1024)));
     }
     if (auto hash = paimon::json::stringOr(stringInfo["sha256"]); hash.size() > 16) {
         add("SHA256", hash.substr(0, 16) + "...");
@@ -416,13 +419,13 @@ std::vector<HistoryField> describeEntry(HistoryEntry const& entry) {
 
     addCount("Daily ID", record["daily_id"]);
     if (auto password = number(record["password"]); password > 0) {
-        add("Contraseña", password == 1 ? "Copia libre" : fmt::format("{}", password % 1000000));
+        add(tx("Contraseña", "Password"), password == 1 ? tx("Copia libre", "Free copy") : fmt::format("{}", password % 1000000));
     }
 
-    if (entry.invalid) add("Registro invalido", "Si");
-    if (truthy(record["cache_is_dupe"])) add("Duplicado", "Si");
+    if (entry.invalid) add(tx("Registro invalido", "Invalid record"), tx("Si", "Yes"));
+    if (truthy(record["cache_is_dupe"])) add(tx("Duplicado", "Duplicate"), tx("Si", "Yes"));
     if (record["cache_is_public"].isBool() && !truthy(record["cache_is_public"])) {
-        add("Publico", "No");
+        add(tx("Publico", "Public"), "No");
     }
 
     return out;

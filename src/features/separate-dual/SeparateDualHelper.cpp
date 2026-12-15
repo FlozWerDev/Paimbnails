@@ -1,6 +1,7 @@
 #include "SeparateDualHelper.hpp"
 
 #include <Geode/Geode.hpp>
+#include <utility>
 
 using namespace geode::prelude;
 
@@ -92,6 +93,7 @@ void DualKitVault::resetRunState() {
 
 void DualKitVault::flipLead() {
     m_secondLeads = !m_secondLeads;
+    std::swap(m_exhaustMain, m_exhaustSecond);
 }
 
 bool DualKitVault::leadIsSecondary() const {

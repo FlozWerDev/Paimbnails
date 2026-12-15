@@ -25,6 +25,8 @@ protected:
     void onClose(cocos2d::CCObject* sender) override;
 
     void rebuildList();
+    void queueRebuild();
+    void onRebuildTick(float);
     void onPick(cocos2d::CCObject* sender);
     void onDelete(cocos2d::CCObject* sender);
     void onSave(cocos2d::CCObject*);

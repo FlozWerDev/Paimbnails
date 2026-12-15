@@ -75,7 +75,8 @@ inline void scheduleMainThreadDelay(float delay, geode::CopyableFunction<void()>
     } catch (...) {
         sched->unscheduleSelector(schedule_selector(detail::MainThreadDelayTask::fire), t.data());
         detail::MainThreadDelayTask::untrack(t.data());
-        throw;
+        geode::log::error("[Paimon] scheduleMainThreadDelay failed to schedule callback");
+        return;
     }
     t.take();
 }

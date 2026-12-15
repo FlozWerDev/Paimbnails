@@ -56,10 +56,16 @@ bool SlotManagerPopup::init(std::function<void()> onChanged) {
     m_onChanged = std::move(onChanged);
     this->setTitle(tr("slot.manager.title"));
     this->addInfoButton(tr("slot.manager.title"),
-        "La lista incluye todos los niveles, en el orden del selector. "
-        "<cg>Editar</c> cambia el nivel de esa pagina. Las flechas mueven oficiales y personalizados. "
-        "<cy>Ocultar</c> retira la pagina sin dejar huecos; <cg>Mostrar</c> recupera su posicion. "
-        "<cr>Restaurar</c> quita un reemplazo y recupera el original.");
+        paimon::loc::tx(
+            "La lista incluye todos los niveles, en el orden del selector. "
+            "<cg>Editar</c> cambia el nivel de esa pagina. Las flechas mueven oficiales y personalizados. "
+            "<cy>Ocultar</c> retira la pagina sin dejar huecos; <cg>Mostrar</c> recupera su posicion. "
+            "<cr>Restaurar</c> quita un reemplazo y recupera el original.",
+            "The list includes all levels in selector order. "
+            "<cg>Edit</c> changes that page's level. Arrows move official and custom pages. "
+            "<cy>Hide</c> removes the page without gaps; <cg>Show</c> restores its position. "
+            "<cr>Restore</c> removes an override and restores the original."
+        ));
     m_summary = CCLabelBMFont::create("", "chatFont.fnt");
     m_summary->setPosition({kWidth / 2.f, kHeight - 43.f});
     m_summary->setScale(0.55f);

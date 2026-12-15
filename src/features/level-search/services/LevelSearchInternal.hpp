@@ -396,6 +396,10 @@ namespace {
 
         void onEnter() override {
             CCNode::onEnter();
+            if (!m_shuttingDown) {
+                this->unschedule(schedule_selector(RealtimeSearchBrowserPreview::update));
+                this->schedule(schedule_selector(RealtimeSearchBrowserPreview::update));
+            }
             if (m_needsRefreshOnEnter) {
                 m_needsRefreshOnEnter = false;
                 refreshFromCurrentInput(true);
@@ -403,7 +407,6 @@ namespace {
         }
 
         void shutdown(bool removeChildren = true) {
-            if (m_shuttingDown) return;
             m_shuttingDown = true;
             // scene-level popup outlives us; its delegate would dangle.
             if (auto jump = m_pageJumpPopup.lock()) jump->removeFromParentAndCleanup(true);
@@ -647,6 +650,7 @@ namespace {
         std::vector<std::string> m_smartQueries;
         std::unordered_set<ResultKey, ResultKeyHash> m_seenResultKeys;
         paimon::levelsearch::SearchRequestCoordinator::Token m_activeRequest = 0;
+        uint64_t m_requestSerial = 0;
         size_t m_smartQueryIndex = 0;
         size_t m_smartDispatched = 0;
         bool m_smartLoadAll = false;
@@ -1044,11 +1048,12 @@ namespace {
             ++m_smartDispatched;
             m_isLoading = true;
             cancelActiveRequest();
-            m_activeRequest = paimon::levelsearch::SearchRequestCoordinator::get().request(
+            uint64_t const serial = ++m_requestSerial;
+            auto token = paimon::levelsearch::SearchRequestCoordinator::get().request(
                 coordinatorKind(),
                 object,
-                [this](bool ok, CCArray* items, std::string const&) {
-                    if (m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
+                [this, serial](bool ok, CCArray* items, std::string const&) {
+                    if (serial != m_requestSerial || m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
 
                     m_activeRequest = 0;
                     m_isLoading = false;
@@ -1063,6 +1068,7 @@ namespace {
                     requestNextSmartQuery();
                 }
             );
+            if (serial == m_requestSerial) m_activeRequest = token;
         }
 
         void startSmartSearch(std::string const& query) {
@@ -1243,11 +1249,12 @@ namespace {
             cancelActiveRequest();
 
             auto kind = coordinatorKind();
-            m_activeRequest = paimon::levelsearch::SearchRequestCoordinator::get().request(
+            uint64_t const serial = ++m_requestSerial;
+            auto token = paimon::levelsearch::SearchRequestCoordinator::get().request(
                 kind,
                 object,
-                [this, page](bool ok, CCArray* items, std::string const& pageInfo) {
-                    if (m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
+                [this, page, serial](bool ok, CCArray* items, std::string const& pageInfo) {
+                    if (serial != m_requestSerial || m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
 
                     m_activeRequest = 0;
                     m_isLoading = false;
@@ -1275,9 +1282,11 @@ namespace {
                     updateControlLabels();
                 }
             );
+            if (serial == m_requestSerial) m_activeRequest = token;
         }
 
         void cancelActiveRequest() {
+            ++m_requestSerial;
             if (m_activeRequest != 0) {
                 paimon::levelsearch::SearchRequestCoordinator::get().cancel(m_activeRequest);
                 m_activeRequest = 0;
@@ -1530,9 +1539,9 @@ namespace {
             // release ime focus so the next scene cannot receive keys through this input.
             paimon::levelsearch::releaseSearchInputFocus(m_owner);
 
-            m_shuttingDown = true;
             cancelPendingSearch();
             cancelActiveRequest();
+            m_needsRefreshOnEnter = true;
         }
 
         void onRowOpen(CCObject* sender) {

@@ -23,6 +23,7 @@ public:
     void playTypingPulse();
 
     void onExit() override;
+    void cleanup() override;
 
     geode::TextInput* getInput() const { return m_input; }
 

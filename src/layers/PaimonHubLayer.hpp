@@ -16,6 +16,7 @@ protected:
     ~PaimonHubLayer();
     bool init() override;
     void onExit() override;
+    void cleanup() override;
     void keyBackClicked() override;
     bool scrollWheel(float x, float y) override;
     void update(float dt) override;

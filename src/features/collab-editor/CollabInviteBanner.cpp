@@ -1,5 +1,6 @@
 #include "CollabInviteBanner.hpp"
 
+#include "../../utils/Localization.hpp"
 #include "../../utils/SpriteHelper.hpp"
 #include "CollabManager.hpp"
 #include "CollabPopups.hpp"
@@ -115,9 +116,9 @@ bool CollabInviteBanner::init(std::string const& room, std::string const& fromNa
     this->addChild(m_menu, 3);
 
     auto* accept = makeButton(this, menu_selector(CollabInviteBanner::onAccept),
-        "Aceptar", "GJ_button_01.png", 26.f);
+        paimon::loc::tx("Aceptar", "Accept"), "GJ_button_01.png", 26.f);
     auto* reject = makeButton(this, menu_selector(CollabInviteBanner::onReject),
-        "Rechazar", "GJ_button_06.png", 26.f);
+        paimon::loc::tx("Rechazar", "Decline"), "GJ_button_06.png", 26.f);
     if (accept) m_menu->addChild(accept);
     if (reject) m_menu->addChild(reject);
 
@@ -139,15 +140,18 @@ bool CollabInviteBanner::init(std::string const& room, std::string const& fromNa
             nullptr)));
     }
 
-    std::string who = fromName.empty() ? "Alguien" : fromName;
+    std::string who = fromName.empty() ? std::string(paimon::loc::tx("Alguien", "Someone")) : fromName;
     auto* title = CCLabelBMFont::create(
-        fmt::format("{} te invito a colaborar", who).c_str(), "bigFont.fnt");
+        fmt::format(fmt::runtime(paimon::loc::tx("{} te invito a colaborar", "{} invited you to collab")), who).c_str(),
+        "bigFont.fnt");
     title->setAnchorPoint({0.f, 0.5f});
     title->limitLabelWidth(textW, 0.38f, 0.2f);
     title->setPosition({kTextX, 43.f});
     this->addChild(title, 2);
 
-    m_roomLabel = CCLabelBMFont::create(fmt::format("Sala {}", room).c_str(), "goldFont.fnt");
+    m_roomLabel = CCLabelBMFont::create(
+        fmt::format(fmt::runtime(paimon::loc::tx("Sala {}", "Room {}")), room).c_str(),
+        "goldFont.fnt");
     m_roomLabel->setAnchorPoint({0.f, 0.5f});
     m_roomLabel->limitLabelWidth(textW, 0.32f, 0.18f);
     m_roomLabel->setPosition({kTextX, 26.f});
@@ -269,7 +273,7 @@ void CollabInviteBanner::onAccept(CCObject*) {
     // joining is the only feedback the banner can give before the editor opens.
     this->applyAlpha(1.f);
     if (m_roomLabel) {
-        m_roomLabel->setString("Uniendote a la sala...");
+        m_roomLabel->setString(paimon::loc::tx("Uniendote a la sala...", "Joining room..."));
         m_roomLabel->setColor({150, 255, 170});
         float scale = m_roomLabel->getScale();
         m_roomLabel->setScale(scale * 0.85f);

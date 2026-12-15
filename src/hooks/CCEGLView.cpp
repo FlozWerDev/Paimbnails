@@ -11,6 +11,7 @@
 #endif
 #include "../features/editor-colorpicker/ui/ColorPickerOverlay.hpp"
 #include "../features/liquid-glass/services/GlassRuntime.hpp"
+#include "../features/obs/ObsManager.hpp"
 #include "../features/pet/services/PetManager.hpp"
 #include "../features/quick-hub/services/QuickHubButtonCapture.hpp"
 #include "../features/rtx/services/RTXRenderer.hpp"
@@ -122,9 +123,9 @@ $execute {
 }
 
 // these hooks bind through the vtable / exported symbols, so they need no
-// .bro address; the geode log confirms them live on win/android. other
-// platforms present frames through different classes.
-#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID)
+// .bro address; CCEGLView::swapBuffers is virtual and available on all four
+// platforms (win/android linked; mac/iOS have addresses).
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID) || defined(GEODE_IS_MACOS) || defined(GEODE_IS_IOS)
 
 class $modify(CaptureView, CCEGLView) {
     static void onModify(auto& self) {
@@ -154,12 +155,26 @@ class $modify(CaptureView, CCEGLView) {
             paimon::rtx::RTXRenderer::get().renderFrame();
         }
 
+        // OBS capture before custom cursor if cursor exclusion is enabled.
+        // On macOS/iOS the existing ObsGameHooks::drawScene pump handles OBS.
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID)
+        paimon::obs::ObsManager::get().onPreSwapBeforeCursor();
+#endif
+
         // cursor last: visible but out of screenshots (desktop only)
 #if defined(GEODE_IS_DESKTOP)
         {
             paimon::frameperf::Scope perf(paimon::frameperf::Stage::Cursor);
             CursorManager::get().renderOverlay();
         }
+#endif
+
+        // OBS capture after custom cursor if user chose to include cursor.
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID)
+        paimon::obs::ObsManager::get().onPreSwapAfterCursor();
+        // Put the player's HUD back before present. The capture above already
+        // read the frame with those nodes hidden.
+        paimon::obs::ObsManager::get().endFrameExclusionRedraw();
 #endif
 
         {
@@ -170,6 +185,9 @@ class $modify(CaptureView, CCEGLView) {
         {
             paimon::frameperf::Scope perf(paimon::frameperf::Stage::CaptureCallbacks);
             FramebufferCapture::processDeferredCallbacks();
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID)
+            paimon::obs::ObsManager::get().onPostSwap();
+#endif
         }
     }
 
@@ -185,7 +203,7 @@ class $modify(CaptureView, CCEGLView) {
 };
 
 // cceglviewprotocol::handletouchesbegin has addresses on both android and ios.
-#endif // defined(geode_is_windows) || defined(geode_is_android)
+#endif // all platforms: swapBuffers frame pump
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MOBILE)
 
 namespace {

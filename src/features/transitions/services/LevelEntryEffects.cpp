@@ -1,5 +1,6 @@
 #include "LevelEntryEffects.hpp"
 #include "../../gameplay-performance/GameplayPerformance.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/utils/cocos.hpp>
 
@@ -1144,11 +1145,12 @@ std::string levelEntryStyleId(LevelEntryStyle style) {
 }
 
 std::string levelEntryStyleName(LevelEntryStyle style) {
+    using paimon::loc::tx;
     switch (style) {
         case LevelEntryStyle::SmoothPlus: return "Smooth+";
-        case LevelEntryStyle::LegacyBounce: return "Rebote legacy";
-        case LevelEntryStyle::Soft:       return "Suave";
-        case LevelEntryStyle::Impact:     return "Impacto";
+        case LevelEntryStyle::LegacyBounce: return tx("Rebote legacy", "Legacy bounce");
+        case LevelEntryStyle::Soft:       return tx("Suave", "Soft");
+        case LevelEntryStyle::Impact:     return tx("Impacto", "Impact");
     }
     return "Smooth+";
 }
@@ -1181,12 +1183,13 @@ std::string levelExitModeId(LevelExitMode mode) {
 }
 
 std::string levelExitModeName(LevelExitMode mode) {
+    using paimon::loc::tx;
     switch (mode) {
-        case LevelExitMode::Disabled:   return "Sin animacion especial";
-        case LevelExitMode::MatchEntry: return "Reflejar entrada";
-        case LevelExitMode::Separate:   return "Estilo diferente";
+        case LevelExitMode::Disabled:   return tx("Sin animacion especial", "No special animation");
+        case LevelExitMode::MatchEntry: return tx("Reflejar entrada", "Match entry");
+        case LevelExitMode::Separate:   return tx("Estilo diferente", "Separate style");
     }
-    return "Reflejar entrada";
+    return tx("Reflejar entrada", "Match entry");
 }
 
 LevelExitMode levelExitModeFromId(std::string const& id) {

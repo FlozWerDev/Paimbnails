@@ -5,6 +5,7 @@
 #include "../../main-menu-layout/services/MainMenuLayoutManager.hpp"
 #include "../../main-menu-layout/hooks/LayoutEditorKeybind.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/Geode.hpp>
 #include <algorithm>
@@ -37,7 +38,7 @@ struct TouchHoldState {
     WeakRef<CCLabelBMFont> progressLabel;
 };
 
-static TouchHoldState s_touch;
+static TouchHoldState& s_touch = *new TouchHoldState();
 
 CCPoint touchesCentroid(std::vector<std::pair<int, CCPoint>> const& list) {
     if (list.empty()) return CCPointZero;
@@ -213,7 +214,7 @@ public:
         if (s_touch.elapsed < dead) return;
 
         auto const* meta = paimon::gestures::GestureManager::findAction(*actOpt);
-        std::string label = meta ? std::string(meta->name) + "..." : "Mantener...";
+        std::string label = meta ? std::string(meta->name) + "..." : paimon::loc::tx("Mantener...", "Hold...");
 
         if (comf.hudFeedback) {
             if (!s_touch.barVisible) {

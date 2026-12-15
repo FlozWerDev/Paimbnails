@@ -10,6 +10,7 @@
 #include "../../../utils/LocalAssetStore.hpp"
 #include "../../../utils/InfoButton.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/ui/PopupManager.hpp>
@@ -20,6 +21,7 @@ using namespace cocos2d;
 
 namespace {
 namespace kit = paimon::configkit;
+using paimon::loc::tx;
 }
 
 
@@ -38,7 +40,7 @@ CursorConfigPopup* CursorConfigPopup::create() {
 bool CursorConfigPopup::init() {
     if (!PaimonPopup::init(480.f, 310.f)) return false;
 
-    this->setTitle("Cursor Personalizado");
+    this->setTitle(tx("Cursor Personalizado", "Custom Cursor"));
     this->setMouseEnabled(true);
 
     auto content = m_mainLayer->getContentSize();
@@ -163,13 +165,13 @@ void CursorConfigPopup::createTabButtons() {
     menu->setZOrder(10);
 
     std::pair<char const*, std::string> const tabs[] = {
-        {"Galeria", "cursor-gallery-tab-btn"_spr},
-        {"Tienda", "cursor-shop-tab-btn"_spr},
-        {"Ajustes", "cursor-settings-tab-btn"_spr},
-        {"Estela", "cursor-trail-tab-btn"_spr},
-        {"Transicion", "cursor-transition-tab-btn"_spr},
+        {tx("Galeria", "Gallery"), "cursor-gallery-tab-btn"_spr},
+        {tx("Tienda", "Shop"), "cursor-shop-tab-btn"_spr},
+        {tx("Ajustes", "Settings"), "cursor-settings-tab-btn"_spr},
+        {tx("Estela", "Trail"), "cursor-trail-tab-btn"_spr},
+        {tx("Transicion", "Transition"), "cursor-transition-tab-btn"_spr},
         {"Click", "cursor-click-tab-btn"_spr},
-        {"Avanzado", "cursor-advanced-tab-btn"_spr},
+        {tx("Avanzado", "Advanced"), "cursor-advanced-tab-btn"_spr},
     };
     int tag = 0;
     for (auto const& [label, id] : tabs) {
@@ -246,7 +248,7 @@ std::string CursorConfigPopup::currentPack() const {
 }
 
 static std::string buildStatesInfo() {
-    return
+    return tx(
         "<cy>Estados del cursor</c> - asigna una imagen distinta a cada uno:\n\n"
         "<cg>Normal</c>: en reposo (la flecha por defecto).\n"
         "<cb>Mover</c>: mientras mueves el raton.\n"
@@ -255,7 +257,16 @@ static std::string buildStatesInfo() {
         "<cl>Texto</c>: sobre un campo de texto.\n"
         "<cr>Bloqueado</c>: sobre un boton desactivado.\n\n"
         "Toca un estado y luego toca una imagen de abajo para asignarla.\n"
-        "Todo estado sin imagen usa la de <cg>Normal</c>.";
+        "Todo estado sin imagen usa la de <cg>Normal</c>.",
+        "<cy>Cursor states</c> - assign a different image to each:\n\n"
+        "<cg>Normal</c>: idle (the default arrow).\n"
+        "<cb>Move</c>: while moving the mouse.\n"
+        "<co>Button</c>: over a clickable button.\n"
+        "<cp>Click</c>: while holding left click.\n"
+        "<cl>Text</c>: over a text input field.\n"
+        "<cr>Disabled</c>: over a disabled button.\n\n"
+        "Tap a state, then tap an image below to assign it.\n"
+        "Any state without an image uses <cg>Normal</c>.");
 }
 
 void CursorConfigPopup::buildGalleryTab() {
@@ -267,7 +278,7 @@ void CursorConfigPopup::buildGalleryTab() {
     menu->setPosition({0, 0});
     m_galleryTab->addChild(menu, 10);
 
-    auto stepLbl = CCLabelBMFont::create("1. Toca un estado   2. Toca una imagen para asignarla", "chatFont.fnt");
+    auto stepLbl = CCLabelBMFont::create(tx("1. Toca un estado   2. Toca una imagen para asignarla", "1. Tap a state   2. Tap an image to assign it"), "chatFont.fnt");
     stepLbl->setScale(0.48f);
     stepLbl->setColor(kit::kDescColor);
     stepLbl->setPosition({cx, content.height - 44.f});
@@ -303,7 +314,7 @@ void CursorConfigPopup::buildGalleryTab() {
         menu->addChild(btn);
     }
 
-    if (auto* iBtn = PaimonInfo::createInfoBtn("Estados del Cursor", buildStatesInfo(), this, 0.5f)) {
+    if (auto* iBtn = PaimonInfo::createInfoBtn(tx("Estados del Cursor", "Cursor States"), buildStatesInfo(), this, 0.5f)) {
         iBtn->setPosition({content.width - 24.f, content.height - 30.f});
         menu->addChild(iBtn);
     }
@@ -326,7 +337,7 @@ void CursorConfigPopup::buildGalleryTab() {
         menu->addChild(nextBtn);
     }
 
-    m_packLabel = CCLabelBMFont::create("Imagenes sueltas", "bigFont.fnt");
+    m_packLabel = CCLabelBMFont::create(tx("Imagenes sueltas", "Loose images"), "bigFont.fnt");
     m_packLabel->setScale(0.4f);
     m_packLabel->setPosition({cx, packY});
     m_galleryTab->addChild(m_packLabel);
@@ -351,7 +362,8 @@ void CursorConfigPopup::buildGalleryTab() {
     // cells live in geode's contentlayer.
 
     m_emptyGalleryLabel = CCLabelBMFont::create(
-        "Aun no hay cursores aqui.\nUsa + Añadir para importar imagenes, cursores .cur/.ani o un pack .zip.",
+        tx("Aun no hay cursores aqui.\nUsa + Añadir para importar imagenes, cursores .cur/.ani o un pack .zip.",
+           "No cursors here yet.\nUse + Add to import images, .cur/.ani cursors, or a .zip pack."),
         "bigFont.fnt"
     );
     if (m_emptyGalleryLabel) {
@@ -362,13 +374,13 @@ void CursorConfigPopup::buildGalleryTab() {
         m_galleryTab->addChild(m_emptyGalleryLabel, 2);
     }
 
-    auto addSpr = ButtonSprite::create("+ Añadir", "goldFont.fnt", "GJ_button_01.png", 0.7f);
+    auto addSpr = ButtonSprite::create(tx("+ Añadir", "+ Add"), "goldFont.fnt", "GJ_button_01.png", 0.7f);
     addSpr->setScale(0.5f);
     auto addBtn = CCMenuItemSpriteExtra::create(addSpr, this, menu_selector(CursorConfigPopup::onAddImage));
     addBtn->setPosition({cx - 55.f, 22.f});
     menu->addChild(addBtn);
 
-    auto delAllSpr = ButtonSprite::create("Borrar todo", "goldFont.fnt", "GJ_button_06.png", 0.7f);
+    auto delAllSpr = ButtonSprite::create(tx("Borrar todo", "Delete all"), "goldFont.fnt", "GJ_button_06.png", 0.7f);
     delAllSpr->setScale(0.5f);
     auto delAllBtn = CCMenuItemSpriteExtra::create(delAllSpr, this, menu_selector(CursorConfigPopup::onDeleteAllImages));
     delAllBtn->setPosition({cx + 55.f, 22.f});
@@ -424,7 +436,7 @@ void CursorConfigPopup::refreshGallery() {
 
     if (m_packLabel) {
         if (pack.empty()) {
-            m_packLabel->setString(fmt::format("Imagenes sueltas ({})", images.size()).c_str());
+            m_packLabel->setString(fmt::format(fmt::runtime(tx("Imagenes sueltas ({})", "Loose images ({})")), images.size()).c_str());
         } else {
             m_packLabel->setString(fmt::format("{} ({})", pack, images.size()).c_str());
         }
@@ -632,22 +644,24 @@ void CursorConfigPopup::onPackNext(CCObject*) {
 void CursorConfigPopup::onDeletePack(CCObject*) {
     std::string pack = currentPack();
     if (pack.empty()) {
-        PaimonNotify::show("Elige un pack para borrar (las imagenes sueltas no se borran como pack).",
+        PaimonNotify::show(tx("Elige un pack para borrar (las imagenes sueltas no se borran como pack).",
+                              "Choose a pack to delete (loose images aren't deleted as a pack)."),
             NotificationIcon::Info);
         return;
     }
 
     WeakRef<CursorConfigPopup> self = this;
     PopupManager::get().quickPopup(
-        "Borrar Pack",
-        fmt::format("Borrar el pack <cy>{}</c> completo y todos sus cursores?", pack),
-        "Cancelar", "Borrar",
+        tx("Borrar Pack", "Delete Pack"),
+        fmt::format(fmt::runtime(tx("Borrar el pack <cy>{}</c> completo y todos sus cursores?",
+                                    "Delete the entire <cy>{}</c> pack and all its cursors?")), pack),
+        tx("Cancelar", "Cancel"), tx("Borrar", "Delete"),
         [self, pack](auto*, bool confirmed) {
             if (!confirmed) return;
             auto popup = self.lock();
             if (!popup || !popup->getParent()) return;
             CursorManager::get().removePack(pack);
-            PaimonNotify::show("Pack borrado", NotificationIcon::Success);
+            PaimonNotify::show(tx("Pack borrado", "Pack deleted"), NotificationIcon::Success);
             auto* p = static_cast<CursorConfigPopup*>(popup.data());
             p->m_currentPackIdx = 0;
             p->refreshPackList();
@@ -679,12 +693,12 @@ void CursorConfigPopup::onSelectImage(CCObject* sender) {
 
     if (!wasEnabled && nowEnabled) {
         PaimonNotify::show(
-            fmt::format("Cursor {} asignado y activado!", slotDisplayName(m_activeSlot)),
+            fmt::format(fmt::runtime(tx("Cursor {} asignado y activado!", "{} cursor assigned and enabled!")), slotDisplayName(m_activeSlot)),
             NotificationIcon::Success
         );
     } else {
         PaimonNotify::show(
-            fmt::format("Cursor {} asignado!", slotDisplayName(m_activeSlot)),
+            fmt::format(fmt::runtime(tx("Cursor {} asignado!", "{} cursor assigned!")), slotDisplayName(m_activeSlot)),
             NotificationIcon::Success
         );
     }
@@ -702,15 +716,15 @@ void CursorConfigPopup::onDeleteImage(CCObject* sender) {
 
     WeakRef<CursorConfigPopup> self = this;
     PopupManager::get().quickPopup(
-        "Borrar Imagen",
-        "Seguro que quieres <cr>borrar</c> esta imagen?",
-        "Cancelar", "Borrar",
+        tx("Borrar Imagen", "Delete Image"),
+        tx("Seguro que quieres <cr>borrar</c> esta imagen?", "Are you sure you want to <cr>delete</c> this image?"),
+        tx("Cancelar", "Cancel"), tx("Borrar", "Delete"),
         [self, filename](auto*, bool confirmed) {
             if (!confirmed) return;
             auto popup = self.lock();
             if (!popup || !popup->getParent()) return;
             CursorManager::get().removeFromGallery(filename);
-            PaimonNotify::show("Imagen eliminada", NotificationIcon::Info);
+            PaimonNotify::show(tx("Imagen eliminada", "Image deleted"), NotificationIcon::Info);
             auto* p = static_cast<CursorConfigPopup*>(popup.data());
             p->refreshGallery();
             p->refreshTransitionPreviewSprites();
@@ -721,20 +735,21 @@ void CursorConfigPopup::onDeleteImage(CCObject* sender) {
 void CursorConfigPopup::onDeleteAllImages(CCObject*) {
     auto images = CursorManager::get().getGalleryImages();
     if (images.empty()) {
-        PaimonNotify::show("La galeria ya esta vacia", NotificationIcon::Info);
+        PaimonNotify::show(tx("La galeria ya esta vacia", "Gallery is already empty"), NotificationIcon::Info);
         return;
     }
 
     std::string msg = fmt::format(
-        "Seguro que quieres <cr>borrar TODOS</c> los {} cursores y packs?\nEsto no se puede deshacer!",
+        fmt::runtime(tx("Seguro que quieres <cr>borrar TODOS</c> los {} cursores y packs?\nEsto no se puede deshacer!",
+                        "Are you sure you want to <cr>delete ALL</c> {} cursors and packs?\nThis cannot be undone!")),
         images.size()
     );
 
     WeakRef<CursorConfigPopup> self = this;
     PopupManager::get().quickPopup(
-        "Borrar Todos",
+        tx("Borrar Todos", "Delete All"),
         msg,
-        "Cancelar", "Borrar todo",
+        tx("Cancelar", "Cancel"), tx("Borrar todo", "Delete all"),
         [self](auto*, bool confirmed) {
             if (!confirmed) return;
             auto popup = self.lock();
@@ -743,9 +758,9 @@ void CursorConfigPopup::onDeleteAllImages(CCObject*) {
             int cleaned = CursorManager::get().cleanupInvalidImages();
             CursorManager::get().removeAllFromGallery();
 
-            std::string note = "Todos los cursores borrados!";
+            std::string note = tx("Todos los cursores borrados!", "All cursors deleted!");
             if (cleaned > 0) {
-                note += fmt::format(" ({} archivos corruptos eliminados)", cleaned);
+                note += fmt::format(fmt::runtime(tx(" ({} archivos corruptos eliminados)", " ({} corrupt files removed)")), cleaned);
             }
             PaimonNotify::show(note, NotificationIcon::Success);
             auto* p = static_cast<CursorConfigPopup*>(popup.data());
@@ -769,7 +784,8 @@ void CursorConfigPopup::onAddImage(CCObject*) {
         if (imported.empty()) {
             auto reason = CursorManager::get().lastImportError();
             if (reason.empty()) {
-                reason = "Formatos validos: imagenes, .cur/.ani/.ico y packs .zip.";
+                reason = tx("Formatos validos: imagenes, .cur/.ani/.ico y packs .zip.",
+                            "Valid formats: images, .cur/.ani/.ico, and .zip packs.");
             }
             PaimonNotify::show(reason, NotificationIcon::Error);
             return;
@@ -778,10 +794,11 @@ void CursorConfigPopup::onAddImage(CCObject*) {
         auto* p = static_cast<CursorConfigPopup*>(popup.data());
 
         if (imported.size() == 1) {
-            PaimonNotify::show("Cursor añadido!", NotificationIcon::Success);
+            PaimonNotify::show(tx("Cursor añadido!", "Cursor added!"), NotificationIcon::Success);
         } else {
             PaimonNotify::show(
-                fmt::format("Se importaron {} cursores en un pack nuevo!", imported.size()),
+                fmt::format(fmt::runtime(tx("Se importaron {} cursores en un pack nuevo!",
+                                            "Imported {} cursors into a new pack!")), imported.size()),
                 NotificationIcon::Success
             );
         }
@@ -807,8 +824,9 @@ void CursorConfigPopup::buildSettingsTab() {
     auto& cfg = CursorManager::get().config();
 
     auto* hero = kit::makeHeroToggle(scrollW,
-        "Cursor personalizado",
-        "Reemplaza el cursor del sistema con tus imagenes de la galeria.",
+        tx("Cursor personalizado", "Custom cursor"),
+        tx("Reemplaza el cursor del sistema con tus imagenes de la galeria.",
+           "Replaces the system cursor with images from your gallery."),
         cfg.enabled,
         [this](bool v) {
             auto& c = CursorManager::get().config();
@@ -816,16 +834,17 @@ void CursorConfigPopup::buildSettingsTab() {
             applyLive();
             if (c.enabled && c.idleImage.empty() && c.moveImage.empty()) {
                 PaimonNotify::show(
-                    "Elige primero una imagen Normal o Mover en la Galeria. Hasta entonces se vera el cursor del sistema.",
+                    tx("Elige primero una imagen Normal o Mover en la Galeria. Hasta entonces se vera el cursor del sistema.",
+                       "Pick a Normal or Move image in the Gallery first. Until then, the system cursor stays visible."),
                     NotificationIcon::Info
                 );
             }
         },
         &m_enableToggle, &m_enableStateLabel);
 
-    auto* lookCard = kit::makeCard(scrollW, "Apariencia", {120, 210, 255}, {
+    auto* lookCard = kit::makeCard(scrollW, tx("Apariencia", "Appearance"), {120, 210, 255}, {
         kit::makeSliderRow(innerW,
-            "Tamaño", "Que tan grande se ve el cursor.",
+            tx("Tamaño", "Size"), tx("Que tan grande se ve el cursor.", "How large the cursor appears."),
             cfg.scale, CURSOR_SCALE_MIN, CURSOR_SCALE_MAX,
             [](double v) { return fmt::format("x{:.2f}", v); },
             [this](double v) {
@@ -833,7 +852,7 @@ void CursorConfigPopup::buildSettingsTab() {
                 applyLive();
             }),
         kit::makeSliderRow(innerW,
-            "Opacidad", "100% = solido, menos = transparente.",
+            tx("Opacidad", "Opacity"), tx("100% = solido, menos = transparente.", "100% = solid, lower = transparent."),
             static_cast<double>(cfg.opacity), 0.0, 255.0,
             [](double v) { return fmt::format("{}%", static_cast<int>(v / 255.0 * 100.0)); },
             [this](double v) {
@@ -843,10 +862,10 @@ void CursorConfigPopup::buildSettingsTab() {
             }),
     });
 
-    auto* trailCard = kit::makeCard(scrollW, "Estela del cursor", {255, 200, 100}, {
+    auto* trailCard = kit::makeCard(scrollW, tx("Estela del cursor", "Cursor trail"), {255, 200, 100}, {
         kit::makeToggleRow(innerW,
-            "Mostrar estela",
-            "Deja un rastro al mover el cursor.",
+            tx("Mostrar estela", "Show trail"),
+            tx("Deja un rastro al mover el cursor.", "Leaves a trail when moving the cursor."),
             cfg.trailEnabled,
             [this](bool v) {
                 auto& c = CursorManager::get().config();
@@ -854,14 +873,16 @@ void CursorConfigPopup::buildSettingsTab() {
                 applyLive();
                 if (v && !c.enabled) {
                     PaimonNotify::show(
-                        "Activa el Cursor personalizado: la estela va con el.",
+                        tx("Activa el Cursor personalizado: la estela va con el.",
+                           "Enable Custom cursor first: the trail goes with it."),
                         NotificationIcon::Info);
                 }
             }),
         kit::makeButtonRow(innerW,
-            "Efectos y colores",
-            "18 efectos, 6 modos de color y vista previa en vivo.",
-            "Abrir",
+            tx("Efectos y colores", "Effects & colors"),
+            tx("18 efectos, 6 modos de color y vista previa en vivo.",
+               "18 effects, 6 color modes, and live preview."),
+            tx("Abrir", "Open"),
             [this] {
                 for (auto* tab : m_tabs) {
                     if (tab->getTag() == 2) { onTabSwitch(tab); break; }
@@ -870,8 +891,10 @@ void CursorConfigPopup::buildSettingsTab() {
     });
 
     auto* footer = kit::makeHint(scrollW,
-        "Consejo: en la pestaña Avanzado puedes cambiar el cursor segun lo que "
-        "toques (botones, texto...) y darle movimiento con retraso.");
+        tx("Consejo: en la pestaña Avanzado puedes cambiar el cursor segun lo que "
+           "toques (botones, texto...) y darle movimiento con retraso.",
+           "Tip: in the Advanced tab you can change the cursor based on what you "
+           "hover (buttons, text...) and add smooth follow lag."));
 
     m_scrollLayer = kit::makeScrollStack({scrollW, scrollH},
         {hero, lookCard, trailCard, footer});
@@ -906,62 +929,73 @@ void CursorConfigPopup::buildAdvancedTab() {
     auto& cfg = CursorManager::get().config();
     auto save = [] { CursorManager::get().saveConfig(); };
 
-    auto* statesCard = kit::makeCard(scrollW, "Estados del cursor", {255, 140, 220}, {
+    auto* statesCard = kit::makeCard(scrollW, tx("Estados del cursor", "Cursor states"), {255, 140, 220}, {
         kit::makeHint(innerW,
-            "Cada estado usa la imagen que le asignes en la pestaña Galeria. "
-            "Si un estado no tiene imagen, se usa la de Normal."),
+            tx("Cada estado usa la imagen que le asignes en la pestaña Galeria. "
+               "Si un estado no tiene imagen, se usa la de Normal.",
+               "Each state uses the image you assign in the Gallery tab. "
+               "If a state has no image, Normal is used.")),
         kit::makeToggleRow(innerW,
-            "Cambiar sobre botones",
-            "Usa la imagen 'Boton' al pasar sobre algo clickeable.",
+            tx("Cambiar sobre botones", "Change on buttons"),
+            tx("Usa la imagen 'Boton' al pasar sobre algo clickeable.",
+               "Uses the 'Button' image when hovering clickable items."),
             cfg.hoverEnabled,
             [save](bool v) {
                 auto& c = CursorManager::get().config();
                 c.hoverEnabled = v; save();
                 if (v && c.hoverImage.empty()) {
-                    PaimonNotify::show("Asigna una imagen 'Boton' en la Galeria para ver este estado.",
+                    PaimonNotify::show(tx("Asigna una imagen 'Boton' en la Galeria para ver este estado.",
+                                          "Assign a 'Button' image in Gallery to see this state."),
                         NotificationIcon::Info);
                 }
             }),
         kit::makeToggleRow(innerW,
-            "Cambiar al hacer click",
-            "Usa la imagen 'Click' mientras mantienes el boton izquierdo.",
+            tx("Cambiar al hacer click", "Change on click"),
+            tx("Usa la imagen 'Click' mientras mantienes el boton izquierdo.",
+               "Uses the 'Click' image while holding left click."),
             cfg.clickEnabled,
             [save](bool v) {
                 auto& c = CursorManager::get().config();
                 c.clickEnabled = v; save();
                 if (v && c.clickImage.empty()) {
-                    PaimonNotify::show("Asigna una imagen 'Click' en la Galeria para ver este estado.",
+                    PaimonNotify::show(tx("Asigna una imagen 'Click' en la Galeria para ver este estado.",
+                                          "Assign a 'Click' image in Gallery to see this state."),
                         NotificationIcon::Info);
                 }
             }),
         kit::makeToggleRow(innerW,
-            "Cambiar sobre texto",
-            "Usa la imagen 'Texto' sobre campos de escritura.",
+            tx("Cambiar sobre texto", "Change on text"),
+            tx("Usa la imagen 'Texto' sobre campos de escritura.",
+               "Uses the 'Text' image over text input fields."),
             cfg.textEnabled,
             [save](bool v) {
                 auto& c = CursorManager::get().config();
                 c.textEnabled = v; save();
                 if (v && c.textImage.empty()) {
-                    PaimonNotify::show("Asigna una imagen 'Texto' en la Galeria para ver este estado.",
+                    PaimonNotify::show(tx("Asigna una imagen 'Texto' en la Galeria para ver este estado.",
+                                          "Assign a 'Text' image in Gallery to see this state."),
                         NotificationIcon::Info);
                 }
             }),
         kit::makeToggleRow(innerW,
-            "Cambiar sobre botones bloqueados",
-            "Usa la imagen 'Bloqueado' sobre botones desactivados.",
+            tx("Cambiar sobre botones bloqueados", "Change on disabled buttons"),
+            tx("Usa la imagen 'Bloqueado' sobre botones desactivados.",
+               "Uses the 'Disabled' image over disabled buttons."),
             cfg.disabledEnabled,
             [save](bool v) {
                 auto& c = CursorManager::get().config();
                 c.disabledEnabled = v; save();
                 if (v && c.disabledImage.empty()) {
-                    PaimonNotify::show("Asigna una imagen 'Bloqueado' en la Galeria para ver este estado.",
+                    PaimonNotify::show(tx("Asigna una imagen 'Bloqueado' en la Galeria para ver este estado.",
+                                          "Assign a 'Disabled' image in Gallery to see this state."),
                         NotificationIcon::Info);
                 }
             }),
         kit::makeButtonRow(innerW,
-            "Transiciones de estado",
-            "Anima el cambio entre Normal, Boton, Click y los demas estados.",
-            "Configurar",
+            tx("Transiciones de estado", "State transitions"),
+            tx("Anima el cambio entre Normal, Boton, Click y los demas estados.",
+               "Animates switching between Normal, Button, Click, and other states."),
+            tx("Configurar", "Configure"),
             [this] {
                 for (auto* tab : m_tabs) {
                     if (tab->getTag() == 3) { onTabSwitch(tab); break; }
@@ -969,17 +1003,18 @@ void CursorConfigPopup::buildAdvancedTab() {
             }),
     });
 
-    auto* moveCard = kit::makeCard(scrollW, "Movimiento", {130, 240, 170}, {
+    auto* moveCard = kit::makeCard(scrollW, tx("Movimiento", "Movement"), {130, 240, 170}, {
         kit::makeToggleRow(innerW,
-            "Seguir con retraso",
-            "El cursor persigue al raton con un movimiento suave.",
+            tx("Seguir con retraso", "Follow with lag"),
+            tx("El cursor persigue al raton con un movimiento suave.",
+               "The cursor chases the mouse with smooth motion."),
             cfg.followDelayEnabled,
             [save](bool v) {
                 CursorManager::get().config().followDelayEnabled = v;
                 save();
             }),
         kit::makeSliderRow(innerW,
-            "Cantidad de retraso", "0 = instantaneo, 1 = muy lento.",
+            tx("Cantidad de retraso", "Lag amount"), tx("0 = instantaneo, 1 = muy lento.", "0 = instant, 1 = very slow."),
             cfg.followDelay, 0.0, 1.0,
             [](double v) { return fmt::format("{:.2f}", v); },
             [save](double v) {
@@ -989,7 +1024,8 @@ void CursorConfigPopup::buildAdvancedTab() {
     });
 
     auto* footer = kit::makeHint(scrollW,
-        "El cursor aparece en todas las pantallas y se oculta solo durante el gameplay.");
+        tx("El cursor aparece en todas las pantallas y se oculta solo durante el gameplay.",
+           "The cursor appears on all screens and hides automatically during gameplay."));
 
     m_advancedScroll = kit::makeScrollStack({scrollW, scrollH},
         {statesCard, moveCard, footer});
@@ -1049,7 +1085,7 @@ void CursorConfigPopup::buildTrailTab() {
         }
     }
 
-    auto* hint = CCLabelBMFont::create("Mueve el raton por aqui", "chatFont.fnt");
+    auto* hint = CCLabelBMFont::create(tx("Mueve el raton por aqui", "Move mouse here"), "chatFont.fnt");
     if (hint) {
         hint->setScale(0.38f);
         hint->setOpacity(110);
@@ -1092,18 +1128,18 @@ void CursorConfigPopup::rebuildTrailControls() {
 
     std::vector<std::string> presetNames;
     presetNames.reserve(static_cast<size_t>(fx::presetCount()) + 1);
-    presetNames.push_back("Personalizado");
+    presetNames.push_back(tx("Personalizado", "Custom"));
     for (int i = 0; i < fx::presetCount(); ++i) {
-        presetNames.push_back(fx::presetAt(i).name);
+        presetNames.push_back(fx::presetAt(i).displayName());
     }
     int presetIdx = (cfg.trailPreset >= 0 && cfg.trailPreset < fx::presetCount())
         ? cfg.trailPreset + 1 : 0;
 
     CCLabelBMFont* presetLabel = nullptr;
-    auto* presetCard = kit::makeCard(scrollW, "Estilos listos", {255, 200, 100}, {
+    auto* presetCard = kit::makeCard(scrollW, tx("Estilos listos", "Ready presets"), {255, 200, 100}, {
         kit::makeSelectRow(innerW,
             "Preset",
-            fmt::format("{} combinaciones ya armadas.", fx::presetCount()).c_str(),
+            fmt::format(fmt::runtime(tx("{} combinaciones ya armadas.", "{} ready-made combinations.")), fx::presetCount()).c_str(),
             presetNames, presetIdx,
             [this](int idx) {
                 auto& c = CursorManager::get().config();
@@ -1130,9 +1166,9 @@ void CursorConfigPopup::rebuildTrailControls() {
         modeNames.push_back(fx::colorModeName(static_cast<fx::TrailColorMode>(i)));
     }
 
-    auto* effectCard = kit::makeCard(scrollW, "Efecto", {150, 200, 255}, {
+    auto* effectCard = kit::makeCard(scrollW, tx("Efecto", "Effect"), {150, 200, 255}, {
         kit::makeSelectRow(innerW,
-            "Tipo de estela", fx::effectDesc(t.effect),
+            tx("Tipo de estela", "Trail type"), fx::effectDesc(t.effect),
             effectNames, static_cast<int>(t.effect),
             [this, touch](int idx) {
                 CursorManager::get().config().trail.effect =
@@ -1141,7 +1177,7 @@ void CursorConfigPopup::rebuildTrailControls() {
                 queueRebuildTrailControls();
             }),
         kit::makeSelectRow(innerW,
-            "Colores", fx::colorModeDesc(t.colorMode),
+            tx("Colores", "Colors"), fx::colorModeDesc(t.colorMode),
             modeNames, static_cast<int>(t.colorMode),
             [this, touch](int idx) {
                 CursorManager::get().config().trail.colorMode =
@@ -1154,8 +1190,8 @@ void CursorConfigPopup::rebuildTrailControls() {
     std::vector<CCNode*> colorRows;
     if (fx::colorModeUsesColor1(t.colorMode)) {
         colorRows.push_back(kit::makeColorRow(innerW,
-            t.colorMode == fx::TrailColorMode::Solid ? "Color" : "Color 1",
-            t.colorMode == fx::TrailColorMode::Speed ? "Con el cursor quieto." : nullptr,
+            t.colorMode == fx::TrailColorMode::Solid ? tx("Color", "Color") : tx("Color 1", "Color 1"),
+            t.colorMode == fx::TrailColorMode::Speed ? tx("Con el cursor quieto.", "When cursor is still.") : nullptr,
             t.color1,
             [touch](ccColor3B c) {
                 CursorManager::get().config().trail.color1 = c;
@@ -1164,8 +1200,8 @@ void CursorConfigPopup::rebuildTrailControls() {
     }
     if (fx::colorModeUsesColor2(t.colorMode)) {
         colorRows.push_back(kit::makeColorRow(innerW,
-            "Color 2",
-            t.colorMode == fx::TrailColorMode::Speed ? "A toda velocidad." : "Final del degradado.",
+            tx("Color 2", "Color 2"),
+            t.colorMode == fx::TrailColorMode::Speed ? tx("A toda velocidad.", "At full speed.") : tx("Final del degradado.", "End of gradient."),
             t.color2,
             [touch](ccColor3B c) {
                 CursorManager::get().config().trail.color2 = c;
@@ -1174,9 +1210,10 @@ void CursorConfigPopup::rebuildTrailControls() {
     }
     if (colorRows.empty()) {
         colorRows.push_back(kit::makeHint(innerW,
-            "Este modo genera los colores solo, no hace falta elegirlos."));
+            tx("Este modo genera los colores solo, no hace falta elegirlos.",
+               "This mode generates colors automatically, no need to pick them.")));
         colorRows.push_back(kit::makeSliderRow(innerW,
-            "Velocidad del arcoiris", "Que tan rapido cambia el tono.",
+            tx("Velocidad del arcoiris", "Rainbow speed"), tx("Que tan rapido cambia el tono.", "How fast the hue shifts."),
             t.hueSpeed, fx::kHueSpeedMin, fx::kHueSpeedMax,
             [](double v) { return fmt::format("x{:.1f}", v); },
             [touch](double v) {
@@ -1184,11 +1221,11 @@ void CursorConfigPopup::rebuildTrailControls() {
                 touch();
             }));
     }
-    auto* colorCard = kit::makeCard(scrollW, "Color", {255, 150, 200}, colorRows);
+    auto* colorCard = kit::makeCard(scrollW, tx("Color", "Color"), {255, 150, 200}, colorRows);
 
-    auto* tuneCard = kit::makeCard(scrollW, "Ajuste fino", {130, 240, 170}, {
+    auto* tuneCard = kit::makeCard(scrollW, tx("Ajuste fino", "Fine tuning"), {130, 240, 170}, {
         kit::makeSliderRow(innerW,
-            "Duracion", "Cuanto tarda en desaparecer.",
+            tx("Duracion", "Duration"), tx("Cuanto tarda en desaparecer.", "How long it takes to fade."),
             t.life, fx::kLifeMin, fx::kLifeMax,
             [](double v) { return fmt::format("{:.2f}s", v); },
             [touch](double v) {
@@ -1196,7 +1233,7 @@ void CursorConfigPopup::rebuildTrailControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Tamaño", "Grosor de la cinta o de las particulas.",
+            tx("Tamaño", "Size"), tx("Grosor de la cinta o de las particulas.", "Thickness of the ribbon or particles."),
             t.size, fx::kSizeMin, fx::kSizeMax,
             [](double v) { return fmt::format("{:.1f}", v); },
             [touch](double v) {
@@ -1204,7 +1241,7 @@ void CursorConfigPopup::rebuildTrailControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Cantidad", "Mas particulas (o mas puntos y satelites).",
+            tx("Cantidad", "Amount"), tx("Mas particulas (o mas puntos y satelites).", "More particles (or more dots and satellites)."),
             t.density, fx::kDensityMin, fx::kDensityMax,
             [](double v) { return fmt::format("x{:.1f}", v); },
             [touch](double v) {
@@ -1212,7 +1249,7 @@ void CursorConfigPopup::rebuildTrailControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Opacidad", "100% = solido, menos = transparente.",
+            tx("Opacidad", "Opacity"), tx("100% = solido, menos = transparente.", "100% = solid, lower = transparent."),
             static_cast<double>(t.opacity), 0.0, 255.0,
             [](double v) { return fmt::format("{}%", static_cast<int>(v / 255.0 * 100.0)); },
             [touch](double v) {
@@ -1221,7 +1258,7 @@ void CursorConfigPopup::rebuildTrailControls() {
                 touch();
             }),
         kit::makeToggleRow(innerW,
-            "Brillo", "Mezcla aditiva: los cruces brillan mas.",
+            tx("Brillo", "Glow"), tx("Mezcla aditiva: los cruces brillan mas.", "Additive blending: overlaps glow brighter."),
             t.glow,
             [touch](bool v) {
                 CursorManager::get().config().trail.glow = v;
@@ -1230,7 +1267,8 @@ void CursorConfigPopup::rebuildTrailControls() {
     });
 
     auto* footer = kit::makeHint(scrollW,
-        "La estela se dibuja encima de todo y se apaga sola durante el gameplay.");
+        tx("La estela se dibuja encima de todo y se apaga sola durante el gameplay.",
+           "The trail draws above everything and turns off during gameplay."));
 
     m_trailScroll = kit::makeScrollStack({scrollW, scrollH},
         {presetCard, effectCard, colorCard, tuneCard, footer});
@@ -1335,7 +1373,9 @@ void CursorConfigPopup::buildTransitionTab() {
         refreshTransitionPreviewSprites();
     }
 
-    m_transitionStateLabel = CCLabelBMFont::create("Normal  >  Mover", "chatFont.fnt");
+    m_transitionStateLabel = CCLabelBMFont::create(
+        fmt::format("{}  >  {}", slotDisplayName(kSlotStates[0]), slotDisplayName(kSlotStates[1])).c_str(),
+        "chatFont.fnt");
     if (m_transitionStateLabel) {
         m_transitionStateLabel->setScale(0.48f);
         m_transitionStateLabel->setOpacity(190);
@@ -1344,7 +1384,7 @@ void CursorConfigPopup::buildTransitionTab() {
         m_transitionTab->addChild(m_transitionStateLabel, 2);
     }
 
-    auto* hint = CCLabelBMFont::create("Vista previa automatica", "chatFont.fnt");
+    auto* hint = CCLabelBMFont::create(tx("Vista previa automatica", "Auto preview"), "chatFont.fnt");
     if (hint) {
         hint->setScale(0.38f);
         hint->setOpacity(110);
@@ -1387,8 +1427,9 @@ void CursorConfigPopup::rebuildTransitionControls() {
     };
 
     auto* enabled = kit::makeHeroToggle(scrollW,
-        "Transiciones de estado",
-        "Anima el cambio entre las imagenes Normal, Boton, Click, Texto y las demas.",
+        tx("Transiciones de estado", "State transitions"),
+        tx("Anima el cambio entre las imagenes Normal, Boton, Click, Texto y las demas.",
+           "Animates switching between Normal, Button, Click, Text, and other images."),
         cfg.transitionEnabled,
         [this](bool value) {
             paimon::modules::setEnabled("paimbnails.cursortransition.global", value);
@@ -1397,19 +1438,19 @@ void CursorConfigPopup::rebuildTransitionControls() {
 
     std::vector<std::string> presetNames;
     presetNames.reserve(static_cast<size_t>(fx::transitionPresetCount()) + 1);
-    presetNames.push_back("Personalizado");
+    presetNames.push_back(tx("Personalizado", "Custom"));
     for (int i = 0; i < fx::transitionPresetCount(); ++i) {
-        presetNames.push_back(fx::transitionPresetAt(i).name);
+        presetNames.push_back(fx::transitionPresetAt(i).displayName());
     }
     int presetIndex = cfg.transitionPreset >= 0 &&
         cfg.transitionPreset < fx::transitionPresetCount()
         ? cfg.transitionPreset + 1 : 0;
 
     CCLabelBMFont* presetLabel = nullptr;
-    auto* presetCard = kit::makeCard(scrollW, "Estilos listos", {255, 200, 100}, {
+    auto* presetCard = kit::makeCard(scrollW, tx("Estilos listos", "Ready presets"), {255, 200, 100}, {
         kit::makeSelectRow(innerW,
             "Preset",
-            fmt::format("{} estilos preparados.", fx::transitionPresetCount()).c_str(),
+            fmt::format(fmt::runtime(tx("{} estilos preparados.", "{} ready-made styles.")), fx::transitionPresetCount()).c_str(),
             presetNames, presetIndex,
             [this](int index) {
                 auto& c = CursorManager::get().config();
@@ -1435,9 +1476,9 @@ void CursorConfigPopup::rebuildTransitionControls() {
         easingNames.push_back(fx::transitionEasingName(static_cast<fx::TransitionEasing>(i)));
     }
 
-    auto* effectCard = kit::makeCard(scrollW, "Movimiento", {150, 200, 255}, {
+    auto* effectCard = kit::makeCard(scrollW, tx("Movimiento", "Motion"), {150, 200, 255}, {
         kit::makeSelectRow(innerW,
-            "Tipo de transicion", fx::transitionEffectDesc(transition.effect),
+            tx("Tipo de transicion", "Transition type"), fx::transitionEffectDesc(transition.effect),
             effectNames, static_cast<int>(transition.effect),
             [this, touch](int index) {
                 CursorManager::get().config().transition.effect =
@@ -1446,7 +1487,7 @@ void CursorConfigPopup::rebuildTransitionControls() {
                 queueRebuildTransitionControls();
             }),
         kit::makeSelectRow(innerW,
-            "Curva", fx::transitionEasingDesc(transition.easing),
+            tx("Curva", "Easing"), fx::transitionEasingDesc(transition.easing),
             easingNames, static_cast<int>(transition.easing),
             [this, touch](int index) {
                 CursorManager::get().config().transition.easing =
@@ -1456,9 +1497,9 @@ void CursorConfigPopup::rebuildTransitionControls() {
             }),
     });
 
-    auto* tuneCard = kit::makeCard(scrollW, "Ajuste fino", {130, 240, 170}, {
+    auto* tuneCard = kit::makeCard(scrollW, tx("Ajuste fino", "Fine tuning"), {130, 240, 170}, {
         kit::makeSliderRow(innerW,
-            "Duracion", "Cuanto tarda en completarse cada cambio.",
+            tx("Duracion", "Duration"), tx("Cuanto tarda en completarse cada cambio.", "How long each switch takes to complete."),
             transition.duration, fx::kTransitionDurationMin, fx::kTransitionDurationMax,
             [](double value) { return fmt::format("{:.2f}s", value); },
             [touch](double value) {
@@ -1466,7 +1507,7 @@ void CursorConfigPopup::rebuildTransitionControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Intensidad", "Distancia, giro y deformacion del efecto.",
+            tx("Intensidad", "Intensity"), tx("Distancia, giro y deformacion del efecto.", "Distance, spin, and stretch of the effect."),
             transition.intensity, fx::kTransitionIntensityMin, fx::kTransitionIntensityMax,
             [](double value) { return fmt::format("x{:.2f}", value); },
             [touch](double value) {
@@ -1474,12 +1515,13 @@ void CursorConfigPopup::rebuildTransitionControls() {
                 touch();
             }),
         kit::makeButtonRow(innerW,
-            "Repetir vista previa", "Vuelve a reproducir el cambio actual.", "Probar",
+            tx("Repetir vista previa", "Replay preview"), tx("Vuelve a reproducir el cambio actual.", "Replays the current transition."), tx("Probar", "Test"),
             [this] { replayTransitionPreview(); }),
     });
 
     auto* footer = kit::makeHint(scrollW,
-        "La vista previa recorre todos los estados. Si alguno no tiene imagen, usa Normal igual que el cursor real.");
+        tx("La vista previa recorre todos los estados. Si alguno no tiene imagen, usa Normal igual que el cursor real.",
+           "Preview cycles through all states. Any state without an image uses Normal, just like the real cursor."));
 
     m_transitionScroll = kit::makeScrollStack(
         {scrollW, scrollH}, {enabled, presetCard, effectCard, tuneCard, footer});
@@ -1591,10 +1633,10 @@ void CursorConfigPopup::updateTransitionPresetLabel() {
     auto const& cfg = CursorManager::get().config();
     if (cfg.transitionPreset < 0 ||
         cfg.transitionPreset >= paimon::cursorfx::transitionPresetCount()) {
-        m_transitionPresetLabel->setString("Personalizado");
+        m_transitionPresetLabel->setString(tx("Personalizado", "Custom"));
     } else {
         m_transitionPresetLabel->setString(
-            paimon::cursorfx::transitionPresetAt(cfg.transitionPreset).name);
+            paimon::cursorfx::transitionPresetAt(cfg.transitionPreset).displayName());
     }
 }
 
@@ -1650,7 +1692,7 @@ void CursorConfigPopup::buildClickTab() {
         }
     }
 
-    m_clickHintLabel = CCLabelBMFont::create("Haz click aqui dentro para probar", "chatFont.fnt");
+    m_clickHintLabel = CCLabelBMFont::create(tx("Haz click aqui dentro para probar", "Click inside here to test"), "chatFont.fnt");
     if (m_clickHintLabel) {
         m_clickHintLabel->setScale(0.38f);
         m_clickHintLabel->setOpacity(110);
@@ -1718,8 +1760,9 @@ void CursorConfigPopup::rebuildClickControls() {
     }
 
     auto* enabled = kit::makeHeroToggle(scrollW,
-        "Efectos de click",
-        "Estallidos, efectos al mantener apretado, reaccion del cursor y sonido.",
+        tx("Efectos de click", "Click effects"),
+        tx("Estallidos, efectos al mantener apretado, reaccion del cursor y sonido.",
+           "Bursts, hold effects, cursor reaction, and sound."),
         cfg.clickFxEnabled,
         [this](bool value) {
             paimon::modules::setEnabled("paimbnails.cursorclick.global", value);
@@ -1728,18 +1771,18 @@ void CursorConfigPopup::rebuildClickControls() {
 
     std::vector<std::string> presetNames;
     presetNames.reserve(static_cast<size_t>(fx::clickPresetCount()) + 1);
-    presetNames.push_back("Personalizado");
+    presetNames.push_back(tx("Personalizado", "Custom"));
     for (int i = 0; i < fx::clickPresetCount(); ++i) {
-        presetNames.push_back(fx::clickPresetAt(i).name);
+        presetNames.push_back(fx::clickPresetAt(i).displayName());
     }
     int presetIndex = cfg.clickPreset >= 0 && cfg.clickPreset < fx::clickPresetCount()
         ? cfg.clickPreset + 1 : 0;
 
     CCLabelBMFont* presetLabel = nullptr;
-    auto* presetCard = kit::makeCard(scrollW, "Estilos listos", {255, 200, 100}, {
+    auto* presetCard = kit::makeCard(scrollW, tx("Estilos listos", "Ready presets"), {255, 200, 100}, {
         kit::makeSelectRow(innerW,
             "Preset",
-            fmt::format("{} combinaciones ya armadas.", fx::clickPresetCount()).c_str(),
+            fmt::format(fmt::runtime(tx("{} combinaciones ya armadas.", "{} ready-made combinations.")), fx::clickPresetCount()).c_str(),
             presetNames, presetIndex,
             [this](int index) {
                 auto& conf = CursorManager::get().config();
@@ -1751,14 +1794,14 @@ void CursorConfigPopup::rebuildClickControls() {
             },
             &presetLabel),
         kit::makeButtonRow(innerW,
-            "Probar", "Lanza el efecto en la vista previa de arriba.", "Probar",
+            tx("Probar", "Test"), tx("Lanza el efecto en la vista previa de arriba.", "Triggers the effect in the preview above."), tx("Probar", "Test"),
             [this] { triggerPreviewClick(); }),
     });
     m_clickPresetLabel = presetLabel;
 
-    auto* burstCard = kit::makeCard(scrollW, "Al hacer click", {150, 200, 255}, {
+    auto* burstCard = kit::makeCard(scrollW, tx("Al hacer click", "On click"), {150, 200, 255}, {
         kit::makeSelectRow(innerW,
-            "Estallido", fx::clickBurstDesc(c.press),
+            tx("Estallido", "Burst"), fx::clickBurstDesc(c.press),
             burstNames, static_cast<int>(c.press),
             [this, touch](int index) {
                 CursorManager::get().config().click.press =
@@ -1770,7 +1813,7 @@ void CursorConfigPopup::rebuildClickControls() {
             nullptr,
             [this] { openBurstTuning(false); }),
         kit::makeSelectRow(innerW,
-            "Al soltar", fx::clickBurstDesc(c.release),
+            tx("Al soltar", "On release"), fx::clickBurstDesc(c.release),
             burstNames, static_cast<int>(c.release),
             [this, touch](int index) {
                 CursorManager::get().config().click.release =
@@ -1783,9 +1826,9 @@ void CursorConfigPopup::rebuildClickControls() {
             [this] { openBurstTuning(true); }),
     });
 
-    auto* holdCard = kit::makeCard(scrollW, "Mientras mantienes", {180, 150, 255}, {
+    auto* holdCard = kit::makeCard(scrollW, tx("Mientras mantienes", "While holding"), {180, 150, 255}, {
         kit::makeSelectRow(innerW,
-            "Efecto", fx::clickHoldDesc(c.hold),
+            tx("Efecto", "Effect"), fx::clickHoldDesc(c.hold),
             holdNames, static_cast<int>(c.hold),
             [this, touch](int index) {
                 CursorManager::get().config().click.hold =
@@ -1798,9 +1841,9 @@ void CursorConfigPopup::rebuildClickControls() {
             [this] { openHoldTuning(); }),
     });
 
-    auto* animCard = kit::makeCard(scrollW, "Reaccion del cursor", {255, 170, 120}, {
+    auto* animCard = kit::makeCard(scrollW, tx("Reaccion del cursor", "Cursor reaction"), {255, 170, 120}, {
         kit::makeSelectRow(innerW,
-            "Movimiento", fx::clickAnimDesc(c.anim),
+            tx("Movimiento", "Animation"), fx::clickAnimDesc(c.anim),
             animNames, static_cast<int>(c.anim),
             [this, touch](int index) {
                 CursorManager::get().config().click.anim =
@@ -1810,7 +1853,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 queueRebuildClickControls();
             }),
         kit::makeSliderRow(innerW,
-            "Intensidad", "Cuanto se deforma el cursor.",
+            tx("Intensidad", "Strength"), tx("Cuanto se deforma el cursor.", "How much the cursor deforms."),
             c.animStrength, fx::kClickAnimMin, fx::kClickAnimMax,
             [](double value) { return fmt::format("x{:.2f}", value); },
             [touch](double value) {
@@ -1818,7 +1861,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Duracion", "Cuanto tarda en llegar a la pose y en volver.",
+            tx("Duracion", "Duration"), tx("Cuanto tarda en llegar a la pose y en volver.", "How long it takes to reach the pose and return."),
             c.animDuration, fx::kClickAnimDurMin, fx::kClickAnimDurMax,
             [](double value) { return fmt::format("{:.2f}s", value); },
             [touch](double value) {
@@ -1827,9 +1870,9 @@ void CursorConfigPopup::rebuildClickControls() {
             }),
     });
 
-    auto* soundCard = kit::makeCard(scrollW, "Sonido", {130, 240, 200}, {
+    auto* soundCard = kit::makeCard(scrollW, tx("Sonido", "Sound"), {130, 240, 200}, {
         kit::makeSelectRow(innerW,
-            "Al apretar", "Se reproduce en el momento del click.",
+            tx("Al apretar", "On press"), tx("Se reproduce en el momento del click.", "Plays when you press."),
             soundNames, static_cast<int>(c.pressSound),
             [touch](int index) {
                 auto& conf = CursorManager::get().config();
@@ -1839,7 +1882,7 @@ void CursorConfigPopup::rebuildClickControls() {
                                    conf.click.pitch, conf.click.randomPitch);
             }),
         kit::makeSelectRow(innerW,
-            "Al soltar", "Se reproduce al levantar el boton.",
+            tx("Al soltar", "On release"), tx("Se reproduce al levantar el boton.", "Plays when you release."),
             soundNames, static_cast<int>(c.releaseSound),
             [touch](int index) {
                 auto& conf = CursorManager::get().config();
@@ -1849,7 +1892,7 @@ void CursorConfigPopup::rebuildClickControls() {
                                    conf.click.pitch, conf.click.randomPitch);
             }),
         kit::makeSliderRow(innerW,
-            "Volumen", "0% deja el sonido en silencio.",
+            tx("Volumen", "Volume"), tx("0% deja el sonido en silencio.", "0% mutes the sound."),
             static_cast<double>(c.volume), 0.0, 1.0,
             [](double value) { return fmt::format("{}%", static_cast<int>(value * 100.0)); },
             [touch](double value) {
@@ -1857,7 +1900,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Tono", "Mas alto suena agudo, mas bajo suena grave.",
+            tx("Tono", "Pitch"), tx("Mas alto suena agudo, mas bajo suena grave.", "Higher sounds sharper, lower sounds deeper."),
             c.pitch, fx::kClickPitchMin, fx::kClickPitchMax,
             [](double value) { return fmt::format("x{:.2f}", value); },
             [touch](double value) {
@@ -1865,7 +1908,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeToggleRow(innerW,
-            "Tono al azar", "Varia un poco en cada click para que no canse.",
+            tx("Tono al azar", "Random pitch"), tx("Varia un poco en cada click para que no canse.", "Varies slightly per click so it stays fresh."),
             c.randomPitch,
             [touch](bool value) {
                 CursorManager::get().config().click.randomPitch = value;
@@ -1875,7 +1918,7 @@ void CursorConfigPopup::rebuildClickControls() {
 
     std::vector<CCNode*> colorRows;
     colorRows.push_back(kit::makeSelectRow(innerW,
-        "Modo", fx::colorModeDesc(c.colorMode),
+        tx("Modo", "Mode"), fx::colorModeDesc(c.colorMode),
         modeNames, static_cast<int>(c.colorMode),
         [this, touch](int index) {
             CursorManager::get().config().click.colorMode =
@@ -1885,8 +1928,8 @@ void CursorConfigPopup::rebuildClickControls() {
         }));
     if (fx::colorModeUsesColor1(c.colorMode)) {
         colorRows.push_back(kit::makeColorRow(innerW,
-            c.colorMode == fx::TrailColorMode::Solid ? "Color" : "Color 1",
-            c.colorMode == fx::TrailColorMode::Speed ? "Apenas apretas." : nullptr,
+            c.colorMode == fx::TrailColorMode::Solid ? tx("Color", "Color") : tx("Color 1", "Color 1"),
+            c.colorMode == fx::TrailColorMode::Speed ? tx("Apenas apretas.", "Right as you press.") : nullptr,
             c.color1,
             [touch](ccColor3B value) {
                 CursorManager::get().config().click.color1 = value;
@@ -1895,9 +1938,9 @@ void CursorConfigPopup::rebuildClickControls() {
     }
     if (fx::colorModeUsesColor2(c.colorMode)) {
         colorRows.push_back(kit::makeColorRow(innerW,
-            "Color 2",
+            tx("Color 2", "Color 2"),
             c.colorMode == fx::TrailColorMode::Speed
-                ? "Tras un rato manteniendo." : "Final del degradado.",
+                ? tx("Tras un rato manteniendo.", "After holding for a moment.") : tx("Final del degradado.", "End of gradient."),
             c.color2,
             [touch](ccColor3B value) {
                 CursorManager::get().config().click.color2 = value;
@@ -1907,7 +1950,7 @@ void CursorConfigPopup::rebuildClickControls() {
     if (c.colorMode == fx::TrailColorMode::RainbowCycle ||
         c.colorMode == fx::TrailColorMode::RainbowTrail) {
         colorRows.push_back(kit::makeSliderRow(innerW,
-            "Velocidad del arcoiris", "Que tan rapido cambia el tono.",
+            tx("Velocidad del arcoiris", "Rainbow speed"), tx("Que tan rapido cambia el tono.", "How fast the hue shifts."),
             c.hueSpeed, fx::kHueSpeedMin, fx::kHueSpeedMax,
             [](double value) { return fmt::format("x{:.1f}", value); },
             [touch](double value) {
@@ -1915,11 +1958,11 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }));
     }
-    auto* colorCard = kit::makeCard(scrollW, "Color", {255, 150, 200}, colorRows);
+    auto* colorCard = kit::makeCard(scrollW, tx("Color", "Color"), {255, 150, 200}, colorRows);
 
-    auto* tuneCard = kit::makeCard(scrollW, "Ajuste fino", {130, 240, 170}, {
+    auto* tuneCard = kit::makeCard(scrollW, tx("Ajuste fino", "Fine tuning"), {130, 240, 170}, {
         kit::makeSliderRow(innerW,
-            "Tamaño", "Escala de las particulas, ondas y rayos.",
+            tx("Tamaño", "Size"), tx("Escala de las particulas, ondas y rayos.", "Scale of particles, rings, and bolts."),
             c.size, fx::kClickSizeMin, fx::kClickSizeMax,
             [](double value) { return fmt::format("x{:.2f}", value); },
             [touch](double value) {
@@ -1927,7 +1970,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Cantidad", "Cuantas cosas salen en cada click.",
+            tx("Cantidad", "Amount"), tx("Cuantas cosas salen en cada click.", "How many elements spawn per click."),
             c.amount, fx::kClickAmountMin, fx::kClickAmountMax,
             [](double value) { return fmt::format("x{:.2f}", value); },
             [touch](double value) {
@@ -1935,7 +1978,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Duracion", "Cuanto tarda el estallido en apagarse.",
+            tx("Duracion", "Duration"), tx("Cuanto tarda el estallido en apagarse.", "How long the burst takes to fade."),
             c.life, fx::kClickLifeMin, fx::kClickLifeMax,
             [](double value) { return fmt::format("{:.2f}s", value); },
             [touch](double value) {
@@ -1943,7 +1986,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Fuerza", "Que tan lejos llega todo al salir.",
+            tx("Fuerza", "Spread"), tx("Que tan lejos llega todo al salir.", "How far everything spreads out."),
             c.spread, fx::kClickSpreadMin, fx::kClickSpreadMax,
             [](double value) { return fmt::format("x{:.2f}", value); },
             [touch](double value) {
@@ -1951,7 +1994,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeSliderRow(innerW,
-            "Opacidad", "100% = solido, menos = transparente.",
+            tx("Opacidad", "Opacity"), tx("100% = solido, menos = transparente.", "100% = solid, lower = transparent."),
             static_cast<double>(c.opacity), 0.0, 255.0,
             [](double value) { return fmt::format("{}%", static_cast<int>(value / 255.0 * 100.0)); },
             [touch](double value) {
@@ -1960,7 +2003,7 @@ void CursorConfigPopup::rebuildClickControls() {
                 touch();
             }),
         kit::makeToggleRow(innerW,
-            "Brillo", "Mezcla aditiva: los cruces brillan mas.",
+            tx("Brillo", "Glow"), tx("Mezcla aditiva: los cruces brillan mas.", "Additive blending: overlaps glow brighter."),
             c.glow,
             [touch](bool value) {
                 CursorManager::get().config().click.glow = value;
@@ -1970,7 +2013,7 @@ void CursorConfigPopup::rebuildClickControls() {
 
     auto* extrasCard = kit::makeCard(scrollW, "Extras", {200, 200, 210}, {
         kit::makeToggleRow(innerW,
-            "Boton derecho", "El click derecho tambien dispara los efectos.",
+            tx("Boton derecho", "Right click"), tx("El click derecho tambien dispara los efectos.", "Right click also triggers effects."),
             c.rightClick,
             [touch](bool value) {
                 CursorManager::get().config().click.rightClick = value;
@@ -1979,9 +2022,12 @@ void CursorConfigPopup::rebuildClickControls() {
     });
 
     auto* footer = kit::makeHint(scrollW,
-        "Funcionan aunque el cursor personalizado este apagado, y en telefono salen donde tocas. "
-        "Se dibujan encima de todo y se apagan solos durante el gameplay. "
-        "El engranaje de cada efecto guarda su propio tamaño y velocidad.");
+        tx("Funcionan aunque el cursor personalizado este apagado, y en telefono salen donde tocas. "
+           "Se dibujan encima de todo y se apagan solos durante el gameplay. "
+           "El engranaje de cada efecto guarda su propio tamaño y velocidad.",
+           "Works even with the custom cursor off, and on mobile spawns where you tap. "
+           "Draws above everything and turns off during gameplay. "
+           "Each effect's gear saves its own size and speed."));
 
     m_clickScroll = kit::makeScrollStack({scrollW, scrollH},
         {enabled, presetCard, burstCard, holdCard, animCard, soundCard, colorCard,
@@ -2023,10 +2069,10 @@ void CursorConfigPopup::updateClickPresetLabel() {
     auto const& cfg = CursorManager::get().config();
     if (cfg.clickPreset < 0 ||
         cfg.clickPreset >= paimon::cursorfx::clickPresetCount()) {
-        m_clickPresetLabel->setString("Personalizado");
+        m_clickPresetLabel->setString(tx("Personalizado", "Custom"));
     } else {
         m_clickPresetLabel->setString(
-            paimon::cursorfx::clickPresetAt(cfg.clickPreset).name);
+            paimon::cursorfx::clickPresetAt(cfg.clickPreset).displayName());
     }
 }
 
@@ -2035,7 +2081,7 @@ void CursorConfigPopup::openBurstTuning(bool release) {
     auto& click = CursorManager::get().config().click;
     auto effect = release ? click.release : click.press;
     if (effect == fx::ClickBurst::None) {
-        PaimonNotify::show("Elige un efecto antes de ajustarlo.", NotificationIcon::Info);
+        PaimonNotify::show(tx("Elige un efecto antes de ajustarlo.", "Choose an effect before tuning it."), NotificationIcon::Info);
         return;
     }
 
@@ -2058,7 +2104,7 @@ void CursorConfigPopup::openHoldTuning() {
     namespace fx = paimon::cursorfx;
     auto& click = CursorManager::get().config().click;
     if (click.hold == fx::ClickHold::None) {
-        PaimonNotify::show("Elige un efecto antes de ajustarlo.", NotificationIcon::Info);
+        PaimonNotify::show(tx("Elige un efecto antes de ajustarlo.", "Choose an effect before tuning it."), NotificationIcon::Info);
         return;
     }
 
@@ -2154,8 +2200,8 @@ void CursorConfigPopup::updateClickPreview(float dt) {
 
     if (m_clickHintLabel) {
         m_clickHintLabel->setString(CursorManager::get().config().clickFxEnabled
-            ? "Haz click aqui dentro para probar"
-            : "Enciende los efectos para verlos en el juego");
+            ? tx("Haz click aqui dentro para probar", "Click inside here to test")
+            : tx("Enciende los efectos para verlos en el juego", "Turn on click effects to see them in-game"));
     }
 }
 
@@ -2196,8 +2242,8 @@ void CursorConfigPopup::updatePresetLabel() {
     if (!m_presetLabel) return;
     auto& cfg = CursorManager::get().config();
     if (cfg.trailPreset < 0 || cfg.trailPreset >= paimon::cursorfx::presetCount()) {
-        m_presetLabel->setString("Personalizado");
+        m_presetLabel->setString(tx("Personalizado", "Custom"));
     } else {
-        m_presetLabel->setString(paimon::cursorfx::presetAt(cfg.trailPreset).name);
+        m_presetLabel->setString(paimon::cursorfx::presetAt(cfg.trailPreset).displayName());
     }
 }

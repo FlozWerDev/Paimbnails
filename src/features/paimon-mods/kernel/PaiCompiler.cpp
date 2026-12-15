@@ -24,7 +24,6 @@ public:
 
         m_prog.manifest = m_doc.manifest;
         m_prog.settings = m_doc.settings;
-        m_prog.astFingerprint = computeAstFingerprint(m_doc);
 
         for (auto const& hat : m_doc.scripts) {
             auto const* def = findBlockDef(hat.kind);

@@ -7,11 +7,11 @@
 #include "../ui/LiveWallpaperNode.hpp"
 #include "../ui/SceneWallpaperNode.hpp"
 #include "../../thumbnails/services/LocalThumbs.hpp"
+#include "../../thumbnails/services/ThumbnailLoader.hpp"
 #include "../../../utils/AnimatedGIFSprite.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
 #include "../../../utils/PaimonShaderSprite.hpp"
-#include "../../../managers/ThumbnailAPI.hpp"
 #include "../../../video/VideoPlayer.hpp"
 #include "../../../video/VideoDiskCache.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
@@ -997,61 +997,122 @@ void LayerBackgroundManager::migrateFromLegacy() {
 void LayerBackgroundManager::migrateExternalAssetsToManagedStorage() {
     if (Mod::get()->getSavedValue<bool>("layerbg-assets-migrated-v1", false)) return;
 
-    bool changed = false;
-
-    auto migrateBgConfig = [&](std::string const& key, std::string const& bucket, paimon::assets::Kind kind) {
-        auto cfg = getConfig(key);
-        if ((cfg.type != "custom" && cfg.type != "video") || cfg.customPath.empty()) {
-            return;
-        }
-
-        auto imported = paimon::assets::importStoredPath(cfg.customPath, bucket, kind);
-        if (imported.success && imported.changed && !imported.path.empty()) {
-            cfg.customPath = paimon::assets::normalizePathString(imported.path);
-            saveConfig(key, cfg);
-            changed = true;
-        }
+    enum class Target { Layer, LegacyMenu, Profile };
+    struct Pending {
+        Target target = Target::Layer;
+        std::string key;
+        std::string oldPath;
+        std::string bucket;
+        paimon::assets::Kind kind = paimon::assets::Kind::Media;
     };
 
-    migrateBgConfig("menu", "background_menu", paimon::assets::Kind::Media);
+    static std::atomic<bool> s_started{false};
+    if (s_started.exchange(true, std::memory_order_acq_rel)) return;
+
+    std::vector<Pending> pending;
+    auto collect = [&](std::string const& key, std::string const& bucket, paimon::assets::Kind kind) {
+        auto cfg = getConfig(key);
+        if ((cfg.type != "custom" && cfg.type != "video") || cfg.customPath.empty()) return;
+        pending.push_back({Target::Layer, key, cfg.customPath, bucket, kind});
+    };
+
+    collect("menu", "background_menu", paimon::assets::Kind::Media);
     for (auto const& [key, _] : LAYER_OPTIONS) {
-        migrateBgConfig(key, "background_" + key, paimon::assets::Kind::Media);
+        collect(key, "background_" + key, paimon::assets::Kind::Media);
     }
 
     std::string legacyMenuPath = Mod::get()->getSavedValue<std::string>("bg-custom-path", "");
     std::string legacyMenuType = Mod::get()->getSavedValue<std::string>("bg-type", "default");
     if (!legacyMenuPath.empty() && (legacyMenuType == "custom" || legacyMenuType == "video")) {
-        auto imported = paimon::assets::importStoredPath(
-            legacyMenuPath,
-            "background_menu",
+        pending.push_back({
+            Target::LegacyMenu, "", legacyMenuPath, "background_menu",
             legacyMenuType == "video" ? paimon::assets::Kind::Video : paimon::assets::Kind::Image
-        );
-        if (imported.success && imported.changed && !imported.path.empty()) {
-            Mod::get()->setSavedValue("bg-custom-path", paimon::assets::normalizePathString(imported.path));
-            changed = true;
-        }
+        });
     }
 
     std::string profileType = Mod::get()->getSavedValue<std::string>("profile-bg-type", "none");
     std::string profilePath = Mod::get()->getSavedValue<std::string>("profile-bg-path", "");
     if (profileType == "custom" && !profilePath.empty()) {
-        auto imported = paimon::assets::importStoredPath(profilePath, "profile_picture", paimon::assets::Kind::Image);
-        if (imported.success && imported.changed && !imported.path.empty()) {
-            auto normalized = paimon::assets::normalizePathString(imported.path);
-            Mod::get()->setSavedValue("profile-bg-path", normalized);
-            auto profileCfg = getConfig("profile");
-            if (profileCfg.type == "custom" && profileCfg.customPath == profilePath) {
-                profileCfg.customPath = normalized;
-                saveConfig("profile", profileCfg);
-            }
-            changed = true;
-        }
+        pending.push_back({
+            Target::Profile, "profile", profilePath, "profile_picture", paimon::assets::Kind::Image
+        });
     }
 
-    Mod::get()->setSavedValue("layerbg-assets-migrated-v1", true);
-    paimon::requestDeferredModSave();
-    if (changed) {
-        log::info("[LayerBackgroundManager] Migrated external local assets to managed storage");
+    if (pending.empty()) {
+        Mod::get()->setSavedValue("layerbg-assets-migrated-v1", true);
+        paimon::requestDeferredModSave();
+        return;
+    }
+
+    struct Finished {
+        Pending item;
+        std::string newPath;
+    };
+
+    bool const spawned = paimon::ThreadTracker::get().spawn([
+        this, pending = std::move(pending)
+    ]() mutable {
+        geode::utils::thread::setName("PaimonAssetMigration");
+        std::vector<Finished> finished;
+        std::unordered_map<std::string, std::string> importedBySource;
+        for (auto& item : pending) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto const sourceKey = item.bucket + "|" + item.oldPath;
+            auto cached = importedBySource.find(sourceKey);
+            if (cached != importedBySource.end()) {
+                finished.push_back({std::move(item), cached->second});
+                continue;
+            }
+            auto imported = paimon::assets::importStoredPath(item.oldPath, item.bucket, item.kind);
+            if (imported.success && imported.changed && !imported.path.empty()) {
+                auto normalized = paimon::assets::normalizePathString(imported.path);
+                importedBySource[sourceKey] = normalized;
+                finished.push_back({std::move(item), std::move(normalized)});
+            }
+        }
+
+        geode::Loader::get()->queueInMainThread([this, finished = std::move(finished)]() mutable {
+            if (paimon::isRuntimeShuttingDown()) return;
+
+            bool changed = false;
+            for (auto& done : finished) {
+                auto const& item = done.item;
+                if (item.target == Target::Layer) {
+                    auto cfg = getConfig(item.key);
+                    if ((cfg.type == "custom" || cfg.type == "video") &&
+                        cfg.customPath == item.oldPath) {
+                        cfg.customPath = done.newPath;
+                        saveConfig(item.key, cfg);
+                        changed = true;
+                    }
+                } else if (item.target == Target::LegacyMenu) {
+                    if (Mod::get()->getSavedValue<std::string>("bg-custom-path", "") == item.oldPath) {
+                        Mod::get()->setSavedValue("bg-custom-path", done.newPath);
+                        changed = true;
+                    }
+                } else {
+                    if (Mod::get()->getSavedValue<std::string>("profile-bg-path", "") == item.oldPath) {
+                        Mod::get()->setSavedValue("profile-bg-path", done.newPath);
+                        auto profileCfg = getConfig("profile");
+                        if (profileCfg.type == "custom" && profileCfg.customPath == item.oldPath) {
+                            profileCfg.customPath = done.newPath;
+                            saveConfig("profile", profileCfg);
+                        }
+                        changed = true;
+                    }
+                }
+            }
+
+            Mod::get()->setSavedValue("layerbg-assets-migrated-v1", true);
+            paimon::requestDeferredModSave();
+            if (changed) {
+                log::info("[LayerBackgroundManager] Migrated external local assets to managed storage");
+            }
+        });
+    });
+
+    if (!spawned) {
+        s_started.store(false, std::memory_order_release);
     }
 }
 
@@ -1248,8 +1309,8 @@ CCTexture2D* LayerBackgroundManager::loadTextureForConfig(LayerBgConfig const& c
         return LocalThumbs::get().loadTexture(cfg.levelId);
     } else if (cfg.type == "random") {
         auto ids = LocalThumbs::get().getAllLevelIDs();
-        if (!ids.empty()) {
-            return LocalThumbs::get().loadTexture(geode::utils::random::choice(ids));
+        if (ids && !ids->empty()) {
+            return LocalThumbs::get().loadTexture(geode::utils::random::choice(*ids));
         }
     } else if (cfg.type == "menu") {
         LayerBgConfig menuCfg = getConfig("menu");
@@ -1281,7 +1342,7 @@ bool LayerBackgroundManager::applyStaticBg(CCLayer* layer, CCTexture2D* tex, Lay
 
     if (!cfg.weTitle.empty()) {
         std::string creditText = cfg.weTitle;
-        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido") {
+        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido" && cfg.weAuthor != "Unknown") {
             creditText += " · " + cfg.weAuthor;
         }
         auto* creditLabel = CCLabelBMFont::create(creditText.c_str(), "chatFont.fnt");
@@ -1362,7 +1423,7 @@ void LayerBackgroundManager::applyGifBg(CCLayer* layer, std::string const& path,
 
     if (!cfg.weTitle.empty()) {
         std::string creditText = cfg.weTitle;
-        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido") {
+        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido" && cfg.weAuthor != "Unknown") {
             creditText += " · " + cfg.weAuthor;
         }
         auto* creditLabel = CCLabelBMFont::create(creditText.c_str(), "chatFont.fnt");
@@ -1457,7 +1518,7 @@ bool LayerBackgroundManager::applyProceduralShaderBg(CCLayer* layer, LayerBgConf
 
     if (!cfg.weTitle.empty()) {
         std::string creditText = cfg.weTitle;
-        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido") {
+        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido" && cfg.weAuthor != "Unknown") {
             creditText += " · " + cfg.weAuthor;
         }
         auto* creditLabel = CCLabelBMFont::create(creditText.c_str(), "chatFont.fnt");
@@ -1865,7 +1926,7 @@ void LayerBackgroundManager::applyVideoBg(CCLayer* layer, std::string const& pat
 
     if (!cfg.weTitle.empty()) {
         std::string creditText = cfg.weTitle;
-        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido") {
+        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido" && cfg.weAuthor != "Unknown") {
             creditText += " · " + cfg.weAuthor;
         }
         auto* creditLabel = CCLabelBMFont::create(creditText.c_str(), "chatFont.fnt");
@@ -2200,9 +2261,6 @@ void LayerBackgroundManager::applyVideoBg(CCLayer* layer, std::string const& pat
         }
     };
 
-#if defined(GEODE_IS_ANDROID)
-    finishSharedSetup(container, LayerBackgroundManager::get().acquireSharedVideo(path, videoAudio));
-#else
     // keep cocos2d retain/release on the main thread.
     paimon::SafeNodeHandle<CCNode> containerHandle(container);
     CCNode* containerRaw = container;
@@ -2232,7 +2290,6 @@ void LayerBackgroundManager::applyVideoBg(CCLayer* layer, std::string const& pat
             unregisterContainerAliveFlag(containerRaw, containerAlive);
         });
     });
-#endif
 }
 
 void LayerBackgroundManager::clearAppliedBackground(CCLayer* layer, bool suppressAudioResume) {
@@ -2406,47 +2463,168 @@ bool LayerBackgroundManager::applyBackground(CCLayer* layer, std::string const& 
         return false;
     }
 
-    auto* tex = loadTextureForConfig(resolvedCfg);
-    if (tex) {
-        if (applyStaticBg(layer, tex, cfg)) return true;
-        showOriginalBg(layer);
-        return false;
+    if (resolvedCfg.type == "custom" && !resolvedCfg.customPath.empty()) {
+        auto path = paimon::assets::normalizePath(resolvedCfg.customPath);
+        if (auto* cachedTex = getCachedStaticTexture(path)) {
+            if (applyStaticBg(layer, cachedTex, cfg)) return true;
+            showOriginalBg(layer);
+            return false;
+        }
+
+        paimon::SafeNodeHandle<CCLayer> layerHandle(layer);
+        CCLayer* layerRaw = layer;
+        auto layerAlive = registerContainerAliveFlag(layer);
+        LayerBgConfig capturedCfg = cfg;
+        bool const spawned = paimon::ThreadTracker::get().spawn(
+            [this, path, layerHandle, layerRaw, layerAlive, capturedCfg]() mutable {
+                geode::utils::thread::setName("PaimonLayerBgDecode");
+                if (g_layerBgShutdown.load(std::memory_order_acquire) ||
+                    paimon::isRuntimeShuttingDown()) {
+                    return;
+                }
+
+                auto bytes = ImageLoadHelper::readBinaryFile(path, 32);
+                if (bytes.empty()) {
+                    geode::Loader::get()->queueInMainThread([layerRaw, layerAlive] {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                    });
+                    return;
+                }
+                int w = 0, h = 0;
+                ImageLoadHelper::StbDecodeError err = ImageLoadHelper::StbDecodeError::None;
+                auto decoded = ImageLoadHelper::decodeRGBAFromMemory(
+                    bytes.data(), bytes.size(), w, h, &err);
+                if (!decoded || w <= 0 || h <= 0) {
+                    geode::Loader::get()->queueInMainThread([layerRaw, layerAlive] {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                    });
+                    return;
+                }
+
+                auto pixels = std::make_shared<std::vector<uint8_t>>(
+                    decoded.get(), decoded.get() + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+                decoded.reset();
+
+                geode::Loader::get()->queueInMainThread([
+                    this, path, pixels = std::move(pixels), w, h, layerHandle, layerRaw, layerAlive, capturedCfg
+                ]() mutable {
+                    if (g_layerBgShutdown.load(std::memory_order_acquire) ||
+                        paimon::isRuntimeShuttingDown()) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+                    auto layerRef = layerHandle.lock();
+                    auto* liveLayer = layerRef.data();
+                    if (!liveLayer || !layerAlive || !layerAlive->load(std::memory_order_acquire)) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+
+                    auto img = ImageLoadHelper::createFromRGBA(pixels->data(), w, h, /*copyBuffer=*/false);
+                    if (!img.success || !img.texture || !liveLayer->getParent()) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        if (liveLayer->getParent()) showOriginalBg(liveLayer);
+                        return;
+                    }
+                    img.texture->autorelease();
+                    customBgCachePut(path, img.texture);
+                    if (!applyStaticBg(liveLayer, img.texture, capturedCfg)) {
+                        showOriginalBg(liveLayer);
+                    }
+                    unregisterContainerAliveFlag(layerRaw, layerAlive);
+                });
+            });
+
+        if (!spawned) {
+            unregisterContainerAliveFlag(layerRaw, layerAlive);
+            showOriginalBg(layer);
+            return false;
+        }
+        return true;
     }
 
-    // fetch id textures without blocking layer entry.
+    if (resolvedCfg.type == "random" || resolvedCfg.type == "thumbnails") {
+        auto ids = LocalThumbs::get().getAllLevelIDs();
+        if (ids && !ids->empty()) {
+            auto const levelID = geode::utils::random::choice(*ids);
+            if (auto* cachedTex = LocalThumbs::get().getCachedTexture(levelID)) {
+                if (applyStaticBg(layer, cachedTex, cfg)) return true;
+                showOriginalBg(layer);
+                return false;
+            }
+
+            paimon::SafeNodeHandle<CCLayer> layerHandle(layer);
+            CCLayer* layerRaw = layer;
+            auto layerAlive = registerContainerAliveFlag(layer);
+            LayerBgConfig capturedCfg = cfg;
+            LocalThumbs::get().loadTextureAsync(levelID,
+                [this, layerHandle, layerRaw, layerAlive, capturedCfg](CCTexture2D* asyncTex) {
+                    if (g_layerBgShutdown.load(std::memory_order_acquire) ||
+                        paimon::isRuntimeShuttingDown()) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+                    auto layerRef = layerHandle.lock();
+                    auto* liveLayer = layerRef.data();
+                    if (!liveLayer || !layerAlive || !layerAlive->load(std::memory_order_acquire) ||
+                        !liveLayer->getParent()) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+                    if (!asyncTex || !applyStaticBg(liveLayer, asyncTex, capturedCfg)) {
+                        showOriginalBg(liveLayer);
+                    }
+                    unregisterContainerAliveFlag(layerRaw, layerAlive);
+                });
+            return true;
+        }
+    }
+
     if (resolvedCfg.type == "id" && resolvedCfg.levelId > 0) {
         paimon::SafeNodeHandle<CCLayer> layerHandle(layer);
         CCLayer* layerRaw = layer;
         auto layerAlive = registerContainerAliveFlag(layer);
         LayerBgConfig capturedCfg = cfg;
-        ThumbnailAPI::get().getThumbnail(resolvedCfg.levelId, [this, layerHandle, layerRaw, layerAlive, capturedCfg](bool success, CCTexture2D* dlTex) {
-            geode::Ref<CCTexture2D> textureRef = success && dlTex ? geode::Ref<CCTexture2D>(dlTex) : nullptr;
-            Loader::get()->queueInMainThread([this, layerHandle, layerRaw, layerAlive, capturedCfg, success, textureRef]() {
-                if (g_layerBgShutdown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
+        ThumbnailLoader::get().requestLoad(
+            resolvedCfg.levelId,
+            fmt::format("{}.png", resolvedCfg.levelId),
+            [this, layerHandle, layerRaw, layerAlive, capturedCfg](CCTexture2D* dlTex, bool success) {
+                geode::Ref<CCTexture2D> textureRef = success && dlTex ? geode::Ref<CCTexture2D>(dlTex) : nullptr;
+                Loader::get()->queueInMainThread([this, layerHandle, layerRaw, layerAlive, capturedCfg, success, textureRef]() {
+                    if (g_layerBgShutdown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+                    auto layerRef = layerHandle.lock();
+                    auto* liveLayer = layerRef.data();
+                    if (!liveLayer) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+                    if (!layerAlive || !layerAlive->load(std::memory_order_acquire)) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+                    if (!success || !textureRef || !liveLayer->getParent()) {
+                        unregisterContainerAliveFlag(layerRaw, layerAlive);
+                        return;
+                    }
+                    if (!applyStaticBg(liveLayer, textureRef.data(), capturedCfg)) {
+                        showOriginalBg(liveLayer);
+                    }
                     unregisterContainerAliveFlag(layerRaw, layerAlive);
-                    return;
-                }
-                auto layerRef = layerHandle.lock();
-                auto* liveLayer = layerRef.data();
-                if (!liveLayer) {
-                    unregisterContainerAliveFlag(layerRaw, layerAlive);
-                    return;
-                }
-                if (!layerAlive || !layerAlive->load(std::memory_order_acquire)) {
-                    unregisterContainerAliveFlag(layerRaw, layerAlive);
-                    return;
-                }
-                if (!success || !textureRef || !liveLayer->getParent()) {
-                    unregisterContainerAliveFlag(layerRaw, layerAlive);
-                    return;
-                }
-                if (!applyStaticBg(liveLayer, textureRef.data(), capturedCfg)) {
-                    showOriginalBg(liveLayer);
-                }
-                unregisterContainerAliveFlag(layerRaw, layerAlive);
-            });
-        });
+                });
+            },
+            ThumbnailLoader::PriorityHero
+        );
         return true;
+    }
+
+    auto* tex = loadTextureForConfig(resolvedCfg);
+    if (tex) {
+        if (applyStaticBg(layer, tex, cfg)) return true;
+        showOriginalBg(layer);
+        return false;
     }
 
     return false;
@@ -2563,29 +2741,6 @@ LayerBackgroundManager::evictLRUForBudget_locked(std::string const& reservedPath
         }
         log::info("[LayerBgMgr] LRU eviction (inactive, budget {} reached): {}",
                   maxConcurrent, victim);
-        m_sharedVideos.erase(it);
-    }
-
-    while (countTotal() >= maxConcurrent) {
-        std::string victim;
-        std::chrono::steady_clock::time_point oldest =
-            std::chrono::steady_clock::time_point::max();
-        for (const auto& [p, entry] : m_sharedVideos) {
-            if (p == reservedPath) continue;
-            if (entry.lastUsed < oldest) {
-                oldest = entry.lastUsed;
-                victim = p;
-            }
-        }
-        if (victim.empty()) break;
-
-        auto it = m_sharedVideos.find(victim);
-        if (it == m_sharedVideos.end()) break;
-        if (it->second.player) {
-            evicted.push_back(std::move(it->second.player));
-        }
-        log::warn("[LayerBgMgr] LRU eviction (ACTIVE, budget {} exceeded): {} (refCount={})",
-                  maxConcurrent, victim, it->second.refCount);
         m_sharedVideos.erase(it);
     }
 
@@ -2797,6 +2952,31 @@ void LayerBackgroundManager::releaseSharedVideo(std::string const& path) {
     if (playerToHalt) {
         scheduleSharedVideoTeardown(std::move(playerToHalt));
         log::info("[LayerBgMgr] Android: scheduled async video teardown for: {}", path);
+    }
+}
+
+void LayerBackgroundManager::clearCachedVideoMemory() {
+    std::vector<std::shared_ptr<paimon::video::VideoPlayer>> playersToRelease;
+    size_t count = 0;
+    {
+        std::lock_guard lk(m_sharedVideosMutex);
+        m_pendingSharedVideoCreates.clear();
+        for (auto it = m_sharedVideos.begin(); it != m_sharedVideos.end();) {
+            if (!it->second.player || it->second.refCount > 0) {
+                ++it;
+                continue;
+            }
+            playersToRelease.push_back(std::move(it->second.player));
+            it = m_sharedVideos.erase(it);
+            ++count;
+        }
+    }
+    for (auto& player : playersToRelease) {
+        if (player) player->forceStop();
+        player.reset();
+    }
+    if (count > 0) {
+        log::info("[LayerBgMgr] Cleared {} idle shared video players", count);
     }
 }
 
@@ -3041,6 +3221,7 @@ void LayerBackgroundManager::broadcastRotationUpdate(int newRotationDegrees) {
 
         for (auto* child : CCArrayExt<CCNode*>(container->getChildren())) {
             if (child->getID() == "paimon-video-update"_spr) continue;
+            if (child->getID() == "paimon-we-credit-label"_spr) continue;
             if (typeinfo_cast<CCLayerColor*>(child)) continue;
             if (child->getID() == "paimon-video-preview"_spr) continue;
 

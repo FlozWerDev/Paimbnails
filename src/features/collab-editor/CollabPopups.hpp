@@ -2,6 +2,7 @@
 #include "../../ui/PaimonPopup.hpp"
 
 #include "CollabTypes.hpp"
+#include "../user-status/model/UserStatusTypes.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -103,6 +104,9 @@ private:
         int color2 = 0;
         int color3 = 0;
         bool glow = false;
+        paimon::status::PresenceState statusState = paimon::status::PresenceState::Offline;
+        std::string statusSubtitle;
+        bool acceptsInvites = false;
     };
 
     bool init() override;

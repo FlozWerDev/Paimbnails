@@ -2,6 +2,7 @@
 #include "QuickButtonSfx.hpp"
 
 #include "../data/QuickHubCategories.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
@@ -101,7 +102,7 @@ bool isQuickHubAudioFile(std::filesystem::path const& path) {
     return std::find(supported.begin(), supported.end(), ext) != supported.end();
 }
 
-std::string resolveQuickButtonSfxPath(CustomQuickButton const& b) {
+std::string resolveQuickButtonSfxPath(CustomQuickButton const& b, bool allowDownload) {
     auto kind = static_cast<QuickButtonSfxKind>(b.sfxKind);
     if (kind == QuickButtonSfxKind::Game) {
         if (b.sfxPath.empty()) return "";
@@ -123,8 +124,12 @@ std::string resolveQuickButtonSfxPath(CustomQuickButton const& b) {
         auto* mdm = MusicDownloadManager::sharedState();
         if (!mdm) return "";
         if (!mdm->isSFXDownloaded(b.sfxId)) {
-            mdm->downloadSFX(b.sfxId);
-            PaimonNotify::show("Descargando SFX... pulsa Probar de nuevo.", NotificationIcon::Warning);
+            if (allowDownload) {
+                mdm->downloadSFX(b.sfxId);
+                PaimonNotify::show(
+                    paimon::loc::tx("Descargando SFX... pulsa Probar de nuevo.", "Downloading SFX... press Test again."),
+                    NotificationIcon::Warning);
+            }
             return "";
         }
         std::string p(mdm->pathForSFX(b.sfxId));
@@ -163,7 +168,7 @@ bool playQuickButtonSfx(CustomQuickButton const& b) {
     stopFire();
     unsigned gen = ++s_fireGen;
 
-    float volume = std::clamp(b.sfxVolume, 0.f, 1.f) * engine->getEffectsVolume();
+    float volume = std::clamp(b.sfxVolume, 0.f, 1.f) * engine->m_sfxVolume;
     float speed = std::clamp(b.sfxSpeed, kMinSpeed, kMaxSpeed);
     int startMs = std::max(0, b.sfxStartMs);
     int endMs = b.sfxEndMs;
@@ -250,11 +255,14 @@ void activateItemWithQuickButtonSfx(cocos2d::CCMenuItem* item, CustomQuickButton
     playQuickButtonSfx(def);
 }
 
-class $modify(QuickHubSfxEngine, FMODAudioEngine) {
+class $modify(QuickHubSfxEngineVolume, FMODAudioEngine) {
     $override int playEffect(std::string path, float speed, float unknown, float volume) {
         if (consumeQuickButtonSfxSuppress()) return 1;
         return FMODAudioEngine::playEffect(path, speed, unknown, volume);
     }
+};
+
+class $modify(QuickHubSfxEngineSimple, FMODAudioEngine) {
     $override int playEffect(std::string path) {
         if (consumeQuickButtonSfxSuppress()) return 1;
         return FMODAudioEngine::playEffect(path);

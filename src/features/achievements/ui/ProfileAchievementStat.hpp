@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../services/AchievementService.hpp"
+#include "AchievementArtwork.hpp"
 #include "AchievementsPopup.hpp"
 #include "../../community-base/services/CommunityClient.hpp"
 #include "../../profiles/services/ProfileIdentityStore.hpp"
@@ -36,11 +37,13 @@ inline cocos2d::CCNode* buildAchievementChipContent(
     chip->setAnchorPoint({0.5f, 0.5f});
 
     float cursor = 0.f;
-    CCSprite* icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_achBtn_001.png");
-    if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
+    bool isCustom = false;
+    CCSprite* icon = createAchievementTrophySprite(&isCustom);
     if (icon) {
         icon->setScale(iconScale * (20.f / std::max(1.f, icon->getContentHeight())));
-        icon->setColor(kAchievementStatColor);
+        if (!isCustom) {
+            icon->setColor(kAchievementStatColor);
+        }
         icon->setAnchorPoint({0.f, 0.5f});
         icon->setPosition({cursor, chipH * 0.5f});
         icon->setID("achievements-stat-icon");
@@ -181,11 +184,13 @@ inline void registerAchievementsInIdentity(
             auto* row = CCNode::create();
             row->setAnchorPoint({0.5f, 0.5f});
             float cursor = 0.f;
-            CCSprite* icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_achBtn_001.png");
-            if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
+            bool isCustom = false;
+            CCSprite* icon = createAchievementTrophySprite(&isCustom);
             if (icon) {
                 icon->setScale((height * 0.78f) / std::max(1.f, icon->getContentHeight()));
-                icon->setColor(kAchievementStatColor);
+                if (!isCustom) {
+                    icon->setColor(kAchievementStatColor);
+                }
                 icon->setAnchorPoint({0.f, 0.5f});
                 icon->setPosition({cursor, height * 0.5f});
                 row->addChild(icon);

@@ -39,6 +39,16 @@ constexpr char const* kStateId = "paimon-comment-card-state"_spr;
 constexpr char const* kHooksKey = "paimon-comment-card-hooks"_spr;
 constexpr int kHideTicks = 6;
 
+bool isDirectLiveChild(CCNode* parent, CCNode const* target) {
+    if (!parent || !target) return false;
+    if (auto* children = parent->getChildren()) {
+        for (auto* child : CCArrayExt<CCNode*>(children)) {
+            if (child == target) return true;
+        }
+    }
+    return false;
+}
+
 // per-cell bookkeeping. a child node rather than fields on the hook so it travels
 // with the cell and can run its own short timer.
 class CardCellState : public CCNode {
@@ -58,6 +68,27 @@ public:
     bool detached = false;
     geode::Ref<CCNode> panel;
     geode::Ref<CCNode> card;
+    std::vector<geode::WeakRef<CCNode>> hiddenNodes;
+
+    void hideNode(CCNode* node) {
+        if (!node) return;
+        for (auto const& weak : hiddenNodes) {
+            if (weak.lock().data() == node) return;
+        }
+        if (auto* rgba = typeinfo_cast<CCRGBAProtocol*>(node)) rgba->setOpacity(0);
+        node->setVisible(false);
+        hiddenNodes.emplace_back(node);
+    }
+
+    void restoreHiddenNodes() {
+        for (auto const& weak : hiddenNodes) {
+            if (auto node = weak.lock()) {
+                if (auto* rgba = typeinfo_cast<CCRGBAProtocol*>(node.data())) rgba->setOpacity(255);
+                node->setVisible(true);
+            }
+        }
+        hiddenNodes.clear();
+    }
 
     void clear() {
         ++token;
@@ -65,6 +96,7 @@ public:
         if (card) card->removeFromParent();
         panel = nullptr;
         card = nullptr;
+        restoreHiddenNodes();
         this->unschedule(schedule_selector(CardCellState::hideTick));
     }
 
@@ -84,7 +116,9 @@ private:
             this->unschedule(schedule_selector(CardCellState::hideTick));
             return;
         }
-        if (cell->m_backgroundLayer && cell->m_backgroundLayer->isVisible()) cell->m_backgroundLayer->setVisible(false);
+        if (cell->m_backgroundLayer && isDirectLiveChild(cell, cell->m_backgroundLayer) && cell->m_backgroundLayer->isVisible()) {
+            cell->m_backgroundLayer->setVisible(false);
+        }
     }
 };
 
@@ -92,15 +126,16 @@ CardCellState* findState(CommentCell* cell) {
     return cell ? typeinfo_cast<CardCellState*>(cell->getChildByID(kStateId)) : nullptr;
 }
 
-void hideVanillaBackgrounds(CommentCell* cell) {
-    auto hide = [](auto const& self, CCNode* node) -> void {
+void hideVanillaBackgrounds(CommentCell* cell, CardCellState* state) {
+    auto hide = [state](auto const& self, CCNode* node) -> void {
         auto* children = node ? node->getChildren() : nullptr;
         if (!children) return;
         for (auto* child : CCArrayExt<CCNode*>(children)) {
             if (!child) continue;
             if (child->getID().view().find("paimon-") != std::string_view::npos) continue;
             if (typeinfo_cast<CCLayerColor*>(child) || typeinfo_cast<CCScale9Sprite*>(child)) {
-                child->setVisible(false);
+                if (state) state->hideNode(child);
+                else child->setVisible(false);
                 continue;
             }
             if (typeinfo_cast<CCMenu*>(child)) continue;
@@ -108,9 +143,9 @@ void hideVanillaBackgrounds(CommentCell* cell) {
         }
     };
     hide(hide, cell);
-    if (cell->m_backgroundLayer) {
-        cell->m_backgroundLayer->setVisible(false);
-        if (auto* rgba = typeinfo_cast<CCRGBAProtocol*>(cell->m_backgroundLayer)) rgba->setOpacity(0);
+    if (cell->m_backgroundLayer && isDirectLiveChild(cell, cell->m_backgroundLayer)) {
+        if (state) state->hideNode(cell->m_backgroundLayer);
+        else cell->m_backgroundLayer->setVisible(false);
     }
 }
 
@@ -153,7 +188,7 @@ bool installPanel(CommentCell* cell, CardCellState* state) {
     if (cell->getChildByID("paimon-rd-comment-panel"_spr)) panel->setVisible(false);
     cell->addChild(panel);
     state->panel = panel;
-    hideVanillaBackgrounds(cell);
+    hideVanillaBackgrounds(cell, state);
     state->startHiding();
     return true;
 }
@@ -166,7 +201,7 @@ void placeCard(CommentCell* cell, CardCellState* state, CommentCardNode* card) {
     card->setID(kCardId);
     cell->addChild(card);
     state->card = card;
-    hideVanillaBackgrounds(cell);
+    hideVanillaBackgrounds(cell, state);
     state->startHiding();
 }
 
@@ -223,6 +258,14 @@ void attach(CommentCell* cell, CardCellState* state) {
     state->detached = false;
     int token = state->token;
 
+    // Custom comment card backgrounds only appear on level comments, never on profile posts.
+    if (isProfileCommentCell(cell)) return;
+
+    auto* comment = cell->m_comment;
+    if (!comment || comment->m_accountID <= 0) return;
+    int accountID = comment->m_accountID;
+    if (accountID != ownAccountID() && !prefs::showOthers()) return;
+
     if (!installPanel(cell, state)) {
         WeakRef<CommentCell> weak = cell;
         paimon::scheduleMainThreadDelay(0.05f, [weak, token] {
@@ -233,14 +276,6 @@ void attach(CommentCell* cell, CardCellState* state) {
             installPanel(cell, state);
         });
     }
-
-    // Custom comment card backgrounds only appear on level comments, never on profile posts.
-    if (isProfileCommentCell(cell)) return;
-
-    auto* comment = cell->m_comment;
-    if (!comment || comment->m_accountID <= 0) return;
-    int accountID = comment->m_accountID;
-    if (accountID != ownAccountID() && !prefs::showOthers()) return;
 
     WeakRef<CommentCell> weak = cell;
     CommentCardStore::get().request(accountID, [weak, token, accountID](std::optional<CommentCardStyle> const& style) {

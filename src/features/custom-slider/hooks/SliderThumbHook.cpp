@@ -2,6 +2,7 @@
 
 #include <Geode/modify/Slider.hpp>
 #include <Geode/modify/SliderTouchLogic.hpp>
+#include <Geode/modify/CCMenu.hpp>
 #include <Geode/ui/NodeEvent.hpp>
 
 #include "../services/CustomSliderManager.hpp"
@@ -233,12 +234,19 @@ class $modify(PaimonSliderTouch, SliderTouchLogic) {
         auto* slider = getMySlider();
         if (slider && slider->m_fields->m_isAffected) slider->onDragEnd();
     }
+};
 
-    // ccmenu::cctouchcancelled is inline on win: binds mac/ios/android only.
+// ccTouchCancelled is inherited from CCMenu, so Geode cannot generate a hook
+// on SliderTouchLogic itself. Hook the base virtual once and filter by type.
+class $modify(PaimonSliderCCMenu, cocos2d::CCMenu) {
     $override
     void ccTouchCancelled(CCTouch* touch, CCEvent* event) {
-        SliderTouchLogic::ccTouchCancelled(touch, event);
-        auto* slider = getMySlider();
-        if (slider && slider->m_fields->m_isAffected) slider->onDragEnd();
+        cocos2d::CCMenu::ccTouchCancelled(touch, event);
+        if (auto* logic = typeinfo_cast<SliderTouchLogic*>(this)) {
+            if (auto* slider = static_cast<PaimonSlider*>(logic->m_slider);
+                slider && slider->m_fields->m_isAffected) {
+                slider->onDragEnd();
+            }
+        }
     }
 };

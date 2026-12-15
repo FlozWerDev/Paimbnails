@@ -40,4 +40,10 @@ ResolvedProfilePhoto resolveProfilePhoto(ProfilePicConfig const& config);
 // decoded on the calling thread). returns nullptr for kind::none or on failure.
 cocos2d::CCNode* createResolvedPhotoNode(ResolvedProfilePhoto const& photo);
 
+// starts decoding/uploading the configured menu photo off the main thread.
+void preloadProfilePhoto(ProfilePicConfig const& config);
+// takes a ready preloaded photo node if the background preload finished.
+cocos2d::CCNode* takePreloadedPhotoNode(ResolvedProfilePhoto const& photo);
+void clearPreloadedProfilePhotos();
+
 }

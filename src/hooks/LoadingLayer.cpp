@@ -1,4 +1,5 @@
 #include <Geode/modify/LoadingLayer.hpp>
+#include "../core/PreloadActions.hpp"
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
 #include "../utils/MainThread.hpp"
 
@@ -15,6 +16,7 @@ class $modify(PaimonLoadingLayer, LoadingLayer) {
         if (!m_fields->m_backgroundApplied) {
             m_fields->m_backgroundApplied = true;
             paimon::captureMainThread();
+            paimon::preload::preloadMenuAssets();
             auto& backgrounds = LayerBackgroundManager::get();
             backgrounds.applyBackground(this, "loading");
             backgrounds.applyVanillaBackgroundTintFix(this);

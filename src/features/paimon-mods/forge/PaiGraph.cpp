@@ -182,13 +182,13 @@ void Graph::detachStmt(int uid) {
     if (auto* pn = find(p.uid)) slotRef(*pn, p.slot) = 0;
 }
 
-bool Graph::connectStmt(int fromUid, Slot slot, int toUid, std::string* err) {
+bool Graph::connectStmt(int fromUid, Slot slot, int toUid, std::string* err, bool es) {
     auto* from = find(fromUid);
     auto* to = find(toUid);
-    if (!from || !to || fromUid == toUid) { if (err) *err = "Conexion invalida"; return false; }
-    if (to->role != NodeRole::Stmt) { if (err) *err = "Solo se pueden unir bloques de accion"; return false; }
-    if (!canHaveSlot(*from, slot)) { if (err) *err = "Ese bloque no tiene esa salida"; return false; }
-    if (subtreeContains(toUid, fromUid)) { if (err) *err = "Eso crearia un bucle infinito de bloques"; return false; }
+    if (!from || !to || fromUid == toUid) { if (err) *err = es ? "Conexion invalida" : "Invalid connection"; return false; }
+    if (to->role != NodeRole::Stmt) { if (err) *err = es ? "Solo se pueden unir bloques de accion" : "Only action blocks can be connected"; return false; }
+    if (!canHaveSlot(*from, slot)) { if (err) *err = es ? "Ese bloque no tiene esa salida" : "That block does not have that output"; return false; }
+    if (subtreeContains(toUid, fromUid)) { if (err) *err = es ? "Eso crearia un bucle infinito de bloques" : "That would create an infinite block loop"; return false; }
     detachStmt(toUid);
     from = find(fromUid);
     int existing = slotRef(*from, slot);
@@ -203,27 +203,28 @@ bool Graph::connectStmt(int fromUid, Slot slot, int toUid, std::string* err) {
     return true;
 }
 
-bool Graph::connectValue(int srcUid, int dstUid, std::string const& param, std::string* err) {
+bool Graph::connectValue(int srcUid, int dstUid, std::string const& param, std::string* err, bool es) {
     auto* src = find(srcUid);
     auto* dst = find(dstUid);
-    if (!src || !dst || srcUid == dstUid) { if (err) *err = "Conexion invalida"; return false; }
+    if (!src || !dst || srcUid == dstUid) { if (err) *err = es ? "Conexion invalida" : "Invalid connection"; return false; }
     if (src->role != NodeRole::Expr && src->role != NodeRole::Setting) {
-        if (err) *err = "Solo un valor (sensor, logica, ajuste...) puede ir a un parametro";
+        if (err) *err = es ? "Solo un valor (sensor, logica, ajuste...) puede ir a un parametro"
+                            : "Only a value (sensor, logic, setting...) can connect to a parameter";
         return false;
     }
     if (dst->role != NodeRole::Hat && dst->role != NodeRole::Stmt && dst->role != NodeRole::Expr) {
-        if (err) *err = "Ese bloque no tiene parametros";
+        if (err) *err = es ? "Ese bloque no tiene parametros" : "That block has no parameters";
         return false;
     }
     auto const* def = findBlockDef(dst->kind);
     bool known = false;
     if (def) for (auto const& p : def->params) known = known || p.name == param;
-    if (!known) { if (err) *err = "Parametro desconocido"; return false; }
+    if (!known) { if (err) *err = es ? "Parametro desconocido" : "Unknown parameter"; return false; }
     if (dst->role == NodeRole::Hat) {
-        if (err) *err = "Los parametros de un evento deben ser fijos";
+        if (err) *err = es ? "Los parametros de un evento deben ser fijos" : "Event parameters must be constant";
         return false;
     }
-    if (valueDependsOn(srcUid, dstUid)) { if (err) *err = "Eso crearia un ciclo de valores"; return false; }
+    if (valueDependsOn(srcUid, dstUid)) { if (err) *err = es ? "Eso crearia un ciclo de valores" : "That would create a value cycle"; return false; }
     dst->links[param] = srcUid;
     return true;
 }

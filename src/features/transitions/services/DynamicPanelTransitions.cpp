@@ -8,6 +8,9 @@
 #include "../../../utils/ActivePauseLayer.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/binding/EditorWindowPopup.hpp>
+#if defined(GEODE_IS_MACOS) || defined(GEODE_IS_ANDROID)
+#include <Geode/binding/SlideInLayer.hpp>
+#endif
 #include <Geode/cocos/kazmath/include/kazmath/GL/matrix.h>
 #include <algorithm>
 #include <atomic>
@@ -80,7 +83,11 @@ PanelKind panelKind(CCNode* node) {
     // motion or a deferred closing ghost must never outlive its native resume.
     if (typeinfo_cast<PauseLayer*>(node)) return PanelKind::None;
     if (typeinfo_cast<FLAlertLayer*>(node)) return PanelKind::Popup;
+#if defined(GEODE_IS_MACOS) || defined(GEODE_IS_ANDROID)
     if (typeinfo_cast<GJDropDownLayer*>(node) || typeinfo_cast<SlideInLayer*>(node))
+#else
+    if (typeinfo_cast<GJDropDownLayer*>(node))
+#endif
         return PanelKind::Dropdown;
     if (typeinfo_cast<CCBlockLayer*>(node)) return PanelKind::Blocking;
     if (typeinfo_cast<DialogLayer*>(node)) return PanelKind::Dialog;
@@ -602,7 +609,9 @@ bool isCapturingOffscreen() {
 bool defersOpenToShowLayer(CCNode* panel) {
     return panel && (
         typeinfo_cast<GJDropDownLayer*>(panel) ||
+#if defined(GEODE_IS_MACOS) || defined(GEODE_IS_ANDROID)
         typeinfo_cast<SlideInLayer*>(panel) ||
+#endif
         typeinfo_cast<CCBlockLayer*>(panel)
     );
 }

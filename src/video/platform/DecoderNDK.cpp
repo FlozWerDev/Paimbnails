@@ -420,10 +420,15 @@ void DecoderNDK::State::decodeLoop() {
     ThreadExitSignal exitSignal(m_threadDone);
     geode::utils::thread::setName("PaimonDecodeNDK");
     bool inputDone = false;
+    bool pendingLoopFlush = false;
     int frameCount = 0;
     int skippedBeforeFormat = 0;
 
     while (m_decoding.load(std::memory_order_relaxed)) {
+        if (pendingLoopFlush) {
+            AMediaCodec_flush(m_codec);
+            pendingLoopFlush = false;
+        }
         if (!inputDone) {
             ssize_t inputIdx = AMediaCodec_dequeueInputBuffer(m_codec, 5000);
             if (inputIdx >= 0) {
@@ -434,7 +439,9 @@ void DecoderNDK::State::decodeLoop() {
                     if (sampleSize < 0 && m_looping.load(std::memory_order_relaxed)) {
                         // rewind instead of draining; pts restarts at 0.
                         AMediaExtractor_seekTo(m_extractor, 0, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
-                        sampleSize = AMediaExtractor_readSampleData(m_extractor, inputBuf, bufSize);
+                        AMediaCodec_queueInputBuffer(m_codec, inputIdx, 0, 0, 0, 0);
+                        pendingLoopFlush = true;
+                        continue;
                     }
                     if (sampleSize < 0) {
                         AMediaCodec_queueInputBuffer(m_codec, inputIdx, 0, 0, 0,

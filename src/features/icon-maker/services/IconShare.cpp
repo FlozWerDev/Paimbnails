@@ -4,9 +4,11 @@
 
 #include "../persist/IconPaths.hpp"
 #include "../persist/IconProjectStore.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
+#include <fmt/format.h>
 
 #include <system_error>
 #include <set>
@@ -39,7 +41,9 @@ geode::Result<std::filesystem::path> IconShare::exportProject(std::string const&
     auto projectFile = IconPaths::projectFile(slotId);
     std::error_code ec;
     if (!std::filesystem::exists(projectFile, ec)) {
-        return Err("El icono '{}' no existe", slotId);
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "El icono '{}' no existe",
+            "Icon '{}' does not exist")), slotId));
     }
 
     auto exportDir = IconPaths::rootDir() / "export";
@@ -81,7 +85,9 @@ geode::Result<std::string> IconShare::importProject(std::filesystem::path const&
     std::error_code inputEc;
     auto const inputSize = std::filesystem::file_size(file, inputEc);
     if (inputEc || inputSize > kMaxImportBytes) {
-        return Err("El archivo supera el limite de 64 MB");
+        return Err(std::string(paimon::loc::tx(
+            "El archivo supera el limite de 64 MB",
+            "File exceeds the 64 MB limit")));
     }
 
     std::string zipErr;
@@ -97,16 +103,22 @@ geode::Result<std::string> IconShare::importProject(std::filesystem::path const&
 
     GEODE_UNWRAP_INTO(auto projectBytes, unzip.extract("project.json"));
     if (projectBytes.size() > kMaxProjectBytes) {
-        return Err("project.json demasiado grande");
+        return Err(std::string(paimon::loc::tx(
+            "project.json demasiado grande",
+            "project.json is too large")));
     }
     std::string projectText(projectBytes.begin(), projectBytes.end());
     auto parsedJson = matjson::parse(projectText);
     if (!parsedJson) {
-        return Err("project.json invalido: {}", parsedJson.unwrapErr());
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "project.json invalido: {}",
+            "Invalid project.json: {}")), parsedJson.unwrapErr()));
     }
     auto parsed = parsedJson.unwrap().as<IconProject>();
     if (!parsed) {
-        return Err("project.json invalido: {}", parsed.unwrapErr());
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "project.json invalido: {}",
+            "Invalid project.json: {}")), parsed.unwrapErr()));
     }
 
     auto project = parsed.unwrap();
@@ -123,7 +135,9 @@ geode::Result<std::string> IconShare::importProject(std::filesystem::path const&
         if (auto deleteRes = IconProjectStore::get().deleteProject(newId); !deleteRes) {
             log::warn("[IconShare] Could not clean up project: {}", deleteRes.unwrapErr());
         }
-        return Err("El archivo contiene demasiadas imagenes");
+        return Err(std::string(paimon::loc::tx(
+            "El archivo contiene demasiadas imagenes",
+            "File contains too many images")));
     }
 
     auto failImport = [&](std::string message) -> geode::Result<std::string> {
@@ -147,7 +161,9 @@ geode::Result<std::string> IconShare::importProject(std::filesystem::path const&
         auto target = IconPaths::imageFile(newId, name);
         auto key = paimon::paths::toUtf8(target.filename());
         if (!usedNames.insert(key).second) {
-            return failImport(fmt::format("Imagen duplicada en el archivo: {}", name));
+            return failImport(fmt::format(fmt::runtime(paimon::loc::tx(
+                "Imagen duplicada en el archivo: {}",
+                "Duplicate image in archive: {}")), name));
         }
 
         auto extracted = unzip.extractTo(entry, paimon::paths::toSdkPath(target));
@@ -157,7 +173,9 @@ geode::Result<std::string> IconShare::importProject(std::filesystem::path const&
         auto const size = std::filesystem::file_size(target, sizeEc);
         if (sizeEc || size > kMaxImportBytes - totalBytes) {
             std::filesystem::remove(target, sizeEc);
-            return failImport("El archivo supera el limite de 64 MB");
+            return failImport(paimon::loc::tx(
+                "El archivo supera el limite de 64 MB",
+                "File exceeds the 64 MB limit"));
         }
         totalBytes += size;
     }

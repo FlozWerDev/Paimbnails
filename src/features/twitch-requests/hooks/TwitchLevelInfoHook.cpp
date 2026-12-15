@@ -4,6 +4,7 @@
 #include "../TwitchRequestManager.hpp"
 #include "../services/TwitchLevelOpen.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
@@ -134,7 +135,9 @@ class $modify(PaimonTwitchLevelInfo, LevelInfoLayer) {
                 if (target) {
                     paimon::twitch::playRequestAt(*target, true);
                 } else {
-                    PaimonNotify::show("No hay otro pedido disponible en esa direccion",
+                    PaimonNotify::show(
+                        paimon::loc::tx("No hay otro pedido disponible en esa direccion",
+                            "No other request available in that direction"),
                         NotificationIcon::Info);
                 }
             });

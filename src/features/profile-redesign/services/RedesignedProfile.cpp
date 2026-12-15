@@ -716,10 +716,22 @@ public:
     }
 };
 
+static bool isDirectLiveChild(CCNode* parent, CCNode const* target) {
+    if (!parent || !target) return false;
+    if (auto* children = parent->getChildren()) {
+        for (auto* child : CCArrayExt<CCNode*>(children)) {
+            if (child == target) return true;
+        }
+    }
+    return false;
+}
+
 static void styleAccountCommentCell(CommentCell* cell, float w, float h) {
     if (!cell) return;
     stripCommentDecorations(cell);
-    if (cell->m_backgroundLayer) cell->m_backgroundLayer->setVisible(false);
+    if (cell->m_backgroundLayer && isDirectLiveChild(cell, cell->m_backgroundLayer)) {
+        cell->m_backgroundLayer->setVisible(false);
+    }
     if (auto* p = cell->getChildByID("paimon-comment-bg-panel"_spr)) p->setVisible(false);
 
     if (!cell->getChildByID("paimon-rd-comment-panel"_spr)) {

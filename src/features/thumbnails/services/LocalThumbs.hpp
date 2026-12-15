@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -52,7 +53,7 @@ public:
 
     cocos2d::CCTexture2D* loadTextureByIndex(int32_t levelID, int index) const;
 
-    std::vector<int32_t> getAllLevelIDs() const;
+    std::shared_ptr<const std::vector<int32_t>> getAllLevelIDs() const;
 
     // appends to the gallery, never overwrites.
     bool saveRGB(int32_t levelID, const uint8_t* data, uint32_t width, uint32_t height);
@@ -76,6 +77,8 @@ private:
     std::unordered_map<int32_t, std::string> m_fileMapping;
     
     std::unordered_set<int32_t> m_availableLevels;
+    std::vector<int32_t> m_allLevelIds;
+    mutable std::shared_ptr<const std::vector<int32_t>> m_allLevelIdsSnapshot;
     mutable std::mutex m_mutex;
     mutable std::mutex m_initMutex;
     std::condition_variable m_initCv;
@@ -87,6 +90,7 @@ private:
     };
     mutable std::unordered_map<int32_t, LookupEntry> m_lookupCache;
     mutable std::mutex m_lookupMutex;
+    static constexpr size_t MAX_LOOKUP_CACHE_ENTRIES = 4096;
 
     static constexpr size_t MAX_TEX_CACHE_ENTRIES = 4;
     mutable std::mutex m_texCacheMutex;

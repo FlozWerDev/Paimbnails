@@ -2,6 +2,7 @@
 #include "OpenVectorBootstrap.hpp"
 
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../utils/stb_image.h"
 #include "../../menu-music/services/ToolBinaryFetch.hpp"
@@ -24,6 +25,8 @@
 using namespace geode::prelude;
 
 namespace paimon::gifimport {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -148,17 +151,17 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
 ) {
     outBytes.clear();
     if (!tgzData || tgzSize < 32 || targetEntry.empty()) {
-        errorOut = "Archivo OpenVector invalido.";
+        errorOut = tx("Archivo OpenVector invalido.", "Invalid OpenVector archive.");
         return false;
     }
     std::size_t deflateOffset = 0;
     if (!skipGzipHeader(tgzData, tgzSize, deflateOffset)) {
-        errorOut = "Cabecera gzip invalida en el paquete de OpenVector.";
+        errorOut = tx("Cabecera gzip invalida en el paquete de OpenVector.", "Invalid gzip header in OpenVector package.");
         return false;
     }
     std::size_t const deflateSize = tgzSize - deflateOffset - 8;
     if (deflateSize == 0 || deflateSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        errorOut = "Tamaño comprimido invalido en el paquete de OpenVector.";
+        errorOut = tx("Tamaño comprimido invalido en el paquete de OpenVector.", "Invalid compressed size in OpenVector package.");
         return false;
     }
 
@@ -167,7 +170,7 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
     // immediately if inflation would exceed kMaxTarUncompressedBytes (no realloc growth).
     std::unique_ptr<char[]> tarBuf(new (std::nothrow) char[kMaxTarUncompressedBytes]);
     if (!tarBuf) {
-        errorOut = "Sin memoria suficiente para descomprimir el paquete de OpenVector.";
+        errorOut = tx("Sin memoria suficiente para descomprimir el paquete de OpenVector.", "Not enough memory to decompress OpenVector package.");
         return false;
     }
 
@@ -177,7 +180,7 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
         reinterpret_cast<char const*>(tgzData + deflateOffset),
         static_cast<int>(deflateSize));
     if (tarLen <= 0 || static_cast<std::size_t>(tarLen) > kMaxTarUncompressedBytes) {
-        errorOut = "No se pudo descomprimir el paquete de OpenVector (o excede el limite de 128 MB).";
+        errorOut = tx("No se pudo descomprimir el paquete de OpenVector (o excede el limite de 128 MB).", "Could not decompress OpenVector package (or it exceeds the 128 MB limit).");
         return false;
     }
     char const* tarRaw = tarBuf.get();
@@ -205,7 +208,7 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
         bool const isRegular = (typeFlag == '\0' || typeFlag == '0');
         if (isRegular && fullName == targetEntry) {
             if (entrySize < 256 * 1024 || entrySize > kMaxSingleBinaryBytes) {
-                errorOut = fmt::format("Tamaño inesperado del binario OpenVector ({} bytes).", entrySize);
+                errorOut = fmt::format(fmt::runtime(tx("Tamaño inesperado del binario OpenVector ({} bytes).", "Unexpected OpenVector binary size ({} bytes).")), entrySize);
                 return false;
             }
             outBytes.assign(
@@ -220,7 +223,7 @@ bool OpenVectorBootstrap::extractEntryFromTgz(
     }
 
     if (!found) {
-        errorOut = fmt::format("No se encontro '{}' dentro del paquete OpenVector.", targetEntry);
+        errorOut = fmt::format(fmt::runtime(tx("No se encontro '{}' dentro del paquete OpenVector.", "'{}' was not found inside the OpenVector package.")), targetEntry);
         return false;
     }
     return true;
@@ -248,24 +251,32 @@ void OpenVectorBootstrap::ensureInstalled(
 
     paimon::menumusic::toolfetch::FetchConfig config;
     config.url = releaseUrl();
-    config.unsupportedMessage =
+    config.unsupportedMessage = tx(
         "El motor complementario OpenVector no esta disponible en dispositivos moviles. "
-        "Puedes importar archivos .svg directamente o usar los modos de imagen nativos.";
+        "Puedes importar archivos .svg directamente o usar los modos de imagen nativos.",
+        "The OpenVector companion engine is not available on mobile devices. "
+        "You can import .svg files directly or use the native image modes.");
     config.userAgent = "Paimbnails-OpenVector/1.0";
     config.timeout = std::chrono::minutes(5);
-    config.resolvingMessage = "Conectando con OpenVector...";
-    config.downloadingVerb = "Descargando OpenVector... ";
+    config.resolvingMessage = tx("Conectando con OpenVector...", "Connecting to OpenVector...");
+    config.downloadingVerb = tx("Descargando OpenVector... ", "Downloading OpenVector... ");
     config.downloadCap = 0.88f;
     config.minBytes = 5'000'000;
     config.httpErrorFor = [](int code) {
         return fmt::format(
-            "No se pudo descargar OpenVector ({} {}).\n"
-            "Intentalo de nuevo mas tarde o instala OpenVector manualmente.",
-            code < 0 ? "error de red" : "HTTP", code);
+            fmt::runtime(tx(
+                "No se pudo descargar OpenVector ({} {}).\n"
+                "Intentalo de nuevo mas tarde o instala OpenVector manualmente.",
+                "Could not download OpenVector ({} {}).\n"
+                "Try again later or install OpenVector manually.")),
+            code < 0 ? tx("error de red", "network error") : "HTTP", code);
     };
     config.sizeErrorFor = [](std::size_t bytes) {
         return fmt::format(
-            "El paquete descargado de OpenVector es demasiado pequeño ({} bytes).", bytes);
+            fmt::runtime(tx(
+                "El paquete descargado de OpenVector es demasiado pequeño ({} bytes).",
+                "The downloaded OpenVector package is too small ({} bytes).")),
+            bytes);
     };
 
     paimon::menumusic::toolfetch::fetchToolBinary<OpenVectorBootstrapProgress>(
@@ -277,7 +288,7 @@ void OpenVectorBootstrap::ensureInstalled(
             std::shared_ptr<OpenVectorBootstrapCompleteCb> completeShared
         ) {
             if (progressShared && *progressShared) {
-                (*progressShared)({"extracting", 0.90f, "Extrayendo binario OpenVector..."});
+                (*progressShared)({"extracting", 0.90f, tx("Extrayendo binario OpenVector...", "Extracting OpenVector binary...")});
             }
             auto payload = std::make_shared<geode::ByteVector>(std::move(data));
             bool const spawned = paimon::ThreadTracker::get().spawn(
@@ -296,7 +307,7 @@ void OpenVectorBootstrap::ensureInstalled(
                             paimon::paths::toSdkPath(tmp), binary);
                         if (!writeRes) {
                             ok = false;
-                            err = fmt::format("No se pudo guardar OpenVector: {}", writeRes.unwrapErr());
+                            err = fmt::format(fmt::runtime(tx("No se pudo guardar OpenVector: {}", "Could not save OpenVector: {}")), writeRes.unwrapErr());
                         } else {
                             paimon::menumusic::toolfetch::makeExecutable(tmp);
                             std::filesystem::rename(tmp, destBinary, ec);
@@ -308,7 +319,7 @@ void OpenVectorBootstrap::ensureInstalled(
                             if (ec) {
                                 std::filesystem::remove(tmp, ec);
                                 ok = false;
-                                err = fmt::format("No se pudo instalar OpenVector: {}", ec.message());
+                                err = fmt::format(fmt::runtime(tx("No se pudo instalar OpenVector: {}", "Could not install OpenVector: {}")), ec.message());
                             }
                         }
                     }
@@ -318,7 +329,7 @@ void OpenVectorBootstrap::ensureInstalled(
                         [ok, resultPathOrErr = std::move(resultPathOrErr), progressShared, completeShared]() {
                             if (paimon::isRuntimeShuttingDown()) return;
                             if (ok && progressShared && *progressShared) {
-                                (*progressShared)({"done", 1.f, "OpenVector instalado"});
+                                (*progressShared)({"done", 1.f, tx("OpenVector instalado", "OpenVector installed")});
                             }
                             if (completeShared && *completeShared) {
                                 (*completeShared)(ok, resultPathOrErr);
@@ -326,7 +337,7 @@ void OpenVectorBootstrap::ensureInstalled(
                         });
                 });
             if (!spawned && completeShared && *completeShared) {
-                (*completeShared)(false, "El juego se esta cerrando.");
+                (*completeShared)(false, tx("El juego se esta cerrando.", "The game is closing."));
             }
         });
 }

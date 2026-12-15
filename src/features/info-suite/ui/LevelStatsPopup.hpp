@@ -30,6 +30,7 @@ protected:
     void installThumbnail(cocos2d::CCSprite* thumbnail, cocos2d::CCSize const& area, bool fadeIn);
 
     void onPracticeToggle(cocos2d::CCObject*);
+    void onPracticeTick(float);
     void onFullInfo(cocos2d::CCObject*);
 
     geode::Ref<GJGameLevel> m_level;

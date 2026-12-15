@@ -7,10 +7,13 @@
 #include "../utils/HmacSha256.hpp"
 #include "../utils/HttpClient.hpp"
 #include "../utils/MainThreadDelay.hpp"
+#include "../utils/MainThread.hpp"
 #include "../utils/SafeText.hpp"
 #include "../utils/WebSocketClient.hpp"
 #include "../features/collab-editor/CollabManager.hpp"
+#include "../features/collab-editor/CollabPresence.hpp"
 #include "../features/thumb-alerts/services/ThumbFeedSocket.hpp"
+#include "../features/user-status/services/UserStatusService.hpp"
 #include "../features/onboarding/WelcomeFlow.hpp"
 #include "../features/moderation/ui/BannedPopup.hpp"
 #include <Geode/Geode.hpp>
@@ -44,15 +47,22 @@ std::atomic<bool> g_banned{false};
 std::mutex g_sessionMutex;
 paimon::ban::Session g_session;
 
+// identity snapshot for worker-thread authorization; GD strings are only
+// read on the main thread.
+std::mutex g_identityMutex;
+paimon::ban::AccountIdentity g_identitySnapshot;
+bool g_identitySnapshotValid = false;
+
 // monitor bookkeeping is main-thread-only, like webhelper's callbacks.
 bool g_monitorStarted = false;
 bool g_checkInFlight = false;
 bool g_reportedFailure = false;
 bool g_onlineSessionsActive = false;
-bool g_loggedIdentityMismatch = false;
+std::atomic<bool> g_loggedIdentityMismatch{false};
 bool g_popupScheduled = false;
 std::string g_banReason;
 std::uint64_t g_checkGeneration = 0;
+int g_verifyFailures = 0;
 paimon::ban::AccountIdentity g_monitoredAccount;
 paimon::ban::Session::Clock::time_point g_nextCheck{};
 paimon::ban::Session::Clock::time_point g_checkStarted{};
@@ -109,8 +119,7 @@ paimon::ban::AccountIdentity currentIdentity() {
     auto* game = GameManager::get();
 
     auto const reportMismatch = [] {
-        if (g_loggedIdentityMismatch) return;
-        g_loggedIdentityMismatch = true;
+        if (g_loggedIdentityMismatch.exchange(true)) return;
         log::warn("[BanGate] GD account identity is incomplete or inconsistent; online access stays locked.");
     };
 
@@ -134,11 +143,21 @@ paimon::ban::AccountIdentity currentIdentity() {
     // in equality when available.
     auto const userID = static_cast<std::int32_t>(game->m_playerUserID);
 
-    g_loggedIdentityMismatch = false;
+    g_loggedIdentityMismatch.store(false);
     std::transform(accountName.begin(), accountName.end(), accountName.begin(), [](unsigned char c) {
         return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : static_cast<char>(c);
     });
     return {static_cast<std::int32_t>(account->m_accountID), std::move(accountName), userID};
+}
+
+paimon::ban::AccountIdentity refreshIdentitySnapshot() {
+    auto account = currentIdentity();
+    {
+        std::lock_guard lock(g_identityMutex);
+        g_identitySnapshot = account;
+        g_identitySnapshotValid = true;
+    }
+    return account;
 }
 
 std::array<std::uint8_t, 32> const& sealKey() {
@@ -467,6 +486,9 @@ void stopOnlineSessions() {
     g_onlineSessionsActive = false;
     paimon::thumbalerts::ThumbFeedSocket::get().stop();
     paimon::collab::CollabManager::get().disconnect();
+    if (g_banned.load(std::memory_order_acquire)) {
+        paimon::collab::CollabPresence::get().stop();
+    }
     paimon::net::WebSocketClient::shutdownAll();
 }
 
@@ -540,7 +562,7 @@ void monitorBanStatus() {
     if (paimon::isRuntimeShuttingDown()) return;
     paimon::scheduleMainThreadDelay(1.f, monitorBanStatus);
 
-    auto const account = currentIdentity();
+    auto const account = refreshIdentitySnapshot();
     auto const now = paimon::ban::Session::Clock::now();
     if (account != g_monitoredAccount) {
         auto const prevAccountID = g_monitoredAccount.accountID;
@@ -567,6 +589,7 @@ void monitorBanStatus() {
         }
         g_checkInFlight = false;
         ++g_checkGeneration;
+        g_verifyFailures = 0;
         g_nextCheck = {};
         {
             std::lock_guard lock(g_sessionMutex);
@@ -607,7 +630,7 @@ void monitorBanStatus() {
     HttpClient::get().checkBanned([account, generation](bool ok, bool banned, std::string const& reason) {
         if (paimon::isRuntimeShuttingDown() || generation != g_checkGeneration) return;
         g_checkInFlight = false;
-        auto const current = currentIdentity();
+        auto const current = refreshIdentitySnapshot();
         if (current != account) {
             g_nextCheck = {};
             return;
@@ -619,9 +642,16 @@ void monitorBanStatus() {
                 paimon::ban::Session::Clock::now());
         }
         if (!ok) {
+            // a dead route was retrying every minute (and checkBanned retried
+            // each attempt). that filled Geode's web worker until it crashed
+            // in arc::NotifyState::unregister. back off progressively instead.
+            static constexpr int kFailureBackoffSec[] = {10, 20, 45, 90};
+            int const delaySec = kFailureBackoffSec[std::clamp(g_verifyFailures, 0, 3)];
+            g_verifyFailures = std::min(g_verifyFailures + 1, 3);
+            g_nextCheck = paimon::ban::Session::Clock::now() + std::chrono::seconds(delaySec);
             if (g_onlineSessionsActive) stopOnlineSessions();
             if (!g_reportedFailure) {
-                log::warn("[BanGate] Verification unavailable; online access remains locked.");
+                log::warn("[BanGate] Verification unavailable; online access remains locked (retrying in {}s).", delaySec);
                 if (!g_banned.load(std::memory_order_acquire)) {
                     Notification::create("Ban verification unavailable. Online features are locked.",
                         NotificationIcon::Warning, 6.f)->show();
@@ -630,15 +660,22 @@ void monitorBanStatus() {
             }
             return;
         }
+        bool const wasUnavailable = g_reportedFailure;
         g_reportedFailure = false;
+        g_verifyFailures = 0;
         writeBanCache(account.accountID, banned, reason);
         if (banned) {
             log::warn("[BanGate] Applying server ban.");
             enforceBan(reason);
         } else if (!g_banned.load(std::memory_order_acquire) && !g_onlineSessionsActive) {
             g_onlineSessionsActive = true;
+            if (wasUnavailable) {
+                log::info("[BanGate] Verification restored; online access unlocked.");
+                Notification::create("Ban verification restored.", NotificationIcon::Success, 3.f)->show();
+            }
             HttpClient::get().cleanTasks();
             paimon::thumbalerts::ThumbFeedSocket::get().resumeAfterConsent();
+            paimon::status::UserStatusService::get().ensureStarted();
             if (HttpClient::get().hasSessionToken() || !HttpClient::get().getModCode().empty()) {
                 paimon::modauth::refreshSession();
             }
@@ -662,7 +699,13 @@ std::uint64_t authorizeWebRequest(std::string_view method, std::string_view url)
 
 std::uint64_t networkAuthorization() {
     if (paimon::isRuntimeShuttingDown() || isBanned()) return 0;
-    auto const account = currentIdentity();
+    if (paimon::isMainThread()) refreshIdentitySnapshot();
+    paimon::ban::AccountIdentity account;
+    {
+        std::lock_guard lock(g_identityMutex);
+        if (!g_identitySnapshotValid) return 0;
+        account = g_identitySnapshot;
+    }
     std::lock_guard lock(g_sessionMutex);
     return g_session.authorization(account, Session::Clock::now());
 }
@@ -670,7 +713,7 @@ std::uint64_t networkAuthorization() {
 bool runStartupBanGate() {
     if (!g_monitorStarted) {
         g_monitorStarted = true;
-        g_monitoredAccount = currentIdentity();
+        g_monitoredAccount = refreshIdentitySnapshot();
         applyCachedBan();
         paimon::scheduleMainThreadDelay(0.1f, monitorBanStatus);
     }

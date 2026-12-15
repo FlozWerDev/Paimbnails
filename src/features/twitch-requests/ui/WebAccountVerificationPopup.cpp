@@ -4,6 +4,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/AccountVerifier.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
 #include <Geode/binding/ProfilePage.hpp>
@@ -13,6 +14,8 @@ using namespace geode::prelude;
 
 namespace paimon::twitch {
 namespace {
+
+using paimon::loc::tx;
 
 CCMenuItemSpriteExtra* addButton(CCMenu* menu, char const* title, CCPoint position,
     std::function<void()> action, paimon::ui::Btn skin = paimon::ui::Btn::Cyan, float scale = .48f) {
@@ -47,9 +50,9 @@ bool WebAccountVerificationPopup::init() {
     namespace ui = paimon::ui;
     constexpr float W = 380.f, H = 250.f, cx = W / 2.f;
     if (!m_flow || !PaimonPopup::init(W, H)) return false;
-    setTitle("Verificar cuenta de GD", "goldFont.fnt", .62f, 19.f);
+    setTitle(tx("Verificar cuenta de GD", "Verify GD Account"), "goldFont.fnt", .62f, 19.f);
     addCorners();
-    addInfoButton("Como funciona la verificacion", webAccountVerificationInfo(),
+    addInfoButton(tx("Como funciona la verificacion", "How verification works"), webAccountVerificationInfo(),
         Anchor::TopRight, {-16.f, -16.f});
     paimon::markDynamicPopup(this);
 
@@ -89,9 +92,9 @@ bool WebAccountVerificationPopup::init() {
         text->setPosition({x + 85.f, 133.f});
         m_mainLayer->addChild(text);
     };
-    addCard(14.f, {20, 70, 25}, "Publica y borra el codigo por ti.");
-    addCard(196.f, {15, 60, 75}, "Tu publicas y borras el codigo.");
-    m_automatic = addButton(menu, "Automatico", {99.f, 156.f}, [this] { onAutomatic(); }, ui::Btn::Green, .5f);
+    addCard(14.f, {20, 70, 25}, tx("Publica y borra el codigo por ti.", "Posts and deletes the code for you."));
+    addCard(196.f, {15, 60, 75}, tx("Tu publicas y borras el codigo.", "You post and delete the code."));
+    m_automatic = addButton(menu, tx("Automatico", "Automatic"), {99.f, 156.f}, [this] { onAutomatic(); }, ui::Btn::Green, .5f);
     m_manual = addButton(menu, "Manual", {281.f, 156.f}, [this] { m_flow->start(VerificationMode::Manual); refresh(); }, ui::Btn::Cyan, .5f);
 
     auto* inset = ui::makeInset({352.f, 50.f}, 120);
@@ -106,16 +109,16 @@ bool WebAccountVerificationPopup::init() {
     m_code->setPosition({cx, 72.f});
     m_mainLayer->addChild(m_code);
 
-    m_copy = addButton(menu, "Copiar codigo", {80.f, 40.f}, [this] {
+    m_copy = addButton(menu, tx("Copiar codigo", "Copy code"), {80.f, 40.f}, [this] {
         PlatformToolbox::copyToClipboard(m_flow->code());
-        PaimonNotify::show("Codigo copiado. Publicalo en tu perfil de GD.", NotificationIcon::Info);
+        PaimonNotify::show(tx("Codigo copiado. Publicalo en tu perfil de GD.", "Code copied. Post it on your GD profile."), NotificationIcon::Info);
     }, ui::Btn::Gray, .4f);
-    addButton(menu, "Mi perfil", {cx, 40.f}, [accountID = account.accountID] {
+    addButton(menu, tx("Mi perfil", "My profile"), {cx, 40.f}, [accountID = account.accountID] {
         if (auto* profile = ProfilePage::create(accountID, true)) profile->show();
     }, ui::Btn::Gray, .4f);
-    m_check = addButton(menu, "Comprobar", {300.f, 40.f}, [this] { m_flow->check(); refresh(); }, ui::Btn::Green, .4f);
-    m_cleanup = addButton(menu, "Borrar temporal", {125.f, 17.f}, [this] { m_flow->retryCleanup(); refresh(); }, ui::Btn::Cyan, .36f);
-    m_forget = addButton(menu, "Ya lo borre", {255.f, 17.f}, [this] { onForgetComment(); }, ui::Btn::Gray, .36f);
+    m_check = addButton(menu, tx("Comprobar", "Check"), {300.f, 40.f}, [this] { m_flow->check(); refresh(); }, ui::Btn::Green, .4f);
+    m_cleanup = addButton(menu, tx("Borrar temporal", "Delete temp"), {125.f, 17.f}, [this] { m_flow->retryCleanup(); refresh(); }, ui::Btn::Cyan, .36f);
+    m_forget = addButton(menu, tx("Ya lo borre", "Already deleted"), {255.f, 17.f}, [this] { onForgetComment(); }, ui::Btn::Gray, .36f);
     refresh();
     scheduleUpdate();
     return true;
@@ -124,12 +127,16 @@ bool WebAccountVerificationPopup::init() {
 void WebAccountVerificationPopup::onAutomatic() {
     if (m_flow->busy() || m_flow->commentID() > 0) return;
     WeakRef<WebAccountVerificationPopup> self = this;
-    createQuickPopup("Autorizar verificacion automatica",
-        "Al pulsar <cg>Autorizar</c>, el mod publicara un codigo temporal en <cy>tu perfil de GD</c>, "
+    createQuickPopup(tx("Autorizar verificacion automatica", "Authorize automatic verification"),
+        tx("Al pulsar <cg>Autorizar</c>, el mod publicara un codigo temporal en <cy>tu perfil de GD</c>, "
         "pedira al servidor que lo compruebe y despues borrara solo ese comentario.\n\n"
         "La credencial de GD solo se envia a <cy>Geometry Dash</c>. "
         "Puedes elegir <cj>Manual</c> para publicar y borrar tu mismo.",
-        "Cancelar", "Autorizar", [self](auto*, bool confirmed) {
+        "When you press <cg>Authorize</c>, the mod will post a temporary code on <cy>your GD profile</c>, "
+        "ask the server to check it, and then delete only that comment.\n\n"
+        "Your GD credential is only sent to <cy>Geometry Dash</c>. "
+        "You can choose <cj>Manual</c> to post and delete it yourself."),
+        tx("Cancelar", "Cancel"), tx("Autorizar", "Authorize"), [self](auto*, bool confirmed) {
             if (auto popup = self.lock(); popup && popup->getParent() && confirmed) {
                 popup->m_flow->start(VerificationMode::Automatic);
                 popup->refresh();
@@ -139,10 +146,12 @@ void WebAccountVerificationPopup::onAutomatic() {
 
 void WebAccountVerificationPopup::onForgetComment() {
     WeakRef<WebAccountVerificationPopup> self = this;
-    createQuickPopup("Comentario eliminado manualmente",
-        "Confirma que ya borraste el comentario temporal desde tu perfil. "
+    createQuickPopup(tx("Comentario eliminado manualmente", "Comment deleted manually"),
+        tx("Confirma que ya borraste el comentario temporal desde tu perfil. "
         "Esto solo olvidara su registro local; no borra ningun comentario en GD.",
-        "Cancelar", "Confirmar", [self](auto*, bool confirmed) {
+        "Confirm you already deleted the temporary comment from your profile. "
+        "This only forgets its local record; it does not delete any comment in GD."),
+        tx("Cancelar", "Cancel"), tx("Confirmar", "Confirm"), [self](auto*, bool confirmed) {
             if (auto popup = self.lock(); popup && popup->getParent() && confirmed) {
                 popup->m_flow->acknowledgeManualCleanup();
                 popup->refresh();

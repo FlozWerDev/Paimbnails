@@ -6,6 +6,7 @@
 #include "../EmoteRenderer.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/AnimatedGIFSprite.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
@@ -274,7 +275,7 @@ void EmotePickerPopup::buildBody() {
     searchBg->setPosition({PAD, toolbarY});
     m_mainLayer->addChild(searchBg, 4);
 
-    m_searchInput = TextInput::create(searchW - 16, "Buscar...", "chatFont.fnt");
+    m_searchInput = TextInput::create(searchW - 16, paimon::loc::tx("Buscar...", "Search..."), "chatFont.fnt");
     m_searchInput->setCommonFilter(CommonFilter::Text);
     m_searchInput->setMaxCharCount(40);
     m_searchInput->setAnchorPoint({0.5f, 0.5f});
@@ -290,7 +291,7 @@ void EmotePickerPopup::buildBody() {
     m_keepOpenToggle->setPosition({PAD + searchW + PAD + keepW / 2.f, toolbarY + TOOLBAR_H / 2.f});
     toolbar->addChild(m_keepOpenToggle);
 
-    auto keepLbl = CCLabelBMFont::create("fijar", "chatFont.fnt");
+    auto keepLbl = CCLabelBMFont::create(paimon::loc::tx("fijar", "pin"), "chatFont.fnt");
     keepLbl->setID("paimon-emote-keep-lbl"_spr);
     keepLbl->setScale(0.26f);
     keepLbl->setColor({180, 180, 180});
@@ -414,11 +415,12 @@ void EmotePickerPopup::rebuildTabStrip() {
     if (!m_tabMenu || !m_tabStrip) return;
     m_tabMenu->removeAllChildren();
 
+    using paimon::loc::tx;
     struct TabDef { std::string label; View view; std::string cat; };
     std::vector<TabDef> defs;
-    defs.push_back({"Favoritos", View::Favorites, ""});
-    defs.push_back({"Recientes", View::Recents, ""});
-    defs.push_back({"Todos", View::All, ""});
+    defs.push_back({tx("Favoritos", "Favorites"), View::Favorites, ""});
+    defs.push_back({tx("Recientes", "Recents"), View::Recents, ""});
+    defs.push_back({tx("Todos", "All"), View::All, ""});
     for (auto const& cat : EmoteService::get().getAllCategories()) {
         defs.push_back({cat, View::Category, cat});
     }
@@ -586,10 +588,11 @@ void EmotePickerPopup::buildEmoteGrid(std::vector<EmoteInfo> const& emotes) {
     m_scroll->m_contentLayer->setContentSize({gridW, totalH});
 
     if (emotes.empty()) {
+        using paimon::loc::tx;
         auto empty = CCLabelBMFont::create(
-            m_view == View::Favorites ? "Sin favoritos todavia"
-            : m_view == View::Recents ? "Nada reciente"
-            : "Sin emotes", "chatFont.fnt");
+            m_view == View::Favorites ? tx("Sin favoritos todavia", "No favorites yet")
+            : m_view == View::Recents ? tx("Nada reciente", "Nothing recent")
+            : tx("Sin emotes", "No emotes"), "chatFont.fnt");
         empty->setScale(0.4f);
         empty->setColor({120, 120, 120});
         empty->setPosition({gridW / 2.f, totalH / 2.f});
@@ -753,7 +756,7 @@ void EmotePickerPopup::onRefreshCatalog(CCObject*) {
     if (m_isRefreshingCatalog) return;
     auto& service = EmoteService::get();
     if (service.isFetching()) {
-        PaimonNotify::show("Los emotes ya se estan actualizando.", NotificationIcon::Info);
+        PaimonNotify::show(paimon::loc::tx("Los emotes ya se estan actualizando.", "Emotes are already updating."), NotificationIcon::Info);
         return;
     }
 
@@ -775,9 +778,9 @@ void EmotePickerPopup::onRefreshCatalog(CCObject*) {
                 popup->rebuildTabStrip();
                 popup->refreshGrid();
                 EmoteCache::get().preloadAllToDisk();
-                PaimonNotify::show("Catalogo de emotes actualizado.", NotificationIcon::Success);
+                PaimonNotify::show(paimon::loc::tx("Catalogo de emotes actualizado.", "Emote catalog updated."), NotificationIcon::Success);
             } else {
-                PaimonNotify::show("No se pudo actualizar el catalogo de emotes.", NotificationIcon::Error);
+                PaimonNotify::show(paimon::loc::tx("No se pudo actualizar el catalogo de emotes.", "Could not update emote catalog."), NotificationIcon::Error);
             }
         });
     });
@@ -923,9 +926,9 @@ void EmotePickerPopup::update(float dt) {
     if (m_previewName && m_previewCode) {
         bool const hasHover = !hoveredName.empty();
 #if defined(GEODE_IS_MOBILE)
-        m_previewName->setString(hasHover ? hoveredName.c_str() : "Toca un emote para seleccionarlo");
+        m_previewName->setString(hasHover ? hoveredName.c_str() : paimon::loc::tx("Toca un emote para seleccionarlo", "Tap an emote to select it"));
 #else
-        m_previewName->setString(hasHover ? hoveredName.c_str() : "Pasa el raton sobre un emote");
+        m_previewName->setString(hasHover ? hoveredName.c_str() : paimon::loc::tx("Pasa el raton sobre un emote", "Hover over an emote"));
 #endif
         m_previewName->setColor(hasHover ? ccColor3B{235, 235, 235} : ccColor3B{110, 110, 110});
         m_previewCode->setString(hoveredCode.c_str());

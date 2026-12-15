@@ -52,7 +52,7 @@ def main():
     hashes = []
     for backend in ('cpu', 'gpu'):
         executable = output / f'gif-compute-{backend}.exe'
-        command = [args.cxx, '/nologo', '/std:c++20', '/EHsc', '/W4', '/O2',
+        command = [args.cxx, '/nologo', '/std:c++latest', '/EHsc', '/W4', '/O2',
                    '/I' + str(ROOT / 'tests/stubs'), '/I' + str(output),
                    str(ROOT / 'tests/gif_compute_regression.cpp'), '/Fe:' + str(executable)]
         if args.sanitize:

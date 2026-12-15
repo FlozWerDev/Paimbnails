@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include "../../../utils/Localization.hpp"
 #include "CursorFxCommon.hpp"
 #include "CursorTrailFX.hpp"
 #include "CursorTransitionFX.hpp"
@@ -138,7 +139,9 @@ char const* clickSoundName(ClickSound sound);
 
 struct ClickPreset {
     char const*   name;
+    char const*   nameEn;
     ClickSettings settings;
+    char const* displayName() const { return paimon::loc::tx(name, nameEn); }
 };
 
 int clickPresetCount();

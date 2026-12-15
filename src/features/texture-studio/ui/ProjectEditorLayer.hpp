@@ -140,6 +140,7 @@ private:
     std::uint64_t m_gpuMaskFp = 0;
     bool m_gpuAttached = false;
     bool m_gpuHasDetail = false;
+    bool m_gpuUnavailable = false;
 
     std::shared_ptr<FusionAsset> m_fusionAsset;
     std::shared_ptr<MaskBuffer>  m_fusionMask;

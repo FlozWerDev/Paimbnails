@@ -9,8 +9,7 @@
 #include <utility>
 
 namespace paimon::menumusic {
-namespace {
-std::string serializeLibrary(MusicLibrarySnapshot const& snapshot) {
+std::string serializeMusicLibrary(MusicLibrarySnapshot const& snapshot) {
     auto root = matjson::Value::object();
     root["version"] = 2;
     root["mode"] = static_cast<int>(snapshot.mode);
@@ -47,7 +46,6 @@ std::string serializeLibrary(MusicLibrarySnapshot const& snapshot) {
     }
     root["playlists"] = playlists;
     return root.dump();
-}
 }
 
 bool MenuMusicLibrarySaveQueue::isInitialized() {
@@ -160,7 +158,7 @@ bool MenuMusicLibrarySaveQueue::persist(MusicLibrarySnapshot const& snapshot) {
     if (generation && snapshot.tracks.empty() && snapshot.playlists.empty() &&
         !m_recovered[snapshot.path].contains(generation)) return false;
     if (!preserveCorruptFile(snapshot)) return false;
-    if (!m_writer(snapshot.path, serializeLibrary(snapshot))) return false;
+    if (!m_writer(snapshot.path, serializeMusicLibrary(snapshot))) return false;
     if (generation) m_recovered[snapshot.path].insert(generation);
     return true;
 }

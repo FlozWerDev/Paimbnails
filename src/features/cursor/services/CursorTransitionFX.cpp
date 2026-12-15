@@ -11,7 +11,7 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-constexpr std::array<char const*, kTransitionEffectCount> kEffectNames = {
+constexpr std::array<char const*, kTransitionEffectCount> kEffectNamesEs = {
     "Instantanea", "Disolver", "Aparecer", "Fundido cruzado", "Zoom", "Zoom inverso",
     "Pop", "Pulso", "Giro horario", "Giro antihorario", "Volteo horizontal",
     "Volteo vertical", "Deslizar izquierda", "Deslizar derecha", "Deslizar arriba",
@@ -19,7 +19,15 @@ constexpr std::array<char const*, kTransitionEffectCount> kEffectNames = {
     "Orbita horaria", "Orbita antihoraria", "Golpe", "Glitch", "Explosion"
 };
 
-constexpr std::array<char const*, kTransitionEffectCount> kEffectDescriptions = {
+constexpr std::array<char const*, kTransitionEffectCount> kEffectNamesEn = {
+    "Instant", "Dissolve", "Fade", "Crossfade", "Zoom In", "Zoom Out",
+    "Pop", "Pulse", "Spin CW", "Spin CCW", "Flip H",
+    "Flip V", "Slide Left", "Slide Right", "Slide Up",
+    "Slide Down", "Diagonal", "Swing", "Pendulum", "Squash", "Stretch",
+    "Orbit CW", "Orbit CCW", "Snap", "Glitch", "Burst"
+};
+
+constexpr std::array<char const*, kTransitionEffectCount> kEffectDescriptionsEs = {
     "Cambia de estado sin animacion.",
     "Oculta el anterior y revela el nuevo en dos tiempos.",
     "El nuevo estado aparece suavemente.",
@@ -48,11 +56,44 @@ constexpr std::array<char const*, kTransitionEffectCount> kEffectDescriptions = 
     "El estado nuevo aparece con una expansion rapida."
 };
 
-constexpr std::array<char const*, kTransitionEasingCount> kEasingNames = {
+constexpr std::array<char const*, kTransitionEffectCount> kEffectDescriptionsEn = {
+    "Switches state without animation.",
+    "Hides the previous state and reveals the new one in two steps.",
+    "The new state fades in smoothly.",
+    "Blends the previous state into the new one.",
+    "The new state grows from the center.",
+    "The new state arrives from a larger size.",
+    "Short entrance with a scale bounce.",
+    "A quick pulse between both states.",
+    "Spins clockwise during the switch.",
+    "Spins counter-clockwise during the switch.",
+    "Flips the cursor along the horizontal axis.",
+    "Flips the cursor along the vertical axis.",
+    "The new state slides in from the left.",
+    "The new state slides in from the right.",
+    "The new state slides in from above.",
+    "The new state slides in from below.",
+    "Short diagonal slide.",
+    "Tilts the cursor with a gentle swing.",
+    "Swings back and forth when switching state.",
+    "Squashes the cursor before recovering its shape.",
+    "Stretches the cursor in the direction of the switch.",
+    "The new state follows a short orbit.",
+    "The same orbit in the opposite direction.",
+    "Crisp switch with snap and recoil.",
+    "Small digital jitters before settling.",
+    "The new state appears with a quick burst."
+};
+
+constexpr std::array<char const*, kTransitionEasingCount> kEasingNamesEs = {
     "Lineal", "Suave", "Acelerar", "Frenar", "Suave doble", "Rebote atras", "Elastica", "Rebote"
 };
 
-constexpr std::array<char const*, kTransitionEasingCount> kEasingDescriptions = {
+constexpr std::array<char const*, kTransitionEasingCount> kEasingNamesEn = {
+    "Linear", "Smooth", "Ease In", "Ease Out", "Ease In-Out", "Back", "Elastic", "Bounce"
+};
+
+constexpr std::array<char const*, kTransitionEasingCount> kEasingDescriptionsEs = {
     "Velocidad constante.",
     "Entrada y salida naturales.",
     "Empieza despacio y acelera.",
@@ -63,37 +104,48 @@ constexpr std::array<char const*, kTransitionEasingCount> kEasingDescriptions = 
     "Termina con pequeños rebotes."
 };
 
+constexpr std::array<char const*, kTransitionEasingCount> kEasingDescriptionsEn = {
+    "Constant speed.",
+    "Natural start and finish.",
+    "Starts slow and speeds up.",
+    "Starts fast and slows down at the end.",
+    "Speeds up and slows down again.",
+    "Overshoots slightly and settles back.",
+    "Oscillates before settling.",
+    "Finishes with small bounces."
+};
+
 constexpr TransitionPreset kPresets[] = {
-    {"Suave",              {TransitionEffect::CrossFade,          TransitionEasing::Smooth,    0.16f, 0.80f}},
-    {"Instantanea",        {TransitionEffect::Instant,            TransitionEasing::Linear,    0.04f, 1.00f}},
-    {"Fundido corto",      {TransitionEffect::CrossFade,          TransitionEasing::EaseOut,   0.10f, 0.75f}},
-    {"Fundido lento",      {TransitionEffect::Dissolve,           TransitionEasing::Smooth,    0.28f, 0.80f}},
-    {"Aparicion",          {TransitionEffect::Fade,               TransitionEasing::EaseOut,   0.18f, 0.80f}},
-    {"Zoom limpio",        {TransitionEffect::ZoomIn,             TransitionEasing::EaseOut,   0.18f, 0.90f}},
-    {"Zoom inverso",       {TransitionEffect::ZoomOut,            TransitionEasing::EaseOut,   0.20f, 0.85f}},
-    {"Pop rapido",         {TransitionEffect::Pop,                TransitionEasing::Back,      0.14f, 0.85f}},
-    {"Pop elastico",       {TransitionEffect::Pop,                TransitionEasing::Elastic,   0.28f, 1.00f}},
-    {"Pulso suave",        {TransitionEffect::Pulse,              TransitionEasing::Smooth,    0.18f, 0.65f}},
-    {"Rebote",             {TransitionEffect::ZoomIn,             TransitionEasing::Bounce,    0.28f, 0.90f}},
-    {"Giro corto",         {TransitionEffect::SpinClockwise,      TransitionEasing::EaseOut,   0.18f, 0.65f}},
-    {"Espiral",            {TransitionEffect::SpinClockwise,      TransitionEasing::Back,      0.28f, 1.20f}},
-    {"Espiral inversa",    {TransitionEffect::SpinCounterClockwise, TransitionEasing::Back,    0.28f, 1.20f}},
-    {"Volteo X",           {TransitionEffect::FlipHorizontal,     TransitionEasing::Smooth,    0.20f, 1.00f}},
-    {"Volteo Y",           {TransitionEffect::FlipVertical,       TransitionEasing::Smooth,    0.20f, 1.00f}},
-    {"Desde la izquierda", {TransitionEffect::SlideLeft,          TransitionEasing::EaseOut,   0.18f, 0.85f}},
-    {"Desde la derecha",   {TransitionEffect::SlideRight,         TransitionEasing::EaseOut,   0.18f, 0.85f}},
-    {"Desde arriba",       {TransitionEffect::SlideUp,            TransitionEasing::EaseOut,   0.18f, 0.85f}},
-    {"Desde abajo",        {TransitionEffect::SlideDown,          TransitionEasing::EaseOut,   0.18f, 0.85f}},
-    {"Diagonal",           {TransitionEffect::Diagonal,           TransitionEasing::Smooth,    0.20f, 0.90f}},
-    {"Balanceo",           {TransitionEffect::Swing,              TransitionEasing::Back,      0.24f, 0.85f}},
-    {"Pendulo",            {TransitionEffect::Pendulum,           TransitionEasing::Smooth,    0.30f, 1.00f}},
-    {"Comprimir",          {TransitionEffect::Squash,             TransitionEasing::Back,      0.18f, 0.90f}},
-    {"Estirar",            {TransitionEffect::Stretch,            TransitionEasing::Back,      0.18f, 0.90f}},
-    {"Orbita",             {TransitionEffect::OrbitClockwise,     TransitionEasing::EaseOut,   0.28f, 1.00f}},
-    {"Orbita inversa",     {TransitionEffect::OrbitCounterClockwise, TransitionEasing::EaseOut, 0.28f, 1.00f}},
-    {"Impacto",            {TransitionEffect::Snap,               TransitionEasing::Back,      0.12f, 1.10f}},
-    {"Glitch corto",       {TransitionEffect::Glitch,             TransitionEasing::Linear,    0.16f, 0.85f}},
-    {"Explosion",          {TransitionEffect::Burst,              TransitionEasing::EaseOut,   0.22f, 1.00f}},
+    {"Suave",              "Smooth",        {TransitionEffect::CrossFade,          TransitionEasing::Smooth,    0.16f, 0.80f}},
+    {"Instantanea",        "Instant",       {TransitionEffect::Instant,            TransitionEasing::Linear,    0.04f, 1.00f}},
+    {"Fundido corto",      "Quick Fade",    {TransitionEffect::CrossFade,          TransitionEasing::EaseOut,   0.10f, 0.75f}},
+    {"Fundido lento",      "Slow Dissolve", {TransitionEffect::Dissolve,           TransitionEasing::Smooth,    0.28f, 0.80f}},
+    {"Aparicion",          "Fade In",       {TransitionEffect::Fade,               TransitionEasing::EaseOut,   0.18f, 0.80f}},
+    {"Zoom limpio",        "Clean Zoom",    {TransitionEffect::ZoomIn,             TransitionEasing::EaseOut,   0.18f, 0.90f}},
+    {"Zoom inverso",       "Zoom Out",      {TransitionEffect::ZoomOut,            TransitionEasing::EaseOut,   0.20f, 0.85f}},
+    {"Pop rapido",         "Quick Pop",     {TransitionEffect::Pop,                TransitionEasing::Back,      0.14f, 0.85f}},
+    {"Pop elastico",       "Elastic Pop",   {TransitionEffect::Pop,                TransitionEasing::Elastic,   0.28f, 1.00f}},
+    {"Pulso suave",        "Soft Pulse",    {TransitionEffect::Pulse,              TransitionEasing::Smooth,    0.18f, 0.65f}},
+    {"Rebote",             "Bounce",        {TransitionEffect::ZoomIn,             TransitionEasing::Bounce,    0.28f, 0.90f}},
+    {"Giro corto",         "Quick Spin",    {TransitionEffect::SpinClockwise,      TransitionEasing::EaseOut,   0.18f, 0.65f}},
+    {"Espiral",            "Spiral",        {TransitionEffect::SpinClockwise,      TransitionEasing::Back,      0.28f, 1.20f}},
+    {"Espiral inversa",    "Reverse Spiral",{TransitionEffect::SpinCounterClockwise, TransitionEasing::Back,    0.28f, 1.20f}},
+    {"Volteo X",           "Flip X",        {TransitionEffect::FlipHorizontal,     TransitionEasing::Smooth,    0.20f, 1.00f}},
+    {"Volteo Y",           "Flip Y",        {TransitionEffect::FlipVertical,       TransitionEasing::Smooth,    0.20f, 1.00f}},
+    {"Desde la izquierda", "From Left",     {TransitionEffect::SlideLeft,          TransitionEasing::EaseOut,   0.18f, 0.85f}},
+    {"Desde la derecha",   "From Right",    {TransitionEffect::SlideRight,         TransitionEasing::EaseOut,   0.18f, 0.85f}},
+    {"Desde arriba",       "From Top",      {TransitionEffect::SlideUp,            TransitionEasing::EaseOut,   0.18f, 0.85f}},
+    {"Desde abajo",        "From Bottom",   {TransitionEffect::SlideDown,          TransitionEasing::EaseOut,   0.18f, 0.85f}},
+    {"Diagonal",           "Diagonal",      {TransitionEffect::Diagonal,           TransitionEasing::Smooth,    0.20f, 0.90f}},
+    {"Balanceo",           "Swing",         {TransitionEffect::Swing,              TransitionEasing::Back,      0.24f, 0.85f}},
+    {"Pendulo",            "Pendulum",      {TransitionEffect::Pendulum,           TransitionEasing::Smooth,    0.30f, 1.00f}},
+    {"Comprimir",          "Squash",        {TransitionEffect::Squash,             TransitionEasing::Back,      0.18f, 0.90f}},
+    {"Estirar",            "Stretch",       {TransitionEffect::Stretch,            TransitionEasing::Back,      0.18f, 0.90f}},
+    {"Orbita",             "Orbit",         {TransitionEffect::OrbitClockwise,     TransitionEasing::EaseOut,   0.28f, 1.00f}},
+    {"Orbita inversa",     "Reverse Orbit", {TransitionEffect::OrbitCounterClockwise, TransitionEasing::EaseOut, 0.28f, 1.00f}},
+    {"Impacto",            "Snap",          {TransitionEffect::Snap,               TransitionEasing::Back,      0.12f, 1.10f}},
+    {"Glitch corto",       "Quick Glitch",  {TransitionEffect::Glitch,             TransitionEasing::Linear,    0.16f, 0.85f}},
+    {"Explosion",          "Burst",         {TransitionEffect::Burst,              TransitionEasing::EaseOut,   0.22f, 1.00f}},
 };
 
 float bounceOut(float t) {
@@ -154,24 +206,26 @@ bool nearlyEqual(float a, float b) {
 
 char const* transitionEffectName(TransitionEffect effect) {
     int index = static_cast<int>(effect);
-    return index >= 0 && index < kTransitionEffectCount ? kEffectNames[index] : "Instantanea";
+    auto const& names = paimon::loc::isSpanish() ? kEffectNamesEs : kEffectNamesEn;
+    return index >= 0 && index < kTransitionEffectCount ? names[index] : names[0];
 }
 
 char const* transitionEffectDesc(TransitionEffect effect) {
     int index = static_cast<int>(effect);
-    return index >= 0 && index < kTransitionEffectCount
-        ? kEffectDescriptions[index] : kEffectDescriptions[0];
+    auto const& descs = paimon::loc::isSpanish() ? kEffectDescriptionsEs : kEffectDescriptionsEn;
+    return index >= 0 && index < kTransitionEffectCount ? descs[index] : descs[0];
 }
 
 char const* transitionEasingName(TransitionEasing easing) {
     int index = static_cast<int>(easing);
-    return index >= 0 && index < kTransitionEasingCount ? kEasingNames[index] : "Suave";
+    auto const& names = paimon::loc::isSpanish() ? kEasingNamesEs : kEasingNamesEn;
+    return index >= 0 && index < kTransitionEasingCount ? names[index] : names[1];
 }
 
 char const* transitionEasingDesc(TransitionEasing easing) {
     int index = static_cast<int>(easing);
-    return index >= 0 && index < kTransitionEasingCount
-        ? kEasingDescriptions[index] : kEasingDescriptions[1];
+    auto const& descs = paimon::loc::isSpanish() ? kEasingDescriptionsEs : kEasingDescriptionsEn;
+    return index >= 0 && index < kTransitionEasingCount ? descs[index] : descs[1];
 }
 
 int transitionPresetCount() {

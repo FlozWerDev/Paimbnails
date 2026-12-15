@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Geode/DefaultInclude.hpp>
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -39,9 +40,10 @@ private:
     // serializes and writes a snapshot; never called with m_mutex held.
     bool saveItems(std::vector<std::pair<int32_t, LevelColorPair>> const& items) const;
 
-    mutable bool m_loaded = false;
+    mutable std::atomic<bool> m_loaded{false};
     mutable std::unordered_map<int32_t, LevelColorPair> m_items;
     mutable std::mutex m_mutex;
+    mutable std::mutex m_loadMutex;
     // serializes file publication only; the data lock above stays free for
     // per-cell reads while a snapshot is being written.
     mutable std::mutex m_saveMutex;

@@ -2,6 +2,7 @@
 
 #include "GifStampCatalog.hpp"
 
+#include <cmath>
 #include <limits>
 
 namespace paimon::gifimport {
@@ -79,6 +80,10 @@ std::vector<ShapeXform> xformsOf(std::vector<Primitive> const& objects) {
 }
 
 std::array<int, 4> xformBox(ShapeXform const& shape, int width, int height) {
+    if (!std::isfinite(shape.x) || !std::isfinite(shape.y) ||
+        !std::isfinite(shape.extentX) || !std::isfinite(shape.extentY)) {
+        return {0, 0, -1, -1};
+    }
     return {
         std::max(0, static_cast<int>(std::floor(shape.x - shape.extentX))),
         std::max(0, static_cast<int>(std::floor(shape.y - shape.extentY))),

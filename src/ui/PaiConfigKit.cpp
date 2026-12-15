@@ -1,5 +1,6 @@
 #include "PaiConfigKit.hpp"
 #include "PaimonPopup.hpp"
+#include "../blur/PopupBlurService.hpp"
 #include "../utils/Localization.hpp"
 #include "../utils/FluidReveal.hpp"
 #include "../utils/UnicodeLabel.hpp"
@@ -738,6 +739,9 @@ void showAbove(FLAlertLayer* alert, CCNode* owner) {
     alert->show();
     // some alert implementations ignore m_ZOrder during show().
     if (auto* parent = alert->getParent()) parent->reorderChild(alert, above);
+    // The blur is inserted from the z-order show() actually used. Moving the
+    // popup down afterwards left that blur painted over Suggest and Code.
+    paimon::popupblur::keepBehindPopup(alert);
 }
 
 bool hasPopupAbove(CCNode* owner) {

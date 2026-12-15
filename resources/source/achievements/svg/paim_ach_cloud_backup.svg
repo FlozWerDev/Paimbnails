@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#fff8b8"/>
+      <stop offset="0.38" stop-color="#ffd43b"/>
+      <stop offset="0.78" stop-color="#f59f00"/>
+      <stop offset="1.0" stop-color="#c96a00"/>
+    </linearGradient>
+    <linearGradient id="goldBright" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffffff"/>
+      <stop offset="0.3" stop-color="#ffe875"/>
+      <stop offset="1.0" stop-color="#ffad14"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#b8ffff"/>
+      <stop offset="0.35" stop-color="#33e6ff"/>
+      <stop offset="0.85" stop-color="#0099e6"/>
+      <stop offset="1.0" stop-color="#005ea8"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#8cc8ff"/>
+      <stop offset="0.45" stop-color="#2f80ed"/>
+      <stop offset="1.0" stop-color="#144299"/>
+    </linearGradient>
+    <linearGradient id="blurple" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#b4beff"/>
+      <stop offset="0.4" stop-color="#6c7cff"/>
+      <stop offset="1.0" stop-color="#3b47b8"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#c8ff8c"/>
+      <stop offset="0.4" stop-color="#4be33b"/>
+      <stop offset="0.88" stop-color="#18a82e"/>
+      <stop offset="1.0" stop-color="#0b6e1d"/>
+    </linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#f0b8ff"/>
+      <stop offset="0.45" stop-color="#b84dff"/>
+      <stop offset="1.0" stop-color="#6118a8"/>
+    </linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffd1ec"/>
+      <stop offset="0.42" stop-color="#ff5ca8"/>
+      <stop offset="1.0" stop-color="#b81466"/>
+    </linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffb0a3"/>
+      <stop offset="0.42" stop-color="#f03e3e"/>
+      <stop offset="1.0" stop-color="#991119"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffe099"/>
+      <stop offset="0.45" stop-color="#ff881a"/>
+      <stop offset="1.0" stop-color="#b84400"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#d8e3f0"/>
+      <stop offset="1.0" stop-color="#8596ad"/>
+    </linearGradient>
+    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#4a4e69"/>
+      <stop offset="0.55" stop-color="#282b3d"/>
+      <stop offset="1.0" stop-color="#161824"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="#ffe4b5"/>
+      <stop offset="0.45" stop-color="#e3a857"/>
+      <stop offset="1.0" stop-color="#945a20"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.0" stop-color="rgba(255,255,255,0.45)"/>
+      <stop offset="1.0" stop-color="rgba(255,255,255,0.0)"/>
+    </linearGradient>
+    <filter id="dropShadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.0"/></filter>
+  </defs>
+  <path d="M36 84 H94 C104 84 111 76 111 66 C111 57 104 49 95 49 C93 33 79 22 63 22 C47 22 34 33 32 48 C23 49 17 57 17 66 C17 76 25 84 36 84 Z"
+        fill="url(#cyan)" stroke="#120d1d" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M37 46 C42 35 52 29 63 29" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M64 56 L86 64 V79 C86 93 76 103 64 108 C52 103 42 93 42 79 V64 Z"
+        fill="url(#gold)" stroke="#120d1d" stroke-width="5.5" stroke-linejoin="round"/>
+  <path d="M55 81 L62 88 L75 73" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

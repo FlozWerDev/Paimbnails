@@ -1,5 +1,6 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "MenuMusicPlayer.hpp"
+#include "../../../utils/LocalAssetStore.hpp"
 #include "MenuMusicEffects.hpp"
 #include "MenuMusicLibrary.hpp"
 #include "SpotifyService.hpp"
@@ -7,6 +8,7 @@
 #include "../../backgrounds/services/LayerBackgroundManager.hpp"
 #include "../../menu-loop/services/MenuLoopManager.hpp"
 #include "../../../utils/AudioInterop.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/MusicChannel.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 
@@ -38,7 +40,7 @@ std::vector<std::string> MenuMusicPlayer::candidateTrackIds() const {
     auto isPlayable = [](const MusicTrack& track) {
         std::error_code ec;
         return !track.audioPath.empty()
-            && std::filesystem::is_regular_file(track.audioPath, ec) && !ec;
+            && std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(track.audioPath), ec) && !ec;
     };
 
     const auto mode = lib.mode();
@@ -107,7 +109,7 @@ bool MenuMusicPlayer::applyOverrideAndPlay(const std::string& trackId,
     }
 
     std::error_code existsEc;
-    if (audioPath.empty() || !std::filesystem::exists(audioPath, existsEc) || existsEc) {
+    if (audioPath.empty() || !std::filesystem::exists(paimon::assets::pathFromUtf8(audioPath), existsEc) || existsEc) {
         log::warn("[MenuMusic] audio file missing for track {}: '{}'",
             trackId, audioPath);
         return false;
@@ -222,7 +224,9 @@ bool MenuMusicPlayer::ensureAudible(bool userInitiated) {
         if (LayerBackgroundManager::get().muteActiveVideoAudio()) {
             unblocked = true;
             if (userInitiated) {
-                PaimonNotify::show("Audio de fondo silenciado para Menu Music", NotificationIcon::Info);
+                PaimonNotify::show(
+                    paimon::loc::tx("Audio de fondo silenciado para Menu Music", "Background audio muted for Menu Music"),
+                    NotificationIcon::Info);
             }
         }
     }
@@ -231,10 +235,14 @@ bool MenuMusicPlayer::ensureAudible(bool userInitiated) {
         if (auto* gm = GameManager::sharedState(); gm && gm->getGameVariable("0122")) {
             gm->setGameVariable("0122", false);
             unblocked = true;
-            PaimonNotify::show("Menu Music activado en ajustes de GD", NotificationIcon::Info);
+            PaimonNotify::show(
+                paimon::loc::tx("Menu Music activado en ajustes de GD", "Menu Music enabled in GD settings"),
+                NotificationIcon::Info);
         }
         if (auto* fmod = FMODAudioEngine::sharedEngine(); fmod && fmod->m_musicVolume <= 0.001f) {
-            PaimonNotify::show("El volumen de musica en GD esta en 0%", NotificationIcon::Warning);
+            PaimonNotify::show(
+                paimon::loc::tx("El volumen de musica en GD esta en 0%", "GD music volume is at 0%"),
+                NotificationIcon::Warning);
         }
     }
     return unblocked;
@@ -271,6 +279,13 @@ bool MenuMusicPlayer::isActuallyPlaying() const {
 }
 
 void MenuMusicPlayer::pause() {
+    if (m_state.currentTrackId.rfind("spotify_", 0) == 0) {
+        SpotifyService::get().sendMediaCommand("pause");
+        m_paused = true;
+        m_state.isPlaying = false;
+        notifyChanged();
+        return;
+    }
     // only the menu song channel: the shared group would mute the level too.
     m_pausedChannel = paimon::audio::mainMusicChannel();
     paimon::audio::setMusicChannelPaused(m_pausedChannel, true);
@@ -280,6 +295,14 @@ void MenuMusicPlayer::pause() {
 }
 
 void MenuMusicPlayer::resume() {
+    if (m_state.currentTrackId.rfind("spotify_", 0) == 0) {
+        SpotifyService::get().sendMediaCommand("play");
+        m_pausedChannel = nullptr;
+        m_paused = false;
+        m_state.isPlaying = true;
+        notifyChanged();
+        return;
+    }
     paimon::audio::setMusicChannelPaused(m_pausedChannel, false);
     m_pausedChannel = nullptr;
     m_paused = false;
@@ -288,6 +311,9 @@ void MenuMusicPlayer::resume() {
 }
 
 bool MenuMusicPlayer::isPaused() const {
+    if (m_state.currentTrackId.rfind("spotify_", 0) == 0) {
+        return m_paused;
+    }
     // game restarts menu music on a new channel per scene; our pause died with the old one.
     return m_paused && paimon::audio::isMusicChannelPaused(m_pausedChannel);
 }

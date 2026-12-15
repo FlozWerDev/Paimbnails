@@ -28,6 +28,7 @@
 #include "../framework/compat/SceneLocators.hpp"
 #include "../framework/HookConventions.hpp"
 #include "../ui/PageSliderInput.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include <functional>
 #include <unordered_map>
 
@@ -184,7 +185,7 @@ class $modify(PaimonLevelSelectLayer, LevelSelectLayer) {
         Ref<CCNodeRGBA> m_pageSlider = nullptr;
         Ref<CCNode> m_pageSliderThumb = nullptr;
         Ref<paimon::ui::PageSliderInput> m_pageSliderInput = nullptr;
-        WeakRef<CCNode> m_soundtrackButton;
+        paimon::SafeNodeHandle<CCNode> m_soundtrackButton;
         float m_sliderBgWidth = 0.f;
         float m_sliderLeftX = 0.f;
         float m_sliderThumbWidth = 0.f;
@@ -893,12 +894,14 @@ class $modify(PaimonLevelSelectLayer, LevelSelectLayer) {
         }
     }
 
+#if !defined(GEODE_IS_IOS)
     $override
     void onBack(CCObject* sender) {
         cleanupDynamicSong();
         animateExit();
         LevelSelectLayer::onBack(sender);
     }
+#endif
 
 #if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override

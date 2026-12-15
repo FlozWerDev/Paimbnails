@@ -4,12 +4,14 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/ThreadViewPopup.hpp>
 #include <Geode/binding/TextArea.hpp>
+#include <Geode/binding/MultilineBitmapFont.hpp>
 #include <Geode/binding/GJMessageThread.hpp>
 #include <Geode/binding/GJThreadMessage.hpp>
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <unordered_map>
 
 #include "ChatImageService.hpp"
@@ -146,17 +148,28 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
     NativeThreadRow* nativeRows(size_t& count) {
         count = 0;
         // m_rows (std::vector<NativeThreadRow>, 0x18 bytes) sits at the start of the 0x28 pad before m_unk2e0.
-        auto const& rows = *reinterpret_cast<std::vector<void*> const*>(
-            reinterpret_cast<uintptr_t>(&this->m_unk2e0) - 0x28);
-        if (rows.empty()) return nullptr;
-        size_t const bytes = rows.size() * sizeof(void*);
+        // Read the three pointers as raw words instead of forging a std::vector,
+        // then validate alignment/count/capacity before exposing the storage.
+        struct RawVectorHeader {
+            NativeThreadRow* begin;
+            NativeThreadRow* end;
+            NativeThreadRow* capacity;
+        };
+        RawVectorHeader raw{};
+        std::memcpy(&raw, reinterpret_cast<char const*>(&this->m_unk2e0) - 0x28, sizeof(raw));
+        auto const begin = reinterpret_cast<uintptr_t>(raw.begin);
+        auto const end = reinterpret_cast<uintptr_t>(raw.end);
+        auto const cap = reinterpret_cast<uintptr_t>(raw.capacity);
+        if (begin == 0 || end <= begin || cap < end) return nullptr;
+        if (begin % alignof(NativeThreadRow) != 0) return nullptr;
+        size_t const bytes = end - begin;
         if (bytes % sizeof(NativeThreadRow) != 0) return nullptr;
         count = bytes / sizeof(NativeThreadRow);
         if (count != static_cast<size_t>(this->virtualRowCount())) {
             count = 0;
             return nullptr;
         }
-        return reinterpret_cast<NativeThreadRow*>(const_cast<void**>(rows.data()));
+        return raw.begin;
     }
 #endif
 
@@ -222,11 +235,9 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
     }
 
     void syncAttachVisibility() {
-#ifdef GEODE_IS_WINDOWS
         if (m_fields->attachButton && m_composeBg) {
             m_fields->attachButton->setVisible(m_composeBg->isVisible());
         }
-#endif
     }
 
     bool init(GJMessageThread* thread) {
@@ -306,15 +317,50 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
         );
         m_fields->composeLayoutReady = true;
         this->layoutComposeBar();
+#else
+        if (threadImagesEnabled() && !m_isModView && thread && m_composeBg && m_messageInput && m_mainLayer) {
+            auto* icon = CCSprite::createWithSpriteFrameName("gj_folderBtn_001.png");
+            CCNode* sprite = icon;
+            if (icon) {
+                icon->setScale(0.6f);
+                if (auto* circle = CircleButtonSprite::create(icon, CircleBaseColor::Green, CircleBaseSize::Small)) {
+                    circle->setScale(0.62f);
+                    sprite = circle;
+                }
+            }
+            if (sprite) {
+                auto* btn = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(PaimonThreadImages::onAttachImage));
+                if (btn) {
+                    btn->setID("paimon-chat-attach-image"_spr);
+                    auto* parent = m_composeBg->getParent() ? m_composeBg->getParent() : m_mainLayer;
+                    if (auto* menu = CCMenu::create()) {
+                        menu->setPosition({0.f, 0.f});
+                        menu->setAnchorPoint({0.f, 0.f});
+                        menu->setContentSize(parent->getContentSize());
+                        parent->addChild(menu, 10);
+                        m_fields->attachMenu = menu;
+                        menu->addChild(btn);
+                        auto const inputWorld = m_messageInput->convertToWorldSpace(
+                            {0.f, m_messageInput->getContentSize().height * 0.5f});
+                        auto const inputLocal = parent->convertToNodeSpace(inputWorld);
+                        btn->setPosition({inputLocal.x - 18.f, inputLocal.y});
+                        btn->setVisible(m_composeBg->isVisible());
+                        m_fields->attachButton = btn;
+                    }
+                }
+            }
+        }
 #endif
         return true;
     }
 
+#if !defined(GEODE_IS_IOS)
     void layoutComposeBar() {
         applyFixedComposeNodes();
         ThreadViewPopup::layoutComposeBar();
         applyFixedComposeNodes();
     }
+#endif
 
 #ifdef GEODE_IS_WINDOWS
     void textChanged(CCTextInputNode* input) {
@@ -338,10 +384,12 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
         syncAttachVisibility();
     }
 
+#if !defined(GEODE_IS_MACOS) && !defined(GEODE_IS_IOS)
     void exitSearch(bool p0) {
         ThreadViewPopup::exitSearch(p0);
         syncAttachVisibility();
     }
+#endif
 
     void onAttachImage(CCObject*) {
         if (!canAttach() || m_sendPending) return;
@@ -396,11 +444,13 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
         }
     }
 
+#if !defined(GEODE_IS_MACOS) && !defined(GEODE_IS_IOS)
     void layoutRows() {
         ThreadViewPopup::layoutRows();
         m_fields->rows.clear();
 #ifdef GEODE_IS_WINDOWS
         if (!threadImagesEnabled() || !m_messages) return;
+        float const baseScrollHeight = m_unk2e0;
         size_t count = 0;
         auto* rows = nativeRows(count);
         if (!rows) return;
@@ -429,22 +479,69 @@ class $modify(PaimonThreadImages, ThreadViewPopup) {
             cumulative += extra;
             m_fields->rows[static_cast<int>(i)] = RowImages{std::move(parsed), msg->m_accountID};
         }
-        m_unk2e0 += cumulative;
+        // Rebuild from the base height instead of accumulating across relayouts.
+        m_unk2e0 = baseScrollHeight + cumulative;
 #endif
     }
+#endif
 
     void mountVirtualRow(int rowIdx, CCNode* container, CCMenu* menu) {
         ThreadViewPopup::mountVirtualRow(rowIdx, container, menu);
         if (!threadImagesEnabled() || !container || !menu) return;
+        TextArea* fallbackTextArea = nullptr;
+        for (auto* child : CCArrayExt<CCNode*>(container->getChildren())) {
+            if (auto* ta = typeinfo_cast<TextArea*>(child)) { fallbackTextArea = ta; break; }
+        }
         auto it = m_fields->rows.find(rowIdx);
-        if (it == m_fields->rows.end()) return;
+        if (it == m_fields->rows.end()) {
+            if (!fallbackTextArea) return;
+            std::string fallbackText;
+            if (fallbackTextArea->m_label) {
+                for (auto* line : CCArrayExt<CCNode*>(fallbackTextArea->m_label->getChildren())) {
+                    if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(line)) {
+                        if (!fallbackText.empty()) fallbackText += ' ';
+                        fallbackText += lbl->getString();
+                    }
+                }
+            }
+            auto parsed = parseChatImages(fallbackText);
+            if (parsed.images.empty()) return;
+            if (parsed.displayText.empty()) {
+                fallbackTextArea->setVisible(false);
+            } else {
+                fallbackTextArea->setString(parsed.displayText.c_str());
+            }
+            int const threadID = m_thread ? m_thread->m_threadID : 0;
+            if (threadID <= 0 || !menu) return;
+            auto const firstRef = parsed.images.front();
+            std::string tag = "[";
+            tag += paimon::loc::tx("imagen", "image");
+            if (parsed.images.size() > 1) tag += fmt::format(" x{}", parsed.images.size());
+            tag += "]";
+            if (auto* label = CCLabelBMFont::create(tag.c_str(), "chatFont.fnt")) {
+                label->setScale(0.55f);
+                label->setColor({255, 220, 120});
+                WeakRef<PaimonThreadImages> weakSelf = this;
+                auto* btn = CCMenuItemExt::createSpriteExtra(label,
+                    [weakSelf, firstRef, threadID](CCMenuItemSpriteExtra*) {
+                        if (paimon::isRuntimeShuttingDown() || !weakSelf.lock()) return;
+                        auto* popup = ChatImageViewerPopup::create(firstRef, threadID, 0, [] {});
+                        if (popup) paimon::community::showOnTop(popup);
+                    });
+                if (btn) {
+                    auto const rowHeight = container->getContentSize().height;
+                    auto const rowWidth = container->getContentSize().width;
+                    btn->setPosition({std::max(kTextLeft + 24.f, rowWidth - 48.f),
+                        std::max(12.f, rowHeight - 18.f)});
+                    menu->addChild(btn);
+                }
+            }
+            return;
+        }
         auto const& meta = it->second;
 
         float const rowHeight = container->getContentSize().height;
-        TextArea* textArea = nullptr;
-        for (auto* child : CCArrayExt<CCNode*>(container->getChildren())) {
-            if (auto* ta = typeinfo_cast<TextArea*>(child)) { textArea = ta; break; }
-        }
+        TextArea* textArea = fallbackTextArea;
 
         float cursorY = rowHeight - 20.f;
         if (textArea) {

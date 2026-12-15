@@ -219,7 +219,17 @@ static int runAndCapture(const std::string& cmdLine,
     std::wstring wide(wideLen, 0);
     MultiByteToWideChar(CP_UTF8, 0, cmdLine.c_str(), -1, wide.data(), wideLen);
 
-    return runWindowsProcess(wide, onLine, 0);
+    return runWindowsProcess(wide, onLine, 10000);
+}
+#elif defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+static int runAndCaptureArgv(const std::vector<std::string>&,
+                             const std::function<void(const std::string&)>&,
+                             int = 0) {
+    return -1;
+}
+static int runAndCapture(const std::string&,
+                         const std::function<void(const std::string&)>&) {
+    return -1;
 }
 #else
 // posix: fork+execvp with argv (no shell), so no command injection.
@@ -331,32 +341,7 @@ static int runAndCapture(const std::string& cmdLine,
                          const std::function<void(const std::string&)>& onLine) {
     // shell path for fixed probes only; downloads must use runandcaptureargv().
     std::string full = cmdLine + " 2>&1";
-    FILE* fp = popen(full.c_str(), "r");
-    if (!fp) return -1;
-
-    std::string buffer;
-    char chunk[1024];
-    while (fgets(chunk, sizeof(chunk), fp)) {
-        buffer += chunk;
-        std::size_t pos = 0;
-        while (true) {
-            auto n = buffer.find('\n', pos);
-            if (n == std::string::npos) break;
-            std::string line = buffer.substr(pos, n - pos);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            onLine(line);
-            pos = n + 1;
-        }
-        buffer.erase(0, pos);
-    }
-    if (!buffer.empty()) onLine(buffer);
-
-    int status = pclose(fp);
-    if (status == -1) return -1;
-#ifdef WEXITSTATUS
-    if (WIFEXITED(status)) return WEXITSTATUS(status);
-#endif
-    return status;
+    return runAndCaptureArgv({"/bin/sh", "-c", full}, onLine, 10000);
 }
 #endif
 
@@ -391,6 +376,9 @@ static std::filesystem::path resolveScoopPath() {
 }
 
 static std::string detectYtDlp() {
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+    return {};
+#endif
     auto bundled = YtDlpBootstrap::get().bundledPath();
     if (fileExists(bundled)) {
         return paimon::paths::toUtf8(bundled);

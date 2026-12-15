@@ -3,6 +3,7 @@
 #include "../../../framework/compat/ModCompat.hpp"
 #include "../../../framework/compat/MoreIconsAPI.hpp"
 #include "../../../utils/FilesystemPath.hpp"
+#include "../../../utils/Localization.hpp"
 
 using namespace geode::prelude;
 
@@ -49,7 +50,9 @@ std::string MoreIconsBridge::registeredName(std::string_view slotId) {
 
 geode::Result<> MoreIconsBridge::registerIcon(IconProject const& project,
                                               CompiledIcon const& compiled) {
-    if (!available()) return Err("More Icons no esta instalado");
+    if (!available()) return Err(std::string(paimon::loc::tx(
+        "More Icons no esta instalado",
+        "More Icons is not installed")));
 
     std::filesystem::path png, plist;
     cocos2d::TextureQuality quality = cocos2d::kTextureQualityHigh;
@@ -73,7 +76,9 @@ geode::Result<> MoreIconsBridge::registerIcon(IconProject const& project,
     more_icons::refreshIcons();
 
     if (!info) {
-        return Err("More Icons rechazo el icono (addIcon fallo)");
+        return Err(std::string(paimon::loc::tx(
+            "More Icons rechazo el icono (addIcon fallo)",
+            "More Icons rejected the icon (addIcon failed)")));
     }
     log::info("[icon-maker] icon '{}' registered in More Icons", regName);
     return Ok();

@@ -173,12 +173,20 @@ bool CapturePreviewPopup::init() {
 
     this->setTitle(Localization::get().getString("preview.title").c_str());
     this->addInfoButton(Localization::get().getString("preview.title"),
-        "Revisa la captura antes de subirla. Arrastra para mover y usa la rueda o "
-        "pellizco para hacer <cy>zoom</c>.\n"
-        "Los botones de la izquierda ocultan jugadores, recortan, activan <co>HDR</c> "
-        "y abren el editor de capas o el explorador de assets.\n"
-        "A la derecha: <cr>cancelar</c>, descargar, abrir carpeta, recentrar y "
-        "<cg>aceptar</c>.");
+        paimon::loc::tx(
+            "Revisa la captura antes de subirla. Arrastra para mover y usa la rueda o "
+            "pellizco para hacer <cy>zoom</c>.\n"
+            "Los botones de la izquierda ocultan jugadores, recortan, activan <co>HDR</c> "
+            "y abren el editor de capas o el explorador de assets.\n"
+            "A la derecha: <cr>cancelar</c>, descargar, abrir carpeta, recentrar y "
+            "<cg>aceptar</c>.",
+            "Review the screenshot before uploading. Drag to pan and scroll or "
+            "pinch to <cy>zoom</c>.\n"
+            "Left buttons toggle players, crop, enable <co>HDR</c>, "
+            "and open the layer editor or asset browser.\n"
+            "Right buttons: <cr>cancel</c>, download, open folder, recenter, and "
+            "<cg>accept</c>."
+        ));
 
     if (m_bgSprite) m_bgSprite->setVisible(false);
 
@@ -1158,7 +1166,8 @@ void CapturePreviewPopup::onOpenDownloadsFolder(CCObject*) {
 
 #if defined(GEODE_IS_MOBILE)
     geode::utils::clipboard::write(paimon::paths::toUtf8(downloadDir));
-    PaimonNotify::show(fmt::format("Descargas (ruta copiada): {}", paimon::paths::toUtf8(downloadDir)),
+    PaimonNotify::show(
+        fmt::format(fmt::runtime(paimon::loc::tx("Descargas (ruta copiada): {}", "Downloads (path copied): {}")), paimon::paths::toUtf8(downloadDir)),
         NotificationIcon::Info, 3.0f);
 #else
     // openfolder may report false on success, so never show an error here.

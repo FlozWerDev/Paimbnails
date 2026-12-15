@@ -8,6 +8,7 @@
 
 #include "../../../utils/WebHelper.hpp"
 #include "../../../utils/HttpUrl.hpp"
+#include "../../../utils/ThreadTracker.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 
@@ -420,52 +421,69 @@ void UpdateChecker::downloadRelease(
             // stage beside the package so a failed write leaves the installed version intact.
             auto stagedPath = packagePath;
             stagedPath += ".update.tmp";
-            auto failPackage = [&](std::string error) {
-                std::error_code cleanupError;
-                std::filesystem::remove(stagedPath, cleanupError);
-                fail(std::move(error));
-            };
-            auto writeRes = geode::utils::file::writeBinary(paimon::paths::toSdkPath(stagedPath), bytes);
-            if (!writeRes) {
-                failPackage(fmt::format("cannot write update: {}", writeRes.unwrapErr()));
-                return;
-            }
-
-            auto metadata = ModMetadata::createFromGeodeFile(paimon::paths::toSdkPath(stagedPath));
-            auto expected = VersionInfo::parse("v" + sanitizeVersion(version));
-            if (metadata.hasErrors() || metadata.getID() != Mod::get()->getID() ||
-                !expected || metadata.getVersion() != expected.unwrap()) {
-                failPackage("downloaded package does not match the requested mod and version");
-                return;
-            }
-            auto compatible = metadata.checkTargetVersions();
-            if (!compatible) {
-                failPackage(compatible.unwrapErr());
-                return;
-            }
-            bool hasBinary = false;
-            {
-                auto archive = geode::utils::file::Unzip::create(paimon::paths::toSdkPath(stagedPath));
-                hasBinary = archive && archive.unwrap().hasEntry(metadata.getBinaryName().data());
-            }
-            if (!hasBinary || m_downloadCancelled.load()) {
-                failPackage(hasBinary ? "cancelled" : "package has no binary for this platform");
-                return;
-            }
-            std::error_code renameError;
-            std::filesystem::rename(stagedPath, packagePath, renameError);
-            if (renameError) {
-                failPackage("cannot replace package: " + renameError.message());
-                return;
-            }
-
-            m_pendingVersion = version;
-            m_installedPendingRestart.store(true);
-            log::info("[UpdateChecker] Version {} written in place at {}", version,
-                paimon::paths::toUtf8(packagePath));
-
-            if (doneShared && *doneShared) {
-                (*doneShared)(true, paimon::paths::toUtf8(packagePath));
+            std::string modId = Mod::get()->getID();
+            auto bytesPtr = std::make_shared<std::vector<uint8_t>>(std::move(bytes));
+            if (!paimon::ThreadTracker::get().spawn(
+                [this, bytesPtr, version, stagedPath, packagePath, modId, doneShared]() {
+                    auto failAsync = [doneShared, stagedPath](std::string error) {
+                        std::error_code cleanupError;
+                        std::filesystem::remove(stagedPath, cleanupError);
+                        if (paimon::isRuntimeShuttingDown()) return;
+                        Loader::get()->queueInMainThread([doneShared, error = std::move(error)]() mutable {
+                            if (paimon::isRuntimeShuttingDown()) return;
+                            if (doneShared && *doneShared) (*doneShared)(false, std::move(error));
+                        });
+                    };
+                    if (paimon::isRuntimeShuttingDown() || m_downloadCancelled.load()) {
+                        failAsync("cancelled");
+                        return;
+                    }
+                    auto stagedSdk = paimon::paths::toSdkPath(stagedPath);
+                    auto writeRes = geode::utils::file::writeBinary(stagedSdk, *bytesPtr);
+                    if (!writeRes) {
+                        failAsync(fmt::format("cannot write update: {}", writeRes.unwrapErr()));
+                        return;
+                    }
+                    auto metadata = ModMetadata::createFromGeodeFile(stagedSdk);
+                    auto expected = VersionInfo::parse("v" + sanitizeVersion(version));
+                    if (metadata.hasErrors() || metadata.getID() != modId ||
+                        !expected || metadata.getVersion() != expected.unwrap()) {
+                        failAsync("downloaded package does not match the requested mod and version");
+                        return;
+                    }
+                    auto compatible = metadata.checkTargetVersions();
+                    if (!compatible) {
+                        failAsync(compatible.unwrapErr());
+                        return;
+                    }
+                    bool hasBinary = false;
+                    {
+                        auto archive = geode::utils::file::Unzip::create(stagedSdk);
+                        hasBinary = archive && archive.unwrap().hasEntry(metadata.getBinaryName().data());
+                    }
+                    if (!hasBinary || m_downloadCancelled.load()) {
+                        failAsync(hasBinary ? "cancelled" : "package has no binary for this platform");
+                        return;
+                    }
+                    std::error_code renameError;
+                    std::filesystem::rename(stagedPath, packagePath, renameError);
+                    if (renameError) {
+                        failAsync("cannot replace package: " + renameError.message());
+                        return;
+                    }
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    Loader::get()->queueInMainThread([this, version, packagePath, doneShared]() {
+                        if (paimon::isRuntimeShuttingDown()) return;
+                        m_pendingVersion = version;
+                        m_installedPendingRestart.store(true);
+                        log::info("[UpdateChecker] Version {} written in place at {}", version,
+                            paimon::paths::toUtf8(packagePath));
+                        if (doneShared && *doneShared) {
+                            (*doneShared)(true, paimon::paths::toUtf8(packagePath));
+                        }
+                    });
+                })) {
+                fail("update worker unavailable");
             }
         }
     );

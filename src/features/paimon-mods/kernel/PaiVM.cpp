@@ -1,4 +1,5 @@
 #include "PaiVM.hpp"
+#include <exception>
 #include "PaiBlockCatalog.hpp"
 
 #include <algorithm>
@@ -232,6 +233,18 @@ void PaiVMInstance::tick(float dt, IKernelHost& host) {
 void PaiVMInstance::runFibers(IKernelHost& host) {
     if (m_running) return; // re-entrant call: the outer loop picks up pending fibers
     m_running = true;
+    m_sensorSnapshotValid = false;
+    m_sensorHost = nullptr;
+    struct RunningGuard {
+        PaiVMInstance* self;
+        ~RunningGuard() {
+            self->m_running = false;
+            if (std::uncaught_exceptions() > 0) {
+                self->m_fibers.clear();
+                self->m_pendingFibers.clear();
+            }
+        }
+    } runningGuard{this};
     auto t0 = std::chrono::steady_clock::now();
     uint32_t opsBudget = kMaxOpsPerTick;
     ++m_stats.totalTicks;
@@ -298,7 +311,6 @@ void PaiVMInstance::runFibers(IKernelHost& host) {
     if (m_lastSrcIdx < m_program.sourceBlockIds.size()) {
         m_stats.lastExecutedBlockId = m_program.sourceBlockIds[m_lastSrcIdx];
     }
-    m_running = false;
 }
 
 void PaiVMInstance::fault(std::string const& blockId, std::string const& reason, IKernelHost& host) {
@@ -342,6 +354,15 @@ std::string PaiVMInstance::blockIdForPc(uint32_t pc) const {
     return {};
 }
 
+KernelSensorSnapshot const& PaiVMInstance::sensorSnapshot(IKernelHost& host) {
+    if (!m_sensorSnapshotValid || m_sensorHost != &host) {
+        m_sensorSnapshot = host.readSensors();
+        m_sensorHost = &host;
+        m_sensorSnapshotValid = true;
+    }
+    return m_sensorSnapshot;
+}
+
 bool PaiVMInstance::stepFiber(Fiber& f, IKernelHost& host, uint32_t& opsBudget) {
     if (f.pc >= m_program.code.size()) { f.finished = true; return false; }
 
@@ -355,6 +376,9 @@ bool PaiVMInstance::stepFiber(Fiber& f, IKernelHost& host, uint32_t& opsBudget) 
         static std::string const kEmpty;
         if (idx < 0 || static_cast<size_t>(idx) >= m_program.strPool.size()) return kEmpty;
         return m_program.strPool[static_cast<size_t>(idx)];
+    };
+    auto sensors = [&]() -> KernelSensorSnapshot const& {
+        return sensorSnapshot(host);
     };
 
     switch (ins.op) {
@@ -695,38 +719,38 @@ bool PaiVMInstance::stepFiber(Fiber& f, IKernelHost& host, uint32_t& opsBudget) 
         }
 
         // Sensors
-        case OpCode::SensorPercent:       push(f, PaiValue::fromNum(host.readSensors().percent)); break;
-        case OpCode::SensorBestPercent:   push(f, PaiValue::fromNum(host.readSensors().bestPercent)); break;
-        case OpCode::SensorIsNewBest:     push(f, PaiValue::fromBool(host.readSensors().isNewBest)); break;
-        case OpCode::SensorAttempts:      push(f, PaiValue::fromNum(host.readSensors().attempts)); break;
-        case OpCode::SensorDeathsSession: push(f, PaiValue::fromNum(host.readSensors().deathsSession)); break;
-        case OpCode::SensorIsPractice:    push(f, PaiValue::fromBool(host.readSensors().isPractice)); break;
-        case OpCode::SensorGamemode:      push(f, PaiValue::fromStr(host.readSensors().gamemode)); break;
-        case OpCode::SensorIsMini:        push(f, PaiValue::fromBool(host.readSensors().isMini)); break;
-        case OpCode::SensorIsDual:        push(f, PaiValue::fromBool(host.readSensors().isDual)); break;
-        case OpCode::SensorIsUpsideDown:  push(f, PaiValue::fromBool(host.readSensors().isUpsideDown)); break;
-        case OpCode::SensorLevelName:     push(f, PaiValue::fromStr(host.readSensors().levelName)); break;
-        case OpCode::SensorLevelId:       push(f, PaiValue::fromNum(host.readSensors().levelId)); break;
-        case OpCode::SensorLevelStars:    push(f, PaiValue::fromNum(host.readSensors().levelStars)); break;
-        case OpCode::SensorIsDemon:       push(f, PaiValue::fromBool(host.readSensors().isDemon)); break;
-        case OpCode::SensorIsPlatformer:  push(f, PaiValue::fromBool(host.readSensors().isPlatformer)); break;
-        case OpCode::SensorPlayerX:       push(f, PaiValue::fromNum(host.readSensors().playerX)); break;
-        case OpCode::SensorPlayerY:       push(f, PaiValue::fromNum(host.readSensors().playerY)); break;
-        case OpCode::SensorPlayerVelY:    push(f, PaiValue::fromNum(host.readSensors().playerVelY)); break;
-        case OpCode::SensorMouseX:        push(f, PaiValue::fromNum(host.readSensors().mouseX)); break;
-        case OpCode::SensorMouseY:        push(f, PaiValue::fromNum(host.readSensors().mouseY)); break;
-        case OpCode::SensorWinWidth:      push(f, PaiValue::fromNum(host.readSensors().winWidth)); break;
-        case OpCode::SensorWinHeight:     push(f, PaiValue::fromNum(host.readSensors().winHeight)); break;
+        case OpCode::SensorPercent:       push(f, PaiValue::fromNum(sensors().percent)); break;
+        case OpCode::SensorBestPercent:   push(f, PaiValue::fromNum(sensors().bestPercent)); break;
+        case OpCode::SensorIsNewBest:     push(f, PaiValue::fromBool(sensors().isNewBest)); break;
+        case OpCode::SensorAttempts:      push(f, PaiValue::fromNum(sensors().attempts)); break;
+        case OpCode::SensorDeathsSession: push(f, PaiValue::fromNum(sensors().deathsSession)); break;
+        case OpCode::SensorIsPractice:    push(f, PaiValue::fromBool(sensors().isPractice)); break;
+        case OpCode::SensorGamemode:      push(f, PaiValue::fromStr(sensors().gamemode)); break;
+        case OpCode::SensorIsMini:        push(f, PaiValue::fromBool(sensors().isMini)); break;
+        case OpCode::SensorIsDual:        push(f, PaiValue::fromBool(sensors().isDual)); break;
+        case OpCode::SensorIsUpsideDown:  push(f, PaiValue::fromBool(sensors().isUpsideDown)); break;
+        case OpCode::SensorLevelName:     push(f, PaiValue::fromStr(sensors().levelName)); break;
+        case OpCode::SensorLevelId:       push(f, PaiValue::fromNum(sensors().levelId)); break;
+        case OpCode::SensorLevelStars:    push(f, PaiValue::fromNum(sensors().levelStars)); break;
+        case OpCode::SensorIsDemon:       push(f, PaiValue::fromBool(sensors().isDemon)); break;
+        case OpCode::SensorIsPlatformer:  push(f, PaiValue::fromBool(sensors().isPlatformer)); break;
+        case OpCode::SensorPlayerX:       push(f, PaiValue::fromNum(sensors().playerX)); break;
+        case OpCode::SensorPlayerY:       push(f, PaiValue::fromNum(sensors().playerY)); break;
+        case OpCode::SensorPlayerVelY:    push(f, PaiValue::fromNum(sensors().playerVelY)); break;
+        case OpCode::SensorMouseX:        push(f, PaiValue::fromNum(sensors().mouseX)); break;
+        case OpCode::SensorMouseY:        push(f, PaiValue::fromNum(sensors().mouseY)); break;
+        case OpCode::SensorWinWidth:      push(f, PaiValue::fromNum(sensors().winWidth)); break;
+        case OpCode::SensorWinHeight:     push(f, PaiValue::fromNum(sensors().winHeight)); break;
         case OpCode::SensorNodeExists:    push(f, PaiValue::fromBool(host.queryNodeExists(pop(f).asStr()))); break;
         case OpCode::SensorAssetX:        push(f, PaiValue::fromNum(host.queryAssetX(modId, pop(f).asStr()))); break;
         case OpCode::SensorAssetY:        push(f, PaiValue::fromNum(host.queryAssetY(modId, pop(f).asStr()))); break;
-        case OpCode::SensorFps:           push(f, PaiValue::fromNum(host.readSensors().fps)); break;
+        case OpCode::SensorFps:           push(f, PaiValue::fromNum(sensors().fps)); break;
         case OpCode::SensorTime:          push(f, PaiValue::fromNum(m_uptimeSec)); break;
-        case OpCode::SensorScreen:        push(f, PaiValue::fromStr(host.readSensors().screen)); break;
-        case OpCode::SensorBeatEnergy:    push(f, PaiValue::fromNum(host.readSensors().beatEnergy)); break;
-        case OpCode::SensorUsername:      push(f, PaiValue::fromStr(host.readSensors().username)); break;
-        case OpCode::SensorIsEditor:      push(f, PaiValue::fromBool(host.readSensors().isEditor)); break;
-        case OpCode::SensorTotalModsActive: push(f, PaiValue::fromNum(host.readSensors().totalModsActive)); break;
+        case OpCode::SensorScreen:        push(f, PaiValue::fromStr(sensors().screen)); break;
+        case OpCode::SensorBeatEnergy:    push(f, PaiValue::fromNum(sensors().beatEnergy)); break;
+        case OpCode::SensorUsername:      push(f, PaiValue::fromStr(sensors().username)); break;
+        case OpCode::SensorIsEditor:      push(f, PaiValue::fromBool(sensors().isEditor)); break;
+        case OpCode::SensorTotalModsActive: push(f, PaiValue::fromNum(sensors().totalModsActive)); break;
 
         // Scene & Asset Syscalls
         case OpCode::CallAssetSpawn: {

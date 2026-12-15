@@ -19,6 +19,7 @@
 #include "../features/scorecell/ui/LeaderboardLayoutPopup.hpp"
 #include "../layers/PaiConfigLayer.hpp"
 #include "../platform/PaimSettings.hpp"
+#include "../utils/Localization.hpp"
 #include "../utils/PaimonNotification.hpp"
 
 #include <Geode/Geode.hpp>
@@ -35,6 +36,8 @@ using namespace geode::prelude;
 using namespace paimon::settings_ui;
 
 namespace {
+
+using paimon::loc::tx;
 
 template<typename T>
 T gset(const char* key) { return paimon::platform::gset<T>(key); }
@@ -53,13 +56,15 @@ void openNativeSettings() {
 }
 
 struct FeatureGroup {
-    std::string title;
-    std::string subtitle;
+    char const* titleEs;
+    char const* titleEn;
+    char const* subtitleEs;
+    char const* subtitleEn;
     std::function<void(CCNode* container, float width)> build;
 };
 
 void buildGeneralGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Idioma & Logs", w));
+    c->addChild(createSectionHeader(tx("Idioma & Logs", "Language & Logs"), w));
 
     c->addChild(createDropdownRow("Language",
         gset<std::string>("language"),
@@ -77,18 +82,18 @@ void buildGeneralGroup(CCNode* c, float w) {
         [](bool v) { sset<bool>("enable-debug-logs", v); },
         w));
 
-    c->addChild(createSectionHeader("Busqueda Rapida", w));
+    c->addChild(createSectionHeader(tx("Busqueda Rapida", "Quick Search"), w));
 
     c->addChild(createToggleRow("Realtime Search Preview",
         gset<bool>("realtime-search-preview"),
         [](bool v) { sset<bool>("realtime-search-preview", v); },
         w));
 
-    c->addChild(createLinkRow("Configurar Quick Search Key (Geode)",
+    c->addChild(createLinkRow(tx("Configurar Quick Search Key (Geode)", "Configure Quick Search Key (Geode)"),
         []() { openNativeSettings(); },
         w));
 
-    c->addChild(createSectionHeader("Atajos", w));
+    c->addChild(createSectionHeader(tx("Atajos", "Keybinds"), w));
 
     c->addChild(createLinkRow("Settings Panel Keybind",
         []() { openNativeSettings(); },
@@ -100,7 +105,7 @@ void buildGeneralGroup(CCNode* c, float w) {
 }
 
 void buildThumbnailLayoutGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Tamaño y Fondo de Celda", w));
+    c->addChild(createSectionHeader(tx("Tamaño y Fondo de Celda", "Cell Size & Background"), w));
 
     c->addChild(createSliderRow("Thumbnail Size",
         static_cast<float>(gset<double>("level-thumb-width")),
@@ -126,7 +131,7 @@ void buildThumbnailLayoutGroup(CCNode* c, float w) {
         [](float v) { ssaved<double>("levelcell-background-darkness", static_cast<double>(v)); },
         w));
 
-    c->addChild(createSectionHeader("Estructura", w));
+    c->addChild(createSectionHeader(tx("Estructura", "Layout"), w));
 
     c->addChild(createToggleRow("Show Separator",
         gsaved<bool>("levelcell-show-separator", true),
@@ -150,7 +155,7 @@ void buildThumbnailLayoutGroup(CCNode* c, float w) {
 }
 
 void buildThumbnailGalleryGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Galeria en Celda", w));
+    c->addChild(createSectionHeader(tx("Galeria en Celda", "Cell Gallery"), w));
 
     c->addChild(createToggleRow("Auto-Cycle Gallery",
         gsaved<bool>("levelcell-gallery-autocycle", true),
@@ -173,7 +178,7 @@ void buildThumbnailGalleryGroup(CCNode* c, float w) {
 }
 
 void buildThumbnailHoverGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Animacion al Pasar el Mouse", w));
+    c->addChild(createSectionHeader(tx("Animacion al Pasar el Mouse", "Hover Animation"), w));
 
     c->addChild(createToggleRow("Hover Effects",
         gset<bool>("levelcell-hover-effects"),
@@ -193,7 +198,7 @@ void buildThumbnailHoverGroup(CCNode* c, float w) {
         [](float v) { ssaved<double>("levelcell-anim-speed", static_cast<double>(v)); },
         w));
 
-    c->addChild(createSectionHeader("Efecto de Color", w));
+    c->addChild(createSectionHeader(tx("Efecto de Color", "Color Effect"), w));
 
     c->addChild(createDropdownRow("Color Effect",
         gsaved<std::string>("levelcell-anim-effect", "none"),
@@ -211,20 +216,20 @@ void buildThumbnailHoverGroup(CCNode* c, float w) {
 }
 
 void buildCaptureGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Captura de Miniatura", w));
+    c->addChild(createSectionHeader(tx("Captura de Miniatura", "Thumbnail Capture"), w));
 
     c->addChild(createToggleRow("Enable Capture Button",
         gset<bool>("enable-thumbnail-taking"),
         [](bool v) { sset<bool>("enable-thumbnail-taking", v); },
         w));
 
-    c->addChild(createLinkRow("Configurar Capture Keybind (Geode)",
+    c->addChild(createLinkRow(tx("Configurar Capture Keybind (Geode)", "Configure Capture Keybind (Geode)"),
         []() { openNativeSettings(); },
         w));
 }
 
 void buildLevelInfoGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Fondo del Nivel", w));
+    c->addChild(createSectionHeader(tx("Fondo del Nivel", "Level Background"), w));
 
     c->addChild(createDropdownRow("Background Style",
         gset<std::string>("levelinfo-background-style"),
@@ -257,7 +262,7 @@ void buildLevelInfoGroup(CCNode* c, float w) {
 }
 
 void buildDynamicSongGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Cancion Dinamica", w));
+    c->addChild(createSectionHeader(tx("Cancion Dinamica", "Dynamic Song"), w));
 
     c->addChild(createToggleRow("Play Level Song on Info",
         gset<bool>("dynamic-song"),
@@ -265,16 +270,17 @@ void buildDynamicSongGroup(CCNode* c, float w) {
         w));
 
     c->addChild(createHintRow(
-        "Reproduce la cancion del nivel en una posicion aleatoria al ver su info.",
+        tx("Reproduce la cancion del nivel en una posicion aleatoria al ver su info.",
+           "Plays the level song at a random position when viewing its info."),
         w));
 
-    c->addChild(createLinkRow("Ajustes de Cancion Dinamica",
+    c->addChild(createLinkRow(tx("Ajustes de Cancion Dinamica", "Dynamic Song Settings"),
         []() { if (auto* p = paimon::dynsong::DynamicSongPopup::create()) p->show(); },
         w));
 }
 
 void buildProfileMusicGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Musica de Perfil", w));
+    c->addChild(createSectionHeader(tx("Musica de Perfil", "Profile Music"), w));
 
     c->addChild(createToggleRow("Enable Profile Music",
         gset<bool>("profile-music-enabled"),
@@ -292,22 +298,22 @@ void buildProfileMusicGroup(CCNode* c, float w) {
         [](float v) { ssaved<double>("profile-music-fade-duration", static_cast<double>(v)); },
         w));
 
-    c->addChild(createButtonRow("Editar mi Fragmento",
-        "Abrir",
+    c->addChild(createButtonRow(tx("Editar mi Fragmento", "Edit My Snippet"),
+        tx("Abrir", "Open"),
         []() {
             auto* acc = GJAccountManager::sharedState();
             int accountID = acc ? acc->m_accountID : 0;
             if (accountID > 0) {
                 if (auto* popup = ProfileMusicPopup::create(accountID)) popup->show();
             } else {
-                PaimonNotify::show("Necesitas iniciar sesion.", NotificationIcon::Warning);
+                PaimonNotify::show(tx("Necesitas iniciar sesion.", "You need to log in."), NotificationIcon::Warning);
             }
         },
         w));
 }
 
 void buildMenuMusicPlayerGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Reproductor de Musica", w));
+    c->addChild(createSectionHeader(tx("Reproductor de Musica", "Music Player"), w));
 
     c->addChild(createToggleRow("Enable Menu Music Player",
         gset<bool>("menuMusicEnable"),
@@ -342,7 +348,7 @@ void buildMenuMusicPlayerGroup(CCNode* c, float w) {
 }
 
 void buildMenuLoopGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Bucle del Menu", w));
+    c->addChild(createSectionHeader(tx("Bucle del Menu", "Menu Loop"), w));
 
     c->addChild(createToggleRow("Menu Loop Shuffle",
         gset<bool>("menuLoopConstantShuffle"),
@@ -354,7 +360,7 @@ void buildMenuLoopGroup(CCNode* c, float w) {
         [](bool v) { sset<bool>("menuLoopSaveSongOnGameClose", v); },
         w));
 
-    c->addChild(createSectionHeader("Al Salir del Nivel", w));
+    c->addChild(createSectionHeader(tx("Al Salir del Nivel", "On Level Exit"), w));
 
     c->addChild(createToggleRow("Randomize on Level Exit",
         gset<bool>("menuLoopRandomizeOnLevelExit"),
@@ -366,7 +372,7 @@ void buildMenuLoopGroup(CCNode* c, float w) {
         [](bool v) { sset<bool>("menuLoopRestoreOnLevelExit", v); },
         w));
 
-    c->addChild(createSectionHeader("Al Salir del Editor", w));
+    c->addChild(createSectionHeader(tx("Al Salir del Editor", "On Editor Exit"), w));
 
     c->addChild(createToggleRow("Randomize on Editor Exit",
         gset<bool>("menuLoopRandomizeOnEditorExit"),
@@ -380,7 +386,7 @@ void buildMenuLoopGroup(CCNode* c, float w) {
 }
 
 void buildMenuLoopNotificationsGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Notificaciones de Reproduccion", w));
+    c->addChild(createSectionHeader(tx("Notificaciones de Reproduccion", "Playback Notifications"), w));
 
     c->addChild(createToggleRow("Now Playing Notifications",
         gset<bool>("menuLoopEnableNotification"),
@@ -425,7 +431,7 @@ void buildMenuMusicAllGroup(CCNode* c, float w) {
 }
 
 void buildPopupAnimationGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Animacion de Entrada", w));
+    c->addChild(createSectionHeader(tx("Animacion de Entrada", "Open Animation"), w));
 
     c->addChild(createToggleRow("Dynamic Popups",
         gset<bool>("dynamic-popup-enabled"),
@@ -445,11 +451,12 @@ void buildPopupAnimationGroup(CCNode* c, float w) {
         w));
 
     c->addChild(createHintRow(
-        "Aplica a todos los popups de Paimbnails al abrirse.", w));
+        tx("Aplica a todos los popups de Paimbnails al abrirse.",
+           "Applies to all Paimbnails popups when opening."), w));
 }
 
 void buildPopupExitGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Animacion de Salida", w));
+    c->addChild(createSectionHeader(tx("Animacion de Salida", "Exit Animation"), w));
 
     c->addChild(createToggleRow("Dynamic Popup Exit",
         gset<bool>("dynamic-exit-enabled"),
@@ -463,11 +470,12 @@ void buildPopupExitGroup(CCNode* c, float w) {
         w));
 
     c->addChild(createHintRow(
-        "Animacion al cerrar los popups de Paimbnails.", w));
+        tx("Animacion al cerrar los popups de Paimbnails.",
+           "Animation when closing Paimbnails popups."), w));
 }
 
 void buildPopupBlurGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Desenfoque de Fondo", w));
+    c->addChild(createSectionHeader(tx("Desenfoque de Fondo", "Background Blur"), w));
 
     c->addChild(createToggleRow("Popup Blur",
         gset<bool>("popup-blur-enabled"),
@@ -494,7 +502,7 @@ void buildPopupBlurGroup(CCNode* c, float w) {
 }
 
 void buildPerformanceGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Descargas y Cache", w));
+    c->addChild(createSectionHeader(tx("Descargas y Cache", "Downloads & Cache"), w));
 
     c->addChild(createIntSliderRow("Download Threads",
         static_cast<int>(gset<int64_t>("thumbnail-concurrent-downloads")),
@@ -512,7 +520,7 @@ void buildPerformanceGroup(CCNode* c, float w) {
         [](bool v) { sset<bool>("clear-cache-on-exit", v); },
         w));
 
-    c->addChild(createSectionHeader("Atajos", w));
+    c->addChild(createSectionHeader(tx("Atajos", "Shortcuts"), w));
 
     c->addChild(createLinkRow("Open Thumbnails Folder",
         []() {
@@ -523,7 +531,7 @@ void buildPerformanceGroup(CCNode* c, float w) {
 }
 
 void buildScoreCellGroup(CCNode* c, float w) {
-    c->addChild(createSectionHeader("Estilo de Celdas de Puntuacion", w));
+    c->addChild(createSectionHeader(tx("Estilo de Celdas de Puntuacion", "Score Cell Style"), w));
 
     c->addChild(createDropdownRow("Score Cell Style",
         gsaved<std::string>("score-cell-style", "default"),
@@ -531,7 +539,7 @@ void buildScoreCellGroup(CCNode* c, float w) {
         [](std::string const& v) { ssaved<std::string>("score-cell-style", v); },
         w));
 
-    c->addChild(createLinkRow("Personalizar Layout",
+    c->addChild(createLinkRow(tx("Personalizar Layout", "Customize Layout"),
         []() {
             if (auto* popup = paimon::scorecell::LeaderboardLayoutPopup::create()) {
                 popup->setOnClose([]() {
@@ -543,7 +551,8 @@ void buildScoreCellGroup(CCNode* c, float w) {
         w));
 
     c->addChild(createHintRow(
-        "Aplica a las celdas de leaderboards y scores en el juego.", w));
+        tx("Aplica a las celdas de leaderboards y scores en el juego.",
+           "Applies to leaderboard and score cells in-game."), w));
 }
 
 
@@ -712,41 +721,41 @@ void buildSmoothUIGroup(CCNode* c, float w) {
 std::unordered_map<std::string, FeatureGroup> const& featureGroupRegistry() {
     static const std::unordered_map<std::string, FeatureGroup> registry = {
         {"general",
-            {"General", "Idioma, updates y atajos.", &buildGeneralGroup}},
+            {"General", "General", "Idioma, updates y atajos.", "Language, updates and shortcuts.", &buildGeneralGroup}},
         {"thumbnail-layout",
-            {"Miniaturas - Celda", "Tamaño y fondo de las celdas de niveles.", &buildThumbnailLayoutGroup}},
+            {"Miniaturas - Celda", "Thumbnails - Cell", "Tamaño y fondo de las celdas de niveles.", "Size and background of level cells.", &buildThumbnailLayoutGroup}},
         {"thumbnail-gallery",
-            {"Miniaturas - Galeria", "Auto-cycle y transiciones en celda.", &buildThumbnailGalleryGroup}},
+            {"Miniaturas - Galeria", "Thumbnails - Gallery", "Auto-cycle y transiciones en celda.", "Auto-cycle and cell transitions.", &buildThumbnailGalleryGroup}},
         {"thumbnail-hover",
-            {"Miniaturas - Hover", "Efectos al pasar el mouse.", &buildThumbnailHoverGroup}},
+            {"Miniaturas - Hover", "Thumbnails - Hover", "Efectos al pasar el mouse.", "Mouse hover effects.", &buildThumbnailHoverGroup}},
         {"capture",
-            {"Captura de Miniatura", "Boton de pausa y atajos.", &buildCaptureGroup}},
+            {"Captura de Miniatura", "Thumbnail Capture", "Boton de pausa y atajos.", "Pause button and shortcuts.", &buildCaptureGroup}},
         {"level-info",
-            {"Fondo del Nivel", "Estilo, intensidad y oscuridad.", &buildLevelInfoGroup}},
+            {"Fondo del Nivel", "Level Background", "Estilo, intensidad y oscuridad.", "Style, intensity and darkness.", &buildLevelInfoGroup}},
         {"dynamic-song",
-            {"Cancion Dinamica", "Reproduccion en pantalla de info.", &buildDynamicSongGroup}},
+            {"Cancion Dinamica", "Dynamic Song", "Reproduccion en pantalla de info.", "Playback on level info screen.", &buildDynamicSongGroup}},
         {"profile-music",
-            {"Musica de Perfil", "Crossfade y fragmento personal.", &buildProfileMusicGroup}},
+            {"Musica de Perfil", "Profile Music", "Crossfade y fragmento personal.", "Crossfade and personal snippet.", &buildProfileMusicGroup}},
         {"menu-music-player",
-            {"Reproductor del Menu", "Hotkeys, progreso y skip.", &buildMenuMusicPlayerGroup}},
+            {"Reproductor del Menu", "Menu Music Player", "Hotkeys, progreso y skip.", "Hotkeys, progress and skip.", &buildMenuMusicPlayerGroup}},
         {"menu-music-all",
-            {"Musica del Menu", "Reproductor, shuffle, salidas y avisos.", &buildMenuMusicAllGroup}},
+            {"Musica del Menu", "Menu Music", "Reproductor, shuffle, salidas y avisos.", "Player, shuffle, exits and notices.", &buildMenuMusicAllGroup}},
         {"menu-loop",
-            {"Bucle del Menu", "Shuffle, randomizar y restaurar.", &buildMenuLoopGroup}},
+            {"Bucle del Menu", "Menu Loop", "Shuffle, randomizar y restaurar.", "Shuffle, randomize and restore.", &buildMenuLoopGroup}},
         {"menu-loop-notifications",
-            {"Notificaciones Now Playing", "Toggle, animacion, duracion y prefijo.", &buildMenuLoopNotificationsGroup}},
+            {"Notificaciones Now Playing", "Now Playing Notifications", "Toggle, animacion, duracion y prefijo.", "Toggle, animation, duration and prefix.", &buildMenuLoopNotificationsGroup}},
         {"popup-animation",
-            {"Animacion de Popups", "Estilo y velocidad de entrada.", &buildPopupAnimationGroup}},
+            {"Animacion de Popups", "Popup Animation", "Estilo y velocidad de entrada.", "Entry style and speed.", &buildPopupAnimationGroup}},
         {"popup-exit",
-            {"Salida de Popups", "Animacion al cerrar.", &buildPopupExitGroup}},
+            {"Salida de Popups", "Popup Exit", "Animacion al cerrar.", "Closing animation.", &buildPopupExitGroup}},
         {"popup-blur",
-            {"Blur de Popups", "Estilo, intensidad, oscuridad y fade.", &buildPopupBlurGroup}},
+            {"Blur de Popups", "Popup Blur", "Estilo, intensidad, oscuridad y fade.", "Style, intensity, darkness and fade.", &buildPopupBlurGroup}},
         {"smooth-ui",
-            {"Smooth UI", "Popups, botones, scroll, blur y transiciones.", &buildSmoothUIGroup}},
+            {"Smooth UI", "Smooth UI", "Popups, botones, scroll, blur y transiciones.", "Popups, buttons, scroll, blur and transitions.", &buildSmoothUIGroup}},
         {"performance",
-            {"Rendimiento", "Descargas, cache y limpieza.", &buildPerformanceGroup}},
+            {"Rendimiento", "Performance", "Descargas, cache y limpieza.", "Downloads, cache and cleanup.", &buildPerformanceGroup}},
         {"score-cell",
-            {"Score Cell", "Estilo de celdas de puntuacion.", &buildScoreCellGroup}},
+            {"Score Cell", "Score Cell", "Estilo de celdas de puntuacion.", "Score cell style.", &buildScoreCellGroup}},
     };
     return registry;
 }
@@ -834,20 +843,20 @@ GranularRoute routeForGranular(std::string const& englishName) {
 #endif
         {"Custom Hover",        {{}, []() { paimon::hover::open(); }}},
         {"Custom Slider Thumb", {{}, []() { if (auto* p = paimon::slider::CustomSliderPopup::create()) p->show(); }}},
-        {"Editor Fondos",       {{}, []() {
+        {"Background Editor",       {{}, []() {
             SettingsPanelManager::get().close();
             PaiConfigLayer::openOverlay();
         }}},
-        {"Configuracion Completa", {{}, []() {
+        {"Full Configuration", {{}, []() {
             SettingsPanelManager::get().close();
             PaiConfigLayer::openOverlay();
         }}},
-        {"Transiciones de Fondos", {{}, []() { if (auto* p = TransitionConfigPopup::create()) p->show(); }}},
+        {"Background Transitions", {{}, []() { if (auto* p = TransitionConfigPopup::create()) p->show(); }}},
         {"Enable Discord Rich Presence", {{}, []() { if (auto* p = paimon::discord::DiscordConfigPopup::create()) p->show(); }}},
         {"Configure Discord RPC",        {{}, []() { if (auto* p = paimon::discord::DiscordConfigPopup::create()) p->show(); }}},
         {"Refresh Discord Status", {{}, []() {
             paimon::discord::DiscordPresenceManager::get().refreshNow(true);
-            PaimonNotify::show("Actualizacion de Rich Presence solicitada.", NotificationIcon::Info);
+            PaimonNotify::show(tx("Actualizacion de Rich Presence solicitada.", "Rich Presence update requested."), NotificationIcon::Info);
         }}},
     };
 
@@ -888,17 +897,25 @@ bool FeatureConfigPopup::init(std::string const& featureKey) {
 
     if (!PaimonPopup::init(380.f, 260.f)) return false;
 
-    this->setTitle(group.title.c_str());
-    this->addInfoButton(group.title,
-        "Cada fila ajusta una opcion de esta seccion.\n\n"
-        "Los <cg>interruptores</c> activan o desactivan; los <cy>deslizadores</c> "
-        "fijan un valor; <co>Abrir</c> lleva a su editor dedicado.\n\n"
-        "Los cambios se guardan al instante.");
+    auto const title = tx(group.titleEs, group.titleEn);
+    auto const subtitle = tx(group.subtitleEs, group.subtitleEn);
+    this->setTitle(title);
+    this->addInfoButton(title,
+        tx(
+            "Cada fila ajusta una opcion de esta seccion.\n\n"
+            "Los <cg>interruptores</c> activan o desactivan; los <cy>deslizadores</c> "
+            "fijan un valor; <co>Abrir</c> lleva a su editor dedicado.\n\n"
+            "Los cambios se guardan al instante.",
+            "Each row adjusts an option in this section.\n\n"
+            "<cg>Toggles</c> turn features on or off; <cy>sliders</c> set a value; "
+            "<co>Open</c> takes you to its dedicated editor.\n\n"
+            "Changes are saved immediately."
+        ));
 
     auto winSize = m_mainLayer->getContentSize();
 
-    if (!group.subtitle.empty()) {
-        auto* subtitleLbl = CCLabelBMFont::create(group.subtitle.c_str(), "chatFont.fnt");
+    if (subtitle && subtitle[0] != '\0') {
+        auto* subtitleLbl = CCLabelBMFont::create(subtitle, "chatFont.fnt");
         subtitleLbl->setScale(0.55f);
         subtitleLbl->setColor(paimon::ui::palette::muted);
         subtitleLbl->setAnchorPoint({0.5f, 1.f});
@@ -906,7 +923,7 @@ bool FeatureConfigPopup::init(std::string const& featureKey) {
         m_mainLayer->addChild(subtitleLbl);
     }
 
-    float topOffset = group.subtitle.empty() ? 28.f : 44.f;
+    float topOffset = (subtitle && subtitle[0] != '\0') ? 44.f : 28.f;
     float scrollW = winSize.width - 30.f;
     float scrollH = winSize.height - topOffset - 16.f;
     float scrollX = 15.f;

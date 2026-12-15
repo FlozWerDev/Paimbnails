@@ -8,6 +8,7 @@
 #include "../../texture-studio/engine/SpritePreviewRenderer.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -50,13 +51,18 @@ bool GradientEditorPopup::init(GradientSpec initial, ChangedCallback onChanged) 
     if (m_spec.stops.empty()) m_spec = GradientSpec{};
     m_onChanged = std::move(onChanged);
 
-    setTitle("Degradado");
+    using paimon::loc::tx;
+    setTitle(tx("Degradado", "Gradient"));
     setID("icon-maker-gradient-popup"_spr);
-    addInfoButton("Degradado",
-        "Elige <cy>Lineal</c> (la mezcla va de un lado a otro, segun la "
-        "direccion) o <cy>Radial</c> (sale del centro hacia afuera). Cada color "
-        "es una parada: toca su cuadro para cambiarlo, mueve la posicion con el "
-        "deslizador y agrega o quita colores con <cg>+ Color</c>.");
+    addInfoButton(tx("Degradado", "Gradient"),
+        tx("Elige <cy>Lineal</c> (la mezcla va de un lado a otro, segun la "
+           "direccion) o <cy>Radial</c> (sale del centro hacia afuera). Cada color "
+           "es una parada: toca su cuadro para cambiarlo, mueve la posicion con el "
+           "deslizador y agrega o quita colores con <cg>+ Color</c>.",
+           "Choose <cy>Linear</c> (blends from one side to another along the "
+           "direction) or <cy>Radial</c> (radiates outward from the center). Each color "
+           "is a stop: tap its swatch to change it, move its position with the "
+           "slider, and add or remove colors with <cg>+ Color</c>."));
 
     auto size = m_mainLayer->getContentSize();
 
@@ -105,7 +111,9 @@ void GradientEditorPopup::rebuildBody() {
     // changes what every control below means.
     int const kindIdx = m_spec.kind == GradientKind::Radial ? 1
                       : m_spec.kind == GradientKind::Conic ? 2 : 0;
-    auto* tabs = kit::makeTabBar(bodyW, {"Lineal", "Radial", "Conico"},
+    using paimon::loc::tx;
+    auto* tabs = kit::makeTabBar(bodyW,
+        {tx("Lineal", "Linear"), tx("Radial", "Radial"), tx("Conico", "Conic")},
         kindIdx,
         [this](int index) {
             m_spec.kind = index == 1 ? GradientKind::Radial
@@ -119,7 +127,7 @@ void GradientEditorPopup::rebuildBody() {
         m_bodyHost->addChild(tabs);
     }
 
-    auto* presetSpr = ButtonSprite::create("Listos", "goldFont.fnt", "GJ_button_04.png", 0.7f);
+    auto* presetSpr = ButtonSprite::create(tx("Listos", "Presets"), "goldFont.fnt", "GJ_button_04.png", 0.7f);
     if (presetSpr) {
         presetSpr->setScale(0.46f);
         auto* menu = CCMenu::create();
@@ -144,7 +152,7 @@ void GradientEditorPopup::rebuildBody() {
                     }, false});
                 }
                 if (auto* sheet = IconActionSheet::create(
-                        "Degradados listos", std::move(actions))) {
+                        tx("Degradados listos", "Gradient Presets"), std::move(actions))) {
                     sheet->show();
                 }
             });
@@ -157,8 +165,8 @@ void GradientEditorPopup::rebuildBody() {
     std::vector<CCNode*> rows;
 
     if (m_spec.kind == GradientKind::Linear) {
-        rows.push_back(kit::makeSliderRow(bodyW, "Direccion",
-            "Hacia donde va la mezcla.",
+        rows.push_back(kit::makeSliderRow(bodyW, tx("Direccion", "Direction"),
+            tx("Hacia donde va la mezcla.", "Which way the blend goes."),
             m_spec.angleDeg, 0.0, 360.0,
             [](double v) { return fmt::format("{}deg", static_cast<int>(v)); },
             [this](double v) {
@@ -167,8 +175,8 @@ void GradientEditorPopup::rebuildBody() {
                 notifyChanged();
             }));
     } else if (m_spec.kind == GradientKind::Conic) {
-        rows.push_back(kit::makeSliderRow(bodyW, "Angulo inicial",
-            "Rota el abanico de colores.",
+        rows.push_back(kit::makeSliderRow(bodyW, tx("Angulo inicial", "Start angle"),
+            tx("Rota el abanico de colores.", "Rotates the color sweep."),
             m_spec.angleDeg, 0.0, 360.0,
             [](double v) { return fmt::format("{}deg", static_cast<int>(v)); },
             [this](double v) {
@@ -176,7 +184,7 @@ void GradientEditorPopup::rebuildBody() {
                 refreshPreview();
                 notifyChanged();
             }));
-        rows.push_back(kit::makeSliderRow(bodyW, "Centro horizontal", nullptr,
+        rows.push_back(kit::makeSliderRow(bodyW, tx("Centro horizontal", "Horizontal center"), nullptr,
             m_spec.centerX, 0.0, 1.0,
             [](double v) { return fmt::format("{:.2f}", v); },
             [this](double v) {
@@ -184,7 +192,7 @@ void GradientEditorPopup::rebuildBody() {
                 refreshPreview();
                 notifyChanged();
             }));
-        rows.push_back(kit::makeSliderRow(bodyW, "Centro vertical", nullptr,
+        rows.push_back(kit::makeSliderRow(bodyW, tx("Centro vertical", "Vertical center"), nullptr,
             m_spec.centerY, 0.0, 1.0,
             [](double v) { return fmt::format("{:.2f}", v); },
             [this](double v) {
@@ -193,7 +201,7 @@ void GradientEditorPopup::rebuildBody() {
                 notifyChanged();
             }));
     } else {
-        rows.push_back(kit::makeSliderRow(bodyW, "Centro horizontal", nullptr,
+        rows.push_back(kit::makeSliderRow(bodyW, tx("Centro horizontal", "Horizontal center"), nullptr,
             m_spec.centerX, 0.0, 1.0,
             [](double v) { return fmt::format("{:.2f}", v); },
             [this](double v) {
@@ -201,7 +209,7 @@ void GradientEditorPopup::rebuildBody() {
                 refreshPreview();
                 notifyChanged();
             }));
-        rows.push_back(kit::makeSliderRow(bodyW, "Centro vertical", nullptr,
+        rows.push_back(kit::makeSliderRow(bodyW, tx("Centro vertical", "Vertical center"), nullptr,
             m_spec.centerY, 0.0, 1.0,
             [](double v) { return fmt::format("{:.2f}", v); },
             [this](double v) {
@@ -209,7 +217,7 @@ void GradientEditorPopup::rebuildBody() {
                 refreshPreview();
                 notifyChanged();
             }));
-        rows.push_back(kit::makeSliderRow(bodyW, "Tamaño del circulo", nullptr,
+        rows.push_back(kit::makeSliderRow(bodyW, tx("Tamaño del circulo", "Circle size"), nullptr,
             m_spec.radius, 0.05, 2.0,
             [](double v) { return fmt::format("{:.2f}", v); },
             [this](double v) {
@@ -223,7 +231,7 @@ void GradientEditorPopup::rebuildBody() {
         auto const& stop = m_spec.stops[i];
         Ref<GradientEditorPopup> self = this;
 
-        auto* posRow = kit::makeSliderRow(bodyW - 74.f, "Posicion", nullptr,
+        auto* posRow = kit::makeSliderRow(bodyW - 74.f, tx("Posicion", "Position"), nullptr,
             stop.pos, 0.0, 1.0,
             [](double v) { return fmt::format("{}%", static_cast<int>(v * 100.0)); },
             [self, i](double v) {

@@ -3,7 +3,10 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/CCTextInputNode.hpp>
+#include <Geode/binding/CCScrollLayerExt.hpp>
+#include <Geode/binding/FLAlertLayer.hpp>
 #include <Geode/binding/TextInputDelegate.hpp>
+#include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/cocos.hpp>
 #include <Geode/cocos/robtop/keyboard_dispatcher/CCKeyboardDispatcher.h>
@@ -92,7 +95,12 @@ CCRect worldBox(CCNode* n) {
 void collectCandidates(CCNode* node, CCPoint const& mouse,
                        InputTarget& topHit,
                        InputTarget& focused) {
-    if (!node || !node->isVisible()) return;
+    if (!node || !node->isVisible() || !node->isRunning()) return;
+    if (auto* scroll = typeinfo_cast<ScrollLayer*>(node)) {
+        if (!worldBox(scroll).containsPoint(mouse)) return;
+    } else if (auto* scrollExt = typeinfo_cast<CCScrollLayerExt*>(node)) {
+        if (scrollExt->m_cutContent && !worldBox(scrollExt).containsPoint(mouse)) return;
+    }
 
     if (auto* geodeInput = typeinfo_cast<TextInput*>(node)) {
         if (geodeInput->isEnabled()) {
@@ -130,7 +138,17 @@ InputTarget pickTarget() {
     auto mouse = geode::cocos::getMousePos();
     InputTarget hit{};
     InputTarget focused{};
-    collectCandidates(scene, mouse, hit, focused);
+    CCNode* root = scene;
+    if (auto* children = scene->getChildren()) {
+        for (int i = static_cast<int>(children->count()) - 1; i >= 0; --i) {
+            auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(static_cast<unsigned int>(i)));
+            if (child && child->isVisible() && typeinfo_cast<FLAlertLayer*>(child)) {
+                root = child;
+                break;
+            }
+        }
+    }
+    collectCandidates(root, mouse, hit, focused);
 
     if (paimon::settings::input_scroll::focusOnly()) {
         return (focused && hit == focused) ? focused : InputTarget{};

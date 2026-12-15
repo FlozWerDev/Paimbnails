@@ -1,4 +1,6 @@
 #include "../../../utils/FilesystemPath.hpp"
+#include <algorithm>
+#include <condition_variable>
 #include "ThumbnailLoader.hpp"
 #include "ThumbnailTransportClient.hpp"
 #include "CacheImagePolicy.hpp"
@@ -64,6 +66,35 @@ bool readCacheFile(std::filesystem::path const& path, std::vector<uint8_t>& out)
 }
 
 namespace {
+std::mutex g_decodeBudgetMutex;
+std::condition_variable g_decodeBudgetCv;
+size_t g_decodeBytesInFlight = 0;
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+constexpr size_t kDecodeBudgetBytes = 64ull * 1024ull * 1024ull;
+#else
+constexpr size_t kDecodeBudgetBytes = 256ull * 1024ull * 1024ull;
+#endif
+
+struct DecodeBudgetGuard {
+    size_t bytes = 0;
+    explicit DecodeBudgetGuard(size_t n) {
+        if (n == 0) return;
+        std::unique_lock lock(g_decodeBudgetMutex);
+        size_t const limit = std::max(kDecodeBudgetBytes, n);
+        g_decodeBudgetCv.wait(lock, [&] { return g_decodeBytesInFlight + n <= limit; });
+        g_decodeBytesInFlight += n;
+        bytes = n;
+    }
+    ~DecodeBudgetGuard() {
+        if (bytes == 0) return;
+        {
+            std::lock_guard lock(g_decodeBudgetMutex);
+            g_decodeBytesInFlight -= std::min(g_decodeBytesInFlight, bytes);
+        }
+        g_decodeBudgetCv.notify_all();
+    }
+};
+
 std::atomic<bool> s_thumbnailLoaderInitialized{false};
 } // namespace
 
@@ -150,11 +181,20 @@ void ThumbnailLoader::logShutdownSnapshot(char const* reason) {
 }
 
 void ThumbnailLoader::initDiskCache() {
-    spawnDisk([this]() {
+    matjson::Value legacySavedCache;
+    if (Mod::get()) {
+        legacySavedCache = Mod::get()->getSavedValue<matjson::Value>("thumbnail-disk-cache");
+    }
+    spawnDisk([this, legacySavedCache = std::move(legacySavedCache)]() {
         if (m_shuttingDown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
             PaimonDebug::log("[ThumbnailLoader] shutdown durante init cache, abortando");
             return;
         }
+        if (!paimon::settings::general::enableDiskCache()) {
+            PaimonDebug::log("[ThumbnailLoader] disk cache disabled; skipping index load");
+            return;
+        }
+
         paimon::quality::migrateLegacyCache();
 
         auto path = paimon::quality::cacheDir();
@@ -172,7 +212,7 @@ void ThumbnailLoader::initDiskCache() {
         }
 
         auto& cache = paimon::cache::ThumbnailCache::get();
-        cache.loadDiskIndex();
+        cache.loadDiskIndex(&legacySavedCache);
         if (m_shuttingDown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
             PaimonDebug::log("[ThumbnailLoader] shutdown durante init cache, abortando");
             return;
@@ -187,7 +227,8 @@ void ThumbnailLoader::initDiskCache() {
     });
 }
 
-void ThumbnailLoader::enqueuePendingCallback(LoadCallback cb, cocos2d::CCTexture2D* tex, bool success, int levelID) {
+void ThumbnailLoader::enqueuePendingCallback(LoadCallback cb, cocos2d::CCTexture2D* tex, bool success, int levelID,
+                                             int capturedVersion) {
     if (m_shuttingDown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
         return;
     }
@@ -197,7 +238,9 @@ void ThumbnailLoader::enqueuePendingCallback(LoadCallback cb, cocos2d::CCTexture
     }
     int version = 0;
     if (levelID > 0) {
-        version = paimon::cache::ThumbnailCache::get().getInvalidationVersion(levelID);
+        version = capturedVersion >= 0
+            ? capturedVersion
+            : paimon::cache::ThumbnailCache::get().getInvalidationVersion(levelID);
     }
     {
         std::lock_guard<std::mutex> lock(m_pendingMutex);
@@ -672,35 +715,45 @@ void ThumbnailLoader::requestLoad(int levelID, std::string fileName, LoadCallbac
 
     std::unique_lock<std::shared_mutex> lock(m_queueMutex);
 
+    int const invalidationVersion = paimon::cache::ThumbnailCache::get().getInvalidationVersion(std::abs(key));
     auto fallbackIt = m_fallbackTasks.find(key);
     if (fallbackIt != m_fallbackTasks.end()) {
-        fallbackIt->second->cancelled = false;
-        PaimonDebug::log("[ThumbnailLoader] requestLoad: Level Thumbnails fallback in flight for key={}, appending callback", key);
-        if (callback) fallbackIt->second->callbacks.push_back(callback);
-        return;
+        if (fallbackIt->second->invalidationVersion == invalidationVersion) {
+            fallbackIt->second->cancelled = false;
+            PaimonDebug::log("[ThumbnailLoader] requestLoad: Level Thumbnails fallback in flight for key={}, appending callback", key);
+            if (callback) fallbackIt->second->callbacks.push_back(callback);
+            return;
+        }
+        fallbackIt->second->cancelled = true;
+        m_fallbackTasks.erase(fallbackIt);
     }
 
     auto taskIt = m_tasks.find(key);
     if (taskIt != m_tasks.end()) {
-        if (taskIt->second->cancelled) {
-            taskIt->second->cancelled = false;
-            PaimonDebug::log("[ThumbnailLoader] requestLoad: un-cancelling task for key={}", key);
-            if (!taskIt->second->running) {
-                m_priorityQueue.emplace(priority, key);
+        if (taskIt->second->invalidationVersion != invalidationVersion) {
+            taskIt->second->cancelled = true;
+            m_tasks.erase(taskIt);
+        } else {
+            if (taskIt->second->cancelled) {
+                taskIt->second->cancelled = false;
+                PaimonDebug::log("[ThumbnailLoader] requestLoad: un-cancelling task for key={}", key);
+                if (!taskIt->second->running) {
+                    m_priorityQueue.emplace(priority, key);
+                }
             }
-        }
-        PaimonDebug::log("[ThumbnailLoader] requestLoad: task already queued for key={}, appending callback", key);
-        if (callback) taskIt->second->callbacks.push_back(callback);
-        if (priority > taskIt->second->priority) {
-            taskIt->second->priority = priority;
-            if (!taskIt->second->running) {
-                m_priorityQueue.emplace(priority, key);
+            PaimonDebug::log("[ThumbnailLoader] requestLoad: task already queued for key={}, appending callback", key);
+            if (callback) taskIt->second->callbacks.push_back(callback);
+            if (priority > taskIt->second->priority) {
+                taskIt->second->priority = priority;
+                if (!taskIt->second->running) {
+                    m_priorityQueue.emplace(priority, key);
+                }
             }
+            if (quality == Quality::High) {
+                taskIt->second->quality = Quality::High;
+            }
+            return;
         }
-        if (quality == Quality::High) {
-            taskIt->second->quality = Quality::High;
-        }
-        return;
     }
 
     if (isGlobalCooldownActive() && priority < PriorityVisiblePrefetch) {
@@ -723,6 +776,7 @@ void ThumbnailLoader::requestLoad(int levelID, std::string fileName, LoadCallbac
     task->fileName = fileName;
     task->priority = priority;
     task->quality = quality;
+    task->invalidationVersion = invalidationVersion;
     if (callback) task->callbacks.push_back(callback);
 
     m_tasks[key] = task;
@@ -791,11 +845,16 @@ void ThumbnailLoader::cancelLoad(int levelID, bool isGif) {
     std::unique_lock<std::shared_mutex> lock(m_queueMutex);
     auto it = m_tasks.find(key);
     if (it != m_tasks.end()) {
-        PaimonDebug::log("[ThumbnailLoader] cancelLoad: key={}", key);
-        it->second->cancelled = true;
+        if (it->second->callbacks.size() <= 1) {
+            PaimonDebug::log("[ThumbnailLoader] cancelLoad: key={}", key);
+            it->second->cancelled = true;
+        } else {
+            PaimonDebug::log("[ThumbnailLoader] cancelLoad: key={} keeps shared task alive ({} waiters)",
+                key, it->second->callbacks.size());
+        }
     }
     auto fallbackIt = m_fallbackTasks.find(key);
-    if (fallbackIt != m_fallbackTasks.end()) {
+    if (fallbackIt != m_fallbackTasks.end() && fallbackIt->second->callbacks.size() <= 1) {
         fallbackIt->second->cancelled = true;
     }
 }
@@ -833,9 +892,8 @@ void ThumbnailLoader::processQueue() {
                 }
                 ++searchIt;
             }
-            if (!foundNonCancelled) {
-                m_priorityQueue.erase(topIt);
-            }
+            m_priorityQueue.erase(topIt);
+            if (!foundNonCancelled) continue;
         } else {
             m_priorityQueue.erase(topIt);
         }
@@ -863,7 +921,7 @@ void ThumbnailLoader::startTask(std::shared_ptr<Task> task) {
 }
 
 void ThumbnailLoader::workerLoadFromDisk(std::shared_ptr<Task> task) {
-    PaimonDebug::log("[ThumbnailLoader] workerLoadFromDisk: key={} cancelled={}", task->levelID, task->cancelled);
+    PaimonDebug::log("[ThumbnailLoader] workerLoadFromDisk: key={} cancelled={}", task->levelID, task->cancelled.load());
 
     // cancelled cells skip both disk i/o and network.
     if (task->cancelled) {
@@ -1065,7 +1123,7 @@ void ThumbnailLoader::workerLoadFromDisk(std::shared_ptr<Task> task) {
 void ThumbnailLoader::workerDownload(std::shared_ptr<Task> task) {
     int realID = std::abs(task->levelID);
     bool isGif = task->levelID < 0;
-    PaimonDebug::log("[ThumbnailLoader] workerDownload: levelID={} isGif={} cancelled={}", realID, isGif, task->cancelled);
+    PaimonDebug::log("[ThumbnailLoader] workerDownload: levelID={} isGif={} cancelled={}", realID, isGif, task->cancelled.load());
 
     // server already said nothing this session: re-batching would only park
     // the fallback image another round trip.
@@ -1092,7 +1150,7 @@ void ThumbnailLoader::startLevelThumbsFallback(std::shared_ptr<Task> task) {
 
     paimon::levelthumbs::LevelThumbsClient::get().fetchThumbnail(
         realID,
-        paimon::levelthumbs::qualityForThumbnail(task->quality == Quality::High),
+        paimon::levelthumbs::qualityForThumbnail(task->quality.load() == Quality::High),
         [this, task, realID](bool success, std::vector<uint8_t> const& data) {
             if (m_shuttingDown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                 return;
@@ -1113,9 +1171,11 @@ void ThumbnailLoader::processDownloadedData(std::shared_ptr<Task> task, std::vec
     spawnDisk([self, task, data = std::move(data), realID, taskCancelled]() {
         auto cacheData = std::make_shared<std::vector<uint8_t>>(std::move(data));
         bool dataIsGif = paimon::format::isGif(cacheData->data(), cacheData->size());
+        auto& cache = paimon::cache::ThumbnailCache::get();
+        bool const stale = task->invalidationVersion != cache.getInvalidationVersion(realID);
         // level thumbnails owns its cache: writing it into ours would shadow
         // a later real upload.
-        bool diskCacheEnabled = paimon::settings::general::enableDiskCache() && !task->externalFallback;
+        bool diskCacheEnabled = paimon::settings::general::enableDiskCache() && !task->externalFallback && !stale;
 
         if (diskCacheEnabled) {
             auto path = self->getCachePath(realID, dataIsGif);
@@ -1130,7 +1190,6 @@ void ThumbnailLoader::processDownloadedData(std::shared_ptr<Task> task, std::vec
                 PaimonDebug::log("[ThumbnailLoader] guardado en disco: {} ({} bytes)",
                     paimon::paths::toUtf8(path), cacheData->size());
 
-                auto& cache = paimon::cache::ThumbnailCache::get();
                 paimon::cache::ThumbnailCache::DiskEntry de;
                 de.levelID = realID;
                 de.format = dataIsGif ? "gif"
@@ -1179,7 +1238,8 @@ void ThumbnailLoader::processDownloadedData(std::shared_ptr<Task> task, std::vec
             }
         }
 
-        if (taskCancelled || task->cancelled) {
+        if (taskCancelled || task->cancelled ||
+            task->invalidationVersion != cache.getInvalidationVersion(realID)) {
             PaimonDebug::log("[ThumbnailLoader] processDownloadedData: task cancelada para {} - disco guardado, skip decode/upload", realID);
             if (!self->m_shuttingDown.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
                 Loader::get()->queueInMainThread([self, task]() {
@@ -1345,11 +1405,12 @@ bool ThumbnailLoader::finishLevelTaskLocked(std::shared_ptr<Task> const& task, c
     // fallback reuses the task post-slot-release: second pass must not free
     // the slot twice.
     bool const fallbackPass = task->externalFallback;
+    bool const stale = task->invalidationVersion != cache.getInvalidationVersion(rid);
 
-    if (!shuttingDown && success && texture) {
+    if (!shuttingDown && !stale && success && texture) {
         bool gf = task->levelID < 0;
         cache.addToRam(rid, gf, texture, -1, origW, origH);
-    } else if (!shuttingDown && !task->cancelled) {
+    } else if (!shuttingDown && !stale && !task->cancelled) {
         if (!fallbackPass && paimon::levelthumbs::shouldFallback(task->levelID)) {
             // missing only once level thumbnails also has nothing.
             task->externalFallback = true;
@@ -1371,10 +1432,18 @@ bool ThumbnailLoader::finishLevelTaskLocked(std::shared_ptr<Task> const& task, c
     if (startFallback) {
         m_fallbackTasks[task->levelID] = task;
     } else {
-        m_fallbackTasks.erase(task->levelID);
-        if (shouldNotify) callbacks = task->callbacks;
+        auto fbIt = m_fallbackTasks.find(task->levelID);
+        if (fbIt != m_fallbackTasks.end() && fbIt->second == task) {
+            m_fallbackTasks.erase(fbIt);
+        }
+        if (shouldNotify && !stale) callbacks = task->callbacks;
     }
-    m_tasks.erase(task->levelID);
+    {
+        auto it = m_tasks.find(task->levelID);
+        if (it != m_tasks.end() && it->second == task) {
+            m_tasks.erase(it);
+        }
+    }
 
     if (!fallbackPass) {
         m_activeTaskCount.fetch_sub(1, std::memory_order_relaxed);
@@ -1391,15 +1460,16 @@ void ThumbnailLoader::finishTask(std::shared_ptr<Task> task, cocos2d::CCTexture2
         auto pipelineUs = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - task->startedAt).count();
         PaimonDebug::log("[ThumbnailLoader] finishTask: key={} success={} cancelled={} hasTex={} pipeline={}us",
-            task->levelID, success, task->cancelled, texture != nullptr, pipelineUs);
+            task->levelID, success, task->cancelled.load(), texture != nullptr, pipelineUs);
     } else {
         PaimonDebug::log("[ThumbnailLoader] finishTask: key={} url={} success={} cancelled={} hasTex={}",
-            task->levelID, task->url, success, task->cancelled, texture != nullptr);
+            task->levelID, task->url, success, task->cancelled.load(), texture != nullptr);
     }
     std::vector<LoadCallback> callbacks;
     bool shuttingDown = m_shuttingDown.load(std::memory_order_acquire);
     bool shouldNotify = !task->cancelled && !shuttingDown;
     bool startFallback = false;
+    int const capturedVersion = task->isUrlTask ? -1 : task->invalidationVersion;
 
     {
         std::unique_lock<std::shared_mutex> lock(m_queueMutex);
@@ -1420,7 +1490,7 @@ void ThumbnailLoader::finishTask(std::shared_ptr<Task> task, cocos2d::CCTexture2
     if (shouldNotify) {
         int realID = std::abs(task->levelID);
         for (auto& cb : callbacks) {
-            if (cb) enqueuePendingCallback(std::move(cb), texture, success, realID);
+            if (cb) enqueuePendingCallback(std::move(cb), texture, success, realID, capturedVersion);
         }
     }
 }
@@ -1873,8 +1943,13 @@ ThumbnailLoader::DecodeResult ThumbnailLoader::decodeImageData(std::vector<uint8
     // the full-resolution texture on the main thread (a 5120x2880 cache entry
     // meant a ~59 MB upload). Decode larger sources with stb and always
     // downsample before the texture reaches the main thread.
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
+    constexpr int kMaxSourceDim = 4096;
+    constexpr uint64_t kMaxSourcePixels = 8ull * 1024 * 1024;
+#else
     constexpr int kMaxSourceDim = 8192;
     constexpr uint64_t kMaxSourcePixels = 24ull * 1024 * 1024;
+#endif
 
     {
         int infoW = 0, infoH = 0, infoChannels = 0;
@@ -1886,6 +1961,8 @@ ThumbnailLoader::DecodeResult ThumbnailLoader::decodeImageData(std::vector<uint8
             static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) <= kMaxSourcePixels;
 
         if (sourceFits) {
+            DecodeBudgetGuard budget(
+                static_cast<size_t>(infoW) * static_cast<size_t>(infoH) * 4);
             int w = 0, h = 0, channels = 0;
             unsigned char* pixelData = stbi_load_from_memory(
                 data.data(), static_cast<int>(data.size()), &w, &h, &channels, 4);
@@ -1902,6 +1979,7 @@ ThumbnailLoader::DecodeResult ThumbnailLoader::decodeImageData(std::vector<uint8
                     LevelColors::get().extractFromRawData(realID, pixelData, w, h, true);
                 }
 
+                bool downsampleRejected = false;
                 if (maxDim > 0 && (w > maxDim || h > maxDim)) {
                     auto ds = ImageLoadHelper::downsampleForCache(pixelData, w, h, maxDim);
                     if (!ds.pixels.empty() && ds.width > 0 && ds.height > 0) {
@@ -1909,16 +1987,28 @@ ThumbnailLoader::DecodeResult ThumbnailLoader::decodeImageData(std::vector<uint8
                         result.width = ds.width;
                         result.height = ds.height;
                         result.success = true;
+                    } else {
+                        downsampleRejected = true;
+                        log::warn("[ThumbnailLoader] no se pudo reducir imagen {}x{} a {}px (nivel {})",
+                            w, h, maxDim, realID);
                     }
                 }
 
-                if (!result.success) {
+                if (!result.success && !downsampleRejected) {
                     size_t byteCount = static_cast<size_t>(w) * h * 4;
                     result.pixels.assign(pixelData, pixelData + byteCount);
                     result.success = true;
                 }
 
                 stbi_image_free(pixelData);
+                if (downsampleRejected) {
+                    auto t1 = std::chrono::steady_clock::now();
+                    result.decodeTimeUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                        t1 - t0).count();
+                    paimon::cache::ThumbnailCache::get().stats().decodeTimeUsTotal.fetch_add(
+                        static_cast<uint64_t>(result.decodeTimeUs), std::memory_order_relaxed);
+                    return result;
+                }
             } else if (pixelData) {
                 stbi_image_free(pixelData);
             }

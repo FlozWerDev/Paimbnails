@@ -2,6 +2,7 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/CCScrollLayerExt.hpp>
+#include "SafeNodeHandle.hpp"
 #include <chrono>
 #include <string>
 #include <vector>
@@ -22,7 +23,7 @@ protected:
     };
 
     std::string m_fullText;
-    geode::WeakRef<cocos2d::CCNode> m_textNode;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_textNode;
     bool m_selecting = false;
     bool m_gestureCancelled = false;
     geode::Ref<cocos2d::CCTouch> m_touch;
@@ -30,7 +31,7 @@ protected:
     cocos2d::CCPoint m_endPos;
     size_t m_startIndex = 0;
     size_t m_endIndex = 0;
-    geode::WeakRef<CCScrollLayerExt> m_parentScroll;
+    paimon::SafeNodeHandle<CCScrollLayerExt> m_parentScroll;
     bool m_parentScrollWasDisabled = false;
     std::chrono::steady_clock::time_point m_lastTap{};
     cocos2d::CCPoint m_lastTapPosition;

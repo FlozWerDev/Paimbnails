@@ -17,6 +17,8 @@ class ModlyRepo {
 public:
     using CatalogCallback = geode::CopyableFunction<void(bool ok)>;
     using CommentsCallback = geode::CopyableFunction<void(bool ok, std::vector<ModlyComment> const& comments)>;
+    using PendingCallback = geode::CopyableFunction<void(bool ok, std::vector<ModlyMod> const& mods, std::string const& error)>;
+    using ActionCallback = geode::CopyableFunction<void(bool ok, std::string const& message)>;
 
     static ModlyRepo& get();
 
@@ -30,12 +32,18 @@ public:
     ModlyUser const* user(std::string const& uid) const;
 
     bool hasCatalog() const { return m_hasCatalog; }
+    void invalidateCatalog() { m_hasCatalog = false; }
 
     // serves cache younger than ttl unless forced; callback always on main thread.
     void fetchCatalog(bool force, CatalogCallback callback);
 
+    // dev/admin pending review queue (/api/compat-mods/pending).
+    void fetchPending(PendingCallback callback);
+    void reviewMod(std::string const& modId, std::string const& action, std::string const& note, ActionCallback callback);
+
     // comments are fetched per mod and cached for the session.
     void fetchComments(std::string const& modId, bool force, CommentsCallback callback);
+    void postComment(std::string const& modId, std::string const& text, ActionCallback callback);
 
     std::string logoUrl(ModlyMod const& mod) const;
     std::string previewUrl(ModlyMod const& mod, int index) const;   // index is 1-based
@@ -43,6 +51,7 @@ public:
     std::string bannerUrl(ModlyUser const& user) const;
     // prefix accepted by modpreviewgallerypopup, which appends "<n>.png".
     std::string previewUrlBase(ModlyMod const& mod) const;
+    std::string downloadUrl(ModlyMod const& mod) const;
 
 private:
     ModlyRepo() = default;

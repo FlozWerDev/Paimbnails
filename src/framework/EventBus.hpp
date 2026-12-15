@@ -27,50 +27,65 @@ class SubscriberList final : public ISubscriberList {
 public:
     struct Entry {
         SubscriptionHandle handle;
-        std::function<void(Event const&)> callback;
+        std::shared_ptr<std::atomic_bool> active;
+        std::shared_ptr<std::function<void(Event const&)>> callback;
     };
+    using Snapshot = std::vector<Entry>;
 
     SubscriptionHandle add(std::function<void(Event const&)> cb, SubscriptionHandle h) {
+        Entry entry{
+            h,
+            std::make_shared<std::atomic_bool>(true),
+            std::make_shared<std::function<void(Event const&)>>(std::move(cb)),
+        };
         std::lock_guard lock(m_entriesMutex);
-        m_entries.push_back({h, std::move(cb)});
+        auto next = m_entries ? std::make_shared<Snapshot>(*m_entries) : std::make_shared<Snapshot>();
+        next->push_back(std::move(entry));
+        m_entries = std::move(next);
         return h;
     }
 
     void removeSubscriber(SubscriptionHandle handle) override {
-        // destroyed after unlocking: the callback can hold the last reference
-        // to a node whose destructor unsubscribes again.
-        std::function<void(Event const&)> removed;
+        // callbacks are destroyed after unlocking: a callback can hold the last
+        // reference to a node whose destructor unsubscribes again.
+        std::shared_ptr<Snapshot> old;
         {
             std::lock_guard lock(m_entriesMutex);
-            auto it = std::find_if(m_entries.begin(), m_entries.end(),
+            if (!m_entries) return;
+            auto it = std::find_if(m_entries->begin(), m_entries->end(),
                 [handle](Entry const& e) { return e.handle == handle; });
-            if (it == m_entries.end()) return;
-            removed.swap(it->callback);
-            m_entries.erase(it);
+            if (it == m_entries->end()) return;
+            it->active->store(false, std::memory_order_release);
+            auto next = std::make_shared<Snapshot>();
+            next->reserve(m_entries->size() - 1);
+            next->insert(next->end(), m_entries->begin(), it);
+            next->insert(next->end(), std::next(it), m_entries->end());
+            old = std::move(m_entries);
+            m_entries = std::move(next);
         }
     }
 
     void dispatch(Event const& event) const {
-        // handlers may unsubscribe mid-dispatch.
-        auto copy = snapshot();
-        for (auto const& entry : copy) {
-            entry.callback(event);
+        std::shared_ptr<Snapshot> snap;
+        {
+            std::lock_guard lock(m_entriesMutex);
+            snap = m_entries;
+        }
+        if (!snap) return;
+        for (auto const& entry : *snap) {
+            if (!entry.active->load(std::memory_order_acquire)) continue;
+            if (entry.callback && *entry.callback) (*entry.callback)(event);
         }
     }
 
     size_t subscriberCount() const {
         std::lock_guard lock(m_entriesMutex);
-        return m_entries.size();
+        return m_entries ? m_entries->size() : 0;
     }
 
 private:
-    std::vector<Entry> snapshot() const {
-        std::lock_guard lock(m_entriesMutex);
-        return m_entries;
-    }
-
     mutable std::mutex m_entriesMutex;
-    std::vector<Entry> m_entries;
+    std::shared_ptr<Snapshot> m_entries;
 };
 
 // typed pub/sub; every operation takes the lock.

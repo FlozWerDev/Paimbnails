@@ -333,7 +333,7 @@ std::string displayNameForLayer(std::string const& layerKey) {
 
 std::string describeConfig(LayerBgConfig const& cfg) {
     if (!cfg.weTitle.empty()) {
-        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido") {
+        if (!cfg.weAuthor.empty() && cfg.weAuthor != "Desconocido" && cfg.weAuthor != "Unknown") {
             return cfg.weTitle + " (" + cfg.weAuthor + ")";
         }
         return cfg.weTitle;
@@ -567,7 +567,7 @@ void LayerPreviewNode::rebuildBackground() {
             m_bgHolder->addChild(wallpaper, 1);
             addDarkOverlay(cfg);
         } else {
-            addPlaceholder("No se pudo cargar el fondo", {255, 110, 110});
+            addPlaceholder(paimon::loc::tx("No se pudo cargar el fondo", "Failed to load background"), {255, 110, 110});
         }
         return;
     }
@@ -630,10 +630,10 @@ void LayerPreviewNode::rebuildBackground() {
 
     if (cfg.type == "random") {
         auto ids = LocalThumbs::get().getAllLevelIDs();
-        if (!ids.empty()) {
+        if (ids && !ids->empty()) {
             static std::mt19937 rng(std::random_device{}());
-            std::uniform_int_distribution<size_t> dist(0, ids.size() - 1);
-            if (auto* tex = LocalThumbs::get().loadTexture(ids[dist(rng)])) {
+            std::uniform_int_distribution<size_t> dist(0, ids->size() - 1);
+            if (auto* tex = LocalThumbs::get().loadTexture((*ids)[dist(rng)])) {
                 auto* sprite = CCSprite::createWithTexture(tex);
                 applyPostShader(sprite, cfg.shader);
                 addCover(sprite);

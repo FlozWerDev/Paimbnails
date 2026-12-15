@@ -45,8 +45,14 @@ std::string FfmpegBootstrap::releaseUrl() {
     return "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/"
            "ffmpeg-master-latest-win64-gpl.zip";
 #elif defined(GEODE_IS_MACOS)
+#if defined(GEODE_IS_ARM_MAC)
+    // evermeet publishes x86_64 builds only; don't install a foreign-arch
+    // binary on Apple Silicon. The encoder probe still finds /opt/homebrew/bin.
+    return "";
+#else
     // evermeet redirects to the latest macos build.
     return "https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip";
+#endif
 #elif defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
     // mobile downloads are unsupported.
     return "";
@@ -80,6 +86,13 @@ void FfmpegBootstrap::ensureInstalled(
     config.unsupportedMessage =
         "ffmpeg auto-install is not supported on this platform. "
         "Install ffmpeg manually and make sure it is in your PATH.";
+#if defined(GEODE_IS_ARM_MAC)
+    if (config.url.empty()) {
+        config.unsupportedMessage =
+            "Automatic ffmpeg install is not available on Apple Silicon. "
+            "Install it with 'brew install ffmpeg' (or place it in PATH).";
+    }
+#endif
     config.userAgent = "Paimbnails-MenuMusic/1.0 (ffmpeg-bootstrap)";
     config.timeout = std::chrono::minutes(10);
     config.resolvingMessage = "Contacting ffmpeg mirror...";

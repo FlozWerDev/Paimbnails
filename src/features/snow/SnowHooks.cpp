@@ -145,13 +145,9 @@ public:
         auto* tex = SnowAtlas::get().texture();
         if (!tex) return;
 
-        if (!this->getShaderProgram()) {
-            if (auto* prog = CCShaderCache::sharedShaderCache()->programForKey(kCCShader_PositionTextureColor)) {
-                this->setShaderProgram(prog);
-            } else {
-                return;
-            }
-        }
+        auto* prog = CCShaderCache::sharedShaderCache()->programForKey(kCCShader_PositionTextureColor);
+        if (!prog) return;
+        if (this->getShaderProgram() != prog) this->setShaderProgram(prog);
 
         CC_NODE_DRAW_SETUP();
 
@@ -331,6 +327,7 @@ class $modify(PaimonSnowMenuGameHook, MenuGameLayer) {
     }
 };
 
+#if defined(GEODE_IS_MOBILE)
 class $modify(PaimonSnowTouchHook, CCTouchDispatcher) {
     void touchesBegan(CCSet* touches, CCEvent* event) {
         if (touches && !paimon::isRuntimeShuttingDown() && SnowManager::get().config().enabled) {
@@ -376,6 +373,7 @@ class $modify(PaimonSnowTouchHook, CCTouchDispatcher) {
         CCTouchDispatcher::touchesCancelled(touches, event);
     }
 };
+#endif
 
 $on_game(Loaded) {
     initSnowTicker();

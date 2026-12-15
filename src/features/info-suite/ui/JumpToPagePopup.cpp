@@ -2,6 +2,7 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/Localization.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/SliderThumb.hpp>
@@ -12,6 +13,8 @@
 using namespace geode::prelude;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -48,22 +51,24 @@ bool JumpToPagePopup::init(int currentPage, int pageCount, std::function<void(in
     auto const content = m_mainLayer->getContentSize();
     float const cx = content.width / 2.f;
 
-    this->setTitle("Ir a la pagina");
-    this->addInfoButton("Ir a la pagina",
-        "Escribe el <cy>numero de pagina</c> o arrastra la barra para moverte "
-        "rapido por la lista. <cg>Primera</c> y <cg>Ultima</c> saltan a los extremos.");
+    this->setTitle(tx("Ir a la pagina", "Go to page"));
+    this->addInfoButton(tx("Ir a la pagina", "Go to page"),
+        tx("Escribe el <cy>numero de pagina</c> o arrastra la barra para moverte "
+           "rapido por la lista. <cg>Primera</c> y <cg>Ultima</c> saltan a los extremos.",
+           "Enter the <cy>page number</c> or drag the bar to move "
+           "quickly through the list. <cg>First</c> and <cg>Last</c> jump to the ends."));
 
     bool const hasSlider = m_pageCount > 1;
     float const panelH = hasSlider ? 108.f : 78.f;
     CCSize const panelSize{content.width - 40.f, panelH};
-    auto panel = paimon::ui::makePanel(panelSize, "Pagina");
+    auto panel = paimon::ui::makePanel(panelSize, tx("Pagina", "Page"));
     panel->setPosition({cx - panelSize.width / 2.f, 48.f});
     m_mainLayer->addChild(panel);
 
     float const panelCx = panelSize.width / 2.f;
     float inputY = panelSize.height - paimon::ui::kPanelHeader - 16.f;
 
-    m_input = TextInput::create(120.f, "Pagina", "bigFont.fnt");
+    m_input = TextInput::create(120.f, tx("Pagina", "Page"), "bigFont.fnt");
     m_input->setPosition({panelCx, inputY});
     m_input->setCommonFilter(CommonFilter::Uint);
     m_input->setMaxCharCount(7);
@@ -90,15 +95,15 @@ bool JumpToPagePopup::init(int currentPage, int pageCount, std::function<void(in
     menu->setLayout(RowLayout::create()->setGap(10.f)->setAxisAlignment(AxisAlignment::Center));
     m_mainLayer->addChild(menu);
 
-    menu->addChild(paimon::ui::makeButton("Primera",
+    menu->addChild(paimon::ui::makeButton(tx("Primera", "First"),
         [this] { this->onFirst(nullptr); }, paimon::ui::Btn::Gray, 0.f, 0.6f, "bigFont.fnt"));
 
     if (m_pageCount > 0) {
-        menu->addChild(paimon::ui::makeButton("Ultima",
+        menu->addChild(paimon::ui::makeButton(tx("Ultima", "Last"),
             [this] { this->onLast(nullptr); }, paimon::ui::Btn::Gray, 0.f, 0.6f, "bigFont.fnt"));
     }
 
-    menu->addChild(paimon::ui::makeButton("Ir",
+    menu->addChild(paimon::ui::makeButton(tx("Ir", "Go"),
         [this] { this->onConfirm(nullptr); }, paimon::ui::Btn::Green, 0.f, 0.7f));
 
     menu->updateLayout();
@@ -126,8 +131,8 @@ void JumpToPagePopup::setPage(int page, bool syncSlider, bool syncInput) {
 void JumpToPagePopup::refreshLabels() {
     if (!m_rangeLabel) return;
     m_rangeLabel->setString(m_pageCount > 0
-        ? fmt::format("Pagina {} de {}", m_page, m_pageCount).c_str()
-        : fmt::format("Pagina {}  (total desconocido)", m_page).c_str());
+        ? fmt::format(fmt::runtime(tx("Pagina {} de {}", "Page {} of {}")), m_page, m_pageCount).c_str()
+        : fmt::format(fmt::runtime(tx("Pagina {}  (total desconocido)", "Page {}  (unknown total)")), m_page).c_str());
 }
 
 void JumpToPagePopup::onSlider(CCObject* sender) {

@@ -71,6 +71,11 @@ std::shared_ptr<FusionAsset> FusionAssetLoader::fromStatic(ImageBuffer img,
 
 geode::Result<std::shared_ptr<FusionAsset>> FusionAssetLoader::loadFromFile(
     std::filesystem::path const& path) {
+    std::error_code sizeEc;
+    auto fileSize = std::filesystem::file_size(path, sizeEc);
+    if (sizeEc || fileSize > ImageBuffer::kMaxEncodedBytes) {
+        return Err("FusionAsset: invalid file size for {}", paimon::paths::toUtf8(path));
+    }
     auto bytes = geode::utils::file::readBinary(paimon::paths::toSdkPath(path));
     if (!bytes) {
         return Err("FusionAsset: cannot read {}: {}",

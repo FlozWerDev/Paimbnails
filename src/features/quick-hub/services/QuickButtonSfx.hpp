@@ -13,7 +13,7 @@ std::filesystem::path quickHubSfxDir();
 bool isQuickHubAudioFile(std::filesystem::path const& path);
 
 // online kind not downloaded: fires downloadsfx + notify, returns "".
-std::string resolveQuickButtonSfxPath(CustomQuickButton const& b);
+std::string resolveQuickButtonSfxPath(CustomQuickButton const& b, bool allowDownload = true);
 
 // duration in ms via fmod openonly; false if fmod can't open it.
 bool probeQuickButtonSfxDuration(std::string const& absPath, unsigned int* outMs);

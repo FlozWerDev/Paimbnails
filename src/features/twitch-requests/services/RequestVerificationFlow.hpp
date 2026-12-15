@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../utils/Localization.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <functional>
@@ -53,7 +55,11 @@ class RequestVerificationFlow : public std::enable_shared_from_this<RequestVerif
 public:
     RequestVerificationFlow(VerificationIdentity identity, VerificationActions actions, int pendingComment = 0)
       : m_identity(std::move(identity)), m_actions(std::move(actions)), m_commentID(pendingComment) {
-        if (pendingComment > 0) m_status = "Quedo un comentario temporal. Puedes reintentar su borrado.";
+        if (pendingComment > 0) {
+            m_status = paimon::loc::tx(
+                "Quedo un comentario temporal. Puedes reintentar su borrado.",
+                "A temporary comment was left behind. You can retry deleting it.");
+        }
     }
 
     VerificationStage stage() const { return m_stage; }
@@ -83,7 +89,7 @@ public:
 
     void start(VerificationMode mode) {
         if (busy() || m_commentID > 0) return;
-        if (!m_actions.isCurrentAccount()) { fail("La cuenta de GD cambio. Abre otra vez la verificacion."); return; }
+        if (!m_actions.isCurrentAccount()) { fail(paimon::loc::tx("La cuenta de GD cambio. Abre otra vez la verificacion.", "The GD account changed. Reopen verification.")); return; }
         m_mode = mode;
         m_cancelled = false;
         m_verified = false;
@@ -93,30 +99,37 @@ public:
         m_code.clear();
         m_challengeToken.clear();
         m_stage = VerificationStage::Preparing;
-        m_status = "Generando codigo para tu cuenta...";
+        m_status = paimon::loc::tx("Generando codigo para tu cuenta...", "Generating code for your account...");
         m_networkPending = true;
         m_actions.requestCode([self = shared_from_this()](VerificationChallenge challenge) {
             self->m_networkPending = false;
             if (self->m_cancelled) { self->finish(); return; }
-            if (!self->m_actions.isCurrentAccount()) { self->fail("La cuenta de GD cambio."); return; }
+            if (!self->m_actions.isCurrentAccount()) { self->fail(paimon::loc::tx("La cuenta de GD cambio.", "The GD account changed.")); return; }
             if (!challenge.ok || !sameIdentity(self->m_identity, challenge.identity) || !validCode(challenge.code)
                 || (self->m_actions.checkCommentWithChallenge && challenge.challengeToken.empty())) {
-                self->fail(challenge.error.empty() ? "El servidor no devolvio un codigo valido para esta cuenta." : challenge.error);
+                self->fail(challenge.error.empty()
+                    ? std::string(paimon::loc::tx("El servidor no devolvio un codigo valido para esta cuenta.", "The server did not return a valid code for this account."))
+                    : challenge.error);
                 return;
             }
             self->m_code = std::move(challenge.code);
             self->m_challengeToken = std::move(challenge.challengeToken);
             if (self->m_mode == VerificationMode::Manual) {
                 self->m_stage = VerificationStage::Waiting;
-                self->m_status = "Copia el codigo, publicalo en tu perfil de GD y pulsa Comprobar.";
+                self->m_status = paimon::loc::tx("Copia el codigo, publicalo en tu perfil de GD y pulsa Comprobar.", "Copy the code, post it on your GD profile, and press Check.");
                 return;
             }
             self->m_stage = VerificationStage::Publishing;
-            self->m_status = "Publicando el comentario temporal en tu perfil de GD...";
+            self->m_status = paimon::loc::tx("Publicando el comentario temporal en tu perfil de GD...", "Posting temporary comment on your GD profile...");
             self->m_networkPending = true;
             self->m_actions.publishComment(self->m_code, [self](bool ok, int id, std::string error) {
                 self->m_networkPending = false;
-                if (!ok || id <= 0) { self->fail(error.empty() ? "GD no confirmo la publicacion. Revisa tu perfil antes de reintentar." : error); return; }
+                if (!ok || id <= 0) {
+                    self->fail(error.empty()
+                        ? std::string(paimon::loc::tx("GD no confirmo la publicacion. Revisa tu perfil antes de reintentar.", "GD did not confirm the post. Check your profile before retrying."))
+                        : error);
+                    return;
+                }
                 self->m_commentID = id;
                 self->m_actions.rememberComment(id, self->m_code);
                 if (self->m_cancelled) { self->retryCleanup(); return; }
@@ -128,22 +141,22 @@ public:
 
     void check() {
         if (m_stage != VerificationStage::Waiting || m_cancelled) return;
-        if (!m_actions.isCurrentAccount()) { fail("La cuenta de GD cambio. No se guardo otra sesion."); return; }
+        if (!m_actions.isCurrentAccount()) { fail(paimon::loc::tx("La cuenta de GD cambio. No se guardo otra sesion.", "The GD account changed. No other session was saved.")); return; }
         if (m_actions.checkCommentWithChallenge && m_challengeToken.empty()) {
-            fail("Falta el desafio de verificacion. Genera un codigo nuevo.");
+            fail(paimon::loc::tx("Falta el desafio de verificacion. Genera un codigo nuevo.", "Verification challenge missing. Generate a new code."));
             return;
         }
         m_stage = VerificationStage::Checking;
-        m_status = "El servidor esta comprobando el comentario publico...";
+        m_status = paimon::loc::tx("El servidor esta comprobando el comentario publico...", "Server is checking the public comment...");
         ++m_attempts;
         m_networkPending = true;
         auto onResult = [self = shared_from_this()](VerificationCheck result) {
             self->m_networkPending = false;
             if (self->m_cancelled) { self->retryCleanup(); return; }
-            if (!self->m_actions.isCurrentAccount()) { self->fail("La cuenta de GD cambio. No se guardo otra sesion."); return; }
+            if (!self->m_actions.isCurrentAccount()) { self->fail(paimon::loc::tx("La cuenta de GD cambio. No se guardo otra sesion.", "The GD account changed. No other session was saved.")); return; }
             if (result.ok) {
                 if (!sameIdentity(self->m_identity, result.identity) || result.token.empty()) {
-                    self->fail("La respuesta de verificacion no corresponde a tu cuenta."); return;
+                    self->fail(paimon::loc::tx("La respuesta de verificacion no corresponde a tu cuenta.", "Verification response does not match your account.")); return;
                 }
                 self->m_actions.storeToken(result.token);
                 self->m_verified = true;
@@ -154,7 +167,7 @@ public:
             }
             if (result.pending) {
                 self->m_stage = VerificationStage::Waiting;
-                self->m_status = "El comentario aun no aparece. Esperando a los servidores de GD...";
+                self->m_status = paimon::loc::tx("El comentario aun no aparece. Esperando a los servidores de GD...", "The comment is not visible yet. Waiting for GD servers...");
                 if (self->m_mode == VerificationMode::Manual) return;
                 if (self->m_attempts < 24) {
                     self->m_actions.schedule([self, generation = self->m_generation] {
@@ -163,7 +176,9 @@ public:
                     return;
                 }
             }
-            self->fail(result.error.empty() ? "No se pudo verificar. Puedes probar el modo manual." : result.error);
+            self->fail(result.error.empty()
+                ? std::string(paimon::loc::tx("No se pudo verificar. Puedes probar el modo manual.", "Could not verify. You can try manual mode."))
+                : result.error);
         };
         if (m_actions.checkCommentWithChallenge) {
             m_actions.checkCommentWithChallenge(m_challengeToken, std::move(onResult));
@@ -177,12 +192,12 @@ public:
         if (m_commentID <= 0) { finish(); return; }
         if (!m_actions.isCurrentAccount()) {
             m_stage = VerificationStage::Finished;
-            m_status = "Vuelve a la cuenta original para borrar su comentario temporal.";
+            m_status = paimon::loc::tx("Vuelve a la cuenta original para borrar su comentario temporal.", "Switch back to the original account to delete its temporary comment.");
             return;
         }
         m_cleanupBusy = true;
         m_stage = VerificationStage::Cleaning;
-        m_status = "Borrando solo el comentario temporal de esta verificacion...";
+        m_status = paimon::loc::tx("Borrando solo el comentario temporal de esta verificacion...", "Deleting only the temporary comment from this verification...");
         m_actions.deleteComment(m_commentID, [self = shared_from_this()](bool ok, std::string error) {
             self->m_cleanupBusy = false;
             if (ok) {
@@ -191,8 +206,10 @@ public:
                 self->finish();
             } else {
                 self->m_stage = VerificationStage::Finished;
-                self->m_status = (self->m_verified ? "Cuenta verificada. " : "")
-                    + (error.empty() ? std::string("No se pudo borrar el comentario; reintenta o borralo desde tu perfil.") : error);
+                self->m_status = std::string(self->m_verified ? paimon::loc::tx("Cuenta verificada. ", "Account verified. ") : "")
+                    + (error.empty()
+                        ? std::string(paimon::loc::tx("No se pudo borrar el comentario; reintenta o borralo desde tu perfil.", "Could not delete the comment; retry or delete it from your profile."))
+                        : error);
             }
         });
     }
@@ -221,17 +238,17 @@ private:
     void finish() {
         m_stage = VerificationStage::Finished;
         m_status = m_verified ? (m_mode == VerificationMode::Manual
-                ? "Cuenta verificada. Ya puedes borrar el codigo de tu perfil; la pagina se reconecta."
-                : "Cuenta verificada. Tu pagina se reconecta automaticamente.")
-            : m_cancelled ? "Verificacion cancelada."
-            : m_error.empty() ? "Comentario temporal eliminado." : m_error;
+                ? paimon::loc::tx("Cuenta verificada. Ya puedes borrar el codigo de tu perfil; la pagina se reconecta.", "Account verified. You can now delete the code from your profile; your page is reconnecting.")
+                : paimon::loc::tx("Cuenta verificada. Tu pagina se reconecta automaticamente.", "Account verified. Your page is reconnecting automatically."))
+            : m_cancelled ? paimon::loc::tx("Verificacion cancelada.", "Verification cancelled.")
+            : m_error.empty() ? paimon::loc::tx("Comentario temporal eliminado.", "Temporary comment deleted.") : m_error;
     }
 
     VerificationIdentity m_identity;
     VerificationActions m_actions;
     VerificationMode m_mode = VerificationMode::Manual;
     VerificationStage m_stage = VerificationStage::Idle;
-    std::string m_status = "Elige verificacion automatica o manual.";
+    std::string m_status = paimon::loc::tx("Elige verificacion automatica o manual.", "Choose automatic or manual verification.");
     std::string m_code;
     std::string m_challengeToken;
     std::string m_error;

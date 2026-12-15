@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -45,7 +46,7 @@ public:
     }
 
     void setLanguage(Language lang, bool persist = true) {
-        m_currentLanguage = lang;
+        m_currentLanguage.store(lang, std::memory_order_release);
         if (!persist) return;
 
         auto id = languageToId(lang);
@@ -54,19 +55,19 @@ public:
     }
 
     Language getLanguage() const {
-        return m_currentLanguage;
+        return m_currentLanguage.load(std::memory_order_acquire);
     }
 
     std::string getCurrentLanguageId() const {
-        return languageToId(m_currentLanguage);
+        return languageToId(getLanguage());
     }
 
     std::string getCurrentLanguageDisplayName() const {
-        return languageDisplayName(m_currentLanguage);
+        return languageDisplayName(getLanguage());
     }
 
     std::string getString(std::string const& key) const {
-        auto const& translations = translationsFor(m_currentLanguage);
+        auto const& translations = translationsFor(getLanguage());
         auto it = translations.find(key);
         if (it != translations.end()) {
             return it->second;
@@ -87,7 +88,7 @@ public:
             langStr = "english";
         }
 
-        m_currentLanguage = languageFromId(langStr);
+        m_currentLanguage.store(languageFromId(langStr), std::memory_order_release);
     }
 
 private:
@@ -106,12 +107,24 @@ private:
 
     void initTranslations();
 
-    Language m_currentLanguage = Language::SPANISH;
+    std::atomic<Language> m_currentLanguage{Language::ENGLISH};
     std::unordered_map<std::string, std::string> m_spanish;
     std::unordered_map<std::string, std::string> m_english;
 };
 
 namespace paimon::loc {
+inline bool isSpanish() {
+    return Localization::get().getLanguage() == Localization::Language::SPANISH;
+}
+
+inline char const* tx(char const* es, char const* en) {
+    return isSpanish() ? es : en;
+}
+
+inline std::string tx(std::string const& es, std::string const& en) {
+    return isSpanish() ? es : en;
+}
+
 // localized string; `fallback` wins when the key itself comes back untranslated.
 inline std::string tr(char const* key, char const* fallback = "") {
     auto value = Localization::get().getString(key);

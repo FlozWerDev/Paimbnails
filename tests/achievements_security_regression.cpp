@@ -136,6 +136,69 @@ int main() {
         assert(tel.has_value());
     }
 
+    // 6. join_discord & follow_flozwer proof canonical, PoW, and MAC tamper sensitivity
+    {
+        std::string const jc1 = buildJoinDiscordProofCanonical(
+            "cid_discord_1234", "nonce_disc_1", 777, 424242u, kDiscordInviteCode, "achievements_popup"
+        );
+        std::string const jc2 = buildJoinDiscordProofCanonical(
+            "cid_discord_1234", "nonce_disc_1", 778, 424242u, kDiscordInviteCode, "achievements_popup"
+        );
+        assert(jc1 == "paimon-ach-proof-v1:cid_discord_1234:nonce_disc_1:777:join_discord:424242:5N5vpSfZwY:achievements_popup");
+        assert(jc1 != jc2);
+
+        std::string const jd = computeProofDigestHex(jc1);
+        assert(jd.size() == 64);
+        auto jpow = solveProofOfWork("cid_discord_1234", "nonce_disc_1", jd, 12);
+        assert(jpow.has_value());
+        std::string const jmac1 = computeClientAttestationMacHex("test-key", "cid_discord_1234", "nonce_disc_1", 777, "join_discord", jd, *jpow);
+        std::string const jmac2 = computeClientAttestationMacHex("test-key", "cid_discord_1234", "nonce_disc_1", 777, "join_discord", jd, *jpow);
+        std::string const jmacBad = computeClientAttestationMacHex("bad-key", "cid_discord_1234", "nonce_disc_1", 777, "join_discord", jd, *jpow);
+        assert(jmac1.size() == 64);
+        assert(jmac1 == jmac2);
+        assert(jmac1 != jmacBad);
+
+        std::string const fc1 = buildFollowCreatorProofCanonical(
+            "cid_follow_1234", "nonce_fol_1", 777, 987654u, kCreatorAccountID, kCreatorUserID, "profile_follow"
+        );
+        std::string const fc2 = buildFollowCreatorProofCanonical(
+            "cid_follow_1234", "nonce_fol_1", 777, 987654u, kCreatorAccountID, 0, "existing_follow"
+        );
+        assert(fc1 == "paimon-ach-proof-v1:cid_follow_1234:nonce_fol_1:777:follow_flozwer:987654:17046382:163722605:profile_follow");
+        assert(fc1 != fc2);
+
+        std::string const fd = computeProofDigestHex(fc1);
+        assert(fd.size() == 64);
+        auto fpow = solveProofOfWork("cid_follow_1234", "nonce_fol_1", fd, 12);
+        assert(fpow.has_value());
+        std::string const fmac1 = computeClientAttestationMacHex("test-key", "cid_follow_1234", "nonce_fol_1", 777, "follow_flozwer", fd, *fpow);
+        std::string const fmacBad = computeClientAttestationMacHex("test-key", "cid_follow_1234", "nonce_fol_1", 778, "follow_flozwer", fd, *fpow);
+        assert(fmac1.size() == 64);
+        assert(fmac1 != fmacBad);
+    }
+
+    // 7. Generic interactive / seasonal / community event canonical proof, PoW, and MAC
+    {
+        std::string const ev1 = buildEventProofCanonical(
+            "cid_event_123456", "nonce_ev_1", 777, "hidden_paimon", 55555u, "burst", "menu_layer"
+        );
+        std::string const ev2 = buildEventProofCanonical(
+            "cid_event_123456", "nonce_ev_1", 777, "pet_best_friend", 55555u, "affection_level", "2"
+        );
+        assert(ev1 == "paimon-ach-proof-v1:cid_event_123456:nonce_ev_1:777:hidden_paimon:55555:burst:menu_layer");
+        assert(ev2 == "paimon-ach-proof-v1:cid_event_123456:nonce_ev_1:777:pet_best_friend:55555:affection_level:2");
+        assert(ev1 != ev2);
+
+        std::string const d = computeProofDigestHex(ev1);
+        assert(d.size() == 64);
+        auto pow = solveProofOfWork("cid_event_123456", "nonce_ev_1", d, 12);
+        assert(pow.has_value());
+        std::string const mac1 = computeClientAttestationMacHex("test-key", "cid_event_123456", "nonce_ev_1", 777, "hidden_paimon", d, *pow);
+        std::string const mac2 = computeClientAttestationMacHex("other-key", "cid_event_123456", "nonce_ev_1", 777, "hidden_paimon", d, *pow);
+        assert(mac1.size() == 64);
+        assert(mac1 != mac2);
+    }
+
     std::cout << "achievements_security_regression passed\n";
     return 0;
 }

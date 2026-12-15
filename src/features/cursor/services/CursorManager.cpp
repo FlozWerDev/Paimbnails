@@ -2,12 +2,15 @@
 #include "CursorManager.hpp"
 #include <Geode/utils/string.hpp>
 #include "../../../utils/ImageLoadHelper.hpp"
+#include "../../../utils/AsyncImageLoad.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
 #include "../../../utils/AnimatedGIFSprite.hpp"
 #include "../../../utils/CursorIcoDecoder.hpp"
 #include "../../../utils/GifEncoder.hpp"
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/SafeUnzip.hpp"
+#include "../../../utils/Localization.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include <Geode/binding/PlatformToolbox.hpp>
@@ -28,11 +31,40 @@
 #include <cmath>
 #include <limits>
 #include <typeinfo>
+#include <unordered_map>
 
 using namespace geode::prelude;
 using namespace cocos2d;
 
 namespace {
+class CursorHostNode final : public cocos2d::CCNode {
+public:
+    static CursorHostNode* create() {
+        auto* ret = new CursorHostNode();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    void beginOverlayPass() {
+        m_overlayPassSeen = true;
+        m_inOverlayPass = true;
+    }
+    void endOverlayPass() { m_inOverlayPass = false; }
+
+    void visit() override {
+        if (m_overlayPassSeen && !m_inOverlayPass) return;
+        CCNode::visit();
+    }
+
+private:
+    bool m_inOverlayPass = false;
+    bool m_overlayPassSeen = false;
+};
+
 geode::Ref<CCTexture2D>& fallbackCursorTexture() {
     static auto* s_tex = new geode::Ref<CCTexture2D>();
     return *s_tex;
@@ -53,18 +85,28 @@ std::string normalizeCursorToken(std::string value) {
     return geode::utils::string::toLower(value);
 }
 
+std::string const& normalizedClassName(CCNode* node) {
+    static std::unordered_map<std::type_info const*, std::string> cache;
+    auto const& info = typeid(*node);
+    auto it = cache.find(&info);
+    if (it != cache.end()) return it->second;
+    auto name = normalizeCursorToken(info.name());
+    return cache.emplace(&info, std::move(name)).first->second;
+}
+
+// `filters` must already be normalized by normalizeCursorToken.
 bool nodeMatchesLayerFilters(CCNode* node, std::set<std::string> const& filters) {
     if (!node) return false;
 
-    auto className = normalizeCursorToken(typeid(*node).name());
+    auto const& className = normalizedClassName(node);
     auto nodeID = normalizeCursorToken(node->getID());
 
-    for (auto const& layer : filters) {
-        auto token = normalizeCursorToken(layer);
-        if (!token.empty() && className.find(token) != std::string::npos) {
+    for (auto const& token : filters) {
+        if (token.empty()) continue;
+        if (className.find(token) != std::string::npos) {
             return true;
         }
-        if (!token.empty() && !nodeID.empty() && nodeID.find(token) != std::string::npos) {
+        if (!nodeID.empty() && nodeID.find(token) != std::string::npos) {
             return true;
         }
     }
@@ -611,7 +653,12 @@ bool CursorManager::sceneMatchesVisibleLayers(CCScene* scene) const {
 
     if (allSelected) return true;
 
-    return containsVisibleLayerMatch(scene, m_config.visibleLayers);
+    std::set<std::string> normalized;
+    for (auto const& layer : m_config.visibleLayers) {
+        auto token = normalizeCursorToken(layer);
+        if (!token.empty()) normalized.insert(std::move(token));
+    }
+    return containsVisibleLayerMatch(scene, normalized);
 }
 
 std::filesystem::path CursorManager::packsDir() const {
@@ -890,7 +937,9 @@ std::vector<std::string> CursorManager::importFromFile(std::filesystem::path con
         auto unzipRes = geode::utils::file::Unzip::create(paimon::paths::toSdkPath(srcPath));
         if (!unzipRes) {
             log::error("[CursorManager] Failed to open zip: {}", unzipRes.unwrapErr());
-            m_lastImportError = "Couldn't open the .zip file.";
+            m_lastImportError = paimon::loc::tx(
+                "No se pudo abrir el archivo .zip.",
+                "Couldn't open the .zip file.");
             return imported;
         }
         auto& unzip = unzipRes.unwrap();
@@ -952,10 +1001,15 @@ std::vector<std::string> CursorManager::importFromFile(std::filesystem::path con
         if (imported.empty()) {
             std::filesystem::remove_all(packDir, ec);
             if (considered == 0) {
-                m_lastImportError = "The .zip had no cursor/image files (.cur, .ani, .png, .gif).";
+                m_lastImportError = paimon::loc::tx(
+                    "El .zip no tenia archivos de cursor/imagen (.cur, .ani, .png, .gif).",
+                    "The .zip had no cursor/image files (.cur, .ani, .png, .gif).");
             } else {
                 m_lastImportError = fmt::format(
-                    "Found {} cursor file(s) but none could be decoded.", considered);
+                    fmt::runtime(paimon::loc::tx(
+                        "Se encontraron {} archivo(s) de cursor pero ninguno se pudo decodificar.",
+                        "Found {} cursor file(s) but none could be decoded.")),
+                    considered);
             }
         } else {
             m_lastImportedPack = packName;
@@ -967,7 +1021,9 @@ std::vector<std::string> CursorManager::importFromFile(std::filesystem::path con
         auto readRes = geode::utils::file::readBinary(paimon::paths::toSdkPath(srcPath));
         if (!readRes) {
             log::error("[CursorManager] Failed to read cursor file: {}", readRes.unwrapErr());
-            m_lastImportError = "Couldn't read the file.";
+            m_lastImportError = paimon::loc::tx(
+                "No se pudo leer el archivo.",
+                "Couldn't read the file.");
             return imported;
         }
         auto bytes = readRes.unwrap();
@@ -975,13 +1031,17 @@ std::vector<std::string> CursorManager::importFromFile(std::filesystem::path con
         auto name = importSingleData(vec,
             paimon::paths::toUtf8(srcPath.filename()), galleryDir(), "");
         if (!name.empty()) imported.push_back(name);
-        else m_lastImportError = "Couldn't decode that cursor file.";
+        else m_lastImportError = paimon::loc::tx(
+            "No se pudo decodificar ese archivo de cursor.",
+            "Couldn't decode that cursor file.");
         return imported;
     }
 
     auto name = addToGallery(srcPath);
     if (!name.empty()) imported.push_back(name);
-    else m_lastImportError = "Couldn't import that image.";
+    else m_lastImportError = paimon::loc::tx(
+        "No se pudo importar esa imagen.",
+        "Couldn't import that image.");
     return imported;
 }
 
@@ -1001,7 +1061,9 @@ std::string CursorManager::importData(std::vector<uint8_t> const& data,
                                       std::string const& packName) {
     m_lastImportError.clear();
     if (data.empty()) {
-        m_lastImportError = "La descarga llego vacia.";
+        m_lastImportError = paimon::loc::tx(
+            "La descarga llego vacia.",
+            "Download arrived empty.");
         return "";
     }
 
@@ -1010,7 +1072,9 @@ std::string CursorManager::importData(std::vector<uint8_t> const& data,
 
     auto name = importSingleData(data, displayName, destDir, relPrefix);
     if (name.empty()) {
-        m_lastImportError = "No se pudo decodificar ese cursor.";
+        m_lastImportError = paimon::loc::tx(
+            "No se pudo decodificar ese cursor.",
+            "Couldn't decode that cursor.");
     } else if (!packName.empty()) {
         m_lastImportedPack = packName;
     }
@@ -1021,7 +1085,9 @@ std::vector<std::string> CursorManager::importZipData(std::vector<uint8_t> const
                                                       std::string const& displayName) {
     m_lastImportError.clear();
     if (data.empty()) {
-        m_lastImportError = "La descarga llego vacia.";
+        m_lastImportError = paimon::loc::tx(
+            "La descarga llego vacia.",
+            "Download arrived empty.");
         return {};
     }
 
@@ -1030,7 +1096,9 @@ std::vector<std::string> CursorManager::importZipData(std::vector<uint8_t> const
     auto writeRes = geode::utils::file::writeBinary(paimon::paths::toSdkPath(tmpPath), geode::ByteVector(data.begin(), data.end()));
     if (!writeRes) {
         log::error("[CursorManager] Failed to stage downloaded zip: {}", writeRes.unwrapErr());
-        m_lastImportError = "No se pudo guardar el .zip descargado.";
+        m_lastImportError = paimon::loc::tx(
+            "No se pudo guardar el .zip descargado.",
+            "Couldn't save the downloaded .zip.");
         return {};
     }
 
@@ -1280,6 +1348,88 @@ CCSprite* CursorManager::createPreviewSprite(CursorState state) {
     return spr;
 }
 
+void CursorManager::attachSpriteForState(CursorState state, CCSprite* sprite) {
+    if (!sprite || !m_cursorNode) return;
+    auto existing = m_sprites.find(state);
+    if (existing != m_sprites.end() && existing->second) {
+        if (existing->second->getParent() == m_cursorNode) existing->second->removeFromParent();
+    }
+    applyCursorVisual(sprite, m_config.scale, m_config.opacity);
+    sprite->setZOrder(10);
+    sprite->setVisible(state == m_activeState);
+    m_cursorNode->addChild(sprite);
+    m_sprites[state] = sprite;
+    m_spriteBaseScales[state] = ccp(sprite->getScaleX(), sprite->getScaleY());
+}
+
+void CursorManager::preloadSpriteForFile(std::string const& relPath) {
+    if (relPath.empty() || m_preloadedSprites.contains(relPath)) return;
+    auto path = galleryDir() / paimon::assets::pathFromUtf8(relPath);
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) return;
+
+    if (ImageLoadHelper::isAnimatedImage(path)) {
+        std::string const pathStr = paimon::paths::toUtf8(path);
+        if (AnimatedGIFSprite::isCached(pathStr)) return;
+        AnimatedGIFSprite::createAsync(pathStr, [this, relPath](AnimatedGIFSprite* anim) {
+            if (!anim || paimon::isRuntimeShuttingDown()) return;
+            m_preloadedSprites[relPath] = static_cast<CCSprite*>(anim);
+        });
+        return;
+    }
+
+    paimon::asyncimg::loadStaticSprite(path, 10, [this, relPath](CCSprite* sprite) {
+        if (!sprite || paimon::isRuntimeShuttingDown()) return;
+        m_preloadedSprites[relPath] = sprite;
+    });
+}
+
+void CursorManager::preloadForMenu() {
+    if (m_menuPreloaded || paimon::isRuntimeShuttingDown()) return;
+    m_menuPreloaded = true;
+    loadConfig();
+    if (!m_config.enabled) return;
+    preloadSpriteForFile(m_config.idleImage);
+    preloadSpriteForFile(m_config.moveImage);
+    preloadSpriteForFile(m_config.hoverImage);
+    preloadSpriteForFile(m_config.clickImage);
+    preloadSpriteForFile(m_config.textImage);
+    preloadSpriteForFile(m_config.disabledImage);
+}
+
+void CursorManager::requestSpriteAsync(CursorState state, std::string const& relPath, uint32_t generation) {
+    if (relPath.empty()) return;
+    if (auto preloaded = m_preloadedSprites.find(relPath);
+        preloaded != m_preloadedSprites.end() && preloaded->second) {
+        if (generation != m_spriteLoadGeneration || !m_cursorNode) return;
+        auto* sprite = preloaded->second.data();
+        sprite->retain();
+        m_preloadedSprites.erase(preloaded);
+        sprite->autorelease();
+        attachSpriteForState(state, sprite);
+        return;
+    }
+    auto path = galleryDir() / paimon::assets::pathFromUtf8(relPath);
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) return;
+
+    if (ImageLoadHelper::isAnimatedImage(path)) {
+        std::string const pathStr = paimon::paths::toUtf8(path);
+        AnimatedGIFSprite::createAsync(pathStr, [this, state, generation](AnimatedGIFSprite* anim) {
+            if (!anim || paimon::isRuntimeShuttingDown()) return;
+            if (generation != m_spriteLoadGeneration || !m_cursorNode) return;
+            attachSpriteForState(state, anim);
+        });
+        return;
+    }
+
+    paimon::asyncimg::loadStaticSprite(path, 10, [this, state, generation](CCSprite* sprite) {
+        if (!sprite || paimon::isRuntimeShuttingDown()) return;
+        if (generation != m_spriteLoadGeneration || !m_cursorNode) return;
+        attachSpriteForState(state, sprite);
+    });
+}
+
 void CursorManager::reloadSprites() {
     for (auto& [state, sprite] : m_sprites) {
         if (sprite && m_cursorNode) sprite->removeFromParent();
@@ -1287,43 +1437,37 @@ void CursorManager::reloadSprites() {
     m_sprites.clear();
     m_spriteBaseScales.clear();
 
+    uint32_t const generation = ++m_spriteLoadGeneration;
     if (!m_config.enabled || !m_cursorNode) return;
 
     m_config.scale = clampCursorScale(m_config.scale);
 
-    auto attachSprite = [this](CursorState state, CCSprite* sprite) {
-        if (!sprite) return;
-        applyCursorVisual(sprite, m_config.scale, m_config.opacity);
-        sprite->setZOrder(10);
-        sprite->setVisible(false);
-        m_cursorNode->addChild(sprite);
-        m_sprites[state] = sprite;
-        m_spriteBaseScales[state] = ccp(sprite->getScaleX(), sprite->getScaleY());
-    };
-
-    CCSprite* idle = loadSprite(m_config.idleImage);
-    if (!idle) idle = createFallbackSprite();
-    attachSprite(CursorState::Idle, idle);
-
-    attachSprite(CursorState::Move,     loadSprite(m_config.moveImage));
-    attachSprite(CursorState::Hover,    loadSprite(m_config.hoverImage));
-    attachSprite(CursorState::Click,    loadSprite(m_config.clickImage));
-    attachSprite(CursorState::Text,     loadSprite(m_config.textImage));
-    attachSprite(CursorState::Disabled, loadSprite(m_config.disabledImage));
-
-    if (auto* base = spriteForState(CursorState::Idle)) {
-        base->setVisible(true);
-    }
-
     m_activeState = CursorState::Idle;
     m_previousState = CursorState::Idle;
     m_cachedState = CursorState::Idle;
-    m_contextFrame = 0;
     m_stateTransitionTime = 0.f;
     m_stateTransitioning = false;
     m_stateTransitionInterrupted = false;
     m_transitionStartFrames.clear();
     m_renderedTransitionFrames.clear();
+
+    if (auto* fallback = createFallbackSprite()) {
+        attachSpriteForState(CursorState::Idle, fallback);
+    }
+
+    auto loadState = [&](CursorState state, std::string const& filename) {
+        if (!filename.empty()) requestSpriteAsync(state, filename, generation);
+    };
+    loadState(CursorState::Idle, m_config.idleImage);
+    loadState(CursorState::Move, m_config.moveImage);
+    loadState(CursorState::Hover, m_config.hoverImage);
+    loadState(CursorState::Click, m_config.clickImage);
+    loadState(CursorState::Text, m_config.textImage);
+    loadState(CursorState::Disabled, m_config.disabledImage);
+
+    if (auto* base = spriteForState(CursorState::Idle)) {
+        base->setVisible(true);
+    }
 
     updateTrail();
 }
@@ -1381,7 +1525,7 @@ void CursorManager::attachToOverlay() {
 
     detachFromScene();
 
-    m_cursorNode = CCNode::create();
+    m_cursorNode = CursorHostNode::create();
     m_cursorNode->setID("paimon-cursor-host"_spr);
     m_cursorNode->setZOrder(kCursorBaseZOrder);
     overlay->addChild(m_cursorNode);
@@ -1419,6 +1563,7 @@ void CursorManager::refreshClickHold() {
 }
 
 void CursorManager::detachFromScene() {
+    ++m_spriteLoadGeneration;
     if (m_cursorNode) {
         m_cursorNode->removeFromParent();
         m_cursorNode  = nullptr;
@@ -1447,8 +1592,11 @@ void CursorManager::renderOverlay() {
     if (!hasLoadedCursorVisual()) return;
 
     // the host uses window coordinates and restores its own gl state.
+    auto* cursorHost = typeinfo_cast<CursorHostNode*>(m_cursorNode.data());
     if (m_trail) m_trail->beginOverlayPass();
+    if (cursorHost) cursorHost->beginOverlayPass();
     m_cursorNode->visit();
+    if (cursorHost) cursorHost->endOverlayPass();
     if (m_trail) m_trail->endOverlayPass();
 }
 
@@ -1457,6 +1605,8 @@ void CursorManager::releaseSharedResources() {
     detachFromScene();
     paimon::cursorfx::CursorTrailNode::abandonSharedTextures();
     (void)fallbackCursorTexture().take();
+    m_preloadedSprites.clear();
+    m_menuPreloaded = false;
 }
 
 void CursorManager::onGLContextReload() {
@@ -1465,6 +1615,8 @@ void CursorManager::onGLContextReload() {
     // release while the old gl context is still active.
     paimon::cursorfx::CursorTrailNode::releaseSharedTextures();
     fallbackCursorTexture() = nullptr;
+    m_preloadedSprites.clear();
+    m_menuPreloaded = false;
 }
 
 void CursorManager::syncSystemCursorVisibility(bool hideSystemCursor) {
@@ -1480,9 +1632,9 @@ void CursorManager::syncSystemCursorVisibility(bool hideSystemCursor) {
 }
 
 void CursorManager::update(float dt) {
-    // sampling the narrowed layer list walks the whole node tree, so only a few times a second.
+    // sampling the narrowed layer list walks the whole node tree; keep it slow.
     if (--m_sceneVisibleCooldown <= 0) {
-        m_sceneVisibleCooldown = 6;
+        m_sceneVisibleCooldown = 15;
         m_sceneVisible = shouldShowOnCurrentScene();
     }
     updateClickOverlay(dt);
@@ -1499,7 +1651,7 @@ void CursorManager::update(float dt) {
     if (!sampleCursorPosition(newPos, insideWindow)) return;
 
     bool hideInGameplay = false;
-    if (auto* pl = PlayLayer::get()) {
+    if (auto* pl = paimon::getLivePlayLayer()) {
         static int s_hideFlagsCooldown = 0;
         static bool s_nativeHide = false;
         static bool s_modHide = false;
@@ -1580,7 +1732,15 @@ void CursorManager::update(float dt) {
         }
     }
 
-    if (++m_contextFrame % 2 == 0 || m_mouseDown) {
+    m_contextCheckTimer -= dt;
+    bool const pointerMoved = std::abs(newPos.x - m_contextPos.x) > 0.5f ||
+                              std::abs(newPos.y - m_contextPos.y) > 0.5f;
+    auto* runningScene = CCDirector::get()->getRunningScene();
+    bool const sceneChanged = runningScene != m_contextScene;
+    if (m_mouseDown || pointerMoved || sceneChanged || m_contextCheckTimer <= 0.f) {
+        m_contextScene = runningScene;
+        m_contextPos = newPos;
+        m_contextCheckTimer = 0.2f;
         m_cachedState = resolveActiveState(newPos);
     }
     CursorState active = m_cachedState;
@@ -1839,7 +1999,7 @@ void CursorManager::updateClickOverlay(float dt) {
     }
 
     bool inGameplay = false;
-    if (auto* pl = PlayLayer::get()) {
+    if (auto* pl = paimon::getLivePlayLayer()) {
         inGameplay = !(pl->m_isPaused
             || pl->getChildByType<RetryLevelLayer>(0) != nullptr
             || pl->getChildByType<EndLevelLayer>(0) != nullptr);

@@ -5,6 +5,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/LevelSearchLayer.hpp>
 #include "../../../framework/HookConventions.hpp"
+#include <algorithm>
 #include <vector>
 
 using namespace geode::prelude;
@@ -87,10 +88,22 @@ class $modify(PaimonSearchHistoryLayer, LevelSearchLayer) {
 
             if (object.type == 0 || object.type == 1) {
                 if (glm->getBoolForKey("star_filter") != object.star) this->toggleStar(nullptr);
+                auto diffIndex = [](int diff) {
+                    return diff == -1 ? 0 : diff == -2 ? 6 : diff == -3 ? 7 : diff;
+                };
+                std::vector<int> wantedDiffs;
                 for (auto diff : object.difficulties) {
                     if (diff > -4 && diff < 6 && diff != 0) {
-                        this->toggleDifficultyNum(diff == -1 ? 0 : diff == -2 ? 6 : diff == -3 ? -1 : diff, true);
+                        int idx = diffIndex(diff);
+                        if (idx >= 0 && idx <= 7 &&
+                            std::find(wantedDiffs.begin(), wantedDiffs.end(), idx) == wantedDiffs.end()) {
+                            wantedDiffs.push_back(idx);
+                        }
                     }
+                }
+                for (int idx = 0; idx <= 7; ++idx) {
+                    bool want = std::find(wantedDiffs.begin(), wantedDiffs.end(), idx) != wantedDiffs.end();
+                    if (this->checkDiff(idx) != want) this->toggleDifficultyNum(idx, want);
                 }
                 bool demonToggled = this->checkDiff(6);
                 if (m_demonTypeButton) {
@@ -98,8 +111,16 @@ class $modify(PaimonSearchHistoryLayer, LevelSearchLayer) {
                     m_demonTypeButton->setVisible(demonToggled);
                 }
                 if (object.type == 0) {
+                    std::vector<int> wantedLengths;
                     for (auto len : object.lengths) {
-                        if (len > -1 && len < 6) this->toggleTimeNum(len, true);
+                        if (len > -1 && len < 6 &&
+                            std::find(wantedLengths.begin(), wantedLengths.end(), len) == wantedLengths.end()) {
+                            wantedLengths.push_back(len);
+                        }
+                    }
+                    for (int len = 0; len < 6; ++len) {
+                        bool want = std::find(wantedLengths.begin(), wantedLengths.end(), len) != wantedLengths.end();
+                        if (this->checkTime(len) != want) this->toggleTimeNum(len, want);
                     }
                 }
                 this->demonFilterSelectClosed(object.demonFilter);

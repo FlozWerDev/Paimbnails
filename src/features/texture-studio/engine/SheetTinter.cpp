@@ -255,7 +255,13 @@ geode::Result<SheetTinterOutput> processInPlace(SheetTinterRequest const& req,
         bool hasFusion = req.spriteFusions.find(info.name) != req.spriteFusions.end();
 
     // per-frame work is limited to explicit overrides or tint reversals.
-        if (overlayPath && !skip && !hasColor && !hasImage && !hasFusion) continue;
+        if (!skip && !hasColor && !hasImage && !hasFusion) {
+            if (overlayPath) continue;
+            auto kind = UiSpriteCatalog::classify(info.name, req.outputBaseName);
+            bool tintThis = !req.onlyTintUiSprites
+                         || UiSpriteCatalog::shouldTint(kind, req.tintScope);
+            if (!tintThis) continue;
+        }
 
         ImageBuffer orig = SpritesheetReader::extractFrame(atlas, info);
         if (orig.empty()) continue;

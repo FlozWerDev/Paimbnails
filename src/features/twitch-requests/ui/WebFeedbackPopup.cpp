@@ -5,6 +5,7 @@
 #include "../../../utils/Base64.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
 #include "../../../utils/ImageConverter.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../utils/UnicodeLabel.hpp"
@@ -23,13 +24,22 @@ namespace paimon::twitch {
 
 namespace {
 
+using paimon::loc::tx;
+
 constexpr ccColor4F kInk[] = {
     {1.f, .16f, .16f, 1.f}, {1.f, .86f, .15f, 1.f}, {.12f, .92f, 1.f, 1.f}
 };
-constexpr char const* kColorNames[] = {"Color: Rojo", "Color: Amarillo", "Color: Cian"};
 constexpr uint8_t kRgb[][3] = {
     {255, 41, 41}, {255, 219, 38}, {31, 235, 255}
 };
+
+char const* colorLabel(int index) {
+    switch (index) {
+        case 1: return tx("Color: Amarillo", "Color: Yellow");
+        case 2: return tx("Color: Cian", "Color: Cyan");
+        default: return tx("Color: Rojo", "Color: Red");
+    }
+}
 
 int childTouchPrio() {
     return CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2;
@@ -92,14 +102,19 @@ bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
     m_rgba = std::move(rgba);
     m_width = width;
     m_height = height;
-    setTitle("Feedback del nivel");
+    setTitle(tx("Feedback del nivel", "Level Feedback"));
     addCorners();
-    addInfoButton("Feedback del nivel",
-        "Marca la captura y manda tu veredicto a quien lo pidio desde la web.\n\n"
+    addInfoButton(tx("Feedback del nivel", "Level Feedback"),
+        tx("Marca la captura y manda tu veredicto a quien lo pidio desde la web.\n\n"
         "<cy>Pluma</c> y <cj>Circulo</c> dibujan sobre la imagen; <co>Color</c> cambia de "
         "tinta y <cy>Deshacer</c> quita la ultima marca.\n\n"
         "<cj>Feedback</c> solo guarda nota y porcentaje; <cg>Aceptar</c> y <cr>Rechazar</c> "
-        "cierran el pedido. El rechazo necesita un motivo.");
+        "cierran el pedido. El rechazo necesita un motivo.",
+        "Mark up the screenshot and send your verdict to the web requester.\n\n"
+        "<cy>Pen</c> and <cj>Circle</c> draw on the image; <co>Color</c> switches ink, "
+        "and <cy>Undo</c> removes the last mark.\n\n"
+        "<cj>Feedback</c> only saves note and percentage; <cg>Accept</c> and <cr>Reject</c> "
+        "close the request. Rejecting requires a reason."));
 
     if (auto* frame = ui::makeInset({302.f, 174.f}, 125)) {
         frame->setPosition({12.f, 92.f});
@@ -133,15 +148,15 @@ bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
     m_mainLayer->addChild(m_menu, 5);
 
     std::vector<CCMenuItem*> drawTools;
-    m_penBtn = ui::makeButton("Pluma", [this] { m_tool = Tool::Pen; refreshToolUI(); },
+    m_penBtn = ui::makeButton(tx("Pluma", "Pen"), [this] { m_tool = Tool::Pen; refreshToolUI(); },
         ui::Btn::Green, 62.f, 0.52f);
-    m_circleBtn = ui::makeButton("Circulo", [this] { m_tool = Tool::Circle; refreshToolUI(); },
+    m_circleBtn = ui::makeButton(tx("Circulo", "Circle"), [this] { m_tool = Tool::Circle; refreshToolUI(); },
         ui::Btn::Gray, 64.f, 0.52f);
-    m_colorBtn = ui::makeButton(kColorNames[m_color], [this] {
+    m_colorBtn = ui::makeButton(colorLabel(m_color), [this] {
         m_color = (m_color + 1) % 3;
         refreshToolUI();
     }, ui::Btn::Cyan, 92.f, 0.48f);
-    auto* undoBtn = ui::makeButton("Deshacer", [this] {
+    auto* undoBtn = ui::makeButton(tx("Deshacer", "Undo"), [this] {
         if (!m_marks.empty()) m_marks.pop_back();
         redraw();
     }, ui::Btn::Gray, 70.f, 0.48f);
@@ -155,7 +170,7 @@ bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
     ui::layoutButtonRow(drawTools, 12.f, 314.f, 70.f, 4.f, ui::RowAlign::Center);
 
     std::vector<CCMenuItem*> quickChips;
-    for (char const* chip : {"GG", "Buen deco", "Divertido"}) {
+    for (char const* chip : {"GG", tx("Buen deco", "Good deco"), tx("Divertido", "Fun")}) {
         if (auto* b = ui::makeButton(chip, [this, chip] { appendChip(chip); },
                 ui::Btn::Pink, 0.f, 0.46f)) {
             m_menu->addChild(b);
@@ -172,22 +187,22 @@ bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
     };
 
     addLabel("Feedback", 254.f);
-    m_note = TextInput::create(166.f, "Comentario...", "chatFont.fnt");
+    m_note = TextInput::create(166.f, tx("Comentario...", "Comment..."), "chatFont.fnt");
     if (!m_note) return false;
     ui::enableUnicodeTextInput(m_note, CommonFilter::Text);
     m_note->setMaxCharCount(255);
     m_note->setPosition({411.f, 232.f});
     m_mainLayer->addChild(m_note, 3);
 
-    addLabel("Motivo (para rechazar)", 204.f);
-    m_reason = TextInput::create(166.f, "Opcional", "chatFont.fnt");
+    addLabel(tx("Motivo (para rechazar)", "Reason (to reject)"), 204.f);
+    m_reason = TextInput::create(166.f, tx("Opcional", "Optional"), "chatFont.fnt");
     if (!m_reason) return false;
     ui::enableUnicodeTextInput(m_reason, CommonFilter::Text);
     m_reason->setMaxCharCount(120);
     m_reason->setPosition({411.f, 182.f});
     m_mainLayer->addChild(m_reason, 3);
 
-    addLabel("Porcentaje", 154.f);
+    addLabel(tx("Porcentaje", "Percentage"), 154.f);
     m_percent = TextInput::create(166.f, "0-100", "chatFont.fnt");
     if (!m_percent) return false;
     m_percent->setFilter("0123456789");
@@ -198,8 +213,8 @@ bool WebFeedbackPopup::init(LevelRequest request, CCTexture2D* texture,
 
     std::vector<CCMenuItem*> verdicts;
     auto* fbBtn = ui::makeButton("Feedback", [this] { send("feedback"); }, ui::Btn::Cyan, 140.f, 0.68f);
-    auto* accBtn = ui::makeButton("Aceptar", [this] { send("accepted"); }, ui::Btn::Green, 140.f, 0.68f);
-    auto* rejBtn = ui::makeButton("Rechazar", [this] { send("rejected"); }, ui::Btn::Red, 140.f, 0.68f);
+    auto* accBtn = ui::makeButton(tx("Aceptar", "Accept"), [this] { send("accepted"); }, ui::Btn::Green, 140.f, 0.68f);
+    auto* rejBtn = ui::makeButton(tx("Rechazar", "Reject"), [this] { send("rejected"); }, ui::Btn::Red, 140.f, 0.68f);
     for (auto* b : {fbBtn, accBtn, rejBtn}) {
         if (b) {
             m_menu->addChild(b);
@@ -217,7 +232,7 @@ void WebFeedbackPopup::refreshToolUI() {
     ui::setButtonSkin(m_circleBtn, m_tool == Tool::Circle ? ui::Btn::Green : ui::Btn::Gray);
     if (m_colorBtn) {
         if (auto* sprite = typeinfo_cast<ButtonSprite*>(m_colorBtn->getNormalImage())) {
-            sprite->setString(kColorNames[m_color]);
+            sprite->setString(colorLabel(m_color));
         }
         constexpr ui::Btn colorSkins[] = {ui::Btn::Red, ui::Btn::Cyan, ui::Btn::Blue};
         ui::setButtonSkin(m_colorBtn, colorSkins[m_color]);
@@ -313,7 +328,7 @@ void WebFeedbackPopup::send(std::string decision) {
     std::string note = m_note ? std::string(m_note->getString()) : std::string{};
     std::string reason = m_reason ? std::string(m_reason->getString()) : std::string{};
     if (decision == "rejected" && reason.empty()) {
-        PaimonNotify::show("Escribe el motivo del rechazo", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Escribe el motivo del rechazo", "Enter a reason for rejecting"), NotificationIcon::Warning);
         return;
     }
     int percent = 0;
@@ -321,12 +336,12 @@ void WebFeedbackPopup::send(std::string decision) {
     if (!value.empty()) {
         auto [ptr, error] = std::from_chars(value.data(), value.data() + value.size(), percent);
         if (error != std::errc{} || ptr != value.data() + value.size() || percent > 100) {
-            PaimonNotify::show("El porcentaje debe estar entre 0 y 100", NotificationIcon::Warning);
+            PaimonNotify::show(tx("El porcentaje debe estar entre 0 y 100", "Percentage must be between 0 and 100"), NotificationIcon::Warning);
             return;
         }
     }
     setSending(true);
-    PaimonNotify::show("Preparando feedback...", NotificationIcon::Info);
+    PaimonNotify::show(tx("Preparando feedback...", "Preparing feedback..."), NotificationIcon::Info);
     auto marks = m_marks;
     auto rgba = m_rgba;
     int srcW = m_width, srcH = m_height;
@@ -378,7 +393,7 @@ void WebFeedbackPopup::send(std::string decision) {
             if (!popup) return;
             if (!encoded) {
                 popup->setSending(false);
-                PaimonNotify::show("No se pudo preparar la captura", NotificationIcon::Error);
+                PaimonNotify::show(tx("No se pudo preparar la captura", "Could not prepare screenshot"), NotificationIcon::Error);
                 return;
             }
             bool started = TwitchRequestManager::get().sendWebFeedback(request, decision, percent,
@@ -395,12 +410,12 @@ void WebFeedbackPopup::send(std::string decision) {
                         if (decision == "feedback") manager.setPercent(*idx, percent);
                         else manager.markPlayed(*idx, percent);
                     }
-                    PaimonNotify::show("Feedback enviado", NotificationIcon::Success);
+                    PaimonNotify::show(tx("Feedback enviado", "Feedback sent"), NotificationIcon::Success);
                     if (popup) popup->onClose(nullptr);
                 });
             if (!started) {
                 popup->setSending(false);
-                PaimonNotify::show("Conecta tu pagina de requests", NotificationIcon::Error);
+                PaimonNotify::show(tx("Conecta tu pagina de requests", "Connect your requests page"), NotificationIcon::Error);
             }
         });
     });

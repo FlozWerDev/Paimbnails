@@ -37,6 +37,10 @@ class $modify(RedesignProfilePage, ProfilePage) {
         ProfilePage::loadPageFromUserInfo(score);
         if (!paimon::settings::profiles::redesignEnabled()) return;
 
+        m_fields->m_comments = nullptr;
+        m_fields->m_commentsLoaded = false;
+        m_fields->m_lastCommentSig = std::numeric_limits<int>::min();
+
         // immediate first paint so vanilla layout never flashes for a frame.
         doRedesign();
         // latecomers land async in hidden menus; rebuild only when one appears.

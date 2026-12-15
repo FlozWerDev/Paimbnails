@@ -1,3 +1,4 @@
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../framework/HookConventions.hpp"
 #include "../../editor-suite/EditorAssets.hpp"
@@ -140,7 +141,9 @@ class $modify(PaimonReferenceEditorLayer, LevelEditorLayer) {
     $override
     void updateVisibility(float dt) {
         LevelEditorLayer::updateVisibility(dt);
-        ReferenceSession::get().syncAll(this);
+        if (!paimon::isRuntimeShuttingDown() && this->isRunning() && this->getParent()) {
+            ReferenceSession::get().syncAll(this);
+        }
     }
 
     $override

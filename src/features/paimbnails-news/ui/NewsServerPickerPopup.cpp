@@ -27,6 +27,8 @@ namespace paimon::news {
 
 namespace {
 
+using paimon::loc::tx;
+
 constexpr float kWidth = 360.f;
 constexpr float kHeight = 280.f;
 constexpr float kPanelWidth = 320.f;
@@ -303,7 +305,10 @@ void NewsServerPickerPopup::onLeavePrivate(std::string const& channelId) {
 void NewsServerPickerPopup::onToggleFavorite(std::string const& channelId) {
     auto const acc = AccountVerifier::get().verify();
     if (!acc.loggedIn()) {
-        PaimonNotify::show("Inicia sesion en Geometry Dash para poder votar.", NotificationIcon::Warning);
+        PaimonNotify::show(
+            tx("Inicia sesion en Geometry Dash para poder votar.", "Sign in to Geometry Dash to vote."),
+            NotificationIcon::Warning
+        );
         return;
     }
 
@@ -311,7 +316,10 @@ void NewsServerPickerPopup::onToggleFavorite(std::string const& channelId) {
     if (!paimon::modauth::hasVerifiedVoteEligibility(&reason)) {
         auto const token = HttpClient::get().getSessionToken();
         if (token.empty() || !paimon::auth::UnifiedAuthFlow::validSessionToken(token, acc.accountID)) {
-            PaimonNotify::show("Verifica tu cuenta en Paimbnails para poder votar.", NotificationIcon::Warning);
+            PaimonNotify::show(
+                tx("Verifica tu cuenta en Paimbnails para poder votar.", "Verify your Paimbnails account to vote."),
+                NotificationIcon::Warning
+            );
             paimon::modauth::showPanel();
             return;
         }
@@ -330,8 +338,12 @@ void NewsServerPickerPopup::onToggleFavorite(std::string const& channelId) {
             if (!self) return;
             self->m_pendingVotes.erase(channelId);
             if (!ok) {
-                PaimonNotify::show(err.empty() ? "No se pudo registrar tu voto." : err, NotificationIcon::Warning);
-                if (err.find("Verifica") != std::string::npos || err.find("sesion") != std::string::npos) {
+                PaimonNotify::show(
+                    err.empty() ? tx("No se pudo registrar tu voto.", "Could not record your vote.") : err,
+                    NotificationIcon::Warning
+                );
+                if (err.find("Verifica") != std::string::npos || err.find("sesion") != std::string::npos
+                    || err.find("Verify") != std::string::npos || err.find("session") != std::string::npos) {
                     paimon::modauth::showPanel();
                 }
                 self->rebuildList();
@@ -339,8 +351,8 @@ void NewsServerPickerPopup::onToggleFavorite(std::string const& channelId) {
             }
             self->rebuildList();
             PaimonNotify::show(
-                fav ? fmt::format("Fav añadido (+1 · total {})", count)
-                    : fmt::format("Fav quitado (total {})", count),
+                fav ? fmt::format(fmt::runtime(tx("Fav añadido (+1 · total {})", "Fav added (+1 · total {})")), count)
+                    : fmt::format(fmt::runtime(tx("Fav quitado (total {})", "Fav removed (total {})")), count),
                 NotificationIcon::Success
             );
         }

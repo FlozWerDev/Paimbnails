@@ -1,5 +1,6 @@
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../editor-suite/EditorAssets.hpp"
 #include "../../editor-suite/EditorHelpers.hpp"
@@ -34,13 +35,19 @@ void openLab() {
         if (result.isErr()) {
             PaimonNotify::show(result.unwrapErr(), NotificationIcon::Error, 4.f);
         } else {
+            using paimon::loc::tx;
             auto const report = result.unwrap();
             PaimonNotify::show(
                 fmt::format(
-                    "Cuerpo capturado: {} objeto{}{}.",
+                    fmt::runtime(tx(
+                        "Cuerpo capturado: {} objeto{}{}.",
+                        "Body captured: {} object{}{}."
+                    )),
                     report.objects,
                     report.objects == 1 ? "" : "s",
-                    report.group > 0 ? fmt::format(", grupo {}", report.group) : ", grupo automatico"
+                    report.group > 0
+                        ? fmt::format(fmt::runtime(tx(", grupo {}", ", group {}")), report.group)
+                        : tx(", grupo automatico", ", automatic group")
                 ),
                 NotificationIcon::Success
             );

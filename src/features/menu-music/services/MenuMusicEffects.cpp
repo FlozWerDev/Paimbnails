@@ -5,6 +5,7 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../audio/services/AudioContextCoordinator.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
@@ -409,7 +410,8 @@ void MenuMusicEffects::applySpatialPreset(SpatialPreset preset) {
 }
 
 void MenuMusicEffects::activateForCurrentTrack() {
-    m_menuTrackActive = MenuMusicPlayer::get().isManagingPlayback();
+    m_menuTrackActive = MenuMusicPlayer::get().isManagingPlayback()
+        && !AudioContextCoordinator::get().isGameplayActive();
     update();
 }
 
@@ -419,7 +421,8 @@ void MenuMusicEffects::onMusicStarted(std::string_view path) {
     auto const& state = MenuMusicPlayer::get().state();
     m_menuTrackActive = !state.currentAudioPath.empty()
         && path == state.currentAudioPath
-        && MenuMusicPlayer::get().isManagingPlayback();
+        && MenuMusicPlayer::get().isManagingPlayback()
+        && !AudioContextCoordinator::get().isGameplayActive();
 
     if (m_menuTrackActive) update();
     else detachDsps();
@@ -458,14 +461,21 @@ bool MenuMusicEffects::ensureDsps() {
 
     m_attachedGroup = group;
     m_configApplied = false;
-    // Attach at TAIL in reverse order so the DSP chain flows
+    // Attach at TAIL in signal order so the DSP chain flows
     // eq -> lowpass -> highpass -> spatialPan -> spatialReverb -> reverb -> echo -> gain -> meter -> output
     // without displacing DynamicVolumeManager's head DSP indices.
     FMOD::DSP* chain[] = {
-        m_gainDsp, m_echoDsp, m_reverbDsp,
-        m_spatialReverbDsp, m_spatialPanDsp,
-        m_highpassDsp, m_lowpassDsp, m_eqDsp,
+        m_eqDsp, m_lowpassDsp, m_highpassDsp, m_spatialPanDsp,
+        m_spatialReverbDsp, m_reverbDsp, m_echoDsp, m_gainDsp,
     };
+    for (auto* dsp : chain) {
+        if (group->addDSP(FMOD_CHANNELCONTROL_DSP_TAIL, dsp) != FMOD_OK) {
+            log::warn("[MenuMusicEffects] could not attach the FMOD effect chain");
+            detachDsps();
+            return false;
+        }
+        dsp->setActive(true);
+    }
     if (group->addDSP(FMOD_CHANNELCONTROL_DSP_TAIL, m_meterDsp) != FMOD_OK) {
         log::warn("[MenuMusicEffects] could not attach the output meter");
         detachDsps();
@@ -475,14 +485,6 @@ bool MenuMusicEffects::ensureDsps() {
     m_meterDsp->setBypass(false);
     m_meterDsp->setParameterFloat(FMOD_DSP_FADER_GAIN, 0.f);
     m_meterDsp->setMeteringEnabled(false, true);
-    for (auto* dsp : chain) {
-        if (group->addDSP(FMOD_CHANNELCONTROL_DSP_TAIL, dsp) != FMOD_OK) {
-            log::warn("[MenuMusicEffects] could not attach the FMOD effect chain");
-            detachDsps();
-            return false;
-        }
-        dsp->setActive(true);
-    }
     return true;
 }
 
@@ -650,10 +652,11 @@ float MenuMusicEffects::currentSpatialAngle() const {
 }
 
 float MenuMusicEffects::outputPeak() const {
-    if (!m_meterDsp || (!isSpatialActive() && !m_auditionBypassed)) return 0.f;
+    if (!m_meterDsp) return 0.f;
 
+    FMOD_DSP_METERING_INFO input{};
     FMOD_DSP_METERING_INFO output{};
-    if (m_meterDsp->getMeteringInfo(nullptr, &output) != FMOD_OK) return 0.f;
+    if (m_meterDsp->getMeteringInfo(&input, &output) != FMOD_OK) return 0.f;
 
     float peak = 0.f;
     short const chCount = std::clamp<short>(output.numchannels, 0, 32);

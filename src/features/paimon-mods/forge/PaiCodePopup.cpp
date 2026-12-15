@@ -121,7 +121,7 @@ void PaiCodePopup::applyCode(std::string const& source) {
         return;
     }
     auto base = layer->currentDocument();
-    auto parsed = parsePaiLang(source, &base);
+    auto parsed = parsePaiLang(source, &base, m_es);
     if (!parsed.ok) {
         std::string msg = parsed.errorLine > 0
             ? fmt::format("{} {}:{} - {}", m_es ? "Error en linea" : "Error at line", parsed.errorLine, parsed.errorColumn, parsed.error)

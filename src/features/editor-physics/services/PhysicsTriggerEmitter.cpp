@@ -4,6 +4,7 @@
 #include "../NativeTriggerCatalog.hpp"
 
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../collab-editor/CollabManager.hpp"
 
@@ -39,29 +40,29 @@ constexpr std::size_t kMaxOutputObjects = 8000;
 constexpr float kRadiansToDegrees = 57.295779513082320876f;
 
 struct AssignedGroup {
-    WeakRef<GameObject> object;
+    paimon::SafeNodeHandle<GameObject> object;
     int group = 0;
 };
 
 struct ParentChange {
-    WeakRef<GameObject> object;
+    paimon::SafeNodeHandle<GameObject> object;
     int group = 0;
     bool previous = false;
 };
 
 struct LastEmission {
     paimon::SafeNodeHandle<LevelEditorLayer> editor;
-    std::vector<WeakRef<GameObject>> objects;
+    std::vector<paimon::SafeNodeHandle<GameObject>> objects;
     // every captured object identifies the authored system. controlled keeps
     // only the objects that were dynamic in this particular compilation.
-    std::vector<WeakRef<GameObject>> sources;
-    std::vector<WeakRef<GameObject>> controlled;
+    std::vector<paimon::SafeNodeHandle<GameObject>> sources;
+    std::vector<paimon::SafeNodeHandle<GameObject>> controlled;
     std::vector<AssignedGroup> assignments;
     std::vector<ParentChange> parents;
     std::vector<int> animations;
 };
 
-// Heap-leaked so WeakRef<LevelEditorLayer>/WeakRef<GameObject> never run in atexit.
+// Heap-leaked so SafeNodeHandle/LastEmission history never runs destructors in atexit.
 std::vector<LastEmission>& g_history = *new std::vector<LastEmission>();
 
 bool hasGroup(GameObject* object, int group) {
@@ -127,7 +128,7 @@ bool assignGroup(
         if (hasGroup(object, group)) continue;
         object->addToGroup(group);
         if (!hasGroup(object, group)) return false;
-        assigned.push_back({object, group});
+        assigned.push_back({paimon::SafeNodeHandle<GameObject>(object), group});
     }
     if (recreate) editor->recreateGroups();
     return true;
@@ -183,7 +184,7 @@ void makeGroupParent(
     std::vector<ParentChange>& parents
 ) {
     if (!object || object->m_hasGroupParent) return;
-    parents.push_back({object, group, false});
+    parents.push_back({paimon::SafeNodeHandle<GameObject>(object), group, false});
     if (editor && group > 0) editor->setGroupParent(object, group);
     else object->m_hasGroupParent = true;
 }
@@ -410,7 +411,7 @@ bool controlsCurrentSource(
     for (auto const& body : bodies) {
         current.insert(body.objects.begin(), body.objects.end());
     }
-    return std::ranges::any_of(emission.controlled, [&](WeakRef<GameObject> const& source) {
+    return std::ranges::any_of(emission.controlled, [&](paimon::SafeNodeHandle<GameObject> const& source) {
         auto object = source.lock();
         return object && current.contains(object.data());
     });
@@ -453,15 +454,16 @@ Result<EmitReport> emitToEditor(
     SimulationTrace const& trace,
     LabConfig const& config
 ) {
+    using paimon::loc::tx;
     if (!paimon::modules::isEnabled("paimbnails.physics.editor")) {
-        return Err("El Simulador de Fisicas esta desactivado.");
+        return Err(tx("El Simulador de Fisicas esta desactivado.", "The Physics Simulator is disabled."));
     }
-    if (!ui || !ui->m_editorLayer) return Err("El editor ya no esta disponible.");
-    if (bodies.empty()) return Err("No hay cuerpos para compilar.");
+    if (!ui || !ui->m_editorLayer) return Err(tx("El editor ya no esta disponible.", "The editor is no longer available."));
+    if (bodies.empty()) return Err(tx("No hay cuerpos para compilar.", "There are no bodies to compile."));
 
     auto& collab = paimon::collab::CollabManager::get();
     if (collab.connected() && !collab.canEditObjects()) {
-        return Err("La sesion Collab esta en modo solo lectura.");
+        return Err(tx("La sesion Collab esta en modo solo lectura.", "The Collab session is in read-only mode."));
     }
 
     auto* editor = ui->m_editorLayer;
@@ -477,28 +479,28 @@ Result<EmitReport> emitToEditor(
         if (bodies[i].native.backend == PhysicsBackend::Reactive) reactiveBodies.push_back(i);
         else bakedBodies.push_back(i);
     }
-    if (dynamicBodies.empty()) return Err("No hay cuerpos dinamicos para compilar.");
+    if (dynamicBodies.empty()) return Err(tx("No hay cuerpos dinamicos para compilar.", "There are no dynamic bodies to compile."));
     for (auto index : reactiveBodies) {
         if (bodies[index].native.preset == NativePreset::Explosion &&
             bodies[index].objects.size() > 128) {
-            return Err("El preset Explosion admite hasta 128 fragmentos por cuerpo.");
+            return Err(tx("El preset Explosion admite hasta 128 fragmentos por cuerpo.", "The Explosion preset supports up to 128 fragments per body."));
         }
     }
     if (!bakedBodies.empty()) {
-        if (trace.exhausted) return Err("La simulacion esta incompleta; vuelve a generar la vista previa.");
-        if (trace.frames.size() < 2) return Err("La simulacion no tiene trayectoria para keyframes.");
+        if (trace.exhausted) return Err(tx("La simulacion esta incompleta; vuelve a generar la vista previa.", "The simulation is incomplete; re-generate the preview."));
+        if (trace.frames.size() < 2) return Err(tx("La simulacion no tiene trayectoria para keyframes.", "The simulation has no trajectory for keyframes."));
         float previousTime = -1.f;
         for (auto const& frame : trace.frames) {
             if (!std::isfinite(frame.time) || frame.time <= previousTime) {
-                return Err("La trayectoria contiene tiempos invalidos.");
+                return Err(tx("La trayectoria contiene tiempos invalidos.", "The trajectory contains invalid timestamps."));
             }
             previousTime = frame.time;
             if (frame.poses.size() != bodies.size()) {
-                return Err("La trayectoria no coincide con los cuerpos.");
+                return Err(tx("La trayectoria no coincide con los cuerpos.", "The trajectory does not match the bodies."));
             }
             for (auto const& pose : frame.poses) {
                 if (!std::isfinite(pose.position.x) || !std::isfinite(pose.position.y) ||
-                    !std::isfinite(pose.angle)) return Err("La trayectoria contiene posiciones invalidas.");
+                    !std::isfinite(pose.angle)) return Err(tx("La trayectoria contiene posiciones invalidas.", "The trajectory contains invalid positions."));
             }
         }
     }
@@ -553,15 +555,15 @@ Result<EmitReport> emitToEditor(
     std::size_t const requiredGroups = newTargets + bakedBodies.size() + nativeExtraGroups;
     auto groups = freeGroups(editor, requiredGroups);
     if (groups.size() != requiredGroups) {
-        return Err("No hay suficientes Group IDs libres para compilar las fisicas.");
+        return Err(tx("No hay suficientes Group IDs libres para compilar las fisicas.", "Not enough free Group IDs to compile physics."));
     }
     auto blocks = freeBlocks(editor, reactiveBodies.empty() ? 0 : nativeRequirements.blocks);
     if (blocks.size() != (reactiveBodies.empty() ? 0 : nativeRequirements.blocks)) {
-        return Err("No hay suficientes Block IDs libres para los sensores nativos.");
+        return Err(tx("No hay suficientes Block IDs libres para los sensores nativos.", "Not enough free Block IDs for native sensors."));
     }
     auto controls = freeControls(editor, reactiveBodies.empty() ? 0 : nativeRequirements.controls);
     if (controls.size() != (reactiveBodies.empty() ? 0 : nativeRequirements.controls)) {
-        return Err("No hay suficientes Control IDs libres para Advanced Follow.");
+        return Err(tx("No hay suficientes Control IDs libres para Advanced Follow.", "Not enough free Control IDs for Advanced Follow."));
     }
 
     std::size_t groupCursor = 0;
@@ -644,7 +646,7 @@ Result<EmitReport> emitToEditor(
     }
     if (groupCursor != groups.size() || blockCursor != blocks.size() ||
         controlCursor != controls.size()) {
-        return Err("El planificador de IDs nativos produjo una reserva inconsistente.");
+        return Err(tx("El planificador de IDs nativos produjo una reserva inconsistente.", "The native ID planner produced an inconsistent reservation."));
     }
 
     auto nativeGraph = reactiveBodies.empty()
@@ -661,7 +663,7 @@ Result<EmitReport> emitToEditor(
     std::size_t const bakedObjects = bakedBodies.size() * (samples + 1);
     std::size_t const maximumObjects = bakedObjects + nativeGraph.nodes.size();
     if (maximumObjects > kMaxOutputObjects) {
-        return Err("La compilacion produciria mas de 8000 objetos. Reduce calidad, duracion o cuerpos.");
+        return Err(tx("La compilacion produciria mas de 8000 objetos. Reduce calidad, duracion o cuerpos.", "Compilation would produce over 8000 objects. Lower quality, duration, or bodies."));
     }
 
     std::vector<AssignedGroup> assigned;
@@ -669,7 +671,7 @@ Result<EmitReport> emitToEditor(
         if (!needsTargetGroup[index] || preferredGroups[index] > 0) continue;
         if (!assignGroup(editor, bodies[index].objects, targetGroups[index], assigned, false)) {
             rollbackAssignments(editor, assigned);
-            return Err("Un cuerpo ya usa el maximo de 10 grupos; no se hizo ningun cambio.");
+            return Err(tx("Un cuerpo ya usa el maximo de 10 grupos; no se hizo ningun cambio.", "A body already uses the 10-group limit; no changes were made."));
         }
     }
     for (auto const& binding : nativeGraph.bindings) {
@@ -682,7 +684,7 @@ Result<EmitReport> emitToEditor(
         }
         if (!assignGroup(editor, objects, binding.group, assigned, false)) {
             rollbackAssignments(editor, assigned);
-            return Err("Un fragmento ya usa 10 grupos; no se hizo ningun cambio.");
+            return Err(tx("Un fragmento ya usa 10 grupos; no se hizo ningun cambio.", "A fragment already uses 10 groups; no changes were made."));
         }
     }
     editor->recreateGroups();
@@ -728,7 +730,7 @@ Result<EmitReport> emitToEditor(
         }
 
         auto* animation = editor->createNewKeyframeAnim();
-        if (!animation) return abort("GD no pudo reservar una animacion de keyframes.");
+        if (!animation) return abort(tx("GD no pudo reservar una animacion de keyframes.", "GD could not allocate a keyframe animation."));
         int const animationID = animation->getTag();
         animations.push_back(animationID);
 
@@ -748,7 +750,7 @@ Result<EmitReport> emitToEditor(
             auto* keyframe = typeinfo_cast<KeyframeGameObject*>(
                 editor->createObject(kKeyframeObject, position, true)
             );
-            if (!keyframe) return abort("Esta version de GD no expone el sistema de keyframes.");
+            if (!keyframe) return abort(tx("Esta version de GD no expone el sistema de keyframes.", "This GD version does not expose the keyframe system."));
             created->addObject(keyframe);
 
             // the create path drops the object on the editor grid, so the sampled
@@ -793,7 +795,7 @@ Result<EmitReport> emitToEditor(
         auto* animTrigger = typeinfo_cast<KeyframeAnimTriggerObject*>(
             editor->createObject(kKeyframeTrigger, triggerPosition, true)
         );
-        if (!animTrigger) return abort("Los bindings no reconocieron el trigger de keyframes.");
+        if (!animTrigger) return abort(tx("Los bindings no reconocieron el trigger de keyframes.", "Bindings did not recognize the keyframe trigger."));
         created->addObject(animTrigger);
 
         animTrigger->setPosition(triggerPosition);
@@ -823,21 +825,24 @@ Result<EmitReport> emitToEditor(
     bool loggedNative = false;
     for (auto const& node : nativeGraph.nodes) {
         int const objectID = nativeObjectID(node.kind);
-        if (objectID <= 0) return abort("El grafo contiene un tipo nativo desconocido.");
+        if (objectID <= 0) return abort(tx("El grafo contiene un tipo nativo desconocido.", "The graph contains an unknown native node type."));
         auto* object = editor->createObject(
             objectID, {node.position.x, node.position.y}, true
         );
         if (!object || !configureNativeNode(object, node)) {
             if (object) editor->removeObject(object, true);
             return abort(fmt::format(
-                "GD 2.2081 no reconocio el objeto nativo ID {}. No se guardo una salida parcial.",
+                fmt::runtime(tx(
+                    "GD 2.2081 no reconocio el objeto nativo ID {}. No se guardo una salida parcial.",
+                    "GD 2.2081 did not recognize native object ID {}. Partial output was not saved."
+                )),
                 objectID
             ));
         }
         for (int group : node.groups) {
             if (!hasGroup(object, group)) {
                 editor->removeObject(object, true);
-                return abort("Un trigger generado no pudo recibir todos sus subgrupos.");
+                return abort(tx("Un trigger generado no pudo recibir todos sus subgrupos.", "A generated trigger could not receive all of its subgroups."));
             }
         }
         created->addObject(object);
@@ -918,18 +923,19 @@ Result<EmitReport> emitToEditor(
 }
 
 Result<std::size_t> removeLastEmission(EditorUI* ui) {
+    using paimon::loc::tx;
     if (!paimon::modules::isEnabled("paimbnails.physics.editor")) {
-        return Err("El Simulador de Fisicas esta desactivado.");
+        return Err(tx("El Simulador de Fisicas esta desactivado.", "The Physics Simulator is disabled."));
     }
-    if (!ui || !ui->m_editorLayer) return Err("El editor ya no esta disponible.");
+    if (!ui || !ui->m_editorLayer) return Err(tx("El editor ya no esta disponible.", "The editor is no longer available."));
     auto const index = latestEmissionIndex(ui->m_editorLayer);
     if (!index || g_history[*index].objects.empty()) {
-        return Err("No hay una salida reciente en este editor.");
+        return Err(tx("No hay una salida reciente en este editor.", "There is no recent output in this editor."));
     }
     auto const& emission = g_history[*index];
     auto& collab = paimon::collab::CollabManager::get();
     if (collab.connected() && !collab.canEditObjects()) {
-        return Err("La sesion Collab esta en modo solo lectura.");
+        return Err(tx("La sesion Collab esta en modo solo lectura.", "The Collab session is in read-only mode."));
     }
     std::size_t count = 0;
     for (auto const& object : emission.objects) {

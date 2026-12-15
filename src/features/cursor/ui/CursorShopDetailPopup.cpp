@@ -7,6 +7,7 @@
 #include "../../../utils/ImageLoadHelper.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/CursorIcoDecoder.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/utils/web.hpp>
@@ -19,6 +20,7 @@ using namespace paimon::cursorshop;
 namespace {
 
 namespace kit = paimon::configkit;
+using paimon::loc::tx;
 
 constexpr float kPopupWidth  = 420.f;
 constexpr float kPopupHeight = 285.f;
@@ -66,16 +68,20 @@ bool CursorShopDetailPopup::init() {
 
     this->setTitle(m_listing.name.empty() ? "Cursor" : m_listing.name.c_str());
     this->setMouseEnabled(true);
-    this->addInfoButton("Ficha del cursor",
-        "A la izquierda estan todos los cursores del set; toca uno para "
-        "<cg>previsualizarlo</c>.\n\n"
-        "Con las flechas eliges a que <cy>estado</c> se asigna (Normal, Click, etc.).\n\n"
-        "<cg>Instalar y usar</c> lo asigna al estado elegido; <cb>Solo guardar</c> lo "
-        "deja en la galeria. Si el set trae varios, <cg>Instalar set</c> los coloca solos.");
+    this->addInfoButton(tx("Ficha del cursor", "Cursor details"),
+        tx("A la izquierda estan todos los cursores del set; toca uno para "
+           "<cg>previsualizarlo</c>.\n\n"
+           "Con las flechas eliges a que <cy>estado</c> se asigna (Normal, Click, etc.).\n\n"
+           "<cg>Instalar y usar</c> lo asigna al estado elegido; <cb>Solo guardar</c> lo "
+           "deja en la galeria. Si el set trae varios, <cg>Instalar set</c> los coloca solos.",
+           "On the left are all cursors in the set; tap one to <cg>preview</c> it.\n\n"
+           "Use the arrows to choose which <cy>state</c> to assign it to (Normal, Click, etc.).\n\n"
+           "<cg>Install & use</c> assigns it to the chosen state; <cb>Save only</c> "
+           "keeps it in the gallery. If the set has multiple, <cg>Install set</c> assigns them automatically."));
 
     auto content = m_mainLayer->getContentSize();
 
-    m_subtitle = CCLabelBMFont::create("Cargando ficha...", "chatFont.fnt");
+    m_subtitle = CCLabelBMFont::create(tx("Cargando ficha...", "Loading details..."), "chatFont.fnt");
     m_subtitle->setScale(0.45f);
     m_subtitle->setColor(kit::kDescColor);
     m_subtitle->setPosition({content.width / 2.f, content.height - 44.f});
@@ -136,13 +142,13 @@ void CursorShopDetailPopup::buildBody() {
     auto content = m_mainLayer->getContentSize();
 
     std::string subtitle;
-    if (!m_detail.author.empty()) subtitle = "por " + m_detail.author;
+    if (!m_detail.author.empty()) subtitle = std::string(tx("por ", "by ")) + m_detail.author;
     if (!m_detail.description.empty()) {
         if (!subtitle.empty()) subtitle += "  -  ";
         subtitle += m_detail.description;
     }
     if (subtitle.empty()) {
-        subtitle = fmt::format("{} cursor(es) disponibles", m_detail.cursors.size());
+        subtitle = fmt::format(fmt::runtime(tx("{} cursor(es) disponibles", "{} cursor(s) available")), m_detail.cursors.size());
     }
     if (m_subtitle) {
         m_subtitle->setString(subtitle.c_str());
@@ -191,7 +197,7 @@ void CursorShopDetailPopup::buildBody() {
     m_previewName->setPosition({sideX, content.height - 168.f});
     m_mainLayer->addChild(m_previewName, 5);
 
-    auto* animateSprite = ButtonSprite::create("Animar", "goldFont.fnt", "GJ_button_03.png", 0.7f);
+    auto* animateSprite = ButtonSprite::create(tx("Animar", "Animate"), "goldFont.fnt", "GJ_button_03.png", 0.7f);
     animateSprite->setScale(0.4f);
     m_animateButton = CCMenuItemSpriteExtra::create(
         animateSprite, this, menu_selector(CursorShopDetailPopup::onAnimate));
@@ -199,7 +205,7 @@ void CursorShopDetailPopup::buildBody() {
     m_animateButton->setVisible(false);
     m_sideMenu->addChild(m_animateButton);
 
-    auto* stateTitle = CCLabelBMFont::create("Asignar a", "chatFont.fnt");
+    auto* stateTitle = CCLabelBMFont::create(tx("Asignar a", "Assign to"), "chatFont.fnt");
     stateTitle->setScale(0.4f);
     stateTitle->setColor(kit::kDescColor);
     stateTitle->setPosition({sideX, content.height - 186.f});
@@ -222,19 +228,19 @@ void CursorShopDetailPopup::buildBody() {
         m_sideMenu->addChild(nextBtn);
     }
 
-    m_stateLabel = CCLabelBMFont::create("Normal", "bigFont.fnt");
+    m_stateLabel = CCLabelBMFont::create(stateName(m_assignState), "bigFont.fnt");
     m_stateLabel->setScale(0.4f);
     m_stateLabel->setPosition({sideX, stateRowY});
     m_mainLayer->addChild(m_stateLabel, 5);
 
-    auto* useSpr = ButtonSprite::create("Instalar y usar", "goldFont.fnt", "GJ_button_01.png", 0.7f);
+    auto* useSpr = ButtonSprite::create(tx("Instalar y usar", "Install & use"), "goldFont.fnt", "GJ_button_01.png", 0.7f);
     useSpr->setScale(0.55f);
     auto* useBtn = CCMenuItemSpriteExtra::create(
         useSpr, this, menu_selector(CursorShopDetailPopup::onInstallAssign));
     useBtn->setPosition({sideX, stateRowY - 26.f});
     m_sideMenu->addChild(useBtn);
 
-    auto* saveSpr = ButtonSprite::create("Solo guardar", "goldFont.fnt", "GJ_button_04.png", 0.7f);
+    auto* saveSpr = ButtonSprite::create(tx("Solo guardar", "Save only"), "goldFont.fnt", "GJ_button_04.png", 0.7f);
     saveSpr->setScale(0.5f);
     auto* saveBtn = CCMenuItemSpriteExtra::create(
         saveSpr, this, menu_selector(CursorShopDetailPopup::onInstallOne));
@@ -243,7 +249,7 @@ void CursorShopDetailPopup::buildBody() {
 
     if (m_detail.cursors.size() > 1) {
         auto* allSpr = ButtonSprite::create(
-            fmt::format("Instalar set ({})", m_detail.cursors.size()).c_str(),
+            fmt::format(fmt::runtime(tx("Instalar set ({})", "Install set ({})")), m_detail.cursors.size()).c_str(),
             "goldFont.fnt", "GJ_button_01.png", 0.7f);
         allSpr->setScale(0.55f);
         auto* allBtn = CCMenuItemSpriteExtra::create(
@@ -255,7 +261,7 @@ void CursorShopDetailPopup::buildBody() {
     // link to the source page: content belongs to the shop and its author.
     if (!m_detail.sourceUrl.empty()) {
         auto* srcSpr = ButtonSprite::create(
-            "Ver original", "goldFont.fnt", "GJ_button_04.png", 0.7f);
+            tx("Ver original", "View source"), "goldFont.fnt", "GJ_button_04.png", 0.7f);
         srcSpr->setScale(0.5f);
         auto* srcBtn = CCMenuItemSpriteExtra::create(
             srcSpr, this, menu_selector(CursorShopDetailPopup::onViewSource));
@@ -391,7 +397,7 @@ void CursorShopDetailPopup::onViewSource(CCObject*) {
 }
 
 void CursorShopDetailPopup::playAnimation(std::string const& url) {
-    setStatus("Cargando animacion...", kit::kValueColor);
+    setStatus(tx("Cargando animacion...", "Loading animation..."), kit::kValueColor);
     if (m_animateButton) m_animateButton->setEnabled(false);
 
     WeakRef<CursorShopDetailPopup> self = this;
@@ -404,14 +410,14 @@ void CursorShopDetailPopup::playAnimation(std::string const& url) {
         if (popup->m_animateButton) popup->m_animateButton->setEnabled(true);
 
         if (!res) {
-            popup->setStatus("No se pudo cargar", {255, 120, 120});
+            popup->setStatus(tx("No se pudo cargar", "Could not load"), {255, 120, 120});
             return;
         }
 
         auto const& bytes = res.unwrap();
         auto decoded = paimon::cursor_ico::decode(bytes.data(), bytes.size());
         if (!decoded.success || decoded.frames.empty()) {
-            popup->setStatus("Animacion ilegible", {255, 120, 120});
+            popup->setStatus(tx("Animacion ilegible", "Unreadable animation"), {255, 120, 120});
             return;
         }
 
@@ -429,7 +435,7 @@ void CursorShopDetailPopup::playAnimation(std::string const& url) {
             totalDelay += std::max(10, frame.delayMs);
         }
         if (animation.frames.empty()) {
-            popup->setStatus("Animacion ilegible", {255, 120, 120});
+            popup->setStatus(tx("Animacion ilegible", "Unreadable animation"), {255, 120, 120});
             return;
         }
 
@@ -437,7 +443,9 @@ void CursorShopDetailPopup::playAnimation(std::string const& url) {
         animation.step = std::clamp(
             static_cast<float>(totalDelay) / animation.frames.size() / 1000.f, 0.03f, 0.5f);
 
-        popup->setStatus(fmt::format("{} fotogramas", animation.frames.size()), kit::kOnColor);
+        popup->setStatus(
+            fmt::format(fmt::runtime(tx("{} fotogramas", "{} frames")), animation.frames.size()),
+            kit::kOnColor);
         popup->m_animations[url] = std::move(animation);
         popup->showAnimation(url);
     });
@@ -542,7 +550,7 @@ void CursorShopDetailPopup::onInstallAll(CCObject*) {
     auto pack = CursorManager::get().createPack(
         m_detail.name.empty() ? m_listing.name : m_detail.name);
     if (pack.empty()) {
-        setStatus("No se pudo crear el pack", {255, 120, 120});
+        setStatus(tx("No se pudo crear el pack", "Could not create pack"), {255, 120, 120});
         return;
     }
     startQueue(std::move(all), pack, true);
@@ -573,10 +581,10 @@ void CursorShopDetailPopup::stepQueue() {
 
     auto const& cursor = m_detail.cursors[index];
     if (m_queue.size() > 1) {
-        setStatus(fmt::format("Descargando {}/{}", m_queueIndex + 1, m_queue.size()),
+        setStatus(fmt::format(fmt::runtime(tx("Descargando {}/{}", "Downloading {}/{}")), m_queueIndex + 1, m_queue.size()),
                   kit::kValueColor);
     } else {
-        setStatus("Descargando...", kit::kValueColor);
+        setStatus(tx("Descargando...", "Downloading..."), kit::kValueColor);
     }
 
     WeakRef<CursorShopDetailPopup> self = this;
@@ -623,24 +631,24 @@ void CursorShopDetailPopup::finishQueue() {
             CursorManager::get().removePack(m_queuePack);
             m_queuePack.clear();
         }
-        setStatus("No se pudo instalar", {255, 120, 120});
-        PaimonNotify::show("La descarga fallo. Reintenta en un momento.", NotificationIcon::Error);
+        setStatus(tx("No se pudo instalar", "Could not install"), {255, 120, 120});
+        PaimonNotify::show(tx("La descarga fallo. Reintenta en un momento.", "Download failed. Try again in a moment."), NotificationIcon::Error);
         return;
     }
 
     if (m_onInstalled) m_onInstalled();
 
     if (total > 1) {
-        setStatus(fmt::format("{} cursores instalados", m_queueDone), kit::kOnColor);
+        setStatus(fmt::format(fmt::runtime(tx("{} cursores instalados", "{} cursors installed")), m_queueDone), kit::kOnColor);
         PaimonNotify::show(
-            fmt::format("Pack '{}' instalado con {} cursores!", m_queuePack, m_queueDone),
+            fmt::format(fmt::runtime(tx("Pack '{}' instalado con {} cursores!", "Pack '{}' installed with {} cursors!")), m_queuePack, m_queueDone),
             NotificationIcon::Success);
     } else {
-        setStatus("Instalado!", kit::kOnColor);
+        setStatus(tx("Instalado!", "Installed!"), kit::kOnColor);
         PaimonNotify::show(
             m_queueAssign
-                ? fmt::format("Cursor asignado a {}!", stateName(m_assignState))
-                : std::string("Cursor guardado en la galeria!"),
+                ? fmt::format(fmt::runtime(tx("Cursor asignado a {}!", "Cursor assigned to {}!")), stateName(m_assignState))
+                : std::string(tx("Cursor guardado en la galeria!", "Cursor saved to gallery!")),
             NotificationIcon::Success);
     }
     m_queuePack.clear();

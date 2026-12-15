@@ -67,6 +67,27 @@ bool isColorMeaningfulFrame(std::string const& lower) {
         "gj_colorbtn",
         // brand play button carries the YouTube red.
         "youtubeplaybutton",
+        // blue info glyph: button icon, its blue is the info signal.
+        "infoicon",
+        // semantic button skins: green/cyan/blue/red carry the action meaning.
+        "gj_button_01",
+        "gj_button_02",
+        "gj_button_05",
+        "gj_button_06",
+        // filled favourite heart: its red is the signal (heartoff stays tintable).
+        "hearton",
+        "gj_heart_01",
+        // gold frame trim that must stay gold, not collapse to the surface tone.
+        "commenttop",
+        "table_top",
+        "eventcrown",
+        "goldkey",
+        // new-content marker: the red flash is the signal.
+        "exmark",
+        // meter fills carry their own metric color (setColor per value):
+        // replacing their hue erases the value and picks the wrong color.
+        "sliderbar",
+        "progressbar",
     });
 }
 
@@ -116,6 +137,18 @@ bool isContentArtFrame(std::string const& lower) {
     });
 }
 
+// Button icons keep their original colors: frames with the glyph baked into
+// the button art (*Btn frames, curated glyph-only frames) are never painted,
+// because replacing the hue recolors the icon itself. The blank GJ_button_*
+// skins and the long label bases (longBtn) are not icons and still paint.
+bool isIconButtonFrame(std::string const& lower) {
+    if (lower.find("longbtn") != std::string::npos) return false;
+    if (lower.find("gj_button_") != std::string::npos) return false;
+    if (lower.find("btn") != std::string::npos ||
+        lower.find("button") != std::string::npos) return true;
+    return isCuratedButtonFrame(lower);
+}
+
 bool isMenuUiFrame(std::string const& lower) {
     // neutral chrome, tintable. no "sideart" (decoration) and no bare "icon" (reward art); tintable icons allowlisted below.
     return containsAny(lower, {
@@ -126,7 +159,6 @@ bool isMenuUiFrame(std::string const& lower) {
         "comment",
         "lock",
         "door",
-        "corner",
         "uidot",
         "levelcomplete", "practicecomplete", "newbest",
         "checkpoint",
@@ -159,7 +191,8 @@ bool isMenuUiFrame(std::string const& lower) {
         // neutral browser/editor chrome missed by the icon allowlist above.
         "deletefilter_",
         "edit_vline",
-        "hearton", "heartoff",
+        // hearton stays vanilla (semantic list); the outline heart is chrome.
+        "heartoff",
     });
 }
 
@@ -201,6 +234,9 @@ SpriteKind UiSpriteCatalog::classify(std::string_view frameName,
 
     if (isColorMeaningfulFrame(lower)) return SpriteKind::Other;
 
+    // button icons (glyph baked in, or glyph-only curated frames): vanilla.
+    if (isIconButtonFrame(lower)) return SpriteKind::Other;
+
     if (lower.find("btn") != std::string::npos ||
         lower.find("button") != std::string::npos ||
         isCuratedButtonFrame(lower)) {
@@ -211,10 +247,9 @@ SpriteKind UiSpriteCatalog::classify(std::string_view frameName,
 
     if (isContentArtFrame(lower)) return SpriteKind::Other;
 
-    // inside a UI sheet, anything not excluded above is menu chrome: paint
-    // it too instead of leaving random vanilla-colored UI pieces behind.
-    if (isUiSheet(sheetBaseName)) return SpriteKind::MenuUi;
-
+    // fail closed: unlisted art inside a UI sheet keeps its vanilla colors.
+    // the old MenuUi fallback repainted uncatalogued semantic art (gold trim,
+    // crowns, meter fills) to the palette and broke its identity.
     return SpriteKind::Other;
 }
 

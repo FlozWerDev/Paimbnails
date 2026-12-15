@@ -456,6 +456,8 @@ CCSprite* decorateScene(CCNode* parent, ccColor3B tint, bool sideArt) {
         auto const win = CCDirector::get()->getWinSize();
         for (bool right : {false, true}) {
             auto* art = CCSprite::createWithSpriteFrameName("GJ_sideArt_001.png");
+            // same tint as the gradient so scene and side art stay coupled.
+            art->setColor(tint);
             art->setFlipX(right);
             art->setAnchorPoint({right ? 1.f : 0.f, 0.f});
             art->setPosition({right ? win.width : 0.f, 0.f});

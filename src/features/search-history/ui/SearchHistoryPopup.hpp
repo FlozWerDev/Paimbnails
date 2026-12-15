@@ -17,6 +17,8 @@ protected:
 
     bool init(std::function<void(int)> callback);
     void rebuild();
+    void queueRebuild();
+    void onRebuildTick(float);
     void onSearchEntry(cocos2d::CCObject*);
     void onRemoveEntry(cocos2d::CCObject*);
     void onClear(cocos2d::CCObject*);

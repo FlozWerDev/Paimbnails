@@ -556,6 +556,7 @@ void ProfileMusicPopup::onSearchSong(CCObject*) {
 }
 
 void ProfileMusicPopup::onLoadSong(CCObject*) {
+    if (!m_songIdInput) return;
     std::string idStr = m_songIdInput->getString();
     if (idStr.empty()) {
         showError(tr("music.enter_song_id"));
@@ -1415,13 +1416,23 @@ void ProfileMusicPopup::onExit() {
     unschedulePlaybackTracking();
     m_isPreviewPlaying = false;
 
+    paimon::ui::unfocusGeodeTextInputsRecursive(this);
+
+    ProfileMusicManager::get().stopPreview();
+    Popup::onExit();
+}
+
+void ProfileMusicPopup::cleanup() {
+    unschedulePlaybackTracking();
+    m_isPreviewPlaying = false;
+
     paimon::ui::detachGeodeTextInputsRecursive(this);
     m_songIdInput = nullptr;
     m_startTimeInput = nullptr;
     m_endTimeInput = nullptr;
 
     ProfileMusicManager::get().stopPreview();
-    Popup::onExit();
+    Popup::cleanup();
 }
 
 void ProfileMusicPopup::loadExistingConfig() {
@@ -1442,7 +1453,7 @@ void ProfileMusicPopup::loadExistingConfig() {
         if (config.isCustom) {
             std::string infoText = fmt::format("{} - {}", popup->m_artistName, popup->m_songName);
             popup->setSongInfoText(infoText, {95, 230, 255});
-        } else {
+        } else if (popup->m_songIdInput) {
             popup->m_songIdInput->setString(std::to_string(popup->m_songID));
             popup->onLoadSong(nullptr);
         }

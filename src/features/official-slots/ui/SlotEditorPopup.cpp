@@ -255,11 +255,18 @@ bool SlotEditorPopup::init(
     }
 
     this->addInfoButton(tr("slot.editor.title"),
-        "Edita como se ve un slot oficial personalizado: elige <cy>fuente</c> "
-        "(ID o archivo .gmd), dificultad, tier de rate, estrellas y monedas. "
-        "El recuadro verde muestra su posicion entre los demas niveles. "
-        "Arrastra el recuadro, toca una fila o usa las flechas para moverlo. "
-        "<cg>Guardar</c> aplica los cambios.");
+        paimon::loc::tx(
+            "Edita como se ve un slot oficial personalizado: elige <cy>fuente</c> "
+            "(ID o archivo .gmd), dificultad, tier de rate, estrellas y monedas. "
+            "El recuadro verde muestra su posicion entre los demas niveles. "
+            "Arrastra el recuadro, toca una fila o usa las flechas para moverlo. "
+            "<cg>Guardar</c> aplica los cambios.",
+            "Edit how a custom official slot looks: pick a <cy>source</c> "
+            "(ID or .gmd file), difficulty, rate tier, stars, and coins. "
+            "The green box shows its position among the other levels. "
+            "Drag the box, tap a row, or use the arrows to move it. "
+            "<cg>Save</c> applies the changes."
+        ));
 
     this->buildDifficultyRow();
     this->buildTierRow();

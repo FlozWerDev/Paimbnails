@@ -42,19 +42,25 @@ private:
 
     // callers already hold m_mutex.
     void evictWhileOverBudget();
-    void setFrames(std::vector<SpriteFrameInfo> frames);
+    void touchAtlasLocked(std::string const& key);
+    void evictAtlasesLocked();
 
     static constexpr std::size_t kFrameCacheByteBudget = 16u * 1024u * 1024u;
     static constexpr std::size_t kFrameCacheByteFloor  = 1u * 1024u * 1024u;
 
+    struct CachedAtlas {
+        std::filesystem::file_time_type plistMtime{};
+        std::filesystem::file_time_type pngMtime{};
+        bool haveMtimes = false;
+        ImageBuffer atlas;
+        std::vector<SpriteFrameInfo> frames;
+        std::unordered_map<std::string, std::size_t> frameIndex;
+    };
+
     mutable std::mutex m_mutex;
-    std::string m_cachedKey;
-    std::filesystem::file_time_type m_cachedPlistMtime{};
-    std::filesystem::file_time_type m_cachedPngMtime{};
-    bool m_haveMtimes = false;
-    ImageBuffer m_atlas;
-    std::vector<SpriteFrameInfo> m_frames;
-    std::unordered_map<std::string, std::size_t> m_frameIndex;
+    std::unordered_map<std::string, CachedAtlas> m_atlases;
+    std::deque<std::string> m_atlasOrder;
+    static constexpr std::size_t kMaxCachedAtlases = 2;
 
     std::unordered_map<std::string, FrameData> m_frameCache;
     std::deque<std::string>                      m_frameOrder;

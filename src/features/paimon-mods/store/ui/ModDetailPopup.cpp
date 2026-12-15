@@ -9,6 +9,7 @@
 #include "../../../../utils/DynamicPopupRegistry.hpp"
 #include "../../../../utils/HttpClient.hpp"
 #include "../../../../utils/ImageLoadHelper.hpp"
+#include "../../../../utils/Localization.hpp"
 #include "../../../../utils/PaimonNotification.hpp"
 #include "../../../../utils/WebPDecoder.hpp"
 
@@ -19,6 +20,10 @@
 using namespace geode::prelude;
 
 namespace paimon::mods {
+
+namespace {
+using paimon::loc::tx;
+} // namespace
 
 ModDetailPopup* ModDetailPopup::create(std::string const& modId, std::function<void()> onChanged) {
     auto ret = new ModDetailPopup();
@@ -48,24 +53,24 @@ bool ModDetailPopup::init(std::string const& modId, std::function<void()> onChan
     m_scroll->setStealingTouches(true);
     m_mainLayer->addChild(m_scroll, 2);
 
-    m_statusLbl = paimon::ui::makeLabel("Cargando detalle...", 360.f, 0.36f, paimon::ui::palette::muted);
+    m_statusLbl = paimon::ui::makeLabel(tx("Cargando detalle...", "Loading details..."), 360.f, 0.36f, paimon::ui::palette::muted);
     m_statusLbl->setPosition({225.f, 150.f});
     m_mainLayer->addChild(m_statusLbl, 4);
 
     // Bottom comment input bar
-    m_commentInput = TextInput::create(310.f, "Escribe un comentario o resena...", "chatFont.fnt");
+    m_commentInput = TextInput::create(310.f, tx("Escribe un comentario o resena...", "Write a comment or review..."), "chatFont.fnt");
     m_commentInput->setScale(0.84f);
     m_commentInput->setPosition({155.f, 22.f});
     m_mainLayer->addChild(m_commentInput, 4);
 
     auto* menu = paimon::ui::makeZeroMenu();
     m_mainLayer->addChild(menu, 5);
-    auto* sendBtn = paimon::ui::makeButton("Comentar", [this] { onSubmitComment(); },
+    auto* sendBtn = paimon::ui::makeButton(tx("Comentar", "Comment"), [this] { onSubmitComment(); },
         paimon::ui::Btn::Cyan, 88.f, 0.48f);
     sendBtn->setPosition({340.f, 22.f});
     menu->addChild(sendBtn);
 
-    auto* rateBtn = paimon::ui::makeButton("Votar", [this] { onSubmitRating(); },
+    auto* rateBtn = paimon::ui::makeButton(tx("Votar", "Rate"), [this] { onSubmitRating(); },
         paimon::ui::Btn::Green, 52.f, 0.48f);
     rateBtn->setPosition({412.f, 22.f});
     menu->addChild(rateBtn);
@@ -190,7 +195,9 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
     float y = totalH - 12.f;
 
     // Header meta
-    std::string meta = fmt::format("por {} | v{} | {} | {} descargas | {:.1f}★ ({})",
+    std::string meta = fmt::format(
+        fmt::runtime(tx("por {} | v{} | {} | {} descargas | {:.1f}★ ({})",
+                        "by {} | v{} | {} | {} downloads | {:.1f}★ ({})")),
         m.username, m.version, m.category, m.downloads, m.ratingAvg, m.ratingCount);
     auto* metaLbl = paimon::ui::makeLabel(meta.c_str(), W - 16.f, 0.30f, paimon::ui::palette::muted);
     metaLbl->setAnchorPoint({0.f, 0.5f});
@@ -203,8 +210,9 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
         if (i > 0) permsStr += ", ";
         permsStr += m.permissions[i];
     }
-    if (permsStr.empty()) permsStr = "ninguno";
-    std::string safety = fmt::format("{} | Estado: {} | Permisos: {}",
+    if (permsStr.empty()) permsStr = tx("ninguno", "none");
+    std::string safety = fmt::format(
+        fmt::runtime(tx("{} | Estado: {} | Permisos: {}", "{} | Status: {} | Permissions: {}")),
         m.isFairPlay ? "[Fair Play]" : "[Safe Mode Sandbox]", m.status, permsStr);
     auto* safeLbl = paimon::ui::makeLabel(safety.c_str(), W - 16.f, 0.28f,
         m.isFairPlay ? paimon::ui::palette::success : paimon::ui::palette::warning);
@@ -215,10 +223,10 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
 
     // Action row
     bool isInstalled = PaimonKernel::get().findByStoreId(m.id) != nullptr;
-    auto* tryBtn = paimon::ui::makeButton("Probar", [this] { onTryHot(); }, paimon::ui::Btn::Cyan, 68.f, 0.45f);
-    auto* instBtn = paimon::ui::makeButton(isInstalled ? "Recargar" : "Instalar", [this] { onInstallHot(); },
+    auto* tryBtn = paimon::ui::makeButton(tx("Probar", "Test"), [this] { onTryHot(); }, paimon::ui::Btn::Cyan, 68.f, 0.45f);
+    auto* instBtn = paimon::ui::makeButton(isInstalled ? tx("Recargar", "Reload") : tx("Instalar", "Install"), [this] { onInstallHot(); },
         paimon::ui::Btn::Green, 78.f, 0.45f);
-    auto* remixBtn = paimon::ui::makeButton(m.allowRemix ? "Bloques/Remix" : "Ver Bloques",
+    auto* remixBtn = paimon::ui::makeButton(m.allowRemix ? tx("Bloques/Remix", "Blocks/Remix") : tx("Ver Bloques", "View Blocks"),
         [this] { onInspectOrRemix(); }, paimon::ui::Btn::Blue, 108.f, 0.45f);
     auto* codeBtn = paimon::ui::makeButton("PaiLang", [this] { onViewPaiLang(); }, paimon::ui::Btn::Gray, 68.f, 0.45f);
     tryBtn->setPosition({42.f, y - 6.f});
@@ -233,10 +241,10 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
 
     // Moderator controls
     if (m_detail.viewer.canModerate) {
-        auto* appBtn = paimon::ui::makeButton("Aprobar", [this] { onModerate("approved"); }, paimon::ui::Btn::Green, 72.f, 0.42f);
-        auto* featBtn = paimon::ui::makeButton("Destacar", [this] { onModerate("featured"); }, paimon::ui::Btn::Cyan, 76.f, 0.42f);
-        auto* rejBtn = paimon::ui::makeButton("Rechazar", [this] { onModerate("rejected"); }, paimon::ui::Btn::Red, 76.f, 0.42f);
-        auto* quarBtn = paimon::ui::makeButton("Cuarentena", [this] { onModerate("quarantined"); }, paimon::ui::Btn::Pink, 86.f, 0.42f);
+        auto* appBtn = paimon::ui::makeButton(tx("Aprobar", "Approve"), [this] { onModerate("approved"); }, paimon::ui::Btn::Green, 72.f, 0.42f);
+        auto* featBtn = paimon::ui::makeButton(tx("Destacar", "Feature"), [this] { onModerate("featured"); }, paimon::ui::Btn::Cyan, 76.f, 0.42f);
+        auto* rejBtn = paimon::ui::makeButton(tx("Rechazar", "Reject"), [this] { onModerate("rejected"); }, paimon::ui::Btn::Red, 76.f, 0.42f);
+        auto* quarBtn = paimon::ui::makeButton(tx("Cuarentena", "Quarantine"), [this] { onModerate("quarantined"); }, paimon::ui::Btn::Pink, 86.f, 0.42f);
         appBtn->setPosition({46.f, y - 4.f});
         featBtn->setPosition({126.f, y - 4.f});
         rejBtn->setPosition({208.f, y - 4.f});
@@ -280,7 +288,7 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
         y -= 92.f;
     }
     if (!m.tags.empty()) {
-        std::string tags = "Etiquetas: ";
+        std::string tags = tx("Etiquetas: ", "Tags: ");
         for (size_t i = 0; i < m.tags.size(); ++i) tags += (i ? ", " : "") + m.tags[i];
         auto* tagLbl = paimon::ui::makeLabel(tags.c_str(), W - 16.f, 0.27f, paimon::ui::palette::info);
         tagLbl->setAnchorPoint({0.f, 0.5f});
@@ -292,9 +300,9 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
     // Description
     std::string desc = m.description.empty() ? m.tagline : m.description;
     if (!m.remixOfAuthor.empty()) {
-        desc = "Remix de @" + m.remixOfAuthor + " — " + desc;
+        desc = std::string(tx("Remix de @", "Remix by @")) + m.remixOfAuthor + " — " + desc;
     }
-    if (desc.empty()) desc = "Sin descripcion.";
+    if (desc.empty()) desc = tx("Sin descripcion.", "No description.");
     auto* descLbl = paimon::ui::makeLabel(desc.c_str(), W - 18.f, 0.31f, paimon::ui::palette::text);
     descLbl->setAnchorPoint({0.f, 0.5f});
     descLbl->setPosition({8.f, y - 6.f});
@@ -302,7 +310,7 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
     y -= 24.f;
 
     // Interactive 1..5 stars picker
-    auto* starPrompt = paimon::ui::makeLabel("Tu calificacion:", 100.f, 0.30f, paimon::ui::palette::gold);
+    auto* starPrompt = paimon::ui::makeLabel(tx("Tu calificacion:", "Your rating:"), 100.f, 0.30f, paimon::ui::palette::gold);
     starPrompt->setAnchorPoint({0.f, 0.5f});
     starPrompt->setPosition({8.f, y - 6.f});
     content->addChild(starPrompt);
@@ -320,15 +328,15 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
 
     // Reviews section
     if (!m_detail.reviews.empty()) {
-        auto* rvHdr = paimon::ui::makeLabel("Resenas:", W - 16.f, 0.32f, paimon::ui::palette::gold);
+        auto* rvHdr = paimon::ui::makeLabel(tx("Resenas:", "Reviews:"), W - 16.f, 0.32f, paimon::ui::palette::gold);
         rvHdr->setAnchorPoint({0.f, 0.5f});
         rvHdr->setPosition({8.f, y});
         content->addChild(rvHdr);
         y -= 16.f;
         for (auto const& rv : m_detail.reviews) {
             std::string line = fmt::format("{} [{}*] {}{}",
-                rv.username, rv.stars, rv.verifiedRun ? "[Instalado] " : "",
-                rv.reviewText.empty() ? "(sin texto)" : rv.reviewText);
+                rv.username, rv.stars, rv.verifiedRun ? tx("[Instalado] ", "[Installed] ") : "",
+                rv.reviewText.empty() ? tx("(sin texto)", "(no text)") : rv.reviewText);
             auto* l = paimon::ui::makeLabel(line.c_str(), W - 20.f, 0.28f, paimon::ui::palette::muted);
             l->setAnchorPoint({0.f, 0.5f});
             l->setPosition({10.f, y});
@@ -340,7 +348,7 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
 
     // Comments section
     auto* cmHdr = paimon::ui::makeLabel(
-        fmt::format("Comentarios ({}):", m_detail.comments.size()).c_str(),
+        fmt::format(fmt::runtime(tx("Comentarios ({}):", "Comments ({}):")), m_detail.comments.size()).c_str(),
         W - 16.f, 0.32f, paimon::ui::palette::info);
     cmHdr->setAnchorPoint({0.f, 0.5f});
     cmHdr->setPosition({8.f, y});
@@ -348,7 +356,8 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
     y -= 18.f;
 
     if (m_detail.comments.empty()) {
-        auto* emptyLbl = paimon::ui::makeLabel("Se el primero en comentar este mod!", W - 20.f, 0.30f, paimon::ui::palette::dim);
+        auto* emptyLbl = paimon::ui::makeLabel(tx("Se el primero en comentar este mod!", "Be the first to comment on this mod!"),
+            W - 20.f, 0.30f, paimon::ui::palette::dim);
         emptyLbl->setAnchorPoint({0.f, 0.5f});
         emptyLbl->setPosition({10.f, y});
         content->addChild(emptyLbl);
@@ -359,9 +368,9 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
             content->addChild(cBg, 1);
 
             std::string head = c.username;
-            if (c.isCreator) head += " [Autor]";
-            if (c.verifiedRun) head += " [Instalado]";
-            if (c.isPinned) head += " [Fijado]";
+            if (c.isCreator) head += tx(" [Autor]", " [Author]");
+            if (c.verifiedRun) head += tx(" [Instalado]", " [Installed]");
+            if (c.isPinned) head += tx(" [Fijado]", " [Pinned]");
             auto* hLbl = paimon::ui::makeLabel(head.c_str(), W - 120.f, 0.28f,
                 c.isCreator ? paimon::ui::palette::gold : paimon::ui::palette::info);
             hLbl->setAnchorPoint({0.f, 0.5f});
@@ -404,7 +413,7 @@ void ModDetailPopup::rebuildContent(bool resetScroll) {
 
 void ModDetailPopup::onTryHot() {
     if (m_detail.mod.bundleJson.empty()) {
-        PaimonNotify::show("Bundle no disponible.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Bundle no disponible.", "Bundle unavailable."), NotificationIcon::Warning);
         return;
     }
     auto res = PaimonKernel::get().tryEphemeral(m_detail.mod.bundleJson, m_detail.mod.id);
@@ -413,12 +422,12 @@ void ModDetailPopup::onTryHot() {
         return;
     }
     PaimonModsClient::get().pingInstall(m_detail.mod.id);
-    PaimonNotify::show("Mod ejecutandose en modo Prueba en caliente!", NotificationIcon::Success);
+    PaimonNotify::show(tx("Mod ejecutandose en modo Prueba en caliente!", "Mod running in hot Test mode!"), NotificationIcon::Success);
 }
 
 void ModDetailPopup::onInstallHot() {
     if (m_detail.mod.bundleJson.empty()) {
-        PaimonNotify::show("Bundle no disponible.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Bundle no disponible.", "Bundle unavailable."), NotificationIcon::Warning);
         return;
     }
     auto res = PaimonKernel::get().installFromJson(m_detail.mod.bundleJson, true, m_detail.mod.id);
@@ -427,7 +436,7 @@ void ModDetailPopup::onInstallHot() {
         return;
     }
     PaimonModsClient::get().pingInstall(m_detail.mod.id);
-    PaimonNotify::show("Mod instalado y activado en caliente!", NotificationIcon::Success);
+    PaimonNotify::show(tx("Mod instalado y activado en caliente!", "Mod installed and hot-activated!"), NotificationIcon::Success);
     Ref<ModDetailPopup> self = this;
     geode::queueInMainThread([self] {
         if (self && self->getParent()) self->rebuildContent(false);
@@ -438,7 +447,7 @@ void ModDetailPopup::onInstallHot() {
 void ModDetailPopup::onInspectOrRemix() {
     auto parsed = parsePmodJson(m_detail.mod.bundleJson);
     if (!parsed.ok) {
-        PaimonNotify::show("No se pudo abrir el AST: " + parsed.error, NotificationIcon::Error);
+        PaimonNotify::show(std::string(tx("No se pudo abrir el AST: ", "Could not open AST: ")) + parsed.error, NotificationIcon::Error);
         return;
     }
     auto doc = parsed.doc;
@@ -460,14 +469,14 @@ void ModDetailPopup::onInspectOrRemix() {
 void ModDetailPopup::onViewPaiLang() {
     auto parsed = parsePmodJson(m_detail.mod.bundleJson);
     if (!parsed.ok) return;
-    if (auto* pop = PaiLangPopup::create(m_detail.mod.title, formatPaiLang(parsed.doc, true))) {
+    if (auto* pop = PaiLangPopup::create(m_detail.mod.title, formatPaiLang(parsed.doc, paimon::loc::isSpanish()))) {
         pop->show();
     }
 }
 
 void ModDetailPopup::onSubmitRating() {
     if (!paimon::modauth::isAuthenticated()) {
-        PaimonNotify::show("Verifica tu cuenta de GD para calificar.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Verifica tu cuenta de GD para calificar.", "Verify your GD account to rate."), NotificationIcon::Warning);
         paimon::modauth::showPanel();
         return;
     }
@@ -481,7 +490,7 @@ void ModDetailPopup::onSubmitRating() {
             return;
         }
         if (p->m_commentInput) p->m_commentInput->setString("");
-        PaimonNotify::show("Calificacion guardada!", NotificationIcon::Success);
+        PaimonNotify::show(tx("Calificacion guardada!", "Rating saved!"), NotificationIcon::Success);
         p->fetch(true);
         if (p->m_onChanged) p->m_onChanged();
     });
@@ -489,13 +498,13 @@ void ModDetailPopup::onSubmitRating() {
 
 void ModDetailPopup::onSubmitComment() {
     if (!paimon::modauth::isAuthenticated()) {
-        PaimonNotify::show("Verifica tu cuenta de GD para comentar.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Verifica tu cuenta de GD para comentar.", "Verify your GD account to comment."), NotificationIcon::Warning);
         paimon::modauth::showPanel();
         return;
     }
     std::string text = m_commentInput ? m_commentInput->getString() : "";
     if (text.empty()) {
-        PaimonNotify::show("Escribe un comentario primero.", NotificationIcon::Warning);
+        PaimonNotify::show(tx("Escribe un comentario primero.", "Write a comment first."), NotificationIcon::Warning);
         return;
     }
     WeakRef<ModDetailPopup> self = this;
@@ -507,7 +516,7 @@ void ModDetailPopup::onSubmitComment() {
             return;
         }
         if (p->m_commentInput) p->m_commentInput->setString("");
-        PaimonNotify::show("Comentario publicado!", NotificationIcon::Success);
+        PaimonNotify::show(tx("Comentario publicado!", "Comment posted!"), NotificationIcon::Success);
         p->fetch(true);
         if (p->m_onChanged) p->m_onChanged();
     });
@@ -523,7 +532,7 @@ void ModDetailPopup::onModerate(std::string const& status) {
             PaimonNotify::show(r.error, NotificationIcon::Error);
             return;
         }
-        PaimonNotify::show("Estado actualizado a: " + status, NotificationIcon::Success);
+        PaimonNotify::show(std::string(tx("Estado actualizado a: ", "Status updated to: ")) + status, NotificationIcon::Success);
         p->fetch(true);
         if (p->m_onChanged) p->m_onChanged();
     });

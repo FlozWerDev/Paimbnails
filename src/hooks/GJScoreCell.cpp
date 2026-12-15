@@ -637,7 +637,7 @@ public:
                 ProfileThumbs::get().queueLoad(accountID, username, [safeRef, accountID](bool success, CCTexture2D* texture) {
                     auto selfRef = safeRef.lock();
                     auto* self = static_cast<PaimonGJScoreCell*>(selfRef.data());
-                    if (!self) return;
+                    if (!self || !self->getParent() || !self->m_score || self->m_score->m_accountID != accountID) return;
                     self->hideLoadingSpinner();
 
                     if (!success) {
@@ -668,10 +668,10 @@ public:
         ProfileThumbs::get().notifyVisible(accountID);
         showLoadingSpinner();
         WeakRef<PaimonGJScoreCell> safeRef = this;
-        ProfileThumbs::get().queueLoad(accountID, username, [safeRef](bool success, CCTexture2D* texture) {
+        ProfileThumbs::get().queueLoad(accountID, username, [safeRef, accountID](bool success, CCTexture2D* texture) {
             auto selfRef = safeRef.lock();
             auto* self = static_cast<PaimonGJScoreCell*>(selfRef.data());
-            if (!self) return;
+            if (!self || !self->getParent() || !self->m_score || self->m_score->m_accountID != accountID) return;
             self->hideLoadingSpinner();
             if (!success) return;
             self->addOrUpdateProfileThumb(texture);

@@ -904,13 +904,16 @@ void MainMenuLayoutEditor::buildInspector() {
             auto* el = this->primaryElement();
             if (!el || this->isLocked(*el) || !el->target.node) return;
             auto w = worldPos(el->target.node);
-            studio_ui::openNumericInputPopup("X", w.x, -1000.f, 2000.f, false, [this](float val) {
-                auto* cur = this->primaryElement();
-                if (!cur || !cur->target.node) return;
-                auto cw = worldPos(cur->target.node);
-                this->nudgeSelection({ val - cw.x, 0.f });
-                this->pushHistory(); this->refreshInspector(); this->redraw();
-            });
+            studio_ui::openNumericInputPopup("X", w.x, -1000.f, 2000.f, false,
+                [weak = WeakRef<MainMenuLayoutEditor>(this)](float val) {
+                    auto self = weak.lock();
+                    if (!self || self->m_closing || !self->getParent()) return;
+                    auto* cur = self->primaryElement();
+                    if (!cur || !cur->target.node) return;
+                    auto cw = worldPos(cur->target.node);
+                    self->nudgeSelection({ val - cw.x, 0.f });
+                    self->pushHistory(); self->refreshInspector(); self->redraw();
+                });
         });
 
     makeGdStepper(m_tabTransformRoot, trMenu, "Y", P + 94.f, 154.f, 12.f, 36.f,
@@ -924,13 +927,16 @@ void MainMenuLayoutEditor::buildInspector() {
             auto* el = this->primaryElement();
             if (!el || this->isLocked(*el) || !el->target.node) return;
             auto w = worldPos(el->target.node);
-            studio_ui::openNumericInputPopup("Y", w.y, -1000.f, 2000.f, false, [this](float val) {
-                auto* cur = this->primaryElement();
-                if (!cur || !cur->target.node) return;
-                auto cw = worldPos(cur->target.node);
-                this->nudgeSelection({ 0.f, val - cw.y });
-                this->pushHistory(); this->refreshInspector(); this->redraw();
-            });
+            studio_ui::openNumericInputPopup("Y", w.y, -1000.f, 2000.f, false,
+                [weak = WeakRef<MainMenuLayoutEditor>(this)](float val) {
+                    auto self = weak.lock();
+                    if (!self || self->m_closing || !self->getParent()) return;
+                    auto* cur = self->primaryElement();
+                    if (!cur || !cur->target.node) return;
+                    auto cw = worldPos(cur->target.node);
+                    self->nudgeSelection({ 0.f, val - cw.y });
+                    self->pushHistory(); self->refreshInspector(); self->redraw();
+                });
         });
 
     makeGdStepper(m_tabTransformRoot, trMenu, loc("Scale", "Escala"), P, 130.f, 38.f, 44.f,
@@ -956,23 +962,27 @@ void MainMenuLayoutEditor::buildInspector() {
             if (el->isShape) {
                 auto& sh = m_liveShapes[el->id];
                 studio_ui::openNumericInputPopup(tr("menu_layout.draw_shape_width"), sh.width, kMinShapeSize, kMaxShapeSize, false,
-                    [this](float v) {
-                        auto* cur = this->primaryElement();
+                    [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                        auto self = weak.lock();
+                        if (!self || self->m_closing || !self->getParent()) return;
+                        auto* cur = self->primaryElement();
                         if (!cur || !cur->isShape) return;
-                        m_liveShapes[cur->id].width = v;
-                        this->applyElementToScene(*cur);
-                        this->pushHistory(); this->refreshInspector(); this->redraw();
+                        self->m_liveShapes[cur->id].width = v;
+                        self->applyElementToScene(*cur);
+                        self->pushHistory(); self->refreshInspector(); self->redraw();
                     });
             } else {
                 auto& b = m_liveButtons[el->id];
                 studio_ui::openNumericInputPopup(tr("menu_layout.field_scale"), b.scaleX * 100.f, kMinScale * 100.f, kMaxScale * 100.f, false,
-                    [this](float v) {
-                        auto* cur = this->primaryElement();
+                    [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                        auto self = weak.lock();
+                        if (!self || self->m_closing || !self->getParent()) return;
+                        auto* cur = self->primaryElement();
                         if (!cur || cur->isShape) return;
                         float s = v / 100.f;
-                        if (m_uniformScale) this->setSelectionScale(s, s);
-                        else this->setSelectionScale(s, m_liveButtons[cur->id].scaleY);
-                        this->pushHistory(); this->refreshInspector(); this->redraw();
+                        if (self->m_uniformScale) self->setSelectionScale(s, s);
+                        else self->setSelectionScale(s, self->m_liveButtons[cur->id].scaleY);
+                        self->pushHistory(); self->refreshInspector(); self->redraw();
                     });
             }
         });
@@ -1023,21 +1033,25 @@ void MainMenuLayoutEditor::buildInspector() {
             if (el->isShape) {
                 auto& sh = m_liveShapes[el->id];
                 studio_ui::openNumericInputPopup(tr("menu_layout.draw_shape_height"), sh.height, kMinShapeSize, kMaxShapeSize, false,
-                    [this](float v) {
-                        auto* cur = this->primaryElement();
+                    [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                        auto self = weak.lock();
+                        if (!self || self->m_closing || !self->getParent()) return;
+                        auto* cur = self->primaryElement();
                         if (!cur || !cur->isShape) return;
-                        m_liveShapes[cur->id].height = v;
-                        this->applyElementToScene(*cur);
-                        this->pushHistory(); this->refreshInspector(); this->redraw();
+                        self->m_liveShapes[cur->id].height = v;
+                        self->applyElementToScene(*cur);
+                        self->pushHistory(); self->refreshInspector(); self->redraw();
                     });
             } else {
                 auto& b = m_liveButtons[el->id];
                 studio_ui::openNumericInputPopup("Scale Y %", b.scaleY * 100.f, kMinScale * 100.f, kMaxScale * 100.f, false,
-                    [this](float v) {
-                        auto* cur = this->primaryElement();
+                    [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                        auto self = weak.lock();
+                        if (!self || self->m_closing || !self->getParent()) return;
+                        auto* cur = self->primaryElement();
                         if (!cur || cur->isShape) return;
-                        this->setSelectionScale(m_liveButtons[cur->id].scaleX, v / 100.f);
-                        this->pushHistory(); this->refreshInspector(); this->redraw();
+                        self->setSelectionScale(self->m_liveButtons[cur->id].scaleX, v / 100.f);
+                        self->pushHistory(); self->refreshInspector(); self->redraw();
                     });
             }
         });
@@ -1071,13 +1085,15 @@ void MainMenuLayoutEditor::buildInspector() {
             auto* el = this->primaryElement();
             if (!el || this->isLocked(*el)) return;
             studio_ui::openNumericInputPopup(tr("menu_layout.field_rotation"), this->getRotation(*el), -360.f, 360.f, false,
-                [this](float v) {
-                    auto* cur = this->primaryElement();
+                [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                    auto self = weak.lock();
+                    if (!self || self->m_closing || !self->getParent()) return;
+                    auto* cur = self->primaryElement();
                     if (!cur) return;
-                    if (cur->isShape) m_liveShapes[cur->id].rotation = v;
-                    else m_liveButtons[cur->id].rotation = v;
-                    this->applyElementToScene(*cur);
-                    this->pushHistory(); this->refreshInspector(); this->redraw();
+                    if (cur->isShape) self->m_liveShapes[cur->id].rotation = v;
+                    else self->m_liveButtons[cur->id].rotation = v;
+                    self->applyElementToScene(*cur);
+                    self->pushHistory(); self->refreshInspector(); self->redraw();
                 });
         });
 
@@ -1103,14 +1119,16 @@ void MainMenuLayoutEditor::buildInspector() {
             auto* el = this->primaryElement();
             if (!el) return;
             studio_ui::openNumericInputPopup(tr("menu_layout.field_layer"), static_cast<float>(this->getLayerZ(*el)), -100.f, 100.f, true,
-                [this](float v) {
-                    auto* cur = this->primaryElement();
+                [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                    auto self = weak.lock();
+                    if (!self || self->m_closing || !self->getParent()) return;
+                    auto* cur = self->primaryElement();
                     if (!cur) return;
                     int z = static_cast<int>(std::round(v));
-                    if (cur->isShape) m_liveShapes[cur->id].layer = z;
-                    else m_liveButtons[cur->id].layer = z;
-                    this->applyElementToScene(*cur);
-                    this->pushHistory(); this->refreshInspector(); this->redraw();
+                    if (cur->isShape) self->m_liveShapes[cur->id].layer = z;
+                    else self->m_liveButtons[cur->id].layer = z;
+                    self->applyElementToScene(*cur);
+                    self->pushHistory(); self->refreshInspector(); self->redraw();
                 });
         });
 
@@ -1175,11 +1193,13 @@ void MainMenuLayoutEditor::buildInspector() {
         auto* el = this->primaryElement();
         if (!el || this->isLocked(*el)) return;
         studio_ui::openNumericInputPopup(tr("menu_layout.field_opacity"), this->getOpacity(*el) * 100.f, 0.f, 100.f, false,
-            [this](float v) {
-                this->setSelectionOpacity(v / 100.f);
-                this->pushHistory();
-                this->refreshInspector();
-                this->redraw();
+            [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                auto self = weak.lock();
+                if (!self || self->m_closing || !self->getParent()) return;
+                self->setSelectionOpacity(v / 100.f);
+                self->pushHistory();
+                self->refreshInspector();
+                self->redraw();
             });
     });
     opValBtn->m_baseScale = 1.f;
@@ -1303,12 +1323,14 @@ void MainMenuLayoutEditor::buildInspector() {
             auto* el = this->primaryElement();
             if (!el || !el->isShape || this->isLocked(*el)) return;
             studio_ui::openNumericInputPopup(tr("menu_layout.draw_shape_radius"), m_liveShapes[el->id].cornerRadius, 0.f, 200.f, false,
-                [this](float v) {
-                    auto* cur = this->primaryElement();
+                [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                    auto self = weak.lock();
+                    if (!self || self->m_closing || !self->getParent()) return;
+                    auto* cur = self->primaryElement();
                     if (!cur || !cur->isShape) return;
-                    m_liveShapes[cur->id].cornerRadius = v;
-                    this->applyElementToScene(*cur);
-                    this->pushHistory(); this->refreshInspector(); this->redraw();
+                    self->m_liveShapes[cur->id].cornerRadius = v;
+                    self->applyElementToScene(*cur);
+                    self->pushHistory(); self->refreshInspector(); self->redraw();
                 });
         });
 
@@ -1326,12 +1348,14 @@ void MainMenuLayoutEditor::buildInspector() {
             auto* el = this->primaryElement();
             if (!el || !el->isShape || this->isLocked(*el)) return;
             studio_ui::openNumericInputPopup(loc("Border Width", "Grosor Borde"), m_liveShapes[el->id].strokeWidth, 0.f, 24.f, false,
-                [this](float v) {
-                    auto* cur = this->primaryElement();
+                [weak = WeakRef<MainMenuLayoutEditor>(this)](float v) {
+                    auto self = weak.lock();
+                    if (!self || self->m_closing || !self->getParent()) return;
+                    auto* cur = self->primaryElement();
                     if (!cur || !cur->isShape) return;
-                    m_liveShapes[cur->id].strokeWidth = v;
-                    this->applyElementToScene(*cur);
-                    this->pushHistory(); this->refreshInspector(); this->redraw();
+                    self->m_liveShapes[cur->id].strokeWidth = v;
+                    self->applyElementToScene(*cur);
+                    self->pushHistory(); self->refreshInspector(); self->redraw();
                 });
         });
 
@@ -1618,7 +1642,7 @@ void MainMenuLayoutEditor::applyInterfaceOpacity() {
         m_dark->setOpacity(static_cast<GLubyte>(darkAlpha));
     }
     for (auto const& [node, alpha] : m_interfaceNodes) {
-        if (auto* rgba = node.lock().data()) {
+        if (auto nodeRef = node.lock(); auto* rgba = nodeRef.data()) {
             rgba->setOpacity(static_cast<GLubyte>(alpha * m_interfaceOpacity));
         }
     }
@@ -2831,7 +2855,7 @@ void MainMenuLayoutEditor::pickSelectedColor(bool strokeColor) {
     WeakRef<MainMenuLayoutEditor> self = this;
     std::string targetId = el->id;
     picker->setCallback([self, targetId, strokeColor](ccColor4B const& picked) {
-        auto* ed = self.lock().data();
+        auto edRef = self.lock(); auto* ed = edRef.data();
         if (!ed || !ed->getParent() || ed->m_closing) return;
         auto* elem = ed->findElement(targetId);
         if (!elem) return;
@@ -2878,7 +2902,7 @@ void MainMenuLayoutEditor::pickSelectedFont() {
     WeakRef<MainMenuLayoutEditor> self = this;
     std::string targetId = el->id;
     auto* picker = paimon::fonts::FontPickerPopup::create([self, targetId](std::string const& fntFile) {
-        auto* ed = self.lock().data();
+        auto edRef = self.lock(); auto* ed = edRef.data();
         if (!ed || !ed->getParent() || ed->m_closing) return;
         auto* elem = ed->findElement(targetId);
         if (!elem) return;
@@ -3668,7 +3692,7 @@ void MainMenuLayoutEditor::onCancel(CCObject*) {
         tr("menu_layout.no").c_str(),
         tr("menu_layout.yes").c_str(),
         [self, doCancel](auto*, bool yes) {
-            auto* ed = self.lock().data();
+            auto edRef = self.lock(); auto* ed = edRef.data();
             if (!ed || !ed->getParent() || ed->m_closing || !yes) return;
             doCancel();
         });
@@ -3696,7 +3720,7 @@ void MainMenuLayoutEditor::onOpenCanvasSettings(CCObject*) {
     if (m_closing) return;
     WeakRef<MainMenuLayoutEditor> self = this;
     studio_ui::openCanvasSettingsPopup(m_settings, [self](CanvasSettings const& next) {
-        auto* ed = self.lock().data();
+        auto edRef = self.lock(); auto* ed = edRef.data();
         if (!ed || ed->m_closing) return;
         ed->m_settings = next;
         ed->rebuildGrid();
@@ -3731,13 +3755,13 @@ void MainMenuLayoutEditor::onOpenPresets(CCObject*) {
         tr("menu_layout.load_preset").c_str(),
         tr("menu_layout.save_preset").c_str(),
         [self](auto*, bool saveMode) {
-            auto* ed = self.lock().data();
+            auto edRef = self.lock(); auto* ed = edRef.data();
             if (!ed || !ed->getParent() || ed->m_closing) return;
 
             auto* popup = MainMenuLayoutPresetPopup::create(
                 saveMode ? MainMenuLayoutPresetPopup::Mode::Save : MainMenuLayoutPresetPopup::Mode::Load,
                 [self, saveMode](int slot) {
-                    auto* editor = self.lock().data();
+                    auto editorRef = self.lock(); auto* editor = editorRef.data();
                     if (!editor || !editor->getParent() || editor->m_closing) return;
 
                     if (saveMode) {
@@ -3776,7 +3800,7 @@ void MainMenuLayoutEditor::onResetAll(CCObject*) {
         tr("menu_layout.no").c_str(),
         tr("menu_layout.yes").c_str(),
         [self](auto*, bool yes) {
-            auto* ed = self.lock().data();
+            auto edRef = self.lock(); auto* ed = edRef.data();
             if (!ed || !ed->getParent() || ed->m_closing || !yes) return;
             for (auto& elem : ed->m_elements) {
                 if (!elem.isShape) ed->resetElementToDefault(elem);

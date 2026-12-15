@@ -299,30 +299,49 @@ void PaimonSupportLayer::buildUI() {
 
 void PaimonSupportLayer::loadShowcaseThumbnails() {
     auto cachePath = paimon::quality::cacheDir();
-    std::error_code ec;
-    if (!std::filesystem::exists(cachePath, ec)) return;
+    paimon::SafeNodeHandle<PaimonSupportLayer> safeSelf(this);
 
-    for (std::filesystem::directory_iterator paimonDirIt(cachePath, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
-        auto const& entry = *paimonDirIt;
-        if (ec) break;
-        if (!entry.is_regular_file()) continue;
-        auto ext = paimon::paths::toUtf8(entry.path().extension());
-        if (ext != ".png" && ext != ".webp" && ext != ".jpg" && ext != ".jpeg" &&
-            ext != ".qoi" && ext != ".jxl") continue;
-        std::error_code sizeEc;
-        auto fsize = entry.file_size(sizeEc);
-        if (sizeEc || fsize < 5000) continue;
-        m_cachedThumbPaths.push_back(paimon::paths::toUtf8(entry.path()));
-    }
-    if (m_cachedThumbPaths.empty()) return;
+    paimon::ThreadTracker::get().spawn([safeSelf, cachePath]() {
+        geode::utils::thread::setName("SupportLayer Thumb Scan");
+        if (paimon::isRuntimeShuttingDown()) return;
 
-    std::shuffle(m_cachedThumbPaths.begin(), m_cachedThumbPaths.end(), rng());
-    if (m_cachedThumbPaths.size() > 20) m_cachedThumbPaths.resize(20);
+        std::vector<std::string> paths;
+        std::error_code ec;
+        if (std::filesystem::exists(cachePath, ec)) {
+            for (std::filesystem::directory_iterator paimonDirIt(cachePath, ec), paimonDirEnd;
+                 paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+                auto const& entry = *paimonDirIt;
+                if (ec) break;
+                if (!entry.is_regular_file()) continue;
+                auto ext = paimon::paths::toUtf8(entry.path().extension());
+                if (ext != ".png" && ext != ".webp" && ext != ".jpg" && ext != ".jpeg" &&
+                    ext != ".qoi" && ext != ".jxl") continue;
+                std::error_code sizeEc;
+                auto fsize = entry.file_size(sizeEc);
+                if (sizeEc || fsize < 5000) continue;
+                paths.push_back(paimon::paths::toUtf8(entry.path()));
+            }
+        }
+        if (paths.empty() || paimon::isRuntimeShuttingDown()) return;
 
-    m_currentThumbIndex = 0;
-    cycleThumbnail(0.f);
-    this->unschedule(schedule_selector(PaimonSupportLayer::cycleThumbnail));
-    this->schedule(schedule_selector(PaimonSupportLayer::cycleThumbnail), 5.0f);
+        std::mt19937 localRng(std::random_device{}());
+        std::shuffle(paths.begin(), paths.end(), localRng);
+        if (paths.size() > 20) paths.resize(20);
+
+        geode::Loader::get()->queueInMainThread([safeSelf, paths = std::move(paths)]() {
+            if (paimon::isRuntimeShuttingDown()) return;
+            auto selfRef = safeSelf.lock();
+            auto* self = selfRef ? typeinfo_cast<PaimonSupportLayer*>(selfRef.data()) : nullptr;
+            if (!self || !self->m_alive.load(std::memory_order_acquire) || !self->getParent()) return;
+
+            self->m_cachedThumbPaths = std::move(paths);
+            if (self->m_cachedThumbPaths.empty()) return;
+            self->m_currentThumbIndex = 0;
+            self->cycleThumbnail(0.f);
+            self->unschedule(schedule_selector(PaimonSupportLayer::cycleThumbnail));
+            self->schedule(schedule_selector(PaimonSupportLayer::cycleThumbnail), 5.0f);
+        });
+    });
 }
 
 void PaimonSupportLayer::onExit() {

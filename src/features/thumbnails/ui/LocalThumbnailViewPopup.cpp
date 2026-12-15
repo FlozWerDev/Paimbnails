@@ -28,6 +28,7 @@
 #include "../../../managers/ThumbnailAPI.hpp"
 #include "../services/ThumbnailLoader.hpp"
 #include "../services/ThumbnailCache.hpp"
+#include "../services/ThumbnailTransportClient.hpp"
 #include "../services/ThumbnailExport.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/AnimatedGIFSprite.hpp"
@@ -1047,20 +1048,18 @@ void LocalThumbnailViewPopup::tryDirectServerDownload(float maxWidth, float maxH
                 log::warn("[ThumbnailViewPopup] Failed to create video thumbnail for level {}",
                     safeRef->m_levelID);
             } else {
-                auto image = new CCImage();
-                if (image->initWithImageData(const_cast<uint8_t*>(data.data()), data.size())) {
-                    auto tex = new CCTexture2D();
-                    if (tex->initWithImage(image)) {
-                        safeRef->displayThumbnail(tex, maxWidth, maxHeight, content, openedFromReport);
-                        tex->release();
-                        image->release();
-                        return;
-                    }
-                    tex->release();
-                }
-                image->release();
-                log::error("[ThumbnailViewPopup] Failed to decode thumbnail for level {}",
-                    safeRef->m_levelID);
+                ThumbnailTransportClient::decodeTextureAsync(data,
+                    [safeRef, maxWidth, maxHeight, content, openedFromReport](CCTexture2D* tex) {
+                        if (!safeRef->getParent() || !safeRef->m_mainLayer) return;
+                        if (tex) {
+                            safeRef->displayThumbnail(tex, maxWidth, maxHeight, content, openedFromReport);
+                        } else {
+                            log::error("[ThumbnailViewPopup] Failed to decode thumbnail for level {}",
+                                safeRef->m_levelID);
+                            safeRef->showNoThumbnail(content);
+                        }
+                    });
+                return;
             }
         }
 
@@ -1840,20 +1839,20 @@ void LocalThumbnailViewPopup::onYouTubeBtn(CCObject*) {
         }
 
         if (res.code() == 404) {
-            PaimonNotify::show("No se registro un link de YouTube para este nivel", geode::NotificationIcon::Info);
+            PaimonNotify::show(paimon::loc::tx("No se registro un link de YouTube para este nivel", "No YouTube link registered for this level"), geode::NotificationIcon::Info);
             return;
         }
 
         if (!res.ok()) {
             geode::log::warn("[YTLinks] HTTP {} for level {}", res.code(), levelID);
-            PaimonNotify::show("No se registro un link de YouTube para este nivel", geode::NotificationIcon::Info);
+            PaimonNotify::show(paimon::loc::tx("No se registro un link de YouTube para este nivel", "No YouTube link registered for this level"), geode::NotificationIcon::Info);
             return;
         }
 
         auto jsonRes = res.json();
         if (!jsonRes.isOk()) {
             geode::log::error("[YTLinks] JSON parse error for level {}: {}", levelID, jsonRes.unwrapErr());
-            PaimonNotify::show("No se registro un link de YouTube para este nivel", geode::NotificationIcon::Info);
+            PaimonNotify::show(paimon::loc::tx("No se registro un link de YouTube para este nivel", "No YouTube link registered for this level"), geode::NotificationIcon::Info);
             return;
         }
 
@@ -1872,7 +1871,7 @@ void LocalThumbnailViewPopup::onYouTubeBtn(CCObject*) {
                 || parsed->host == "youtu.be");
 
         if (validYouTube) {
-            PaimonNotify::show("Abriendo link de YouTube...", geode::NotificationIcon::Info);
+            PaimonNotify::show(paimon::loc::tx("Abriendo link de YouTube...", "Opening YouTube link..."), geode::NotificationIcon::Info);
             geode::Loader::get()->queueInMainThread([url = std::string(ytUrl)]() {
                 geode::utils::web::openLinkInBrowser(url);
             });
@@ -1880,7 +1879,7 @@ void LocalThumbnailViewPopup::onYouTubeBtn(CCObject*) {
             if (!ytUrl.empty()) {
                 geode::log::warn("[YTLinks] Rejected untrusted URL for level {}: '{}'", levelID, ytUrl);
             }
-            PaimonNotify::show("No se registro un link de YouTube para este nivel", geode::NotificationIcon::Info);
+            PaimonNotify::show(paimon::loc::tx("No se registro un link de YouTube para este nivel", "No YouTube link registered for this level"), geode::NotificationIcon::Info);
         }
     });
 }
@@ -1935,10 +1934,10 @@ void LocalThumbnailViewPopup::onRefreshBtn(CCObject*) {
             popup->replaceRemoteThumbnails(thumbs);
             popup->loadThumbnailAt(0);
             popup->setupRating();
-            PaimonNotify::show("Miniaturas actualizadas", geode::NotificationIcon::Success);
+            PaimonNotify::show(paimon::loc::tx("Miniaturas actualizadas", "Thumbnails refreshed"), geode::NotificationIcon::Success);
         } else {
             popup->loadFromThumbnailLoader(maxWidth, maxHeight, content, false);
-            PaimonNotify::show("No se encontraron miniaturas en la galeria", geode::NotificationIcon::Info);
+            PaimonNotify::show(paimon::loc::tx("No se encontraron miniaturas en la galeria", "No thumbnails found in gallery"), geode::NotificationIcon::Info);
         }
     });
 }
@@ -1953,7 +1952,7 @@ void LocalThumbnailViewPopup::onOrderEdit(CCObject*) {
 
     auto orderPopup = ThumbnailOrderPopup::create(m_levelID, m_thumbnails, selectedId);
     if (!orderPopup) {
-        PaimonNotify::show("No se pudo abrir el editor de orden", geode::NotificationIcon::Error);
+        PaimonNotify::show(paimon::loc::tx("No se pudo abrir el editor de orden", "Could not open order editor"), geode::NotificationIcon::Error);
         return;
     }
 
@@ -2088,11 +2087,12 @@ void LocalThumbnailViewPopup::onDownloadBtn(CCObject*) {
         // read the selected texture directly: popup matrices and clipping must
         // never affect the downloaded image, even if the picker stays open.
         auto pixels = std::make_shared<paimon::thumbviewer::TexturePixels>(
-            paimon::thumbviewer::readTexturePixels(selectedTexture.data()));
+            paimon::thumbviewer::readTexturePixels(selectedTexture.data(), false));
         if (*pixels) {
             paimon::ThreadTracker::get().spawn([weakRef, pixels, savePath, notifyResult]() {
                 geode::utils::thread::setName("PaimonThumbSave");
                 if (paimon::isRuntimeShuttingDown()) return;
+                if (pixels->premultiplied) paimon::thumbviewer::unpremultiplyTexturePixels(*pixels);
                 bool const ok = ImageConverter::saveRGBAToPNG(pixels->rgba.data(),
                     pixels->width, pixels->height, savePath);
                 if (paimon::isRuntimeShuttingDown()) return;
@@ -2110,7 +2110,7 @@ void LocalThumbnailViewPopup::onDownloadBtn(CCObject*) {
         notifyResult(false, savePath);
     };
 
-    auto defaultImageName = std::string("miniatura") + ".png";
+    auto defaultImageName = std::string(paimon::loc::tx("miniatura", "thumbnail")) + ".png";
     pt::saveImage(defaultImageName, [safeRef, levelID, doSave](geode::Result<std::optional<std::filesystem::path>> result) {
         if (result) {
             auto pathOpt = std::move(result).unwrap();
@@ -2300,7 +2300,7 @@ void LocalThumbnailViewPopup::onRejectThumbBtn(CCObject*) {
         m_levelID,
         static_cast<PendingCategory>(m_verificationCategory),
         username,
-        "Rechazado desde vista de miniatura",
+        paimon::loc::tx("Rechazado desde vista de miniatura", "Rejected from thumbnail view"),
         [levelID = m_levelID, category = m_verificationCategory](bool success, std::string const& message) {
             if (success) {
                 PendingQueue::get().reject(levelID, static_cast<PendingCategory>(category));
@@ -2351,7 +2351,7 @@ void LocalThumbnailViewPopup::onDeleteLocalThumb(CCObject*) {
     log::info("[ThumbnailViewPopup] Borrando thumbnail local indice {} de nivel {}", m_localCurrentIndex, m_levelID);
 
     if (!LocalThumbs::get().removeThumb(m_levelID, m_localCurrentIndex)) {
-        PaimonNotify::show("Error al borrar miniatura", NotificationIcon::Error);
+        PaimonNotify::show(paimon::loc::tx("Error al borrar miniatura", "Error deleting thumbnail"), NotificationIcon::Error);
         return;
     }
 
@@ -2365,7 +2365,7 @@ void LocalThumbnailViewPopup::onDeleteLocalThumb(CCObject*) {
         if (m_counterLabel) m_counterLabel->setVisible(false);
         auto content = m_mainLayer->getContentSize();
         showNoThumbnail(content);
-        PaimonNotify::show("Miniatura borrada", NotificationIcon::Success);
+        PaimonNotify::show(paimon::loc::tx("Miniatura borrada", "Thumbnail deleted"), NotificationIcon::Success);
         return;
     }
 
@@ -2388,7 +2388,7 @@ void LocalThumbnailViewPopup::onDeleteLocalThumb(CCObject*) {
         m_counterLabel->setString(fmt::format("{}/{}", m_localCurrentIndex + 1, newCount).c_str());
     }
 
-    PaimonNotify::show("Miniatura borrada", NotificationIcon::Success);
+    PaimonNotify::show(paimon::loc::tx("Miniatura borrada", "Thumbnail deleted"), NotificationIcon::Success);
 }
 
 void LocalThumbnailViewPopup::onDeleteThumbnail(CCObject*) {
@@ -2511,7 +2511,7 @@ void LocalThumbnailViewPopup::onFitReset(CCObject* sender) {
 
 void LocalThumbnailViewPopup::onCopyLevelId(CCObject*) {
     geode::utils::clipboard::write(std::to_string(m_levelID));
-    PaimonNotify::show(fmt::format("ID {} copiado", m_levelID), geode::NotificationIcon::Success);
+    PaimonNotify::show(fmt::format(fmt::runtime(paimon::loc::tx("ID {} copiado", "Copied ID {}")), m_levelID), geode::NotificationIcon::Success);
 }
 
 void LocalThumbnailViewPopup::prepareFocusImagePose(bool preserveCurrent) {

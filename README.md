@@ -2,7 +2,7 @@
 
 A Geode mod for Geometry Dash with thumbnails, visual effects, and a Paimon companion.
 
-This tree is the **Geometry Dash 2.2091** build (Windows and Android). The native
+This tree is the **Geometry Dash 2.2091** build (Windows, Android, macOS and iOS). The native
 Windows **2.209 / 2.2091** port, including its private Geode SDK, patched
 bindings, layouts and standalone pilot, is maintained in the separate project
 `Paimbnails-2.2091`.

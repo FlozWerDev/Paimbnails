@@ -10,6 +10,7 @@
 #include "../../../utils/BoundedFileRead.hpp"
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../utils/ThreadTracker.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../pet/services/PetManager.hpp"
 #include "../../../blur/BlurSystem.hpp"
@@ -37,16 +38,20 @@
 #include <Geode/utils/cocos.hpp>
 #include <Geode/utils/general.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <exception>
+#include <mutex>
 
 using namespace geode::prelude;
 
 namespace paimon::mods {
 
 namespace {
+
+using paimon::loc::tx;
 
 class KernelTicker final : public CCObject {
 public:
@@ -108,7 +113,7 @@ void PaimonKernel::boot() {
     // While loading, installFromDocument must not rewrite state.json: doing so used to
     // overwrite the saved enabled flags/settings/persist data before they were read.
     m_loadingDisk = true;
-    for (auto& tmpl : getStarterModTemplates()) {
+    for (auto& tmpl : getStarterModTemplates(paimon::loc::isSpanish())) {
         installFromDocument(std::move(tmpl), false, "", true);
     }
     loadDiskState();
@@ -238,7 +243,7 @@ void PaimonKernel::applyAudioMix() {
 
     if (hasMix && !m_hasAudioBaseline) {
         m_baselineMusicVol = eng->getBackgroundMusicVolume();
-        m_baselineSfxVol = eng->getEffectsVolume();
+        m_baselineSfxVol = eng->m_sfxVolume;
         m_hasAudioBaseline = true;
     }
 
@@ -380,11 +385,12 @@ void PaimonKernel::rollbackModResources(std::string const& modId) {
 }
 
 KernelOpResult PaimonKernel::installFromDocument(
-    PmodDocument doc, bool enableNow, std::string const& storeId, bool isBuiltIn) {
+    PmodDocument doc, bool enableNow, std::string const& storeId, bool isBuiltIn,
+    std::string const& localFile) {
     KernelOpResult res;
     doc.manifest.id = sanitizeModId(doc.manifest.id);
     if (doc.manifest.id.empty()) {
-        res.error = "Invalid mod ID";
+        res.error = tx("ID de mod invalido", "Invalid mod ID");
         return res;
     }
 
@@ -396,7 +402,7 @@ KernelOpResult PaimonKernel::installFromDocument(
 
     auto* existing = findModMut(doc.manifest.id);
     if (existing && existing->vm && existing->vm->isRunning()) {
-        res.error = "El mod se esta ejecutando ahora mismo; intentalo de nuevo.";
+        res.error = tx("El mod se esta ejecutando ahora mismo; intentalo de nuevo.", "The mod is currently running; please try again.");
         return res;
     }
     std::map<std::string, std::string> prevSettings;
@@ -422,7 +428,7 @@ KernelOpResult PaimonKernel::installFromDocument(
         auto entry = std::make_unique<InstalledModEntry>();
         entry->id = doc.manifest.id;
         entry->storeId = storeId;
-        entry->localFile = entry->id + ".pmod";
+        entry->localFile = localFile.empty() ? (entry->id + ".pmod") : localFile;
         entry->document = std::move(doc);
         entry->isBuiltIn = isBuiltIn;
         entry->capabilities = compiled.program.capabilities;
@@ -449,7 +455,7 @@ KernelOpResult PaimonKernel::installFromDocument(
         }
         existing = findModMut(idCopy);
         if (!existing) {
-            res.error = "El mod se elimino durante la carga";
+            res.error = tx("El mod se elimino durante la carga", "The mod was removed while loading");
             return res;
         }
     }
@@ -470,7 +476,7 @@ KernelOpResult PaimonKernel::installFromJson(
 KernelOpResult PaimonKernel::importLocalFile(std::filesystem::path const& path, bool enableNow) {
     auto bytes = paimon::file::readBytes(path, AstLimits::kMaxSourceBytes);
     if (bytes.empty()) {
-        return {false, "No se pudo leer el archivo .pmod (limite 512KB).", ""};
+        return {false, tx("No se pudo leer el archivo .pmod (limite 512KB).", "Could not read .pmod file (512KB limit)."), ""};
     }
     std::string text(reinterpret_cast<char const*>(bytes.data()), bytes.size());
     return installFromJson(text, enableNow, "");
@@ -478,10 +484,10 @@ KernelOpResult PaimonKernel::importLocalFile(std::filesystem::path const& path, 
 
 KernelOpResult PaimonKernel::exportToFile(std::string const& modId, std::filesystem::path const& destPath) const {
     auto const* entry = findMod(modId);
-    if (!entry) return {false, "Mod no encontrado", modId};
+    if (!entry) return {false, tx("Mod no encontrado", "Mod not found"), modId};
     std::string payload = serializePmodJson(entry->document, true);
     if (!paimon::file::writeAtomically(destPath, payload)) {
-        return {false, "No se pudo escribir el archivo .pmod", modId};
+        return {false, tx("No se pudo escribir el archivo .pmod", "Could not write .pmod file"), modId};
     }
     return {true, "", modId};
 }
@@ -499,9 +505,9 @@ KernelOpResult PaimonKernel::hotReload(PmodDocument doc) {
 
 KernelOpResult PaimonKernel::setEnabled(std::string const& modId, bool enabled) {
     auto* entry = findModMut(modId);
-    if (!entry) return {false, "Mod no encontrado", modId};
+    if (!entry) return {false, tx("Mod no encontrado", "Mod not found"), modId};
     if (enabled && entry->isQuarantined) {
-        return {false, "Este mod esta en cuarentena por seguridad.", modId};
+        return {false, tx("Este mod esta en cuarentena por seguridad.", "This mod is quarantined for safety."), modId};
     }
     if (entry->enabled == enabled) return {true, "", modId};
 
@@ -525,8 +531,8 @@ KernelOpResult PaimonKernel::setEnabled(std::string const& modId, bool enabled) 
 KernelOpResult PaimonKernel::uninstall(std::string const& modId) {
     auto it = std::find_if(m_mods.begin(), m_mods.end(),
         [&](auto const& m) { return m->id == modId; });
-    if (it == m_mods.end()) return {false, "Mod no encontrado", modId};
-    if ((*it)->vm && (*it)->vm->isRunning()) return {false, "El mod se esta ejecutando ahora mismo", modId};
+    if (it == m_mods.end()) return {false, tx("Mod no encontrado", "Mod not found"), modId};
+    if ((*it)->vm && (*it)->vm->isRunning()) return {false, tx("El mod se esta ejecutando ahora mismo", "The mod is currently running"), modId};
 
     rollbackModResources(modId);
     if (!(*it)->isBuiltIn && !(*it)->localFile.empty()) {
@@ -591,12 +597,12 @@ KernelOpResult PaimonKernel::tryEphemeral(std::string_view jsonText, std::string
 }
 
 KernelOpResult PaimonKernel::commitEphemeral() {
-    if (m_ephemeralId.empty()) return {false, "No hay prueba activa", ""};
+    if (m_ephemeralId.empty()) return {false, tx("No hay prueba activa", "No active trial"), ""};
     auto* eph = findModMut(m_ephemeralId);
     if (!eph) {
         m_ephemeralId.clear();
         updateTryBanner();
-        return {false, "Prueba no encontrada", ""};
+        return {false, tx("Prueba no encontrada", "Trial not found"), ""};
     }
     PmodDocument doc = eph->document;
     std::string storeId = eph->storeId;
@@ -632,7 +638,7 @@ void PaimonKernel::applyQuarantineList(std::vector<std::string> const& storeOrMo
                     rollbackModResources(m->id);
                     changed = true;
                     PaimonNotify::show(
-                        fmt::format("Mod '{}' desactivado por cuarentena de seguridad.", m->document.manifest.name),
+                        fmt::format(fmt::runtime(tx("Mod '{}' desactivado por cuarentena de seguridad.", "Mod '{}' disabled by safety quarantine.")), m->document.manifest.name),
                         NotificationIcon::Warning);
                 }
             }
@@ -784,7 +790,7 @@ void PaimonKernel::markStateDirty() {
 void PaimonKernel::handleVmException(InstalledModEntry& m, char const* what) {
     log::error("[PaimonKernel] Mod '{}' threw: {}", m.id, what ? what : "unknown");
     if (m.vm && !m.vm->isFaulted() && !m.vm->isRunning()) {
-        m.vm->forceFault(std::string("Error interno: ") + (what ? what : "unknown"), *this);
+        m.vm->forceFault(std::string(tx("Error interno: ", "Internal error: ")) + (what ? what : "unknown"), *this);
     } else {
         m.enabled = false;
         rollbackModResources(m.id);
@@ -2398,7 +2404,7 @@ void PaimonKernel::onModFault(std::string const& modId, std::string const& block
     rollbackModResources(modId);
     recomputeEventMask();
     PaimonNotify::show(
-        fmt::format("Mod '{}' detenido por seguridad ({})", modId, blockId.empty() ? "watchdog" : blockId),
+        fmt::format(fmt::runtime(tx("Mod '{}' detenido por seguridad ({})", "Mod '{}' stopped for safety ({})")), modId, blockId.empty() ? "watchdog" : blockId),
         NotificationIcon::Error);
 }
 
@@ -2518,7 +2524,7 @@ void PaimonKernel::updateTryBanner() {
     bar->addChild(bg, 0);
 
     auto* lbl = paimon::ui::makeLabel(
-        fmt::format("Probando: {}", mod->document.manifest.name).c_str(),
+        fmt::format(fmt::runtime(tx("Probando: {}", "Testing: {}")), mod->document.manifest.name).c_str(),
         145.f, 0.34f, paimon::ui::palette::warning);
     lbl->setAnchorPoint({0.f, 0.5f});
     lbl->setPosition({8.f, 12.f});
@@ -2528,17 +2534,17 @@ void PaimonKernel::updateTryBanner() {
     menu->setPosition({0.f, 0.f});
     bar->addChild(menu, 2);
 
-    auto* keepBtn = paimon::ui::makeButton("Instalar", [] {
+    auto* keepBtn = paimon::ui::makeButton(tx("Instalar", "Install"), [] {
         auto r = PaimonKernel::get().commitEphemeral();
-        PaimonNotify::show(r.ok ? "Mod instalado en caliente!" : r.error,
+        PaimonNotify::show(r.ok ? tx("Mod instalado en caliente!", "Mod hot-installed!") : r.error,
                            r.ok ? NotificationIcon::Success : NotificationIcon::Error);
     }, paimon::ui::Btn::Green, 58.f, 0.42f);
     keepBtn->setPosition({198.f, 12.f});
     menu->addChild(keepBtn);
 
-    auto* dropBtn = paimon::ui::makeButton("Quitar", [] {
+    auto* dropBtn = paimon::ui::makeButton(tx("Quitar", "Remove"), [] {
         PaimonKernel::get().discardEphemeral();
-        PaimonNotify::show("Prueba descartada y limpiada.", NotificationIcon::Info);
+        PaimonNotify::show(tx("Prueba descartada y limpiada.", "Trial discarded and cleaned up."), NotificationIcon::Info);
     }, paimon::ui::Btn::Red, 52.f, 0.42f);
     dropBtn->setPosition({258.f, 12.f});
     menu->addChild(dropBtn);
@@ -2565,7 +2571,8 @@ void PaimonKernel::loadDiskState() {
         std::string text(reinterpret_cast<char const*>(bytes.data()), bytes.size());
         auto parsed = parsePmodJson(text);
         if (!parsed.ok) continue;
-        installFromDocument(std::move(parsed.doc), false, "", false);
+        installFromDocument(std::move(parsed.doc), false, "", false,
+            paimon::paths::toUtf8(it.path().filename()));
     }
 
     auto statePath = dir / "state.json";
@@ -2615,7 +2622,25 @@ void PaimonKernel::saveDiskState() const {
         modsObj[m->id] = PaiJson(std::move(mo));
     }
     root["mods"] = PaiJson(std::move(modsObj));
-    paimon::file::writeAtomically(modsDirectory() / "state.json", PaiJson(std::move(root)).dump(true));
+    auto path = modsDirectory() / "state.json";
+    PaiJson snapshot(std::move(root));
+
+    // Serialize and write off the main thread; skip stale snapshots if a newer
+    // save was requested while this worker was waiting.
+    static std::atomic<uint64_t> s_seq{0};
+    static std::atomic<uint64_t> s_latest{0};
+    static std::mutex s_writeMutex;
+    uint64_t const seq = s_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+    s_latest.store(seq, std::memory_order_release);
+    auto write = [path, snapshot = std::move(snapshot), seq]() mutable {
+        std::lock_guard<std::mutex> lock(s_writeMutex);
+        if (seq != s_latest.load(std::memory_order_acquire)) return;
+        paimon::file::writeAtomically(path, snapshot.dump(true));
+    };
+    if (!paimon::ThreadTracker::get().spawnWithPolicy(
+            "PaimonKernelState", paimon::ThreadTracker::ShutdownPolicy::Join, write)) {
+        write();
+    }
 }
 
 ccColor3B PaimonKernel::parseHexColor(std::string const& hex) {
@@ -3133,7 +3158,7 @@ void PaimonKernel::onGenericCall(std::string const& modId, std::string const& ki
         std::string signal = argStr(a, 4);
         std::string mid = modId;
         std::string yes = argStr(a, 2).substr(0, 24), no = argStr(a, 3).substr(0, 24);
-        if (yes.empty()) yes = "Si";
+        if (yes.empty()) yes = tx("Si", "Yes");
         if (no.empty()) no = "No";
         createQuickPopup(argStr(a, 0).substr(0, 60).c_str(), argStr(a, 1).substr(0, 400), no.c_str(), yes.c_str(),
             [mid, signal](FLAlertLayer*, bool yesPressed) {

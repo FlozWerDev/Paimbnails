@@ -3,6 +3,9 @@
 #include "GradientRasterizer.hpp"
 #include "../../texture-studio/engine/TintMath.hpp"
 #include "../../texture-studio/engine/SpritePreviewRenderer.hpp"
+#include "../../../utils/Localization.hpp"
+
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <cmath>
@@ -544,14 +547,22 @@ geode::Result<ts::ImageBuffer> FillRenderer::apply(ts::ImageBuffer const& shape,
     }
 
     if (fill.image.file.empty()) {
-        return Err("El relleno de imagen no tiene archivo");
+        return Err(std::string(paimon::loc::tx(
+            "El relleno de imagen no tiene archivo",
+            "Image fill has no file")));
     }
     auto loaded = ts::ImageBuffer::loadFromFile(imagesDir / fill.image.file);
     if (!loaded) {
-        return Err("No se pudo cargar '{}': {}", fill.image.file, loaded.unwrapErr());
+        return Err("{}", fmt::format(fmt::runtime(paimon::loc::tx(
+            "No se pudo cargar '{}': {}",
+            "Could not load '{}': {}")), fill.image.file, loaded.unwrapErr()));
     }
     auto img = loaded.unwrap();
-    if (img.empty()) return Err("Imagen de relleno vacia");
+    if (img.empty()) {
+        return Err(std::string(paimon::loc::tx(
+            "Imagen de relleno vacia",
+            "Fill image is empty")));
+    }
 
     float imgW = static_cast<float>(img.width());
     float imgH = static_cast<float>(img.height());

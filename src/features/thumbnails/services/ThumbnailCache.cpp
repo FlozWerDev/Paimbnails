@@ -8,7 +8,9 @@
 #include "../../../utils/Debug.hpp"
 #include "../../../utils/UrlKeyNormalize.hpp"
 #include "../../../utils/MainThread.hpp"
+#include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/ThreadTracker.hpp"
+#include <Geode/loader/Loader.hpp>
 #include "CacheMemoryBudget.hpp"
 #include <Geode/loader/Log.hpp>
 #include <Geode/loader/Mod.hpp>
@@ -405,7 +407,7 @@ size_t ThumbnailCache::diskEntryCount() const {
     return m_manifest.entryCount();
 }
 
-void ThumbnailCache::loadDiskIndex() {
+void ThumbnailCache::loadDiskIndex(matjson::Value const* legacySavedCache) {
     auto cacheDir = paimon::quality::cacheDir();
 
     std::error_code ec;
@@ -415,7 +417,9 @@ void ThumbnailCache::loadDiskIndex() {
 
     // one-time savedvalues migration while the manifest is empty.
     if (m_manifest.entryCount() == 0) {
-        auto savedCache = Mod::get()->getSavedValue<matjson::Value>("thumbnail-disk-cache");
+        auto savedCache = legacySavedCache
+            ? *legacySavedCache
+            : Mod::get()->getSavedValue<matjson::Value>("thumbnail-disk-cache");
         if (savedCache.isObject()) {
             int migrated = 0;
             for (auto const& [key, val] : savedCache) {
@@ -448,8 +452,11 @@ void ThumbnailCache::loadDiskIndex() {
             if (migrated > 0) {
                 log::info("[ThumbnailCache] migrated {} entries from Geode SavedValues to DiskManifest", migrated);
                 m_manifest.flush();
-                Mod::get()->setSavedValue("thumbnail-disk-cache", matjson::makeObject({}));
-                (void)Mod::get()->saveData();
+                geode::Loader::get()->queueInMainThread([] {
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    Mod::get()->setSavedValue("thumbnail-disk-cache", matjson::makeObject({}));
+                    paimon::requestDeferredModSave();
+                });
             }
         }
     }

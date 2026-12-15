@@ -7,6 +7,7 @@
 #include "../services/IconThumbs.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 
 #include <Geode/Geode.hpp>
 
@@ -59,13 +60,18 @@ bool TemplatePickerPopup::init(IconType type, PickedCallback onPicked,
     m_type = type;
     m_onPicked = std::move(onPicked);
     m_onProject = std::move(onProject);
-    setTitle("Elige una forma");
+    using paimon::loc::tx;
+    setTitle(tx("Elige una forma", "Pick a Shape"));
     setID("icon-maker-template-popup"_spr);
-    addInfoButton("Elegir forma",
-        "Toca un icono para copiar su forma. Usa las <cy>flechas</c> para pasar "
-        "de pagina o escribe el <cg>numero</c> del icono para saltar directo. Si "
-        "ya tienes otros iconos de este gamemode, la pestaña <cy>Mis iconos</c> "
-        "te deja reutilizar sus formas.");
+    addInfoButton(tx("Elegir forma", "Pick Shape"),
+        tx("Toca un icono para copiar su forma. Usa las <cy>flechas</c> para pasar "
+           "de pagina o escribe el <cg>numero</c> del icono para saltar directo. Si "
+           "ya tienes otros iconos de este gamemode, la pestaña <cy>Mis iconos</c> "
+           "te deja reutilizar sus formas.",
+           "Tap an icon to copy its shape. Use the <cy>arrows</c> to change "
+           "pages or enter the icon <cg>number</c> to jump straight to it. If you "
+           "already have other icons in this gamemode, the <cy>My Icons</c> tab "
+           "lets you reuse their shapes."));
 
     auto const size = m_mainLayer->getContentSize();
 
@@ -76,7 +82,7 @@ bool TemplatePickerPopup::init(IconType type, PickedCallback onPicked,
         }
 
         auto* tabs = kit::makeTabBar(size.width - 60.f,
-            {"Oficiales", "Mis iconos"}, 0,
+            {tx("Oficiales", "Official"), tx("Mis iconos", "My Icons")}, 0,
             [this](int index) {
                 Ref<TemplatePickerPopup> self = this;
                 Loader::get()->queueInMainThread([self, index] {
@@ -167,7 +173,8 @@ void TemplatePickerPopup::rebuildPage() {
     int const pages = pageCount();
     m_page = std::clamp(m_page, 0, pages - 1);
     if (m_pageLabel) {
-        m_pageLabel->setString(fmt::format("Pagina {}/{}", m_page + 1, pages).c_str());
+        m_pageLabel->setString(fmt::format(fmt::runtime(paimon::loc::tx(
+            "Pagina {}/{}", "Page {}/{}")), m_page + 1, pages).c_str());
     }
     if (m_idInput) m_idInput->setVisible(!m_mine);
 
@@ -228,10 +235,13 @@ void TemplatePickerPopup::rebuildVanillaPage(CCMenu* menu) {
 
 void TemplatePickerPopup::rebuildProjectPage(CCMenu* menu) {
     if (m_projectIds.empty()) {
+        using paimon::loc::tx;
         if (auto* empty = mkui::makeEmptyState(kPopupW - 90.f,
-                "No tienes otros iconos de este tipo",
-                "Cuando hagas mas iconos de este gamemode podras reutilizar "
-                "sus formas desde aqui.")) {
+                tx("No tienes otros iconos de este tipo", "No other icons of this type"),
+                tx("Cuando hagas mas iconos de este gamemode podras reutilizar "
+                   "sus formas desde aqui.",
+                   "Once you create more icons for this gamemode, you can reuse "
+                   "their shapes here."))) {
             m_gridArea->addChild(empty);
         }
         return;

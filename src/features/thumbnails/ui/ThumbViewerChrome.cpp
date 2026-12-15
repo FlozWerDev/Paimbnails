@@ -1,5 +1,6 @@
 #include "ThumbViewerChrome.hpp"
 #include "../../../ui/PaimonUI.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -108,7 +109,7 @@ void InfoBar::setCreator(std::string const& creator) {
         m_creatorLabel->setString("");
         return;
     }
-    m_creatorLabel->setString(fmt::format("por {}", creator).c_str());
+    m_creatorLabel->setString(fmt::format("{} {}", paimon::loc::tx("por", "by"), creator).c_str());
     m_creatorLabel->limitLabelWidth(m_width - 140.f, 0.42f, 0.24f);
 }
 

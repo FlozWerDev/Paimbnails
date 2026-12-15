@@ -21,7 +21,8 @@ using namespace geode::prelude;
 using namespace cocos2d;
 
 namespace {
-constexpr std::array<char const*, 4> kRoles = {"mod", "vip", "helper", "idea"};
+constexpr std::array<char const*, 5> kRoles = {"mod", "dev", "vip", "helper", "idea"};
+constexpr size_t kMaxRoleMembers = 2000;
 }
 
 AddModeratorPopup* AddModeratorPopup::create(geode::CopyableFunction<void(bool, std::string const&)> callback) {
@@ -124,7 +125,10 @@ void AddModeratorPopup::buildRoleTabs() {
     float x = -(content.width - 30.f) / 2.f + btnW / 2.f;
     for (auto const& role : kRoles) {
         auto spr = paimon::ui::makeButtonSprite(
-            roleDisplayName(role).c_str(), paimon::ui::Btn::Gray, btnW, 0.7f, "bigFont.fnt");
+            roleDisplayName(role).c_str(), paimon::ui::Btn::Gray, btnW, 0.62f, "bigFont.fnt");
+        if (spr && spr->m_label) {
+            spr->m_label->limitLabelWidth(std::max(16.f, btnW - 12.f), 0.62f, 0.25f);
+        }
         auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(AddModeratorPopup::onRoleTab));
         btn->setUserObject(CCString::create(role));
         btn->setPosition({x, 0.f});
@@ -181,6 +185,7 @@ void AddModeratorPopup::fetchMembers() {
         if (loadingRef) loadingRef->dismiss();
         auto popup = self.lock();
         if (!popup || popup->m_activeRole != role) return;
+        if (names.size() > kMaxRoleMembers) names.resize(kMaxRoleMembers);
         popup->m_members = std::move(names);
         if (popup->getParent()) popup->rebuildList();
     };
@@ -200,8 +205,11 @@ void AddModeratorPopup::fetchMembers() {
                         auto arrRes = json["members"].asArray();
                         if (arrRes.isOk()) {
                             for (auto const& item : arrRes.unwrap()) {
-                                if (item.isString()) names.push_back(item.asString().unwrapOr(""));
-                                else if (item.contains("username")) names.push_back(item["username"].asString().unwrapOr(""));
+                                std::string name;
+                                if (item.isString()) name = item.asString().unwrapOr("");
+                                else if (item.contains("username")) name = item["username"].asString().unwrapOr("");
+                                if (!name.empty()) names.push_back(std::move(name));
+                                if (names.size() >= kMaxRoleMembers) break;
                             }
                         }
                     }
@@ -315,7 +323,7 @@ void AddModeratorPopup::onAdd(CCObject*) {
                                         targetName, popup->roleDisplayName(role)).c_str(),
                             NotificationIcon::Success
                         );
-                        popup->m_usernameInput->setString("");
+                        if (popup->m_usernameInput) popup->m_usernameInput->setString("");
                         paimon::roles::RoleService::get().clear();
                         if (popup->m_callback) popup->m_callback(true, targetName);
                         popup->fetchMembers();

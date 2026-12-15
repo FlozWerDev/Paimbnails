@@ -2,6 +2,7 @@
 #include "PaimonShopPopup.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
 #include "../services/PetManager.hpp"
+#include "../../achievements/services/AchievementService.hpp"
 #include "../../../utils/HttpClient.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../moderation/services/ModeratorUtils.hpp"
@@ -10,6 +11,7 @@
 #include "../../../utils/ImageConverter.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
 #include "../../../utils/AtomicFileWrite.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
@@ -17,6 +19,10 @@
 
 using namespace geode::prelude;
 using namespace cocos2d;
+
+namespace {
+using paimon::loc::tx;
+}
 
 PaimonShopPopup* PaimonShopPopup::create() {
     auto ret = new PaimonShopPopup();
@@ -31,7 +37,7 @@ PaimonShopPopup* PaimonShopPopup::create() {
 bool PaimonShopPopup::init() {
     if (!PaimonPopup::init(300.f, 240.f)) return false;
 
-    this->setTitle("Paimon Pet Shop");
+    this->setTitle(tx("Tienda de Mascotas", "Paimon Pet Shop"));
 
     auto content = m_mainLayer->getContentSize();
     float cx = content.width / 2.f;
@@ -40,25 +46,29 @@ bool PaimonShopPopup::init() {
     infoMenu->setPosition({0, 0});
     m_mainLayer->addChild(infoMenu, 15);
 
-    auto iBtn = PaimonInfo::createInfoBtn("Paimon Pet Shop",
-        "Browse and download community-made pet images!\n\n"
-        "Each pet shows its <cy>name</c>, <cy>creator</c>, and <cy>file size</c>.\n"
-        "Tap <cg>Download</c> to add it to your Pet Gallery.\n\n"
-        "Pets are uploaded by <cr>moderators</c>.", this);
+    auto iBtn = PaimonInfo::createInfoBtn(tx("Tienda de Mascotas", "Paimon Pet Shop"),
+        tx("Explora y descarga imagenes de mascotas creadas por la comunidad!\n\n"
+           "Cada mascota muestra su <cy>nombre</c>, <cy>creador</c> y <cy>tamaño</c>.\n"
+           "Toca <cg>Obtener</c> para añadirla a tu Galeria de Mascota.\n\n"
+           "Las mascotas son subidas por <cr>moderadores</c>.",
+           "Browse and download community-made pet images!\n\n"
+           "Each pet shows its <cy>name</c>, <cy>creator</c>, and <cy>file size</c>.\n"
+           "Tap <cg>Get</c> to add it to your Pet Gallery.\n\n"
+           "Pets are uploaded by <cr>moderators</c>."), this);
     if (iBtn) {
         iBtn->setPosition({content.width - 20.f, content.height - 20.f});
         infoMenu->addChild(iBtn);
     }
 
     if (PaimonUtils::isUserModerator()) {
-        auto uploadSpr = paimon::ui::makeButtonSprite("Upload", paimon::ui::Btn::Cyan, 0.f, 0.6f, "bigFont.fnt");
+        auto uploadSpr = paimon::ui::makeButtonSprite(tx("Subir", "Upload"), paimon::ui::Btn::Cyan, 0.f, 0.6f, "bigFont.fnt");
         auto uploadBtn = CCMenuItemSpriteExtra::create(
             uploadSpr, this, menu_selector(PaimonShopPopup::onUploadPet));
         uploadBtn->setPosition({55.f, content.height - 20.f});
         infoMenu->addChild(uploadBtn);
     }
 
-    m_statusLabel = CCLabelBMFont::create("Loading shop...", "chatFont.fnt");
+    m_statusLabel = CCLabelBMFont::create(tx("Cargando tienda...", "Loading shop..."), "chatFont.fnt");
     m_statusLabel->setScale(0.6f);
     m_statusLabel->setColor({200, 200, 200});
     m_statusLabel->setPosition({cx, content.height / 2.f});
@@ -89,13 +99,13 @@ void PaimonShopPopup::fetchShopList() {
         if (!popup) return;
 
         if (!success) {
-            if (popup->m_statusLabel) popup->m_statusLabel->setString("Failed to load shop");
+            if (popup->m_statusLabel) popup->m_statusLabel->setString(tx("Error al cargar la tienda", "Failed to load shop"));
             return;
         }
 
         auto res = matjson::parse(response);
         if (!res.isOk()) {
-            if (popup->m_statusLabel) popup->m_statusLabel->setString("Invalid response");
+            if (popup->m_statusLabel) popup->m_statusLabel->setString(tx("Respuesta invalida", "Invalid response"));
             return;
         }
         auto json = res.unwrap();
@@ -107,28 +117,28 @@ void PaimonShopPopup::fetchShopList() {
         } else if (json.isArray()) {
             arr = json;
         } else {
-            if (popup->m_statusLabel) popup->m_statusLabel->setString("No pets available yet");
+            if (popup->m_statusLabel) popup->m_statusLabel->setString(tx("Aun no hay mascotas disponibles", "No pets available yet"));
             return;
         }
 
         auto arrRes = arr.asArray();
         if (!arrRes.isOk()) {
-            if (popup->m_statusLabel) popup->m_statusLabel->setString("Error parsing shop data");
+            if (popup->m_statusLabel) popup->m_statusLabel->setString(tx("Error al leer datos de la tienda", "Error parsing shop data"));
             return;
         }
 
         for (auto& item : arrRes.unwrap()) {
             PetShopItem p;
             p.id = item["id"].asString().unwrapOr("");
-            p.name = item["name"].asString().unwrapOr("Unknown");
-            p.creator = item["creator"].asString().unwrapOr("Unknown");
+            p.name = item["name"].asString().unwrapOr(tx("Desconocido", "Unknown"));
+            p.creator = item["creator"].asString().unwrapOr(tx("Desconocido", "Unknown"));
             p.format = item["format"].asString().unwrapOr("png");
             p.fileSize = static_cast<int>(item["fileSize"].asInt().unwrapOr(0));
             if (!p.id.empty()) popup->m_items.push_back(p);
         }
 
         if (popup->m_items.empty()) {
-            if (popup->m_statusLabel) popup->m_statusLabel->setString("No pets available yet");
+            if (popup->m_statusLabel) popup->m_statusLabel->setString(tx("Aun no hay mascotas disponibles", "No pets available yet"));
         } else {
             if (popup->m_statusLabel) popup->m_statusLabel->setVisible(false);
             popup->buildList();
@@ -167,7 +177,7 @@ void PaimonShopPopup::buildList() {
         nameLbl->setPosition({10.f, y + 8.f});
         sc->addChild(nameLbl);
 
-        std::string meta = "by " + item.creator + " | " + formatFileSize(item.fileSize) + " | " + item.format;
+        std::string meta = std::string(tx("por ", "by ")) + item.creator + " | " + formatFileSize(item.fileSize) + " | " + item.format;
         auto metaLbl = CCLabelBMFont::create(meta.c_str(), "chatFont.fnt");
         metaLbl->setScale(0.45f);
         metaLbl->setColor({180, 180, 180});
@@ -177,13 +187,13 @@ void PaimonShopPopup::buildList() {
 
         std::string filename = item.id + "." + item.format;
         if (isAlreadyInGallery(filename)) {
-            auto checkLbl = CCLabelBMFont::create("Downloaded", "bigFont.fnt");
+            auto checkLbl = CCLabelBMFont::create(tx("Descargada", "Downloaded"), "bigFont.fnt");
             checkLbl->setScale(0.22f);
             checkLbl->setColor({100, 255, 100});
             checkLbl->setPosition({scrollW - 45.f, y});
             sc->addChild(checkLbl);
         } else {
-            auto dlSpr = paimon::ui::makeButtonSprite("Get", paimon::ui::Btn::Green, 0.f, 0.55f, "bigFont.fnt");
+            auto dlSpr = paimon::ui::makeButtonSprite(tx("Obtener", "Get"), paimon::ui::Btn::Green, 0.f, 0.55f, "bigFont.fnt");
             auto dlBtn = CCMenuItemSpriteExtra::create(
                 dlSpr, this, menu_selector(PaimonShopPopup::onDownload));
             dlBtn->setPosition({scrollW - 45.f, y});
@@ -217,7 +227,7 @@ void PaimonShopPopup::onDownload(CCObject* sender) {
     if (m_downloading.count(itemId)) return; // already downloading
     m_downloading.insert(itemId);
 
-    PaimonNotify::show("Downloading " + name + "...", NotificationIcon::Info);
+    PaimonNotify::show(fmt::format(fmt::runtime(tx("Descargando {}...", "Downloading {}...")), name), NotificationIcon::Info);
 
         WeakRef<PaimonShopPopup> self = this;
     HttpClient::get().downloadPetShopItem(itemId, format,
@@ -229,7 +239,7 @@ void PaimonShopPopup::onDownload(CCObject* sender) {
 
             if (!success || data.empty()) {
                 log::error("[PetShop] Download failed for '{}' (success={}, dataSize={})", name, success, data.size());
-                PaimonNotify::show("Failed to download " + name, NotificationIcon::Error);
+                PaimonNotify::show(fmt::format(fmt::runtime(tx("Error al descargar {}", "Failed to download {}")), name), NotificationIcon::Error);
                 return;
             }
 
@@ -241,17 +251,20 @@ void PaimonShopPopup::onDownload(CCObject* sender) {
                 // tmp+rename: gallery readers never see a half-written file.
                 if (!paimon::file::writeAtomically(path, std::span<uint8_t const>(data.data(), data.size()))) {
                     log::error("[PetShop] Could not save gallery file: {}", paimon::paths::toUtf8(path));
-                    PaimonNotify::show("Failed to save " + name, NotificationIcon::Error);
+                    PaimonNotify::show(fmt::format(fmt::runtime(tx("Error al guardar {}", "Failed to save {}")), name), NotificationIcon::Error);
                     return;
                 }
 
                 log::info("[PetShop] Saved '{}' to gallery: {}", name, paimon::paths::toUtf8(path));
 
-                PaimonNotify::show(name + " added to gallery!", NotificationIcon::Success);
+                PaimonNotify::show(fmt::format(fmt::runtime(tx("{} añadida a la galeria!", "{} added to gallery!")), name), NotificationIcon::Success);
 
                 if (PetManager::get().config().selectedImage.empty()) {
                     PetManager::get().setImage(filename);
                 }
+                paimon::achievements::AchievementService::get().claimEventAchievement(
+                    "paimon_shopper", "pet_download", itemId, false
+                );
             }
 
             // refresh list so button changes to "downloaded"
@@ -277,24 +290,24 @@ void PaimonShopPopup::onUploadPet(CCObject*) {
         if (format == "gif") {
             std::ifstream f(filepath, std::ios::binary | std::ios::ate);
             if (!f) {
-                PaimonNotify::show("Failed to read file", NotificationIcon::Error);
+                PaimonNotify::show(tx("Error al leer el archivo", "Failed to read file"), NotificationIcon::Error);
                 return;
             }
             std::streamoff const size = f.tellg();
             if (size <= 0 || size > 16ll * 1024 * 1024) {
-                PaimonNotify::show("Empty file or too large (>16MB)", NotificationIcon::Error);
+                PaimonNotify::show(tx("Archivo vacio o demasiado grande (>16MB)", "Empty file or too large (>16MB)"), NotificationIcon::Error);
                 return;
             }
             f.seekg(0, std::ios::beg);
             data.resize(static_cast<size_t>(size));
             if (!f.read(reinterpret_cast<char*>(data.data()), size)) {
-                PaimonNotify::show("Failed to read file", NotificationIcon::Error);
+                PaimonNotify::show(tx("Error al leer el archivo", "Failed to read file"), NotificationIcon::Error);
                 return;
             }
         } else {
             auto loaded = ImageLoadHelper::loadStaticImage(filepath, 16);
             if (!loaded.success || !loaded.texture || !loaded.buffer || loaded.width <= 0 || loaded.height <= 0) {
-                PaimonNotify::show("Failed to convert image to PNG", NotificationIcon::Error);
+                PaimonNotify::show(tx("Error al convertir la imagen a PNG", "Failed to convert image to PNG"), NotificationIcon::Error);
                 return;
             }
 
@@ -303,14 +316,14 @@ void PaimonShopPopup::onUploadPet(CCObject*) {
                     static_cast<uint32_t>(loaded.height),
                     data)) {
                 loaded.texture->release();
-                PaimonNotify::show("Failed to convert image to PNG", NotificationIcon::Error);
+                PaimonNotify::show(tx("Error al convertir la imagen a PNG", "Failed to convert image to PNG"), NotificationIcon::Error);
                 return;
             }
             loaded.texture->release();
         }
 
         if (data.empty()) {
-            PaimonNotify::show("Empty file", NotificationIcon::Error);
+            PaimonNotify::show(tx("Archivo vacio", "Empty file"), NotificationIcon::Error);
             return;
         }
 
@@ -318,28 +331,28 @@ void PaimonShopPopup::onUploadPet(CCObject*) {
 
         auto* accountManager = GJAccountManager::get();
         if (!accountManager) {
-            PaimonNotify::show("Account manager unavailable", NotificationIcon::Error);
+            PaimonNotify::show(tx("Gestor de cuenta no disponible", "Account manager unavailable"), NotificationIcon::Error);
             return;
         }
 
         std::string creator = accountManager->m_username;
         if (creator.empty()) {
-            PaimonNotify::show("You must be logged in to upload pets", NotificationIcon::Error);
+            PaimonNotify::show(tx("Debes iniciar sesion para subir mascotas", "You must be logged in to upload pets"), NotificationIcon::Error);
             return;
         }
 
-        PaimonNotify::show("Uploading " + defaultName + "...", NotificationIcon::Info);
+        PaimonNotify::show(fmt::format(fmt::runtime(tx("Subiendo {}...", "Uploading {}...")), defaultName), NotificationIcon::Info);
 
         HttpClient::get().uploadPetShopItem(defaultName, creator, data, format,
             [self, defaultName](bool success, std::string const& response) {
                 auto popup = self.lock();
                 if (success) {
-                    PaimonNotify::show(defaultName + " uploaded to shop!", NotificationIcon::Success);
+                    PaimonNotify::show(fmt::format(fmt::runtime(tx("{} subida a la tienda!", "{} uploaded to shop!")), defaultName), NotificationIcon::Success);
                     if (popup) {
                         popup->fetchShopList();
                     }
                 } else {
-                    PaimonNotify::show("Upload failed: " + response, NotificationIcon::Error);
+                    PaimonNotify::show(fmt::format(fmt::runtime(tx("Error al subir: {}", "Upload failed: {}")), response), NotificationIcon::Error);
                 }
             }
         );

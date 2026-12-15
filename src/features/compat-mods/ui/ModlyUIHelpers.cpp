@@ -198,4 +198,21 @@ CCNode* createPill(std::string const& text, ccColor3B color, float scale) {
     return pill;
 }
 
+std::pair<std::string, ccColor3B> platformBadgeStyle(std::string const& platform, bool highlightCurrent) {
+    bool isCurrent = false;
+    std::string cur = ModlyMod::currentPlatformKey();
+    if (cur == platform || (cur == "mac" && (platform == "mac-arm" || platform == "mac-intel" || platform == "mac"))) {
+        isCurrent = true;
+    }
+
+    if (platform == "win")       return {"WIN",   (highlightCurrent && isCurrent) ? ccColor3B{46, 204, 113} : ccColor3B{56, 152, 236}};
+    if (platform == "android64") return {"AND64", (highlightCurrent && isCurrent) ? ccColor3B{46, 204, 113} : ccColor3B{76, 175, 80}};
+    if (platform == "android32") return {"AND32", (highlightCurrent && isCurrent) ? ccColor3B{46, 204, 113} : ccColor3B{139, 195, 74}};
+    if (platform == "mac-arm")   return {"MAC-A", (highlightCurrent && isCurrent) ? ccColor3B{46, 204, 113} : ccColor3B{130, 145, 168}};
+    if (platform == "mac-intel") return {"MAC-X", (highlightCurrent && isCurrent) ? ccColor3B{46, 204, 113} : ccColor3B{130, 145, 168}};
+    if (platform == "mac")       return {"MAC",   (highlightCurrent && isCurrent) ? ccColor3B{46, 204, 113} : ccColor3B{130, 145, 168}};
+    if (platform == "ios")       return {"iOS",   (highlightCurrent && isCurrent) ? ccColor3B{46, 204, 113} : ccColor3B{215, 105, 170}};
+    return {platform, {110, 120, 140}};
+}
+
 } // namespace paimon::compat_mods

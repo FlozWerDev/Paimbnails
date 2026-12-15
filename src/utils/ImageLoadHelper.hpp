@@ -227,7 +227,7 @@ namespace ImageLoadHelper {
     inline LoadedImage loadWithSTB(std::filesystem::path const& path) {
         LoadedImage result;
 
-        auto fileData = readBinaryFile(path, 0);
+        auto fileData = readBinaryFile(path, 64);
         if (fileData.empty()) {
             result.error = "image_open_error";
             return result;
@@ -258,6 +258,14 @@ namespace ImageLoadHelper {
         if (fileData.empty() || fileData.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
             result.error = "image_open_error";
             return result;
+        }
+        {
+            int headerW = 0, headerH = 0;
+            if (paimon::format::probeImageDimensions(fileData.data(), fileData.size(), headerW, headerH) &&
+                (headerW <= 0 || headerH <= 0 || headerW > kMaxImageDim || headerH > kMaxImageDim)) {
+                result.error = "invalid_dimensions";
+                return result;
+            }
         }
 
         {

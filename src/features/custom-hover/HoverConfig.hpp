@@ -183,14 +183,15 @@ struct HoverTrackState {
 };
 
 struct Preset {
-    std::string name;
+    char const* nameEs;
+    char const* nameEn;
     Config config;
 };
 
 inline std::vector<Preset> const& presets() {
     static auto list = [] {
         std::vector<Preset> v;
-        auto add = [&](char const* name, float scale, float lift, float rotation,
+        auto add = [&](char const* nameEs, char const* nameEn, float scale, float lift, float rotation,
                        int easing, int loop, float stretch = 1.f, float slide = 0.f) {
             Config c;
             c.scale = scale;
@@ -200,32 +201,32 @@ inline std::vector<Preset> const& presets() {
             c.loop = loop;
             c.stretch = stretch;
             c.slide = slide;
-            v.push_back({name, c});
+            v.push_back({nameEs, nameEn, c});
         };
-        add("Suave", 1.08f, 0, 0, 1, 0);
-        add("Pop", 1.18f, 0, 0, 3, 0);
-        add("Resorte", 1.16f, 0, 0, 4, 0);
-        add("Elevar", 1.05f, 8, 0, 2, 0);
-        add("Flotar", 1.08f, 5, 0, 1, 2);
-        add("Latido", 1.10f, 0, 0, 1, 1);
-        add("Gelatina", 1.08f, 0, 0, 4, 4);
-        add("Balanceo", 1.08f, 0, 0, 1, 3);
-        add("Inclinar derecha", 1.1f, 0, 12, 3, 0);
-        add("Inclinar izquierda", 1.1f, 0, -12, 3, 0);
-        add("Comprimir", .9f, 0, 0, 2, 0);
-        add("Ancho", 1.05f, 0, 0, 3, 0, 1.2f);
-        add("Alto", 1.05f, 0, 0, 3, 0, .82f);
-        add("Salto", 1.12f, 14, 0, 4, 0);
-        add("Deslizar derecha", 1.05f, 0, 0, 2, 0, 1.f, 9);
-        add("Deslizar izquierda", 1.05f, 0, 0, 2, 0, 1.f, -9);
-        add("Giro", 1.08f, 0, 90, 2, 0);
-        add("Media vuelta", 1.05f, 0, 180, 3, 0);
-        add("Despegar", 1.14f, 12, -12, 3, 0);
-        add("Respirar", 1.02f, 0, 0, 1, 1);
-        add("Flan", 1.12f, 3, 0, 3, 4);
-        add("Campana", 1.04f, 2, 0, 4, 3);
-        add("Hundirse", .95f, -6, 0, 1, 0);
-        add("Quieto", 1.f, 0, 0, 1, 0);
+        add("Suave", "Soft", 1.08f, 0, 0, 1, 0);
+        add("Pop", "Pop", 1.18f, 0, 0, 3, 0);
+        add("Resorte", "Spring", 1.16f, 0, 0, 4, 0);
+        add("Elevar", "Lift", 1.05f, 8, 0, 2, 0);
+        add("Flotar", "Float", 1.08f, 5, 0, 1, 2);
+        add("Latido", "Pulse", 1.10f, 0, 0, 1, 1);
+        add("Gelatina", "Jelly", 1.08f, 0, 0, 4, 4);
+        add("Balanceo", "Sway", 1.08f, 0, 0, 1, 3);
+        add("Inclinar derecha", "Tilt Right", 1.1f, 0, 12, 3, 0);
+        add("Inclinar izquierda", "Tilt Left", 1.1f, 0, -12, 3, 0);
+        add("Comprimir", "Squish", .9f, 0, 0, 2, 0);
+        add("Ancho", "Wide", 1.05f, 0, 0, 3, 0, 1.2f);
+        add("Alto", "Tall", 1.05f, 0, 0, 3, 0, .82f);
+        add("Salto", "Jump", 1.12f, 14, 0, 4, 0);
+        add("Deslizar derecha", "Slide Right", 1.05f, 0, 0, 2, 0, 1.f, 9);
+        add("Deslizar izquierda", "Slide Left", 1.05f, 0, 0, 2, 0, 1.f, -9);
+        add("Giro", "Spin", 1.08f, 0, 90, 2, 0);
+        add("Media vuelta", "Half Turn", 1.05f, 0, 180, 3, 0);
+        add("Despegar", "Takeoff", 1.14f, 12, -12, 3, 0);
+        add("Respirar", "Breathe", 1.02f, 0, 0, 1, 1);
+        add("Flan", "Wobble", 1.12f, 3, 0, 3, 4);
+        add("Campana", "Bell", 1.04f, 2, 0, 4, 3);
+        add("Hundirse", "Sink", .95f, -6, 0, 1, 0);
+        add("Quieto", "Still", 1.f, 0, 0, 1, 0);
         return v;
     }();
     return list;

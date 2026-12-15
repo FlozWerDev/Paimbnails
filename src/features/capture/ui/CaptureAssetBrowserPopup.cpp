@@ -163,9 +163,14 @@ bool CaptureAssetBrowserPopup::init() {
     if (!PaimonPopup::init(C::POPUP_WIDTH, C::POPUP_HEIGHT)) return false;
     this->setTitle(loc("assets.title").c_str());
     this->addInfoButton(loc("assets.title"),
-        "Oculta o muestra objetos del nivel por tipo. Usa el buscador para filtrar "
-        "por <cy>ID</c> o categoria.\n<cg>Solo</c> deja visible solo ese tipo; "
-        "<cg>Restaurar</c> devuelve todo a su estado original.");
+        paimon::loc::tx(
+            "Oculta o muestra objetos del nivel por tipo. Usa el buscador para filtrar "
+            "por <cy>ID</c> o categoria.\n<cg>Solo</c> deja visible solo ese tipo; "
+            "<cg>Restaurar</c> devuelve todo a su estado original.",
+            "Hide or show level objects by type. Use the search bar to filter "
+            "by <cy>ID</c> or category.\n<cg>Solo</c> shows only that type; "
+            "<cg>Restore</c> resets everything to its original state."
+        ));
 
     auto content = m_mainLayer->getContentSize();
 

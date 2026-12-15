@@ -280,6 +280,7 @@ std::filesystem::path ChatImageService::cacheDir() const {
 }
 
 std::filesystem::path ChatImageService::diskPathForId(std::string const& imageId) const {
+    if (!detail::isLowerHex(imageId, 24)) return {};
     return cacheDir() / (imageId + ".bin");
 }
 
@@ -485,6 +486,13 @@ void ChatImageService::uploadPrepared(PreparedUpload const& prepared, int thread
                             res.ref.height = static_cast<int>(obj["height"].asInt().unwrapOr(expectedH));
                             res.ref.key = key22;
                             res.ref.sig = obj["sig"].asString().unwrapOr("");
+                            if (!detail::isLowerHex(res.ref.id, 24) ||
+                                (res.ref.ext != "jpg" && res.ref.ext != "png" &&
+                                 res.ref.ext != "webp" && res.ref.ext != "gif")) {
+                                res.error = "Invalid server token response";
+                                cb(std::move(res));
+                                return;
+                            }
                             res.token = formatChatImageToken(res.ref);
                             res.ok = !res.token.empty();
                             if (res.ok) {

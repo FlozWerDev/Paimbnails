@@ -7,5 +7,7 @@ namespace paimon::glreload {
 
 void onBeforeGameReload();
 void onContextLost();
+bool isCleaningLostContext();
+bool lastContextReloadKeptContext();
 
 } // namespace paimon::glreload

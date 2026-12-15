@@ -31,6 +31,8 @@ namespace paimon::news {
 
 namespace {
 
+using paimon::loc::tx;
+
 // Same metrics/colors GD uses for its brown list layers (Level Browser, Leaderboards).
 constexpr float kListW = 356.f;
 constexpr float kListH = 172.f;
@@ -111,11 +113,16 @@ TopNewsForumsLayer::~TopNewsForumsLayer() {
 }
 
 void TopNewsForumsLayer::onExit() {
+    paimon::ui::unfocusGeodeTextInputsRecursive(this);
+    CCLayer::onExit();
+}
+
+void TopNewsForumsLayer::cleanup() {
     m_isExiting = true;
     if (m_alive) *m_alive = false;
     paimon::ui::detachGeodeTextInputsRecursive(this);
     m_searchInput = nullptr;
-    CCLayer::onExit();
+    CCLayer::cleanup();
 }
 
 void TopNewsForumsLayer::onEnterTransitionDidFinish() {
@@ -394,11 +401,11 @@ void TopNewsForumsLayer::refreshAuthBanner() {
 
     bool showVerify = false;
     if (eligible) {
-        m_authLabel->setString(fmt::format("Verificado: {}", acc.username).c_str());
+        m_authLabel->setString(fmt::format(fmt::runtime(tx("Verificado: {}", "Verified: {}")), acc.username).c_str());
     } else if (!acc.loggedIn()) {
-        m_authLabel->setString("Inicia sesion en GD para votar");
+        m_authLabel->setString(tx("Inicia sesion en GD para votar", "Log in to GD to vote"));
     } else {
-        m_authLabel->setString("Cuenta sin verificar (solo lectura)");
+        m_authLabel->setString(tx("Cuenta sin verificar (solo lectura)", "Unverified account (read-only)"));
         showVerify = true;
     }
 
@@ -425,14 +432,14 @@ void TopNewsForumsLayer::refreshSummaryStats() {
     if (!m_countLabel) return;
     if (m_showingAdminHidden) {
         m_countLabel->setString(
-            fmt::format("{} Ocultos (Admin)", m_hiddenProviders.size()).c_str()
+            fmt::format(fmt::runtime(tx("{} Ocultos (Admin)", "{} Hidden (Admin)")), m_hiddenProviders.size()).c_str()
         );
         return;
     }
     int totalVotes = 0;
     for (auto const& p : m_providers) totalVotes += std::max(0, p.favoritesCount);
     m_countLabel->setString(
-        fmt::format("{} Foros - {} Favs", m_providers.size(), totalVotes).c_str());
+        fmt::format(fmt::runtime(tx("{} Foros - {} Favs", "{} Forums - {} Favs")), m_providers.size(), totalVotes).c_str());
 }
 
 void TopNewsForumsLayer::loadTop(bool force) {
@@ -453,7 +460,10 @@ void TopNewsForumsLayer::loadTop(bool force) {
         refreshAuthBanner();
         rebuildList();
         if (!ok) {
-            PaimonNotify::show("No se pudo actualizar el top (mostrando cache)", NotificationIcon::Warning);
+            PaimonNotify::show(
+                tx("No se pudo actualizar el top (mostrando cache)", "Could not refresh top list (showing cache)"),
+                NotificationIcon::Warning
+            );
         }
     });
 }
@@ -627,7 +637,7 @@ CCNode* TopNewsForumsLayer::createForumRow(NewsProvider const& provider, float w
         // Hidden private forums do not have public Fav votes; show member count instead.
         float const infoRight = width - 18.f - openW;
         auto* memLbl = CCLabelBMFont::create(
-            fmt::format("{} miem.", provider.memberCount).c_str(), "goldFont.fnt"
+            fmt::format(fmt::runtime(tx("{} miem.", "{} mem.")), provider.memberCount).c_str(), "goldFont.fnt"
         );
         memLbl->setAnchorPoint({1.f, 0.5f});
         memLbl->limitLabelWidth(64.f, 0.40f, 0.18f);
@@ -739,7 +749,10 @@ void TopNewsForumsLayer::rebuildList() {
 void TopNewsForumsLayer::onToggleFavorite(std::string const& channelId) {
     auto const acc = AccountVerifier::get().verify();
     if (!acc.loggedIn()) {
-        PaimonNotify::show("Inicia sesion en Geometry Dash para poder votar.", NotificationIcon::Warning);
+        PaimonNotify::show(
+            tx("Inicia sesion en Geometry Dash para poder votar.", "Sign in to Geometry Dash to vote."),
+            NotificationIcon::Warning
+        );
         refreshAuthBanner();
         return;
     }
@@ -748,7 +761,10 @@ void TopNewsForumsLayer::onToggleFavorite(std::string const& channelId) {
     if (!paimon::modauth::hasVerifiedVoteEligibility(&reason)) {
         auto const token = HttpClient::get().getSessionToken();
         if (token.empty() || !paimon::auth::UnifiedAuthFlow::validSessionToken(token, acc.accountID)) {
-            PaimonNotify::show("Verifica tu cuenta en Paimbnails para poder votar.", NotificationIcon::Warning);
+            PaimonNotify::show(
+                tx("Verifica tu cuenta en Paimbnails para poder votar.", "Verify your Paimbnails account to vote."),
+                NotificationIcon::Warning
+            );
             paimon::modauth::showPanel();
             return;
         }
@@ -767,8 +783,12 @@ void TopNewsForumsLayer::onToggleFavorite(std::string const& channelId) {
             m_pendingVotes.erase(channelId);
 
             if (!ok) {
-                PaimonNotify::show(err.empty() ? "No se pudo registrar tu voto." : err, NotificationIcon::Warning);
-                if (err.find("Verifica") != std::string::npos || err.find("sesion") != std::string::npos) {
+                PaimonNotify::show(
+                    err.empty() ? tx("No se pudo registrar tu voto.", "Could not record your vote.") : err,
+                    NotificationIcon::Warning
+                );
+                if (err.find("Verifica") != std::string::npos || err.find("sesion") != std::string::npos
+                    || err.find("Verify") != std::string::npos || err.find("session") != std::string::npos) {
                     paimon::modauth::showPanel();
                 }
                 refreshAuthBanner();
@@ -780,8 +800,8 @@ void TopNewsForumsLayer::onToggleFavorite(std::string const& channelId) {
             refreshAuthBanner();
             rebuildList();
             PaimonNotify::show(
-                fav ? fmt::format("Fav añadido (+1 · total {})", count)
-                    : fmt::format("Fav quitado (total {})", count),
+                fav ? fmt::format(fmt::runtime(tx("Fav añadido (+1 · total {})", "Fav added (+1 · total {})")), count)
+                    : fmt::format(fmt::runtime(tx("Fav quitado (total {})", "Fav removed (total {})")), count),
                 NotificationIcon::Success
             );
         }
@@ -792,7 +812,10 @@ void TopNewsForumsLayer::onOpenForum(NewsProvider const& provider) {
     std::string const channelId = provider.channelId;
     if (provider.adminAudit) {
         if (!paimon::modauth::isVerified(true)) {
-            PaimonNotify::show("Solo administradores pueden abrir foros ocultos.", NotificationIcon::Warning);
+            PaimonNotify::show(
+                tx("Solo administradores pueden abrir foros ocultos.", "Only administrators can open hidden forums."),
+                NotificationIcon::Warning
+            );
             return;
         }
         // Admin audit view stays volatile in memory; never persist hidden IDs to disk.
@@ -824,7 +847,10 @@ void TopNewsForumsLayer::onOpenForum(NewsProvider const& provider) {
             menu->onNews(nullptr);
             return;
         }
-        PaimonNotify::show("Foro activado. Abre Noticias desde el menu principal.", NotificationIcon::Info);
+        PaimonNotify::show(
+            tx("Foro activado. Abre Noticias desde el menu principal.", "Forum enabled. Open News from the main menu."),
+            NotificationIcon::Info
+        );
     });
 }
 

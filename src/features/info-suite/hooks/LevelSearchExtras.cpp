@@ -68,23 +68,36 @@ class $modify(PaimonInfoSuiteSearchLayer, LevelSearchLayer) {
     void onAdvancedSearch(CCObject*) {
         if (auto popup = paimon::info::AdvancedSearchPopup::create()) popup->show();
     }
+
+    void onSearch(CCObject* sender) {
+        paimon::info::clearRefine();
+        LevelSearchLayer::onSearch(sender);
+    }
 };
 
 class $modify(PaimonInfoSuiteRefine, LevelBrowserLayer) {
     static void onModify(auto& self) {
-        (void)self.setHookPriorityPost("LevelBrowserLayer::updateResultArray",
-                                       geode::Priority::Late);
+        // Avoid hooking LevelBrowserLayer::updateResultArray: on ARM64 Android it is
+        // an 8-byte stub right before LevelBrowserLayer::keyBackClicked, so a 16-byte
+        // TulipHook trampoline overwrites keyBackClicked and triggers SIGILL.
+        (void)self.setHookPriorityPre("LevelBrowserLayer::setupLevelBrowser",
+                                      geode::Priority::Early);
     }
 
-    CCArray* updateResultArray(CCArray* results) {
-        auto* base = LevelBrowserLayer::updateResultArray(results);
-        if (!advancedEnabled() || !base || !m_searchObject) return base;
+    void setupLevelBrowser(CCArray* items) {
+        if (!advancedEnabled() || !items || !m_searchObject) {
+            LevelBrowserLayer::setupLevelBrowser(items);
+            return;
+        }
 
         auto const* refine = paimon::info::refineFor(paimon::info::searchKey(m_searchObject));
-        if (!refine) return base;
+        if (!refine) {
+            LevelBrowserLayer::setupLevelBrowser(items);
+            return;
+        }
 
         auto* filtered = CCArray::create();
-        for (auto* item : CCArrayExt<CCObject*>(base)) {
+        for (auto* item : CCArrayExt<CCObject*>(items)) {
             auto* level = typeinfo_cast<GJGameLevel*>(item);
             // anything that is not a level (lists, users) passes through: the
             // refine filters only describe levels.
@@ -92,6 +105,6 @@ class $modify(PaimonInfoSuiteRefine, LevelBrowserLayer) {
                 filtered->addObject(item);
             }
         }
-        return filtered;
+        LevelBrowserLayer::setupLevelBrowser(filtered);
     }
 };

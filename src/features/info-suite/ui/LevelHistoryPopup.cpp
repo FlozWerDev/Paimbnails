@@ -6,6 +6,7 @@
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
@@ -20,6 +21,8 @@ using namespace geode::prelude;
 using namespace paimon::info::blocks;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -238,13 +241,16 @@ bool LevelHistoryPopup::init(GJGameLevel* level) {
 
     paimon::markDynamicPopup(this);
     m_level = level;
-    setTitle("Historial del nivel", "goldFont.fnt", 0.65f, 18.f);
-    this->addInfoButton("Historial del nivel",
-        "Linea de tiempo de este nivel: cuando se <cy>subio</c>, <cg>rateo</c>, "
-        "destaco o cambio de version. Toca un registro para ver su detalle. "
-        "Usa los botones de abajo para <cy>ordenar</c> o mostrar <cy>solo hitos</c>.");
+    setTitle(tx("Historial del nivel", "Level History"), "goldFont.fnt", 0.65f, 18.f);
+    this->addInfoButton(tx("Historial del nivel", "Level History"),
+        tx("Linea de tiempo de este nivel: cuando se <cy>subio</c>, <cg>rateo</c>, "
+           "destaco o cambio de version. Toca un registro para ver su detalle. "
+           "Usa los botones de abajo para <cy>ordenar</c> o mostrar <cy>solo hitos</c>.",
+           "Timeline of this level: when it was <cy>uploaded</c>, <cg>rated</c>, "
+           "featured, or updated. Tap a record to view its details. "
+           "Use the buttons below to <cy>sort</c> or show <cy>milestones only</c>."));
 
-    m_statusLabel = CCLabelBMFont::create("Cargando historial...", "chatFont.fnt");
+    m_statusLabel = CCLabelBMFont::create(tx("Cargando historial...", "Loading history..."), "chatFont.fnt");
     m_statusLabel->setScale(0.42f);
     m_statusLabel->setColor(kDim);
     m_statusLabel->setPosition({kPopupW / 2.f, kListY + kListH + 11.f});
@@ -281,9 +287,9 @@ bool LevelHistoryPopup::init(GJGameLevel* level) {
         return sprite;
     };
 
-    m_orderSprite = addTool("Viejos primero",
+    m_orderSprite = addTool(tx("Viejos primero", "Oldest first"),
                             menu_selector(LevelHistoryPopup::onOrder), kPopupW / 2.f - 66.f);
-    m_filterSprite = addTool("Todos",
+    m_filterSprite = addTool(tx("Todos", "All"),
                              menu_selector(LevelHistoryPopup::onFilter), kPopupW / 2.f + 66.f);
     refreshToolButtons();
 
@@ -314,20 +320,21 @@ void LevelHistoryPopup::applyHistory(matjson::Value root) {
     if (!m_statusLabel) return;
 
     if (!root.isObject()) {
-        m_statusLabel->setString("No se pudo cargar el historial.");
+        m_statusLabel->setString(tx("No se pudo cargar el historial.", "Could not load history."));
         m_statusLabel->setColor({255, 160, 160});
         return;
     }
 
     m_history = parseLevelHistory(root);
     if (m_history.entries.empty()) {
-        m_statusLabel->setString("Este nivel no tiene registros.");
+        m_statusLabel->setString(tx("Este nivel no tiene registros.", "This level has no records."));
         m_statusLabel->setColor(kDim);
         return;
     }
 
     m_loaded = true;
-    m_statusLabel->setString(fmt::format("{} registros  -  del {} al {}",
+    m_statusLabel->setString(fmt::format(
+        fmt::runtime(tx("{} registros  -  del {} al {}", "{} records  -  from {} to {}")),
         m_history.entries.size(), m_history.entries.front().date,
         m_history.entries.back().date).c_str());
     m_statusLabel->setColor({185, 220, 185});
@@ -347,8 +354,8 @@ void LevelHistoryPopup::refreshToolButtons() {
         }
     };
 
-    apply(m_orderSprite, m_newestFirst ? "Nuevos primero" : "Viejos primero");
-    apply(m_filterSprite, m_onlyMilestones ? "Solo hitos" : "Todos");
+    apply(m_orderSprite, m_newestFirst ? tx("Nuevos primero", "Newest first") : tx("Viejos primero", "Oldest first"));
+    apply(m_filterSprite, m_onlyMilestones ? tx("Solo hitos", "Milestones only") : tx("Todos", "All"));
 }
 
 void LevelHistoryPopup::rebuildList() {
@@ -366,7 +373,7 @@ void LevelHistoryPopup::rebuildList() {
     std::vector<CCNode*> stack;
     if (auto* node = makeStateBlock(kCardW)) stack.push_back(node);
     if (auto* node = makeMilestoneBlock(kCardW)) stack.push_back(node);
-    stack.push_back(makeSectionLabel(kCardW, fmt::format("REGISTROS ({})", shown.size())));
+    stack.push_back(makeSectionLabel(kCardW, fmt::format(fmt::runtime(tx("REGISTROS ({})", "RECORDS ({})")), shown.size())));
 
     for (int index : shown) {
         if (auto* node = makeEntryCell(m_history.entries[index], index, kCardW)) {
@@ -412,15 +419,15 @@ CCNode* LevelHistoryPopup::makeStateBlock(float width) {
 
     auto name = history.levelName;
     if (name.empty()) name = std::string(m_level->m_levelName);
-    if (name.empty()) name = "Nivel sin nombre";
+    if (name.empty()) name = tx("Nivel sin nombre", "Unnamed level");
     addText(block, name.c_str(), "bigFont.fnt", 0.5f, kValue,
             {textX, kStateH - 15.f}, {0.f, 0.5f}, textW * 0.68f);
 
     addText(block, fmt::format("#{}", m_level->m_levelID.value()).c_str(), "chatFont.fnt",
             0.36f, kLabel, {rightX, kStateH - 15.f}, {1.f, 0.5f}, textW * 0.3f);
 
-    auto author = history.username.empty() ? std::string("Usuario desconocido") : history.username;
-    addText(block, fmt::format("por {}", author).c_str(), "chatFont.fnt", 0.4f, kSoft,
+    auto author = history.username.empty() ? std::string(tx("Usuario desconocido", "Unknown user")) : history.username;
+    addText(block, fmt::format(fmt::runtime(tx("por {}", "by {}")), author).c_str(), "chatFont.fnt", 0.4f, kSoft,
             {textX, kStateH - 34.f}, {0.f, 0.5f}, textW * 0.44f);
 
     if (!history.song.empty()) {
@@ -436,8 +443,8 @@ CCNode* LevelHistoryPopup::makeStateBlock(float width) {
     if (history.deleted) {
         chips.push_back(makeChip({"GJ_deleteIcon_001.png", "GJ_deleteBtn_001.png"},
                                  history.deletedDate.empty()
-                                     ? std::string("Borrado")
-                                     : fmt::format("Borrado {}", history.deletedDate),
+                                     ? std::string(tx("Borrado", "Deleted"))
+                                     : fmt::format(fmt::runtime(tx("Borrado {}", "Deleted {}")), history.deletedDate),
                                  {245, 120, 120}, 0.5f, 0.34f));
     }
     if (history.dailyID > 0) {
@@ -479,7 +486,7 @@ CCNode* LevelHistoryPopup::makeMilestoneBlock(float width) {
     auto* uploadIcon = firstFrame({"GJ_timeIcon_001.png"});
     if (uploadIcon) uploadIcon->setScale(0.5f);
     addTile(block, 0, tileW, kMilesH, uploadIcon,
-            m_uploadDate.empty() ? "PRIMER DATO" : "SUBIDO",
+            m_uploadDate.empty() ? tx("PRIMER DATO", "FIRST SEEN") : tx("SUBIDO", "UPLOADED"),
             m_uploadDate.empty() ? first.date : m_uploadDate, kValue, "goldFont.fnt");
 
     auto* rateIcon = GJDifficultySprite::create(
@@ -487,7 +494,7 @@ CCNode* LevelHistoryPopup::makeMilestoneBlock(float width) {
         GJDifficultyName::Short);
     if (rateIcon) rateIcon->setScale(0.42f);
 
-    std::string rateValue = "Sin rate";
+    std::string rateValue = tx("Sin rate", "Unrated");
     ccColor3B rateColor = kDim;
     char const* rateFont = "chatFont.fnt";
     if (history.rateIndex >= 0) {
@@ -495,7 +502,7 @@ CCNode* LevelHistoryPopup::makeMilestoneBlock(float width) {
         rateColor = kValue;
         rateFont = "goldFont.fnt";
     } else if (history.stars > 0) {
-        rateValue = fmt::format("antes de {}", first.date);
+        rateValue = fmt::format(fmt::runtime(tx("antes de {}", "before {}")), first.date);
         rateColor = kSoft;
     }
     auto rateCaption = history.stars > 0 ? fmt::format("RATE {}", history.stars)
@@ -513,7 +520,7 @@ CCNode* LevelHistoryPopup::makeMilestoneBlock(float width) {
         featureColor = kValue;
         featureFont = "goldFont.fnt";
     } else if (history.feature != GJFeatureState::None) {
-        featureValue = fmt::format("antes de {}", first.date);
+        featureValue = fmt::format(fmt::runtime(tx("antes de {}", "before {}")), first.date);
         featureColor = kSoft;
     }
     addTile(block, 2, tileW, kMilesH, featureIcon, featureCaption(history.feature),
@@ -522,7 +529,7 @@ CCNode* LevelHistoryPopup::makeMilestoneBlock(float width) {
     auto* versionIcon = firstFrame({"GJ_hammerIcon_001.png", "GJ_sBlocksIcon_001.png"});
     if (versionIcon) versionIcon->setScale(0.5f);
 
-    std::string versionValue = "Sin cambios";
+    std::string versionValue = tx("Sin cambios", "No changes");
     ccColor3B versionColor = kDim;
     char const* versionFont = "chatFont.fnt";
     if (history.versionIndex >= 0) {
@@ -579,12 +586,12 @@ CCNode* LevelHistoryPopup::makeEntryCell(HistoryEntry const& entry, int index, f
     float const textW = width - textX - 114.f;
 
     auto name = entry.levelName.empty() ? m_history.levelName : entry.levelName;
-    if (name.empty()) name = "Nivel sin nombre";
+    if (name.empty()) name = tx("Nivel sin nombre", "Unnamed level");
     addText(button, name.c_str(), "bigFont.fnt", 0.42f, kValue,
             {textX, kCellH - 14.f}, {0.f, 0.5f}, textW);
 
     auto author = entry.username.empty() ? m_history.username : entry.username;
-    auto line = author.empty() ? std::string("Usuario desconocido") : fmt::format("por {}", author);
+    auto line = author.empty() ? std::string(tx("Usuario desconocido", "Unknown user")) : fmt::format(fmt::runtime(tx("por {}", "by {}")), author);
     if (entry.version > 0) line += fmt::format("  -  v{}", entry.version);
     addText(button, line.c_str(), "chatFont.fnt", 0.36f, kSoft,
             {textX, kCellH - 32.f}, {0.f, 0.5f}, 150.f);

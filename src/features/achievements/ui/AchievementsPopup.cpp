@@ -1,5 +1,7 @@
 #include "AchievementsPopup.hpp"
+#include "AchievementArtwork.hpp"
 
+#include "../services/AchievementCrypto.hpp"
 #include "../services/AchievementService.hpp"
 #include "../../community-base/services/CommunityClient.hpp"
 #include "../../../core/ModAuthFlow.hpp"
@@ -11,7 +13,9 @@
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/FLAlertLayer.hpp>
+#include <Geode/binding/ProfilePage.hpp>
 #include <Geode/ui/ListView.hpp>
+#include <Geode/utils/web.hpp>
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -116,7 +120,7 @@ void setNativeButtonEnabled(CCMenuItemSpriteExtra* item, bool enabled, ui::Btn s
     updateButtonInPlace(item, nullptr, enabled ? skin : ui::Btn::Gray);
     if (auto* sprite = typeinfo_cast<ButtonSprite*>(item->getNormalImage())) {
         if (sprite->m_label) {
-            sprite->m_label->setColor(enabled ? ccColor3B{255, 255, 255} : ccColor3B{170, 170, 170});
+            sprite->m_label->setColor(enabled ? ccColor3B{255, 255, 255} : ui::palette::dim);
         }
     }
 }
@@ -134,62 +138,28 @@ std::string formatUtcDate(int64_t ms) {
 }
 
 std::string formatWindowTag(AchievementWindowInfo const& w) {
-    if (w.kind == "annual_utc" && w.startMonth == 12 && w.startDay == 10 && w.endMonth == 12 && w.endDay == 25) {
-        return isSpanish() ? "10-25 DIC" : "DEC 10-25";
-    }
     if (w.kind == "annual_utc") {
+        if (w.startMonth == 12 && w.startDay == 10 && w.endMonth == 12 && w.endDay == 25) {
+            return isSpanish() ? "10-25 DIC" : "DEC 10-25";
+        }
+        if (w.startMonth == 10 && w.startDay == 25 && w.endMonth == 11 && w.endDay == 2) {
+            return "HALLOWEEN";
+        }
+        if (w.startMonth == 12 && w.startDay == 31 && w.endMonth == 1 && w.endDay == 2) {
+            return isSpanish() ? "ANO NUEVO" : "NEW YEAR";
+        }
+        if (w.startMonth == 10 && w.startDay == 12 && w.endMonth == 10 && w.endDay == 18) {
+            return isSpanish() ? "ANIVERSARIO" : "ANNIVERSARY";
+        }
+        if (w.startMonth == 4 && w.startDay == 1 && w.endMonth == 4 && w.endDay == 1) {
+            return isSpanish() ? "1 ABR" : "APR 1";
+        }
         return fmt::format("{:02d}/{:02d}-{:02d}/{:02d}", w.startDay, w.startMonth, w.endDay, w.endMonth);
     }
     if (w.kind == "fixed_utc") {
         return isSpanish() ? "EVENTO" : "LIMITED";
     }
     return isSpanish() ? "SIEMPRE" : "ANYTIME";
-}
-
-CCNode* makeAchievementBadgeIcon(AchievementEntry const& entry, float size) {
-    auto* container = CCNode::create();
-    container->setContentSize({size, size});
-    container->setAnchorPoint({0.5f, 0.5f});
-
-    ccColor3B const bgCol = entry.unlocked ? ccColor3B{26, 62, 92} : ccColor3B{42, 42, 50};
-    if (auto* inset = ui::makeInset({size, size}, entry.unlocked ? 140 : 110, bgCol)) {
-        container->addChild(inset, 0);
-    }
-
-    CCSprite* glyph = nullptr;
-    if (entry.id == "snow_snow") {
-        glyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_snowball_001.png");
-    }
-    if (!glyph) {
-        glyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_achBtn_001.png");
-    }
-    if (!glyph) {
-        glyph = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
-    }
-    if (glyph) {
-        float const maxDim = std::max(1.f, std::max(glyph->getContentWidth(), glyph->getContentHeight()));
-        glyph->setScale((size * 0.66f) / maxDim);
-        glyph->setPosition({size * 0.5f, size * 0.5f});
-        if (!entry.unlocked) {
-            glyph->setColor({135, 145, 160});
-            glyph->setOpacity(175);
-        }
-        container->addChild(glyph, 1);
-    }
-
-    if (!entry.unlocked) {
-        if (auto* lock = paimon::SpriteHelper::safeCreateWithFrameName("GJ_lock_001.png")) {
-            lock->setScale(0.45f);
-            lock->setPosition({size - 6.f, 7.f});
-            container->addChild(lock, 2);
-        }
-    } else if (auto* check = paimon::SpriteHelper::safeCreateWithFrameName("GJ_completesIcon_001.png")) {
-        check->setScale(0.48f);
-        check->setPosition({size - 6.f, 7.f});
-        container->addChild(check, 2);
-    }
-
-    return container;
 }
 
 } // namespace
@@ -249,10 +219,8 @@ bool AchievementsPopup::init(int accountID, std::string const& username, bool is
     m_summary->addChild(ui::makeInset({kListW, kSummaryH}, 80), -1);
     m_mainLayer->addChild(m_summary, 2);
 
-    CCSprite* trophyIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_achBtn_001.png");
-    if (!trophyIcon) trophyIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_starsIcon_001.png");
-    if (trophyIcon) {
-        trophyIcon->setScale(19.f / std::max(1.f, trophyIcon->getContentHeight()));
+    if (CCSprite* trophyIcon = createAchievementTrophySprite()) {
+        trophyIcon->setScale(22.f / std::max(1.f, trophyIcon->getContentHeight()));
         trophyIcon->setPosition({19.f, kSummaryH * 0.5f});
         m_summary->addChild(trophyIcon, 2);
     }
@@ -498,7 +466,7 @@ void AchievementsPopup::load(bool forceRefresh) {
 
     AchievementService::get().fetchUserAchievements(
         m_accountID,
-        [selfRef](bool ok, UserAchievementsData const& data, std::string const& error) {
+        [selfRef, forceRefresh](bool ok, UserAchievementsData const& data, std::string const& error) {
             if (paimon::isRuntimeShuttingDown()) return;
             auto self = selfRef.lock();
             if (!self) return;
@@ -515,6 +483,34 @@ void AchievementsPopup::load(bool forceRefresh) {
             self->setStatus(tx("Sincronizado con el servidor", "Synced with server"), false, {140, 245, 160});
             self->renderSummary();
             self->renderList();
+
+            if (self->m_isOwnProfile && !self->m_catalogOnlyMode) {
+                AchievementService::get().checkSeasonalVisits();
+                AchievementService::get().syncServerAchievements(
+                    forceRefresh,
+                    [selfRef](bool ok, int newlyUnlockedCount, std::string const&) {
+                        if (!ok || newlyUnlockedCount <= 0 || paimon::isRuntimeShuttingDown()) return;
+                        Loader::get()->queueInMainThread([selfRef]() {
+                            if (auto s = selfRef.lock()) s->load(true);
+                        });
+                    }
+                );
+                if (AchievementService::get().isFollowingCreatorLocally()) {
+                    for (auto const& item : data.achievements) {
+                        if (item.id == "follow_flozwer" && !item.unlocked) {
+                            AchievementService::get().checkExistingCreatorFollow(
+                                [selfRef](bool unlocked, bool, std::string const&) {
+                                    if (!unlocked || paimon::isRuntimeShuttingDown()) return;
+                                    Loader::get()->queueInMainThread([selfRef]() {
+                                        if (auto s = selfRef.lock()) s->load(true);
+                                    });
+                                }
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
         },
         forceRefresh
     );
@@ -624,46 +620,62 @@ void AchievementsPopup::renderList() {
         auto* div = CCLayerColor::create(kRowLine, kListW, 1.f);
         row->addChild(div, 1);
 
-        if (auto* badge = makeAchievementBadgeIcon(entry, 34.f)) {
+        if (auto* badge = makeAchievementBadgeNode(
+                entry.icon.empty() ? entry.id : entry.icon,
+                entry.rarity,
+                entry.category,
+                entry.unlocked,
+                entry.secret && !entry.unlocked,
+                36.f,
+                true)) {
             badge->setPosition({26.f, kRowH * 0.5f});
             row->addChild(badge, 2);
         }
 
-        // Right status column
+        // Right status column or direct action button
+        bool const showRowAction = m_isOwnProfile && !entry.unlocked &&
+            (entry.id == "join_discord" || entry.id == "follow_flozwer" ||
+             entry.id == "visit_github" || entry.id == "visit_website");
         float rightTextLeftX = kListW - 12.f;
-        std::string const rightTop = entry.unlocked
-            ? fmt::format("+{} pts", entry.points)
-            : formatWindowTag(entry.window);
-        ccColor3B const rightTopCol = entry.unlocked
-            ? kGoldColor
-            : (entry.window.isOpen ? ccColor3B{130, 255, 145} : ccColor3B{255, 185, 95});
-        auto* rightTopLbl = CCLabelBMFont::create(rightTop.c_str(), "bigFont.fnt");
-        if (rightTopLbl) {
-            rightTopLbl->setColor(rightTopCol);
-            rightTopLbl->setScale(0.32f);
-            rightTopLbl->setAnchorPoint({1.f, 0.5f});
-            rightTopLbl->setPosition({kListW - 12.f, kRowH - 16.f});
-            row->addChild(rightTopLbl, 2);
-            rightTextLeftX = std::min(rightTextLeftX, kListW - 12.f - rightTopLbl->getScaledContentSize().width);
-        }
+        if (showRowAction) {
+            constexpr float kActionBtnW = 68.f;
+            rightTextLeftX = kListW - 12.f - kActionBtnW;
+        } else {
+            std::string const rightTop = entry.unlocked
+                ? fmt::format("+{} pts", entry.points)
+                : formatWindowTag(entry.window);
+            ccColor3B const rightTopCol = entry.unlocked
+                ? kGoldColor
+                : (entry.window.isOpen ? ccColor3B{130, 255, 145} : ccColor3B{255, 185, 95});
+            auto* rightTopLbl = CCLabelBMFont::create(rightTop.c_str(), "bigFont.fnt");
+            if (rightTopLbl) {
+                rightTopLbl->setColor(rightTopCol);
+                rightTopLbl->setScale(0.32f);
+                rightTopLbl->setAnchorPoint({1.f, 0.5f});
+                rightTopLbl->setPosition({kListW - 12.f, kRowH - 16.f});
+                row->addChild(rightTopLbl, 2);
+                rightTextLeftX = std::min(rightTextLeftX, kListW - 12.f - rightTopLbl->getScaledContentSize().width);
+            }
 
-        std::string const rightSub = entry.unlocked
-            ? (entry.unlockedAt > 0 ? formatUtcDate(entry.unlockedAt) : tx("Desbloqueado", "Unlocked"))
-            : (entry.window.isOpen ? tx("Activo ahora", "Active now") : tx("Fuera de fecha", "Closed"));
-        auto* rightSubLbl = CCLabelBMFont::create(rightSub.c_str(), "bigFont.fnt");
-        if (rightSubLbl) {
-            rightSubLbl->setColor(entry.unlocked ? kCPColor : ccColor3B{225, 225, 235});
-            rightSubLbl->setScale(0.24f);
-            rightSubLbl->setAnchorPoint({1.f, 0.5f});
-            rightSubLbl->setPosition({kListW - 12.f, 15.f});
-            row->addChild(rightSubLbl, 2);
-            rightTextLeftX = std::min(rightTextLeftX, kListW - 12.f - rightSubLbl->getScaledContentSize().width);
+            std::string const rightSub = entry.unlocked
+                ? (entry.unlockedAt > 0 ? formatUtcDate(entry.unlockedAt) : tx("Desbloqueado", "Unlocked"))
+                : (entry.window.isOpen ? tx("Activo ahora", "Active now") : tx("Fuera de fecha", "Closed"));
+            auto* rightSubLbl = CCLabelBMFont::create(rightSub.c_str(), "bigFont.fnt");
+            if (rightSubLbl) {
+                rightSubLbl->setColor(entry.unlocked ? kCPColor : ccColor3B{225, 225, 235});
+                rightSubLbl->setScale(0.24f);
+                rightSubLbl->setAnchorPoint({1.f, 0.5f});
+                rightSubLbl->setPosition({kListW - 12.f, 15.f});
+                row->addChild(rightSubLbl, 2);
+                rightTextLeftX = std::min(rightTextLeftX, kListW - 12.f - rightSubLbl->getScaledContentSize().width);
+            }
         }
 
         float const centerX = 52.f;
         float const centerMaxW = std::max(80.f, rightTextLeftX - centerX - 10.f);
+        bool const maskedSecret = entry.secret && !entry.unlocked;
 
-        std::string const& title = es ? entry.titleEs : entry.titleEn;
+        std::string const title = maskedSecret ? std::string("???") : (es ? entry.titleEs : entry.titleEn);
         auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
         if (titleLbl) {
             titleLbl->setColor(entry.unlocked ? ccColor3B{255, 255, 255} : ccColor3B{235, 235, 240});
@@ -673,7 +685,9 @@ void AchievementsPopup::renderList() {
             row->addChild(titleLbl, 2);
         }
 
-        std::string const& desc = es ? entry.descEs : entry.descEn;
+        std::string const desc = maskedSecret
+            ? std::string(tx("Logro secreto. Explora Paimbnails para descubrirlo.", "Secret achievement. Explore Paimbnails to discover it."))
+            : (es ? entry.descEs : entry.descEn);
         auto* descLbl = CCLabelBMFont::create(desc.c_str(), "chatFont.fnt");
         if (descLbl) {
             descLbl->setColor({235, 235, 240});
@@ -700,15 +714,59 @@ void AchievementsPopup::renderList() {
         }
 
         if (auto* menu = ViewportClippedMenu::create(m_scroll)) {
+            float const inspectW = showRowAction ? std::max(80.f, rightTextLeftX - 6.f) : kListW;
             auto* hitNode = CCNode::create();
-            hitNode->setContentSize({kListW, kRowH});
+            hitNode->setContentSize({inspectW, kRowH});
             auto* item = CCMenuItemExt::createSpriteExtra(hitNode, [selfRef, entry](CCMenuItemSpriteExtra*) {
                 if (auto self = selfRef.lock()) self->onInspectAchievement(entry);
             });
             if (item) {
                 item->m_scaleMultiplier = 1.0f;
-                item->setPosition({kListW * 0.5f, kRowH * 0.5f});
+                item->setPosition({inspectW * 0.5f, kRowH * 0.5f});
                 menu->addChild(item);
+            }
+            if (showRowAction) {
+                constexpr float kActionBtnW = 68.f;
+                char const* btnText = tx("Abrir", "Open");
+                ui::Btn btnSkin = ui::Btn::Cyan;
+                if (entry.id == "join_discord") {
+                    btnText = tx("Unirse", "Join");
+                    btnSkin = ui::Btn::Cyan;
+                } else if (entry.id == "follow_flozwer") {
+                    btnText = tx("Seguir", "Follow");
+                    btnSkin = ui::Btn::Green;
+                } else if (entry.id == "visit_github") {
+                    btnText = "GitHub";
+                    btnSkin = ui::Btn::Cyan;
+                } else if (entry.id == "visit_website") {
+                    btnText = "Web";
+                    btnSkin = ui::Btn::Cyan;
+                }
+                std::string const achId = entry.id;
+                auto* actionBtn = ui::makeButton(
+                    btnText,
+                    [selfRef, achId]() {
+                        auto self = selfRef.lock();
+                        if (!self) return;
+                        if (achId == "join_discord") {
+                            self->onActionJoinDiscord();
+                        } else if (achId == "follow_flozwer") {
+                            self->onActionFollowCreator();
+                        } else if (achId == "visit_github") {
+                            self->onActionVisitUrl("visit_github", std::string(kGithubRepoUrl));
+                        } else if (achId == "visit_website") {
+                            self->onActionVisitUrl("visit_website", std::string(kWebsiteUrl));
+                        }
+                    },
+                    btnSkin,
+                    kActionBtnW,
+                    0.56f,
+                    "goldFont.fnt"
+                );
+                if (actionBtn) {
+                    actionBtn->setPosition({kListW - 12.f - kActionBtnW * 0.5f, kRowH * 0.5f});
+                    menu->addChild(actionBtn);
+                }
             }
             row->addChild(menu, 4);
         }
@@ -733,11 +791,113 @@ void AchievementsPopup::onVerifyAccount() {
     paimon::modauth::showPanel();
 }
 
+void AchievementsPopup::onActionJoinDiscord() {
+    geode::utils::web::openLinkInBrowser(std::string(kDiscordInviteUrl));
+    WeakRef<AchievementsPopup> selfRef = this;
+    AchievementService::get().claimJoinDiscord(
+        "achievements_popup",
+        [selfRef](bool unlocked, bool, std::string const& error) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            Loader::get()->queueInMainThread([selfRef, unlocked, error]() {
+                auto self = selfRef.lock();
+                if (!self) return;
+                if (unlocked) {
+                    self->load(true);
+                } else if (!error.empty()) {
+                    self->setStatus(error.c_str(), false, {255, 195, 120});
+                }
+            });
+        }
+    );
+}
+
+void AchievementsPopup::onActionFollowCreator() {
+    if (AchievementService::get().isFollowingCreatorLocally()) {
+        WeakRef<AchievementsPopup> selfRef = this;
+        AchievementService::get().onCreatorFollowed(
+            "existing_follow",
+            kCreatorUserID,
+            [selfRef](bool unlocked, bool, std::string const& error) {
+                if (paimon::isRuntimeShuttingDown()) return;
+                Loader::get()->queueInMainThread([selfRef, unlocked, error]() {
+                    auto self = selfRef.lock();
+                    if (!self) return;
+                    if (unlocked) {
+                        self->load(true);
+                    } else if (!error.empty()) {
+                        self->setStatus(error.c_str(), false, {255, 195, 120});
+                    }
+                });
+            }
+        );
+        return;
+    }
+    if (auto* profile = ProfilePage::create(kCreatorAccountID, false)) {
+        profile->show();
+    }
+}
+
+void AchievementsPopup::onActionVisitUrl(std::string const& achievementId, std::string const& url) {
+    geode::utils::web::openLinkInBrowser(url);
+    WeakRef<AchievementsPopup> selfRef = this;
+    AchievementService::get().claimEventAchievement(
+        achievementId,
+        "open_url",
+        url,
+        true,
+        [selfRef](bool unlocked, bool, std::string const& error) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            Loader::get()->queueInMainThread([selfRef, unlocked, error]() {
+                auto self = selfRef.lock();
+                if (!self) return;
+                if (unlocked) {
+                    self->load(true);
+                } else if (!error.empty()) {
+                    self->setStatus(error.c_str(), false, {255, 195, 120});
+                }
+            });
+        }
+    );
+}
+
+void AchievementsPopup::onActionSyncServer() {
+    setStatus(tx("Comprobando logros...", "Checking achievements..."), true);
+    WeakRef<AchievementsPopup> selfRef = this;
+    AchievementService::get().syncServerAchievements(
+        true,
+        [selfRef](bool ok, int newlyUnlockedCount, std::string const& error) {
+            if (paimon::isRuntimeShuttingDown()) return;
+            Loader::get()->queueInMainThread([selfRef, ok, newlyUnlockedCount, error]() {
+                auto self = selfRef.lock();
+                if (!self) return;
+                if (!ok) {
+                    self->setStatus(
+                        error.empty() ? tx("Error al comprobar", "Check failed") : error.c_str(),
+                        false,
+                        {255, 130, 130}
+                    );
+                    return;
+                }
+                if (newlyUnlockedCount > 0) {
+                    self->load(true);
+                } else {
+                    self->setStatus(tx("Sin nuevos logros de servidor", "No new server achievements yet"), false, {210, 235, 255});
+                }
+            });
+        }
+    );
+}
+
 void AchievementsPopup::onInspectAchievement(AchievementEntry const& entry) {
     bool const es = isSpanish();
-    std::string const& title = es ? entry.titleEs : entry.titleEn;
-    std::string const& desc = es ? entry.descEs : entry.descEn;
-    std::string const& hint = es ? entry.hintEs : entry.hintEn;
+    bool const maskedSecret = entry.secret && !entry.unlocked;
+    std::string const title = maskedSecret ? std::string("???") : (es ? entry.titleEs : entry.titleEn);
+    std::string const desc = maskedSecret
+        ? std::string(tx("Logro secreto. Explora Paimbnails para descubrirlo.", "Secret achievement. Explore Paimbnails to discover it."))
+        : (es ? entry.descEs : entry.descEn);
+    std::string const hint = maskedSecret
+        ? std::string(tx("Pista oculta.", "Hidden hint."))
+        : (es ? entry.hintEs : entry.hintEn);
 
     std::string statusLine;
     if (entry.unlocked) {
@@ -752,6 +912,10 @@ void AchievementsPopup::onInspectAchievement(AchievementEntry const& entry) {
         statusLine = fmt::format("<cr>{}</c>", es ? "Fuera de fecha limite (UTC)" : "Outside seasonal window (UTC)");
     }
 
+    char const* hintLabel = (entry.window.kind == "always")
+        ? (es ? "Como conseguirlo" : "How to unlock")
+        : (es ? "Fecha limite" : "Window");
+
     std::string const body = fmt::format(
         "{}\n\n"
         "<cy>{}:</c> {}\n"
@@ -759,7 +923,7 @@ void AchievementsPopup::onInspectAchievement(AchievementEntry const& entry) {
         "<cp>{}:</c> {}\n"
         "{}",
         desc,
-        es ? "Fecha limite" : "Window",
+        hintLabel,
         hint,
         es ? "Valor" : "Reward",
         entry.points,
@@ -767,6 +931,55 @@ void AchievementsPopup::onInspectAchievement(AchievementEntry const& entry) {
         entry.globalUnlockCount,
         statusLine
     );
+
+    WeakRef<AchievementsPopup> selfRef = this;
+    if (m_isOwnProfile && !entry.unlocked) {
+        if (entry.id == "join_discord") {
+            geode::createQuickPopup(
+                title.c_str(), body, tx("Cerrar", "Close"), tx("Unirse al Discord", "Join Discord"),
+                [selfRef](auto*, bool btn2) {
+                    if (btn2) if (auto self = selfRef.lock()) self->onActionJoinDiscord();
+                }
+            );
+            return;
+        }
+        if (entry.id == "follow_flozwer") {
+            geode::createQuickPopup(
+                title.c_str(), body, tx("Cerrar", "Close"), tx("Abrir perfil", "Open Profile"),
+                [selfRef](auto*, bool btn2) {
+                    if (btn2) if (auto self = selfRef.lock()) self->onActionFollowCreator();
+                }
+            );
+            return;
+        }
+        if (entry.id == "visit_github") {
+            geode::createQuickPopup(
+                title.c_str(), body, tx("Cerrar", "Close"), tx("Abrir GitHub", "Open GitHub"),
+                [selfRef](auto*, bool btn2) {
+                    if (btn2) if (auto self = selfRef.lock()) self->onActionVisitUrl("visit_github", std::string(kGithubRepoUrl));
+                }
+            );
+            return;
+        }
+        if (entry.id == "visit_website") {
+            geode::createQuickPopup(
+                title.c_str(), body, tx("Cerrar", "Close"), tx("Abrir Web", "Open Site"),
+                [selfRef](auto*, bool btn2) {
+                    if (btn2) if (auto self = selfRef.lock()) self->onActionVisitUrl("visit_website", std::string(kWebsiteUrl));
+                }
+            );
+            return;
+        }
+        if (entry.verificationMode == "server_verified") {
+            geode::createQuickPopup(
+                title.c_str(), body, tx("Cerrar", "Close"), tx("Comprobar", "Check"),
+                [selfRef](auto*, bool btn2) {
+                    if (btn2) if (auto self = selfRef.lock()) self->onActionSyncServer();
+                }
+            );
+            return;
+        }
+    }
 
     FLAlertLayer::create(title.c_str(), body, "OK")->show();
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include "../../../utils/Localization.hpp"
 
 namespace paimon::cursorfx {
 
@@ -72,7 +73,9 @@ struct TransitionFrame {
 
 struct TransitionPreset {
     char const* name;
+    char const* nameEn;
     TransitionSettings settings;
+    char const* displayName() const { return paimon::loc::tx(name, nameEn); }
 };
 
 char const* transitionEffectName(TransitionEffect effect);

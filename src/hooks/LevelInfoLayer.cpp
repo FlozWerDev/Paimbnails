@@ -3,6 +3,7 @@
 #include <Geode/ui/NodeEvent.hpp>
 #include <Geode/modify/GameLevelOptionsLayer.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
+#include <Geode/binding/CCMenuItemToggler.hpp>
 #include <Geode/binding/LeaderboardsLayer.hpp>
 #include "../utils/PaimonButtonHighlighter.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
@@ -87,9 +88,27 @@ CCLabelBMFont* findLabel(CCNode* root, std::string_view text) {
     }
     return nullptr;
 }
+
+CCMenuItemToggler* findTogglerByTag(CCNode* root, int tag) {
+    if (!root) return nullptr;
+    if (auto* toggler = typeinfo_cast<CCMenuItemToggler*>(root);
+        toggler && toggler->getTag() == tag) {
+        return toggler;
+    }
+    if (!root->getChildren()) return nullptr;
+    for (auto* child : CCArrayExt<CCNode*>(root->getChildren())) {
+        if (auto* toggler = findTogglerByTag(child, tag)) return toggler;
+    }
+    return nullptr;
+}
 }
 
 class $modify(PaimonGameplayPerformanceOptions, GameLevelOptionsLayer) {
+    static void onModify(auto& self) {
+        (void)self.setHookPriorityPre("GameLevelOptionsLayer::didToggle", geode::Priority::First);
+        (void)self.setHookPriorityBeforePre("GameLevelOptionsLayer::didToggle", "ninxout.options_api");
+    }
+
     void addPerformanceSettingsButton(int page, char const* labelText) {
         auto* pageLayer = this->layerForPage(page);
         if (!pageLayer) return;
@@ -126,6 +145,11 @@ class $modify(PaimonGameplayPerformanceOptions, GameLevelOptionsLayer) {
         }
     }
 
+    void onPerformanceToggle(CCObject*) {
+        auto enabled = paimon::modules::isSelfEnabled(paimon::gameplayperf::kModuleId);
+        paimon::modules::setEnabled(paimon::gameplayperf::kModuleId, !enabled);
+    }
+
     $override
     void setupOptions() {
         GameLevelOptionsLayer::setupOptions();
@@ -141,6 +165,14 @@ class $modify(PaimonGameplayPerformanceOptions, GameLevelOptionsLayer) {
             paimon::modules::isSelfEnabled(*module),
             paimon::modules::localizedDescription(*module)
         );
+        if (auto* pageLayer = this->layerForPage(page)) {
+            if (auto* toggler = findTogglerByTag(pageLayer, kPerformanceToggleTag)) {
+                toggler->setTarget(
+                    this,
+                    menu_selector(PaimonGameplayPerformanceOptions::onPerformanceToggle)
+                );
+            }
+        }
         this->addPerformanceSettingsButton(page, name);
     }
 
@@ -289,10 +321,14 @@ class $modify(PaimonLevelInfoLayer, LevelInfoLayer) {
                 }
                 auto* self = static_cast<PaimonLevelInfoLayer*>(selfRef.data());
                 auto* alert = FLAlertLayer::create(
-                    "Advertencia de imagen",
-                    "Este nivel contiene una <cy>imagen o GIF convertido a objetos</c>.\n"
-                    "Puede usar muchos objetos y afectar el rendimiento.",
-                    "Entendido");
+                    paimon::loc::tx("Advertencia de imagen", "Image warning"),
+                    paimon::loc::tx(
+                        "Este nivel contiene una <cy>imagen o GIF convertido a objetos</c>.\n"
+                        "Puede usar muchos objetos y afectar el rendimiento.",
+                        "This level contains an <cy>image or GIF converted to objects</c>.\n"
+                        "It may use many objects and affect performance."
+                    ),
+                    paimon::loc::tx("Entendido", "OK"));
                 if (!alert) return;
                 alert->m_scene = self;
                 alert->show();
@@ -2142,7 +2178,7 @@ int m_fallbackOrigin = -1;
             popup->show();
         } else {
             log::error("Failed to create thumbnail view popup");
-            PaimonNotify::show("Error al abrir miniatura", NotificationIcon::Error);
+            PaimonNotify::show(paimon::loc::tx("Error al abrir miniatura", "Failed to open thumbnail"), NotificationIcon::Error);
         }
     }
 
@@ -2154,7 +2190,10 @@ int m_fallbackOrigin = -1;
     void onUploadLocalThumbnail(CCObject*) {
         
         if (!m_level) {
-            PaimonNotify::show(Localization::get().getString("level.error_prefix") + "nivel no encontrado", NotificationIcon::Error);
+            PaimonNotify::show(
+                Localization::get().getString("level.error_prefix") + paimon::loc::tx("nivel no encontrado", "level not found"),
+                NotificationIcon::Error
+            );
             return;
         }
         
@@ -2183,7 +2222,7 @@ int m_fallbackOrigin = -1;
         
         auto pathOpt = LocalThumbs::get().getThumbPath(levelID);
         if (!pathOpt) {
-            PaimonNotify::show("No se pudo encontrar la miniatura", NotificationIcon::Error);
+            PaimonNotify::show(paimon::loc::tx("No se pudo encontrar la miniatura", "Could not find thumbnail"), NotificationIcon::Error);
             return;
         }
         

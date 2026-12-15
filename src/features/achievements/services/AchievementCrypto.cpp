@@ -131,6 +131,72 @@ std::string buildSnowSnowProofCanonical(
     return out;
 }
 
+std::string buildJoinDiscordProofCanonical(
+    std::string_view challengeId,
+    std::string_view nonce,
+    int accountID,
+    uint32_t serverSeed,
+    std::string_view inviteCode,
+    std::string_view source
+) {
+    std::string out;
+    out.reserve(128);
+    out += "paimon-ach-proof-v1";
+    appendStr(out, challengeId);
+    appendStr(out, nonce);
+    appendInt(out, accountID);
+    appendStr(out, "join_discord");
+    appendUInt(out, serverSeed);
+    appendStr(out, inviteCode);
+    appendStr(out, source);
+    return out;
+}
+
+std::string buildFollowCreatorProofCanonical(
+    std::string_view challengeId,
+    std::string_view nonce,
+    int accountID,
+    uint32_t serverSeed,
+    int targetAccountID,
+    int targetUserID,
+    std::string_view trigger
+) {
+    std::string out;
+    out.reserve(128);
+    out += "paimon-ach-proof-v1";
+    appendStr(out, challengeId);
+    appendStr(out, nonce);
+    appendInt(out, accountID);
+    appendStr(out, "follow_flozwer");
+    appendUInt(out, serverSeed);
+    appendInt(out, targetAccountID);
+    appendInt(out, targetUserID);
+    appendStr(out, trigger);
+    return out;
+}
+
+std::string buildEventProofCanonical(
+    std::string_view challengeId,
+    std::string_view nonce,
+    int accountID,
+    std::string_view achievementId,
+    uint32_t serverSeed,
+    std::string_view action,
+    std::string_view detail
+) {
+    std::string out;
+    out.reserve(144);
+    out += "paimon-ach-proof-v1";
+    appendStr(out, challengeId);
+    appendStr(out, nonce);
+    appendInt(out, accountID);
+    appendStr(out, achievementId);
+    appendUInt(out, serverSeed);
+    appendStr(out, action);
+    appendStr(out, detail);
+    return out;
+}
+
 std::string computeProofDigestHex(std::string_view canonical) {
     std::array<std::uint8_t, 32> digest{};
     paimon::crypto::sha256(asBytes(canonical), digest.data());

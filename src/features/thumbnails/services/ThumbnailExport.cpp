@@ -27,7 +27,18 @@ struct ReadbackState {
 
 }
 
-TexturePixels readTexturePixels(cocos2d::CCTexture2D* texture) {
+void unpremultiplyTexturePixels(TexturePixels& pixels) {
+    for (size_t offset = 0; offset + 3 < pixels.rgba.size(); offset += 4) {
+        unsigned const alpha = pixels.rgba[offset + 3];
+        if (alpha == 0 || alpha == 255) continue;
+        for (size_t channel = 0; channel < 3; ++channel) {
+            pixels.rgba[offset + channel] = static_cast<uint8_t>(std::min(255u,
+                (pixels.rgba[offset + channel] * 255u + alpha / 2u) / alpha));
+        }
+    }
+}
+
+TexturePixels readTexturePixels(cocos2d::CCTexture2D* texture, bool unpremultiply) {
     if (!texture || !texture->getName()) return {};
     auto* director = cocos2d::CCDirector::get();
     if (!director || !director->getOpenGLView()) return {};
@@ -46,22 +57,16 @@ TexturePixels readTexturePixels(cocos2d::CCTexture2D* texture) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->getName(), 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return {};
 
-    TexturePixels pixels{width, height, std::vector<uint8_t>(static_cast<size_t>(width) * height * 4)};
+    TexturePixels pixels{width, height, std::vector<uint8_t>(static_cast<size_t>(width) * height * 4),
+                         texture->hasPremultipliedAlpha()};
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.rgba.data());
     if (glGetError() != GL_NO_ERROR) return {};
 
     // uploaded textures already store their source rows in PNG order. Drawing
     // them into a second render target would flip them and involve UI matrices.
-    if (texture->hasPremultipliedAlpha()) {
-        for (size_t offset = 0; offset < pixels.rgba.size(); offset += 4) {
-            unsigned const alpha = pixels.rgba[offset + 3];
-            if (alpha == 0 || alpha == 255) continue;
-            for (size_t channel = 0; channel < 3; ++channel) {
-                pixels.rgba[offset + channel] = static_cast<uint8_t>(std::min(255u,
-                    (pixels.rgba[offset + channel] * 255u + alpha / 2u) / alpha));
-            }
-        }
+    if (unpremultiply && texture->hasPremultipliedAlpha()) {
+        unpremultiplyTexturePixels(pixels);
     }
     return pixels;
 }

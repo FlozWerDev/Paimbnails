@@ -1,5 +1,7 @@
 #include "IconPalettes.hpp"
 
+#include "../../../utils/Localization.hpp"
+
 #include <algorithm>
 
 using namespace geode::prelude;
@@ -51,6 +53,51 @@ std::vector<cocos2d::ccColor3B>& recentList() {
     return colors;
 }
 
+std::vector<GradientPreset> buildPresets(bool es) {
+    return {
+        {es ? "Fuego" : "Fire",        linearOf(90.f, {{0.00f, {255, 220,  80, 255}},
+                                                       {0.50f, {255, 120,  30, 255}},
+                                                       {1.00f, {190,  30,  30, 255}}})},
+        {es ? "Hielo" : "Ice",         linearOf(90.f, {{0.00f, {235, 252, 255, 255}},
+                                                       {0.55f, {120, 205, 255, 255}},
+                                                       {1.00f, { 40,  95, 190, 255}}})},
+        {es ? "Atardecer" : "Sunset",  linearOf(90.f, {{0.00f, {255, 190, 100, 255}},
+                                                       {0.50f, {255, 100, 140, 255}},
+                                                       {1.00f, { 90,  60, 190, 255}}})},
+        {"Neon",                       linearOf(45.f, {{0.00f, { 60, 255, 220, 255}},
+                                                       {1.00f, {180,  70, 255, 255}}})},
+        {"Cyber",                      linearOf(135.f, {{0.00f, {255,  40, 170, 255}},
+                                                        {0.50f, { 80,  60, 255, 255}},
+                                                        {1.00f, { 40, 240, 255, 255}}})},
+        {es ? "Galaxia" : "Galaxy",    radialOf({{0.00f, {240, 140, 255, 255}},
+                                                 {0.45f, { 95,  55, 200, 255}},
+                                                 {1.00f, { 16,  14,  48, 255}}})},
+        {es ? "Esmeralda" : "Emerald", linearOf(90.f, {{0.00f, {160, 255, 175, 255}},
+                                                       {0.55f, { 40, 210, 130, 255}},
+                                                       {1.00f, { 12,  95,  75, 255}}})},
+        {"Sakura",                     linearOf(90.f, {{0.00f, {255, 230, 242, 255}},
+                                                       {0.55f, {255, 145, 195, 255}},
+                                                       {1.00f, {210,  70, 135, 255}}})},
+        {es ? "Prisma" : "Prism",      conicOf(0.f,  {{0.00f, {255,  70, 100, 255}},
+                                                      {0.25f, {255, 220,  60, 255}},
+                                                      {0.50f, { 60, 240, 160, 255}},
+                                                      {0.75f, { 80, 140, 255, 255}},
+                                                      {1.00f, {255,  70, 100, 255}}})},
+        {es ? "Arcoiris" : "Rainbow",  linearOf(0.f,  {{0.00f, {255,  60,  60, 255}},
+                                                      {0.25f, {255, 220,  60, 255}},
+                                                      {0.50f, { 80, 235, 110, 255}},
+                                                      {0.75f, { 70, 170, 255, 255}},
+                                                      {1.00f, {200,  90, 255, 255}}})},
+        {es ? "Oro" : "Gold",          linearOf(90.f, {{0.00f, {255, 245, 180, 255}},
+                                                       {0.45f, {235, 185,  60, 255}},
+                                                       {1.00f, {150,  95,  20, 255}}})},
+        {es ? "Sombra" : "Shadow",     linearOf(90.f, {{0.00f, {120, 128, 148, 255}},
+                                                       {1.00f, { 18,  20,  30, 255}}})},
+        {es ? "Foco" : "Spotlight",    radialOf({{0.00f, {255, 255, 255, 255}},
+                                                 {1.00f, { 55,  70, 130, 255}}})},
+    };
+}
+
 }  // anonymous namespace
 
 std::vector<cocos2d::ccColor3B> const& quickColors() {
@@ -65,49 +112,9 @@ std::vector<cocos2d::ccColor3B> const& quickColors() {
 }
 
 std::vector<GradientPreset> const& gradientPresets() {
-    static std::vector<GradientPreset> const presets{
-        {"Fuego",     linearOf(90.f, {{0.00f, {255, 220,  80, 255}},
-                                      {0.50f, {255, 120,  30, 255}},
-                                      {1.00f, {190,  30,  30, 255}}})},
-        {"Hielo",     linearOf(90.f, {{0.00f, {235, 252, 255, 255}},
-                                      {0.55f, {120, 205, 255, 255}},
-                                      {1.00f, { 40,  95, 190, 255}}})},
-        {"Atardecer", linearOf(90.f, {{0.00f, {255, 190, 100, 255}},
-                                      {0.50f, {255, 100, 140, 255}},
-                                      {1.00f, { 90,  60, 190, 255}}})},
-        {"Neon",      linearOf(45.f, {{0.00f, { 60, 255, 220, 255}},
-                                      {1.00f, {180,  70, 255, 255}}})},
-        {"Cyber",     linearOf(135.f, {{0.00f, {255,  40, 170, 255}},
-                                       {0.50f, { 80,  60, 255, 255}},
-                                       {1.00f, { 40, 240, 255, 255}}})},
-        {"Galaxia",   radialOf({{0.00f, {240, 140, 255, 255}},
-                                {0.45f, { 95,  55, 200, 255}},
-                                {1.00f, { 16,  14,  48, 255}}})},
-        {"Esmeralda", linearOf(90.f, {{0.00f, {160, 255, 175, 255}},
-                                      {0.55f, { 40, 210, 130, 255}},
-                                      {1.00f, { 12,  95,  75, 255}}})},
-        {"Sakura",    linearOf(90.f, {{0.00f, {255, 230, 242, 255}},
-                                      {0.55f, {255, 145, 195, 255}},
-                                      {1.00f, {210,  70, 135, 255}}})},
-        {"Prisma",    conicOf(0.f,  {{0.00f, {255,  70, 100, 255}},
-                                     {0.25f, {255, 220,  60, 255}},
-                                     {0.50f, { 60, 240, 160, 255}},
-                                     {0.75f, { 80, 140, 255, 255}},
-                                     {1.00f, {255,  70, 100, 255}}})},
-        {"Arcoiris",  linearOf(0.f,  {{0.00f, {255,  60,  60, 255}},
-                                      {0.25f, {255, 220,  60, 255}},
-                                      {0.50f, { 80, 235, 110, 255}},
-                                      {0.75f, { 70, 170, 255, 255}},
-                                      {1.00f, {200,  90, 255, 255}}})},
-        {"Oro",       linearOf(90.f, {{0.00f, {255, 245, 180, 255}},
-                                      {0.45f, {235, 185,  60, 255}},
-                                      {1.00f, {150,  95,  20, 255}}})},
-        {"Sombra",    linearOf(90.f, {{0.00f, {120, 128, 148, 255}},
-                                      {1.00f, { 18,  20,  30, 255}}})},
-        {"Foco",      radialOf({{0.00f, {255, 255, 255, 255}},
-                                {1.00f, { 55,  70, 130, 255}}})},
-    };
-    return presets;
+    static std::vector<GradientPreset> const esPresets = buildPresets(true);
+    static std::vector<GradientPreset> const enPresets = buildPresets(false);
+    return paimon::loc::isSpanish() ? esPresets : enPresets;
 }
 
 std::vector<cocos2d::ccColor3B> playerColors() {

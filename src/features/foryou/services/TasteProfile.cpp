@@ -1,4 +1,5 @@
 #include "../../../utils/FilesystemPath.hpp"
+#include "../../../utils/AtomicFileWrite.hpp"
 #include "TasteProfile.hpp"
 
 #include "LevelTagsClient.hpp"
@@ -1191,21 +1192,8 @@ void TasteProfile::save() {
     }
 
     auto path = profilePath();
-    auto tmpPath = std::filesystem::path(path).replace_extension(".tmp");
-
-    std::ofstream file(tmpPath, std::ios::binary | std::ios::trunc);
-    if (!file.is_open()) {
-        log::warn("[ForYou] Could not open the taste profile for writing");
-        return;
-    }
-    file << root.dump();
-    file.close();
-    if (!file) return;
-
-    std::error_code ec;
-    std::filesystem::rename(tmpPath, path, ec);
-    if (ec) {
-        log::warn("[ForYou] Could not replace the taste profile: {}", ec.message());
+    if (!paimon::file::writeAtomically(path, root.dump())) {
+        log::warn("[ForYou] Could not replace the taste profile");
         return;
     }
 

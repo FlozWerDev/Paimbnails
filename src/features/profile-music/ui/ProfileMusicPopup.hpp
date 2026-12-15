@@ -67,6 +67,7 @@ protected:
 
     void onClose(cocos2d::CCObject*) override;
     void onExit() override;
+    void cleanup() override;
 
     void createSongIdInput();
     void createWaveformDisplay();

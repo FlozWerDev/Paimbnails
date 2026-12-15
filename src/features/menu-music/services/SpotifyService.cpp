@@ -3,6 +3,7 @@
 #include "SpotifyMediaControl.hpp"
 #include "MenuMusicLibrary.hpp"
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/WebHelper.hpp"
 #include <Geode/utils/web.hpp>
 #include <Geode/utils/file.hpp>
@@ -22,13 +23,16 @@ bool SpotifyService::isLinked() const {
 }
 
 std::string SpotifyService::getUserName() const {
-    return geode::Mod::get()->getSavedValue<std::string>("spotify-username", "Usuario Spotify");
+    return geode::Mod::get()->getSavedValue<std::string>(
+        "spotify-username", paimon::loc::tx("Usuario Spotify", "Spotify User"));
 }
 
 void SpotifyService::linkAccount(std::string const& username, std::string const& token) {
     auto* mod = geode::Mod::get();
     mod->setSavedValue("spotify-account-linked", true);
-    mod->setSavedValue("spotify-username", username.empty() ? "Usuario Spotify" : username);
+    mod->setSavedValue(
+        "spotify-username",
+        username.empty() ? std::string(paimon::loc::tx("Usuario Spotify", "Spotify User")) : username);
     if (!token.empty()) {
         mod->setSavedValue("spotify-access-token", token);
     }

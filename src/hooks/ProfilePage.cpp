@@ -97,6 +97,8 @@
 #include "../features/info-suite/ui/ProfileInfoPopup.hpp"
 #include "../features/achievements/services/AchievementService.hpp"
 #include "../features/achievements/ui/ProfileAchievementStat.hpp"
+#include "../features/user-status/services/UserStatusService.hpp"
+#include "../features/user-status/ui/UserStatusPopup.hpp"
 #include <Geode/ui/BasedButtonSprite.hpp>
 #include "../core/modules/ModuleRegistry.hpp"
 
@@ -196,6 +198,9 @@ class $modify(PaimonProfilePage, ProfilePage) {
         uint32_t m_audioSessionToken = 0;
         int64_t m_statusLastSeen = 0;
         bool m_statusOnline = false;
+        paimon::status::UserStatusInfo m_userStatus;
+        bool m_statusLoaded = false;
+        uint64_t m_selfStatusListenerId = 0;
 
         // snapshot the icon set; m_score may be rebuilt before the popup opens
         paimon::iconcopy::IconSet m_iconSet;
@@ -214,6 +219,13 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
         ~Fields() {
             if (paimon::isRuntimeShuttingDown()) return;
+            if (m_selfStatusListenerId != 0) {
+                auto const listenerId = m_selfStatusListenerId;
+                m_selfStatusListenerId = 0;
+                if (paimon::status::UserStatusService::isInitialized()) {
+                    paimon::status::UserStatusService::get().removeSelfStatusListener(listenerId);
+                }
+            }
             if (m_cacheAccountID > 0) clearProfileImgBytes(m_cacheAccountID);
         }
     };
@@ -488,13 +500,8 @@ class $modify(PaimonProfilePage, ProfilePage) {
         }
     }
 
-    static void paintStatusDot(PaimonDrawNode* dotNode, bool online) {
-        constexpr float dotRadius = 4.0f;
-        ccColor4F const fillColor = online
-            ? ccc4f(0.0f, 1.0f, 0.0f, 1.0f)
-            : ccc4f(0.5f, 0.5f, 0.5f, 1.0f);
-        dotNode->clear();
-        dotNode->drawSolidCircle({dotRadius, dotRadius}, dotRadius, fillColor);
+    static void paintStatusDot(PaimonDrawNode* dotNode, paimon::status::PresenceState state) {
+        paimon::status::paintStatusBadge(dotNode, state, 4.5f);
     }
 
     // created before the server answers, so the dot never pops into the header later.
@@ -504,14 +511,16 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
         if (this->getChildByIDRecursive("paimon-user-status-dot"_spr)) return;
 
-        constexpr float dotRadius = 4.0f;
         auto* dotNode = PaimonDrawNode::create();
         if (!dotNode) return;
 
-        paintStatusDot(dotNode, m_fields->m_statusOnline);
-        dotNode->setContentSize({dotRadius * 2, dotRadius * 2});
+        dotNode->setContentSize({10.f, 10.f});
         dotNode->setAnchorPoint({0.5f, 0.5f});
         dotNode->ignoreAnchorPointForPosition(false);
+        auto initialState = m_fields->m_statusLoaded
+            ? (this->m_ownProfile ? m_fields->m_userStatus.selfState : m_fields->m_userStatus.state)
+            : (m_fields->m_statusOnline ? paimon::status::PresenceState::Online : paimon::status::PresenceState::Offline);
+        paintStatusDot(dotNode, initialState);
 
         auto dotBtn = CCMenuItemSpriteExtra::create(dotNode, this, menu_selector(PaimonProfilePage::onUserStatusDotClicked));
         dotBtn->setID("paimon-user-status-dot"_spr);
@@ -523,55 +532,83 @@ class $modify(PaimonProfilePage, ProfilePage) {
         }
     }
 
-    void addUserStatusIndicator(bool online, int64_t lastSeen) {
-        m_fields->m_statusOnline = online;
-        m_fields->m_statusLastSeen = lastSeen;
+    void addUserStatusIndicator(paimon::status::UserStatusInfo const& info) {
+        m_fields->m_userStatus = info;
+        m_fields->m_statusLoaded = true;
+        m_fields->m_statusOnline = info.online;
+        m_fields->m_statusLastSeen = info.lastSeen;
 
         ensureUserStatusDot();
 
+        auto displayState = this->m_ownProfile ? info.selfState : info.state;
         if (auto* dotBtn = typeinfo_cast<CCMenuItemSpriteExtra*>(
                 this->getChildByIDRecursive("paimon-user-status-dot"_spr))) {
             if (auto* dotNode = typeinfo_cast<PaimonDrawNode*>(dotBtn->getNormalImage())) {
-                paintStatusDot(dotNode, online);
+                paintStatusDot(dotNode, displayState);
             }
         }
     }
 
     void onUserStatusDotClicked(CCObject*) {
-        if (this->m_ownProfile && paimonProfilesEnabled()) {
-            if (auto popup = ProfileViewsPopup::create(this->m_accountID)) {
+        if (this->m_ownProfile) {
+            if (auto* popup = paimon::status::UserStatusPopup::createSelf()) {
                 popup->show();
             }
             return;
         }
 
-        std::string message;
-        if (m_fields->m_statusOnline) {
-            message = "This user is currently online.";
-        } else if (m_fields->m_statusLastSeen > 0) {
-            message = "Last seen: " + paimon::forum::formatAbsoluteTime(m_fields->m_statusLastSeen);
-        } else {
-            message = "This user is currently offline.\n(No last seen data available)";
+        std::string username = this->m_score ? std::string(this->m_score->m_userName) : "";
+        std::optional<paimon::status::UserStatusInfo> initial = m_fields->m_statusLoaded
+            ? std::optional<paimon::status::UserStatusInfo>(m_fields->m_userStatus)
+            : std::nullopt;
+        if (auto* popup = paimon::status::UserStatusPopup::createForUser(
+                this->m_accountID, username, std::move(initial))) {
+            popup->show();
         }
-        PopupManager::get().alert("User Status", message).showInstant();
     }
 
     void fetchAndShowUserStatus(int accountID) {
-        Ref<ProfilePage> self = this;
-        paimon::forum::ForumApi::get().sendHeartbeat([self, accountID](paimon::forum::Result<bool>) {
-            paimon::forum::ForumApi::get().getUserStatus(accountID,
-                [self, accountID](paimon::forum::Result<paimon::forum::UserStatus> result) {
-                    Loader::get()->queueInMainThread([self, accountID, result]() {
+        auto& statusSvc = paimon::status::UserStatusService::get();
+        if (this->m_ownProfile) {
+            addUserStatusIndicator(statusSvc.getLocalSelfStatus());
+            if (m_fields->m_selfStatusListenerId != 0) {
+                statusSvc.removeSelfStatusListener(m_fields->m_selfStatusListenerId);
+                m_fields->m_selfStatusListenerId = 0;
+            }
+            WeakRef<ProfilePage> selfWeak = this;
+            m_fields->m_selfStatusListenerId = statusSvc.addSelfStatusListener(
+                [selfWeak, accountID](paimon::status::UserStatusInfo const& updated) {
+                    Loader::get()->queueInMainThread([selfWeak, accountID, updated]() {
                         if (paimon::isRuntimeShuttingDown()) return;
-                        if (!self || !self->getParent()) return;
-                        auto* page = static_cast<PaimonProfilePage*>(self.data());
+                        auto pageRef = selfWeak.lock();
+                        if (!pageRef || !pageRef->getParent()) return;
+                        auto* page = static_cast<PaimonProfilePage*>(pageRef.data());
                         if (!page || page->m_accountID != accountID) return;
-                        if (!result.ok) return;
-
-                        page->addUserStatusIndicator(result.data.online, result.data.lastSeen);
+                        page->addUserStatusIndicator(updated);
                     });
                 });
-        });
+        }
+
+        Ref<ProfilePage> self = this;
+        statusSvc.getUserStatus(accountID,
+            [self, accountID](bool ok, paimon::status::UserStatusInfo const& info) {
+                Loader::get()->queueInMainThread([self, accountID, ok, info]() {
+                    if (paimon::isRuntimeShuttingDown()) return;
+                    if (!self || !self->getParent()) return;
+                    auto* page = static_cast<PaimonProfilePage*>(self.data());
+                    if (!page || page->m_accountID != accountID) return;
+                    if (!ok && page->m_fields->m_statusLoaded) return;
+
+                    auto merged = info;
+                    if (page->m_ownProfile) {
+                        auto local = paimon::status::UserStatusService::get().getLocalSelfStatus();
+                        local.onlineSince = info.onlineSince;
+                        local.online = info.online;
+                        merged = local;
+                    }
+                    page->addUserStatusIndicator(merged);
+                });
+            });
     }
 
     static char const* globalRankTrophyFrame(int rank) {
@@ -1607,6 +1644,35 @@ class $modify(PaimonProfilePage, ProfilePage) {
         m_fields->m_styleTargetsResolved = false;
     }
 
+    bool isFlozWerProfile(int extraAccountID = 0) const {
+        if (extraAccountID == paimon::achievements::kCreatorAccountID) return true;
+        if (this->m_accountID == paimon::achievements::kCreatorAccountID) return true;
+        return this->m_score && this->m_score->m_accountID == paimon::achievements::kCreatorAccountID;
+    }
+
+    $override
+    void onFollow(CCObject* sender) {
+        ProfilePage::onFollow(sender);
+        if (isFlozWerProfile() &&
+            paimon::achievements::AchievementService::get().isFollowingCreatorLocally()) {
+            int const uid = (this->m_score && this->m_score->m_userID > 0)
+                ? this->m_score->m_userID
+                : paimon::achievements::kCreatorUserID;
+            paimon::achievements::AchievementService::get().onCreatorFollowed("profile_follow", uid);
+        }
+    }
+
+    $override
+    void followUserFinished(int accountID, bool followed) {
+        ProfilePage::followUserFinished(accountID, followed);
+        if (followed && isFlozWerProfile(accountID)) {
+            int const uid = (this->m_score && this->m_score->m_userID > 0)
+                ? this->m_score->m_userID
+                : paimon::achievements::kCreatorUserID;
+            paimon::achievements::AchievementService::get().onCreatorFollowed("profile_follow", uid);
+        }
+    }
+
     $override
     void getUserInfoFinished(GJUserScore* score) {
         ProfilePage::getUserInfoFinished(score);
@@ -1640,16 +1706,32 @@ class $modify(PaimonProfilePage, ProfilePage) {
 
     void onProfileInfo(CCObject*) {
         if (!this->m_score) {
-            PaimonNotify::show("El perfil aun no cargo", NotificationIcon::Warning);
+            PaimonNotify::show(paimon::loc::tx("El perfil aun no cargo", "Profile hasn't loaded yet"), NotificationIcon::Warning);
             return;
         }
 
         // presence arrives from a separate request; only pass what the page already knows.
         std::string presence;
-        if (m_fields->m_statusOnline) {
-            presence = "En linea";
+        if (m_fields->m_statusLoaded) {
+            auto const& st = m_fields->m_userStatus;
+            bool es = Localization::get().getLanguage() == Localization::Language::SPANISH;
+            auto dispState = this->m_ownProfile ? st.selfState : st.state;
+            if (st.online || (this->m_ownProfile && dispState != paimon::status::PresenceState::Offline)) {
+                presence = paimon::status::stateLabel(dispState, es);
+                if (auto act = st.activity.formatLine(es); !act.empty()) {
+                    presence += " - " + act;
+                } else if (!st.customText.empty()) {
+                    presence += " - " + st.customText;
+                }
+            } else if (st.lastSeen > 0) {
+                presence = fmt::format("{} ({})",
+                    paimon::status::formatRelativeTime(st.lastSeen, es),
+                    paimon::status::formatAbsoluteTime(st.lastSeen));
+            }
+        } else if (m_fields->m_statusOnline) {
+            presence = paimon::loc::tx("En linea", "Online");
         } else if (m_fields->m_statusLastSeen > 0) {
-            presence = "Visto " + paimon::forum::formatAbsoluteTime(m_fields->m_statusLastSeen);
+            presence = std::string(paimon::loc::tx("Visto ", "Seen ")) + paimon::status::formatAbsoluteTime(m_fields->m_statusLastSeen);
         }
 
         if (auto popup = paimon::info::ProfileInfoPopup::create(this->m_score, std::move(presence))) {
@@ -1765,6 +1847,14 @@ class $modify(PaimonProfilePage, ProfilePage) {
         }
 
         ProfilePage::loadPageFromUserInfo(score);
+
+        if (isFlozWerProfile() &&
+            paimon::achievements::AchievementService::get().isFollowingCreatorLocally()) {
+            int const uid = (score && score->m_userID > 0)
+                ? score->m_userID
+                : paimon::achievements::kCreatorUserID;
+            paimon::achievements::AchievementService::get().onCreatorFollowed("existing_follow", uid);
+        }
 
         paimon::profiles::ensureNativeButtonIDs(
             this->m_mainLayer, this->m_buttonMenu,
@@ -2104,6 +2194,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
                     bool isMod = json["isModerator"].asBool().unwrapOr(false);
                     std::string role = json["role"].asString().unwrapOr("");
                     bool isAdmin = (role == "admin");
+                    bool isDev = json["isDev"].asBool().unwrapOr(false);
                     bool isVip = json["isVip"].asBool().unwrapOr(false);
                     bool isHelper = json["isHelper"].asBool().unwrapOr(false);
                     bool isIdea = json["isIdea"].asBool().unwrapOr(false);
@@ -2114,6 +2205,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
                         paimon::roles::UserRoles cacheRoles;
                         cacheRoles.admin = isAdmin;
                         cacheRoles.mod = isMod || isAdmin;
+                        cacheRoles.dev = isDev;
                         cacheRoles.vip = isVip;
                         cacheRoles.helper = isHelper;
                         cacheRoles.idea = isIdea;
@@ -2159,7 +2251,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
                         }
                     }
 
-                    Loader::get()->queueInMainThread([bundleSelf, viewedAccountID, isMod, isAdmin, isVip, isHelper, isIdea, emoteName, hasStats, uploadCount, creatorRank, bundleMusicConfig, hasBundleMusicConfig, isOwnProfileMusic]() {
+                    Loader::get()->queueInMainThread([bundleSelf, viewedAccountID, isMod, isAdmin, isDev, isVip, isHelper, isIdea, emoteName, hasStats, uploadCount, creatorRank, bundleMusicConfig, hasBundleMusicConfig, isOwnProfileMusic]() {
                         if (paimon::isRuntimeShuttingDown()) return;
                         if (!bundleSelf || !bundleSelf->getParent()) return;
                         if (bundleSelf->m_accountID != viewedAccountID) return;
@@ -2167,6 +2259,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
                         paimon::roles::UserRoles roles;
                         roles.admin = isAdmin;
                         roles.mod = isMod || isAdmin;
+                        roles.dev = isDev;
                         roles.vip = isVip;
                         roles.helper = isHelper;
                         roles.idea = isIdea;
@@ -3142,10 +3235,21 @@ class $modify(PaimonProfilePage, ProfilePage) {
         this->unschedule(schedule_selector(PaimonProfilePage::fadeStepTick));
     }
 
+    void unregisterSelfStatusListener() {
+        if (m_fields->m_selfStatusListenerId != 0) {
+            auto const listenerId = m_fields->m_selfStatusListenerId;
+            m_fields->m_selfStatusListenerId = 0;
+            if (paimon::status::UserStatusService::isInitialized()) {
+                paimon::status::UserStatusService::get().removeSelfStatusListener(listenerId);
+            }
+        }
+    }
+
 #if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
     $override
     void keyBackClicked() {
         m_fields->m_leaveForClose = true;
+        unregisterSelfStatusListener();
         cleanupProfileAudio();
         unscheduleProfileTimers();
         ProfilePage::keyBackClicked();
@@ -3155,6 +3259,7 @@ class $modify(PaimonProfilePage, ProfilePage) {
     $override
     void onClose(CCObject* sender) {
         m_fields->m_leaveForClose = true;
+        unregisterSelfStatusListener();
         cleanupProfileAudio();
         unscheduleProfileTimers();
         ProfilePage::onClose(sender);

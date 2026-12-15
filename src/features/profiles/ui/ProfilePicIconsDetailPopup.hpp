@@ -6,7 +6,7 @@
 class ProfilePicIconsDetailPopup : public PaimonPopup {
 protected:
     ProfilePicConfig* m_cfg = nullptr;
-    geode::WeakRef<cocos2d::CCNode> m_editor;
+    geode::Ref<cocos2d::CCNode> m_editor;
     std::function<void()> m_onChange;
     cocos2d::CCNode* m_contentNode = nullptr;
     cocos2d::CCNode* m_previewNode = nullptr;

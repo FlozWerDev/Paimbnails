@@ -20,12 +20,23 @@ namespace {
 
 namespace grad = paimon::icon_gradients;
 
+bool isValidAssetSha(std::string const& sha) {
+    if (sha.size() != 64) return false;
+    for (char ch : sha) {
+        bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+        if (!hex) return false;
+    }
+    return true;
+}
+
 std::filesystem::path cachedImage(int accountID, std::string const& sha) {
+    if (!isValidAssetSha(sha)) return {};
     return paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "global_icons_cache" / std::to_string(accountID)
         / "gradients" / (sha + ".png");
 }
 
 std::filesystem::path copiedImage(std::string const& sha) {
+    if (!isValidAssetSha(sha)) return {};
     return paimon::paths::toStdPath(Mod::get()->getSaveDir()) / "copied-gradient-images" / (sha + ".png");
 }
 
@@ -77,6 +88,7 @@ void ensureGradientImages(GlobalIconMeta const& meta, geode::CopyableFunction<vo
     state->cb = std::move(cb);
     std::vector<std::pair<std::string, std::string>> missing;
     for (auto const& [sha, url] : meta.assets) {
+        if (!isValidAssetSha(sha) || missing.size() >= 64) continue;
         auto path = cachedImage(meta.accountID, sha);
         if (isPngFile(path)) state->paths[sha] = paimon::paths::toUtf8(path);
         else missing.emplace_back(sha, url);
@@ -89,7 +101,7 @@ void ensureGradientImages(GlobalIconMeta const& meta, geode::CopyableFunction<vo
     for (auto const& [sha, url] : missing) {
         GlobalIconClient::get().downloadFile(url, [state, sha, accountID = meta.accountID](bool ok, std::vector<uint8_t> const& data) {
             auto path = cachedImage(accountID, sha);
-            if (ok && isPngBytes(data)) {
+            if (ok && !path.empty() && isPngBytes(data) && data.size() <= 8u * 1024u * 1024u) {
                 std::error_code ec;
                 std::filesystem::create_directories(path.parent_path(), ec);
                 if (paimon::file::writeAtomically(path, std::span<uint8_t const>(data.data(), data.size()))) {
@@ -157,7 +169,9 @@ int copyGradients(GlobalIconMeta const& meta, GradientPaths const& cachePaths, b
     // copied gradients outlive the cache, which is pruned per account.
     GradientPaths kept;
     for (auto const& [sha, path] : cachePaths) {
+        if (!isValidAssetSha(sha)) continue;
         auto target = copiedImage(sha);
+        if (target.empty()) continue;
         std::error_code ec;
         std::filesystem::create_directories(target.parent_path(), ec);
         if (!isPngFile(target)) std::filesystem::copy_file(paimon::assets::pathFromUtf8(path), target,

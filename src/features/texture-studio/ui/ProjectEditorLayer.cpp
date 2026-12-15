@@ -20,6 +20,7 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/GLSLLoader.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "ParamSliderRow.hpp"
@@ -233,7 +234,7 @@ void ProjectEditorLayer::keyBackClicked() {
 
 bool ProjectEditorLayer::saveForNavigation() {
     if (auto result = SlotStore::get().saveSlot(m_project); !result) {
-        setStatus("No se pudo guardar: " + result.unwrapErr());
+        setStatus(paimon::loc::tx("No se pudo guardar: ", "Could not save: ") + result.unwrapErr());
         return false;
     }
     return true;
@@ -2027,7 +2028,7 @@ void ProjectEditorLayer::refreshPreviewTint() {
 
 bool ProjectEditorLayer::gpuPreviewWanted(SpriteSetting const& setting,
                                            bool globalWouldTint) const {
-    if (paimon::shaders::getTintPreviewShader() == nullptr) return false;
+    if (m_gpuUnavailable || paimon::shaders::getTintPreviewShader() == nullptr) return false;
     if (!m_hasSelection) return globalWouldTint;
     if (setting.skip) return false;
     bool wantImage = setting.hasCustomImage &&
@@ -2144,7 +2145,12 @@ void ProjectEditorLayer::renderPreviewAfterDelay(float) {
                 auto* maskTex = SpritePreviewRenderer::createTexture(payload->mask);
                 auto* node = (baseTex && maskTex)
                     ? TintPreviewSprite::create(baseTex, maskTex) : nullptr;
-                if (!node) return;
+                if (!node) {
+                    self->m_gpuUnavailable = true;
+                    self->m_gpuAttached = false;
+                    self->refreshPreviewTint();
+                    return;
+                }
                 node->setTint(effColors, opts.brightness, opts.saturation,
                               opts.contrast, opts.alternativeGlowOverlay,
                               payload->hasDetail, opts.outlineProtect);

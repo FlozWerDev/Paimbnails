@@ -45,22 +45,22 @@ def rnd(x):
 
 
 def tint(src, color, bright, sat, con):
-    v = [min(max(c * (lum(*src) / bright), 0.0), 255.0) for c in color]
+    # mirrors live_slot lightFactors: scale below pivot, roll off to white above.
+    l = lum(*src)
+    b = max(bright, 1.0)
+    if l <= b:
+        v = [c * (l / b) for c in color]
+    else:
+        t = min(max((l - b) / max(255.0 - b, 1.0), 0.0), 1.0)
+        t = t * t * (3.0 - 2.0 * t)
+        v = [c + (255.0 - c) * t for c in color]
+    v = [min(max(x, 0.0), 255.0) for x in v]
     if sat != 1.0:
-        l = lum(*v)
-        v = [l + (x - l) * sat for x in v]
+        lv = lum(*v)
+        v = [lv + (x - lv) * sat for x in v]
     if con != 0.0:
         v = [(x - 127.5) * (1.0 + con) + 127.5 for x in v]
     return [rnd(x) for x in v]
-
-
-def blend(base, base_a, tinted, w, replace):
-    if w == 0:
-        return base, base_a
-    if replace or w == 255:
-        return tinted, max(base_a, w)
-    a = w / 255.0
-    return [rnd(t * a + b * (1.0 - a)) for t, b in zip(tinted, base)], max(base_a, w)
 
 
 def reference(src, m, colors, bright, sat, con, thresh, replace, apply_detail):
@@ -69,14 +69,25 @@ def reference(src, m, colors, bright, sat, con, thresh, replace, apply_detail):
         return src
     if thresh > 0 and lum(r, g, b) < thresh:
         return src
-    base, out_a = [r, g, b], a
+    # weighted partition like live_slot.glsl; alpha is the source alpha.
     roles = [(m[0], colors[0], False), (m[1], colors[1], False),
              (m[2] if apply_detail else 0, colors[2], False),
              (m[3], colors[3], replace)]
+    sums = [0.0, 0.0, 0.0]
+    total = 0.0
     for w, color, rep in roles:
         if w > 0:
-            base, out_a = blend(base, out_a, tint([r, g, b], color, bright, sat, con), w, rep)
-    return base + [out_a]
+            weight = 1.0 if rep else w / 255.0
+            tv = tint([r, g, b], color, bright, sat, con)
+            for ch in range(3):
+                sums[ch] += tv[ch] * weight
+            total += weight
+    if total <= 0:
+        return [r, g, b, a]
+    cov = min(total, 1.0)
+    painted = [s / max(total, 1.0 / 255.0) for s in sums]
+    base = [rnd(s * (1.0 - cov) + p * cov) for s, p in zip([r, g, b], painted)]
+    return base + [a]
 
 
 W = 8

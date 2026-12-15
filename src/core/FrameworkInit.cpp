@@ -2,6 +2,7 @@
 #include "../framework/HookInterceptor.hpp"
 #include "../utils/AudioInterop.hpp"
 #include "../utils/ExtendedKeybind.hpp"
+#include "../utils/Localization.hpp"
 #include <Geode/Geode.hpp>
 #include <atomic>
 
@@ -23,8 +24,13 @@ static void registerDefaultHooks() {
 
         if (ctx.dataSize > limit) {
             return HookResult::deny(
-                fmt::format("Archivo demasiado grande: {} bytes (limite: {} bytes)",
-                            ctx.dataSize, limit)
+                fmt::format(
+                    fmt::runtime(paimon::loc::tx(
+                        "Archivo demasiado grande: {} bytes (limite: {} bytes)",
+                        "File too large: {} bytes (limit: {} bytes)"
+                    )),
+                    ctx.dataSize, limit
+                )
             );
         }
         if (ctx.format == "gif" || ctx.format == "mp4") {
@@ -36,7 +42,7 @@ static void registerDefaultHooks() {
 
     hooks.addPreHook("validate", [](HookContext const& ctx) -> HookResult {
         if (!ctx.data || ctx.data->size() < 4) {
-            return HookResult::deny("Datos vacios o insuficientes");
+            return HookResult::deny(paimon::loc::tx("Datos vacios o insuficientes", "Empty or insufficient data"));
         }
         auto const* bytes = ctx.data->data();
         auto sz = ctx.data->size();
@@ -47,9 +53,9 @@ static void registerDefaultHooks() {
                          bytes[4] == 0x66 && bytes[5] == 0x74 &&
                          bytes[6] == 0x79 && bytes[7] == 0x70);
 
-        if (ctx.format == "png" && !validPNG) return HookResult::deny("Magic bytes invalidos para PNG");
-        if (ctx.format == "gif" && !validGIF) return HookResult::deny("Magic bytes invalidos para GIF");
-        if (ctx.format == "mp4" && !validMP4) return HookResult::deny("Magic bytes invalidos para MP4");
+        if (ctx.format == "png" && !validPNG) return HookResult::deny(paimon::loc::tx("Magic bytes invalidos para PNG", "Invalid PNG magic bytes"));
+        if (ctx.format == "gif" && !validGIF) return HookResult::deny(paimon::loc::tx("Magic bytes invalidos para GIF", "Invalid GIF magic bytes"));
+        if (ctx.format == "mp4" && !validMP4) return HookResult::deny(paimon::loc::tx("Magic bytes invalidos para MP4", "Invalid MP4 magic bytes"));
 
         return HookResult::allow();
     });
@@ -58,7 +64,7 @@ static void registerDefaultHooks() {
     hooks.addPreHook("security-check", [](HookContext const&) -> HookResult {
         constexpr int MAX_UPLOADS_PER_SESSION = 50;
         if (s_uploadCount.load(std::memory_order_relaxed) >= MAX_UPLOADS_PER_SESSION) {
-            return HookResult::deny("Limite de uploads por sesion alcanzado");
+            return HookResult::deny(paimon::loc::tx("Limite de uploads por sesion alcanzado", "Session upload limit reached"));
         }
         s_uploadCount.fetch_add(1, std::memory_order_relaxed);
         return HookResult::allow();

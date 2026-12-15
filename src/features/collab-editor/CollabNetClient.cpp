@@ -1,8 +1,9 @@
 #include "CollabNetClient.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
 
-#include "../../utils/WebHelper.hpp"
+#include "../../utils/Localization.hpp"
 #include "../../utils/MainThreadDelay.hpp"
+#include "../../utils/WebHelper.hpp"
 
 #include <Geode/Geode.hpp>
 #include <algorithm>
@@ -14,6 +15,9 @@ using namespace geode::prelude;
 namespace paimon::collab {
 
 namespace {
+
+using paimon::loc::tx;
+
 // covers the short host-startup/reconnect window without hiding a bad room code.
 constexpr int kJoinMaxRetries = 3;
 constexpr int kJoinRetryMs = 2500;
@@ -106,7 +110,7 @@ void CollabNetClient::beginStart(std::string baseUrl, std::string roomCode, std:
     auto lifetime = std::weak_ptr<uint8_t>(m_lifetime);
     if (m_onState) {
         auto onState = m_onState;
-        onState(ConnState::Connecting, "Conectando...");
+        onState(ConnState::Connecting, tx("Conectando...", "Connecting..."));
         if (lifetime.expired() || !m_active || gen != m_gen) return;
     }
     if (mode == ConnectMode::Create) {
@@ -250,7 +254,7 @@ void CollabNetClient::onJoinLikeSuccess(matjson::Value value) {
     uint64_t gen = m_gen;
     std::string sessionToken = value["sessionToken"].asString().unwrapOr("");
     if (sessionToken.size() < 32) {
-        emitError("upgrade_required", "El servidor no entrego una sesion segura");
+        emitError("upgrade_required", tx("El servidor no entrego una sesion segura", "Server did not provide a secure session"));
         return;
     }
     m_sessionToken = std::move(sessionToken);
@@ -268,7 +272,7 @@ void CollabNetClient::onJoinLikeSuccess(matjson::Value value) {
     log::info("[Collab] joined room={} clientId={} isHost={}", m_room, m_clientId, isHost);
     if (m_onState) {
         auto onState = m_onState;
-        onState(ConnState::Connected, "Conectado");
+        onState(ConnState::Connected, tx("Conectado", "Connected"));
         if (lifetime.expired() || !m_active || gen != m_gen) return;
     }
     if (m_onMessage) {
@@ -339,7 +343,7 @@ void CollabNetClient::doJoin() {
             }
 
             log::warn("[Collab] join failed HTTP {} body={}", res.code(), res.string().unwrapOr(""));
-            auto [code, message] = parseErrorBody(parsed, "join_failed", "No se pudo unir a la sala");
+            auto [code, message] = parseErrorBody(parsed, "join_failed", tx("No se pudo unir a la sala", "Could not join room"));
 
             // join never auto-creates; retry startup/reconnect 404s first.
             if (res.code() == 404 && code == "room_not_found") {
@@ -348,7 +352,8 @@ void CollabNetClient::doJoin() {
                     if (m_onState) {
                         auto onState = m_onState;
                         onState(ConnState::Connecting, fmt::format(
-                            "La sala aun no aparece; reintentando ({}/{})...",
+                            fmt::runtime(tx("La sala aun no aparece; reintentando ({}/{})...",
+                                            "Room not found yet; retrying ({}/{})...")),
                             m_joinRetries, kJoinMaxRetries));
                         if (lifetime.expired() || !m_active || gen != m_gen) return;
                     }
@@ -356,7 +361,8 @@ void CollabNetClient::doJoin() {
                     return;
                 }
                 emitError("room_not_found",
-                    "Esa sala no existe. Revisa el codigo con el host o crea una sala nueva.");
+                    tx("Esa sala no existe. Revisa el codigo con el host o crea una sala nueva.",
+                       "That room does not exist. Check the code with the host or create a new room."));
                 return;
             }
 
@@ -366,7 +372,8 @@ void CollabNetClient::doJoin() {
                     if (m_onState) {
                         auto onState = m_onState;
                         onState(ConnState::Connecting, fmt::format(
-                            "El host se esta reconectando ({}/{})...",
+                            fmt::runtime(tx("El host se esta reconectando ({}/{})...",
+                                            "Host is reconnecting ({}/{})...")),
                             m_hostReconnectRetries, kHostReconnectMaxRetries));
                         if (lifetime.expired() || !m_active || gen != m_gen) return;
                     }
@@ -374,7 +381,8 @@ void CollabNetClient::doJoin() {
                     return;
                 }
                 emitError("host_reconnecting",
-                    "El host no pudo volver a la sala. Pidele que cree una nueva.");
+                    tx("El host no pudo volver a la sala. Pidele que cree una nueva.",
+                       "The host could not rejoin the room. Ask them to create a new one."));
                 return;
             }
 
@@ -383,7 +391,8 @@ void CollabNetClient::doJoin() {
                 if (m_onState) {
                     auto onState = m_onState;
                     onState(ConnState::Connecting, fmt::format(
-                        "Reintentando conexion ({}/{})...",
+                        fmt::runtime(tx("Reintentando conexion ({}/{})...",
+                                        "Retrying connection ({}/{})...")),
                         m_joinRetries, kTransientMaxRetries));
                     if (lifetime.expired() || !m_active || gen != m_gen) return;
                 }
@@ -428,11 +437,11 @@ void CollabNetClient::doCreate() {
             }
 
             log::warn("[Collab] create-room failed HTTP {} body={}", res.code(), res.string().unwrapOr(""));
-            auto [code, message] = parseErrorBody(parsed, "create_failed", "No se pudo crear la sala");
+            auto [code, message] = parseErrorBody(parsed, "create_failed", tx("No se pudo crear la sala", "Could not create room"));
 
             // create mode never silently joins another room; a taken code asks for a new one.
             if (res.code() == 409 && code == "room_exists") {
-                emitError("room_exists", "Ese codigo ya esta en uso. Genera uno nuevo.");
+                emitError("room_exists", tx("Ese codigo ya esta en uso. Genera uno nuevo.", "That code is already in use. Generate a new one."));
                 return;
             }
 
@@ -441,7 +450,8 @@ void CollabNetClient::doCreate() {
                 if (m_onState) {
                     auto onState = m_onState;
                     onState(ConnState::Connecting, fmt::format(
-                        "Reintentando crear sala ({}/{})...",
+                        fmt::runtime(tx("Reintentando crear sala ({}/{})...",
+                                        "Retrying room creation ({}/{})...")),
                         m_createRetries, kTransientMaxRetries));
                     if (lifetime.expired() || !m_active || gen != m_gen) return;
                 }
@@ -785,7 +795,7 @@ void CollabNetClient::sendSeed(matjson::Value const& objects, bool finalChunk, S
 
 void CollabNetClient::sendInvite(int accountId, std::string const& fromName, InviteCb cb) {
     if (!isOpen()) {
-        if (cb) cb(false, false, "No estas conectado a la sala");
+        if (cb) cb(false, false, tx("No estas conectado a la sala", "You are not connected to the room"));
         return;
     }
     uint64_t gen = m_gen;
@@ -813,10 +823,16 @@ void CollabNetClient::sendInvite(int accountId, std::string const& fromName, Inv
             if (res.code() == 200 && parsed) {
                 auto v = parsed.unwrap();
                 bool online = v.contains("online") && v["online"].asBool().unwrapOr(false);
-                cb(true, online, online ? "Invitacion enviada" : "El usuario no esta en linea");
+                std::string reason = v["reason"].asString().unwrapOr("");
+                std::string msg = online
+                    ? tx("Invitacion enviada", "Invite sent")
+                    : (reason == "dnd"
+                        ? tx("El usuario esta en modo No molestar", "User is in Do Not Disturb mode")
+                        : tx("El usuario no esta en linea", "User is offline"));
+                cb(true, online, msg);
                 return;
             }
-            std::string message = "No se pudo enviar la invitacion";
+            std::string message = tx("No se pudo enviar la invitacion", "Could not send invite");
             if (parsed) {
                 auto v = parsed.unwrap();
                 if (v.contains("error")) message = v["error"]["message"].asString().unwrapOr(message);

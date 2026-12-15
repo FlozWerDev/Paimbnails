@@ -165,6 +165,7 @@ bool VideoPlayer::init(const std::string& videoPath, const VideoPlayerCreateOpti
 }
 
 bool VideoPlayer::initAudio(const VideoPlayerCreateOptions& options) {
+    ++(*m_audioFadeGeneration);
     m_audioInitFailed = false;
     m_audio.reset();
 

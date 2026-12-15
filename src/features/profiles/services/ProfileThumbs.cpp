@@ -170,9 +170,16 @@ void ProfileThumbs::noteInsertLocked() {
 }
 
 void ProfileThumbs::storeEntryLocked(int accountID, ProfileCacheEntry entry) {
+    auto entryBytes = [](ProfileCacheEntry const& e) -> size_t {
+        auto* tex = e.texture.data();
+        if (!tex || tex->getPixelsWide() <= 0 || tex->getPixelsHigh() <= 0) return 0;
+        return static_cast<size_t>(tex->getPixelsWide()) * static_cast<size_t>(tex->getPixelsHigh()) * 4;
+    };
     if (auto it = m_profileCache.find(accountID); it != m_profileCache.end()) {
         entry.config = it->second.config;
+        m_cacheBytes -= std::min(m_cacheBytes, entryBytes(it->second));
     }
+    m_cacheBytes += entryBytes(entry);
     m_profileCache[accountID] = std::move(entry);
     touchCacheEntry(accountID);
 }
@@ -208,9 +215,7 @@ void ProfileThumbs::cacheProfileGIF(int accountID, std::string const& gifKey,
         AnimatedGIFSprite::unpinGIF(it->second.gifKey);
     }
 
-    if (AnimatedGIFSprite::isCached(gifKey)) {
-        AnimatedGIFSprite::pinGIF(gifKey);
-    }
+    AnimatedGIFSprite::pinGIF(gifKey);
     storeEntryLocked(accountID, ProfileCacheEntry(gifKey, colorA, colorB, widthFactor));
 }
 
@@ -258,6 +263,12 @@ std::optional<ProfileCacheEntry> ProfileThumbs::getCachedProfile(int accountID) 
         if (!it->second.gifKey.empty()) {
             AnimatedGIFSprite::unpinGIF(it->second.gifKey);
         }
+        if (it->second.texture) {
+            auto* tex = it->second.texture.data();
+            size_t bytes = (tex && tex->getPixelsWide() > 0 && tex->getPixelsHigh() > 0)
+                ? static_cast<size_t>(tex->getPixelsWide()) * static_cast<size_t>(tex->getPixelsHigh()) * 4 : 0;
+            m_cacheBytes -= std::min(m_cacheBytes, bytes);
+        }
         m_profileCache.erase(it);
         return std::nullopt;
     }
@@ -275,6 +286,12 @@ void ProfileThumbs::clearCache(int accountID) {
         log::debug("[ProfileThumbs] Clearing cache for account {}", accountID);
         if (!it->second.gifKey.empty()) {
             AnimatedGIFSprite::unpinGIF(it->second.gifKey);
+        }
+        if (it->second.texture) {
+            auto* tex = it->second.texture.data();
+            size_t bytes = (tex && tex->getPixelsWide() > 0 && tex->getPixelsHigh() > 0)
+                ? static_cast<size_t>(tex->getPixelsWide()) * static_cast<size_t>(tex->getPixelsHigh()) * 4 : 0;
+            m_cacheBytes -= std::min(m_cacheBytes, bytes);
         }
         m_profileCache.erase(it);
         auto lruIt = m_lruMap.find(accountID);
@@ -294,7 +311,8 @@ void ProfileThumbs::touchCacheEntry(int accountID) {
     m_lruOrder.push_back(accountID);
     m_lruMap[accountID] = std::prev(m_lruOrder.end());
 
-    while (m_profileCache.size() > MAX_PROFILE_CACHE_SIZE) {
+    while (!m_lruOrder.empty() &&
+           (m_profileCache.size() > MAX_PROFILE_CACHE_SIZE || m_cacheBytes > MAX_PROFILE_CACHE_BYTES)) {
         int removeID = m_lruOrder.front();
         m_lruOrder.pop_front();
         m_lruMap.erase(removeID);
@@ -302,6 +320,12 @@ void ProfileThumbs::touchCacheEntry(int accountID) {
         if (evictIt != m_profileCache.end()) {
             if (!evictIt->second.gifKey.empty()) {
                 AnimatedGIFSprite::unpinGIF(evictIt->second.gifKey);
+            }
+            if (evictIt->second.texture) {
+                auto* tex = evictIt->second.texture.data();
+                size_t bytes = (tex && tex->getPixelsWide() > 0 && tex->getPixelsHigh() > 0)
+                    ? static_cast<size_t>(tex->getPixelsWide()) * static_cast<size_t>(tex->getPixelsHigh()) * 4 : 0;
+                m_cacheBytes -= std::min(m_cacheBytes, bytes);
             }
             m_profileCache.erase(evictIt);
         }
@@ -322,6 +346,12 @@ void ProfileThumbs::clearOldCache() {
                 m_lruOrder.erase(lruIt->second);
                 m_lruMap.erase(lruIt);
             }
+            if (it->second.texture) {
+                auto* tex = it->second.texture.data();
+                size_t bytes = (tex && tex->getPixelsWide() > 0 && tex->getPixelsHigh() > 0)
+                    ? static_cast<size_t>(tex->getPixelsWide()) * static_cast<size_t>(tex->getPixelsHigh()) * 4 : 0;
+                m_cacheBytes -= std::min(m_cacheBytes, bytes);
+            }
             it = m_profileCache.erase(it);
         } else {
             ++it;
@@ -340,6 +370,7 @@ void ProfileThumbs::clearAllCache() {
     m_profileCache.clear();
     m_lruOrder.clear();
     m_lruMap.clear();
+    m_cacheBytes = 0;
     m_noProfileCache.clear();
 }
 
@@ -374,6 +405,7 @@ void ProfileThumbs::clearNoProfileCache() {
 }
 
 void ProfileThumbs::clearPendingDownloads() {
+    m_pendingGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_pendingCallbacks.clear();
     m_downloadQueue.clear();
     m_binaryQueue.clear();
@@ -677,11 +709,13 @@ void ProfileThumbs::processQueue() {
 
     m_batchInFlight = true;
     log::info("[ProfileThumbs] Batch check: {} accounts", batchIDs.size());
+    auto const generation = m_pendingGeneration.load(std::memory_order_acquire);
 
     ThumbnailAPI::get().batchCheckProfiles(batchIDs,
-        [this, batchIDs](bool success,
+        [this, batchIDs, generation](bool success,
                          std::unordered_set<int> const& found,
                          std::unordered_map<int, ProfileConfig> const& configs) {
+            if (generation != m_pendingGeneration.load(std::memory_order_acquire)) return;
             m_batchInFlight = false;
 
             if (ProfileThumbs::s_shutdownMode.load(std::memory_order_acquire)) return;
@@ -761,6 +795,7 @@ void ProfileThumbs::processBinaryQueue() {
         }
 
         m_activeDownloads++;
+        auto const generation = m_pendingGeneration.load(std::memory_order_acquire);
         log::info("[ProfileThumbs] batch background download: {} ids", batchIDs.size());
 
         std::unordered_map<int, ProfileConfig> snappedConfigs;
@@ -773,8 +808,9 @@ void ProfileThumbs::processBinaryQueue() {
         }
 
         HttpClient::get().downloadProfileBackgroundsBatch(batchIDs,
-            [this, batchIDs, snappedConfigs = std::move(snappedConfigs)]
+            [this, batchIDs, snappedConfigs = std::move(snappedConfigs), generation]
             (bool success, std::unordered_map<int, HttpClient::BatchItem> const& items) {
+                if (generation != m_pendingGeneration.load(std::memory_order_acquire)) return;
                 if (ProfileThumbs::s_shutdownMode.load(std::memory_order_acquire)) {
                     m_activeDownloads = std::max(0, m_activeDownloads - 1);
                     return;
@@ -801,13 +837,15 @@ void ProfileThumbs::processBinaryQueue() {
                     }
 
                     ProfileImageService::processProfileBackgroundBytes(accountID, itItem->second.data,
-                        [this, accountID, cfg, hasCfg](bool decodeOk, CCTexture2D* texture) {
+                        [this, accountID, cfg, hasCfg, generation](bool decodeOk, CCTexture2D* texture) {
+                            if (generation != m_pendingGeneration.load(std::memory_order_acquire)) return;
                             if (ProfileThumbs::s_shutdownMode.load(std::memory_order_acquire)) return;
 
                             Ref<CCTexture2D> texRef = texture;
 
-                            auto finalize = [this, accountID, decodeOk, texRef]
+                            auto finalize = [this, accountID, decodeOk, texRef, generation]
                                 (bool configSuccess, ProfileConfig const& finalConfig) {
+                                if (generation != m_pendingGeneration.load(std::memory_order_acquire)) return;
                                 if (profileThumbsShouldAbort()) return;
                                 if (decodeOk && texRef) {
                                     this->cacheProfile(accountID, texRef, finalConfig.colorA,
@@ -867,6 +905,7 @@ void ProfileThumbs::processBinaryQueue() {
 void ProfileThumbs::processBinaryQueueIndividual() {
     while (m_activeDownloads < MAX_CONCURRENT_DOWNLOADS && !m_binaryQueue.empty()) {
         m_activeDownloads++;
+        auto const generation = m_pendingGeneration.load(std::memory_order_acquire);
 
         int accountID = m_binaryQueue.front();
         m_binaryQueue.pop_front();
@@ -889,7 +928,8 @@ void ProfileThumbs::processBinaryQueueIndividual() {
         }
 
         ThumbnailAPI::get().downloadProfile(accountID, username,
-            [this, accountID, config, hasConfig](bool success, CCTexture2D* texture) {
+            [this, accountID, config, hasConfig, generation](bool success, CCTexture2D* texture) {
+                if (generation != m_pendingGeneration.load(std::memory_order_acquire)) return;
                 if (ProfileThumbs::s_shutdownMode.load(std::memory_order_acquire)) {
                     m_activeDownloads = std::max(0, m_activeDownloads - 1);
                     return;
@@ -897,7 +937,8 @@ void ProfileThumbs::processBinaryQueueIndividual() {
 
                 Ref<CCTexture2D> texRef = texture;
 
-                auto finalize = [this, accountID, success, texRef](bool configSuccess, ProfileConfig const& finalConfig) {
+                auto finalize = [this, accountID, success, texRef, generation](bool configSuccess, ProfileConfig const& finalConfig) {
+                    if (generation != m_pendingGeneration.load(std::memory_order_acquire)) return;
                     if (profileThumbsShouldAbort()) {
                         m_activeDownloads = std::max(0, m_activeDownloads - 1);
                         return;

@@ -3,6 +3,7 @@
 #include "../services/LevelFacts.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/GJDifficultySprite.hpp>
@@ -12,6 +13,8 @@ using namespace geode::prelude;
 using namespace paimon::info::blocks;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -39,13 +42,16 @@ bool LevelHistoryDetailPopup::init(HistoryEntry const& entry) {
 
     paimon::markDynamicPopup(this);
 
-    auto title = entry.levelName.empty() ? std::string("Registro") : entry.levelName;
+    auto title = entry.levelName.empty() ? std::string(tx("Registro", "Record")) : entry.levelName;
     setTitle(title.c_str(), "goldFont.fnt", 0.62f, 20.f);
     if (m_title) m_title->setLimitLabelWidth(kInnerW - 60.f, 0.62f, 0.1f);
-    this->addInfoButton("Detalle del registro",
-        "Todos los datos guardados de este intento o record: "
-        "<cy>fecha</c>, <cy>fuente</c> y los campos reportados por el servidor. "
-        "Un registro <cr>invalido</c> no se contara en tus estadisticas.");
+    this->addInfoButton(tx("Detalle del registro", "Record Details"),
+        tx("Todos los datos guardados de este intento o record: "
+           "<cy>fecha</c>, <cy>fuente</c> y los campos reportados por el servidor. "
+           "Un registro <cr>invalido</c> no se contara en tus estadisticas.",
+           "All saved data for this attempt or record: "
+           "<cy>date</c>, <cy>source</c> and the fields reported by the server. "
+           "An <cr>invalid</c> record will not be counted in your stats."));
 
     float const left = (kPopupW - kInnerW) / 2.f;
     float const headerY = kPopupH - 42.f - kHeaderH;
@@ -68,12 +74,12 @@ bool LevelHistoryDetailPopup::init(HistoryEntry const& entry) {
             "goldFont.fnt", 0.44f, kValue, {textX, kHeaderH - 15.f}, {0.f, 0.5f}, kInnerW - textX - 10.f);
 
     auto subtitle = fmt::format("{}  -  #{}", entry.source, entry.recordID);
-    if (entry.invalid) subtitle += "  -  invalido";
+    if (entry.invalid) subtitle += tx("  -  invalido", "  -  invalid");
     addText(header, subtitle.c_str(), "chatFont.fnt", 0.38f, kLabel,
             {textX, kHeaderH - 34.f}, {0.f, 0.5f}, kInnerW - textX - 10.f);
 
     if (!entry.username.empty()) {
-        addText(header, fmt::format("por {}", entry.username).c_str(), "chatFont.fnt", 0.38f,
+        addText(header, fmt::format(fmt::runtime(tx("por {}", "by {}")), entry.username).c_str(), "chatFont.fnt", 0.38f,
                 kAccent, {textX, 11.f}, {0.f, 0.5f}, kInnerW - textX - 10.f);
     }
 

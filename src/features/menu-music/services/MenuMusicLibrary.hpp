@@ -5,12 +5,15 @@
 
 #include "../model/MenuMusicTypes.hpp"
 #include <Geode/Geode.hpp>
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace paimon::menumusic {
@@ -28,6 +31,8 @@ public:
 
 void load();                     // idempotent.
     void save();
+    // writes only when a change is already waiting. game saves call this.
+    void flushPendingSave();
     bool isLoaded() const { return m_loaded; }
     bool hasFailedLoad() const { return m_loadFailed; }
 
@@ -50,10 +55,12 @@ void load();                     // idempotent.
 // force=false skips while GD metadata is unchanged; downloads invalidate the snapshot.
     std::size_t syncDownloadedSongs(bool force = true);
     void syncDownloadedSongsAsync();
+    bool adoptDownloadedSong(int songID);
     void invalidateDownloadedSongs() {
-        ++m_downloadSyncGeneration;
-        m_syncedSongCount = static_cast<std::size_t>(-1);
+        m_downloadSyncGeneration.fetch_add(1, std::memory_order_relaxed);
+        m_syncedSongCount.store(static_cast<std::size_t>(-1), std::memory_order_relaxed);
     }
+    std::optional<bool> cachedDownloadedPresence(int songID) const;
     bool isSyncingDownloadedSongs() const { return m_downloadSyncPending; }
 
     std::vector<MusicPlaylist>& playlists() { return m_playlists; }
@@ -98,6 +105,9 @@ private:
     void finishDownloadedSongCapture(std::shared_ptr<DownloadedSongSnapshot> const& snapshot);
     void restartDownloadedSongSync();
     std::size_t mergeDownloadedSongs(std::vector<MusicTrack> candidates, bool notifyWhenUnchanged = false);
+    void publishDownloadedPresence(std::unordered_set<int> knownIds,
+        std::vector<MusicTrack> const& downloaded);
+    void seedDownloadedPresenceFromLibrary();
 // snapshot of the last successfully parsed library.json.
     void backupLastValidLibrary();
 
@@ -109,10 +119,14 @@ private:
     std::string m_lastTrackId;
     std::uint64_t m_idCounter = 0;
     // known-song metadata count; songStateChanged invalidates completed downloads.
-    std::size_t m_syncedSongCount = static_cast<std::size_t>(-1);
+    std::atomic<std::size_t> m_syncedSongCount{static_cast<std::size_t>(-1)};
     cocos2d::CCDictionary* m_syncedSongDictionary = nullptr; // identity only; never dereferenced
-    std::uint64_t m_downloadSyncGeneration = 0;
+    std::atomic<std::uint64_t> m_downloadSyncGeneration{0};
     bool m_downloadSyncPending = false;
+    mutable std::mutex m_downloadedPresenceMutex;
+    std::unordered_set<int> m_knownSongIds;
+    std::unordered_set<int> m_downloadedPresence;
+    bool m_downloadedPresenceReady = false;
     bool m_loaded = false;
 // set when load() cannot parse the on-disk file: save() must not persist
 // the resulting empty in-memory state over it.

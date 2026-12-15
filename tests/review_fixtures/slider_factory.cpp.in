@@ -29,6 +29,9 @@ struct Slider : CCNode {
         assert(constructed && delay == 0.f);
         ++scheduled;
     }
+    void unschedule(int) {}
+    template <class Fn>
+    void addOnExitCallback(Fn&&) {}
 };
 struct CustomSliderManager {
     struct Config { bool enabled = true; } settings;

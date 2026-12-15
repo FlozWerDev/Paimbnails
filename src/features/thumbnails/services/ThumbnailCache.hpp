@@ -105,7 +105,7 @@ public:
     size_t diskTotalBytes() const;
     size_t diskEntryCount() const;
 
-    void loadDiskIndex();
+    void loadDiskIndex(matjson::Value const* legacySavedCache = nullptr);
     void saveDiskIndex(bool allowDuringShutdown = false);
 
     DiskManifest& diskManifest() { return m_manifest; }

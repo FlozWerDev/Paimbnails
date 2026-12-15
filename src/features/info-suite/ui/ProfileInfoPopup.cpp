@@ -4,6 +4,7 @@
 #include "../../progression/data/ProgressionStats.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include <Geode/binding/GJAccountManager.hpp>
 #include <Geode/binding/GJUserScore.hpp>
@@ -15,6 +16,8 @@ using namespace geode::prelude;
 using namespace paimon::info::blocks;
 
 namespace paimon::info {
+
+using paimon::loc::tx;
 
 namespace {
 
@@ -59,37 +62,37 @@ char const* iconTypeName(IconType type) {
         case IconType::Spider: return "Spider";
         case IconType::Swing: return "Swing";
         case IconType::Jetpack: return "Jetpack";
-        default: return "Icono";
+        default: return tx("Icono", "Icon");
     }
 }
 
 std::string modBadgeName(int badge) {
     switch (badge) {
-        case 0: return "Ninguna";
-        case 1: return "Moderador";
-        case 2: return "Moderador Elder";
-        case 3: return "Moderador de leaderboard";
-        default: return fmt::format("Desconocida ({})", badge);
+        case 0: return tx("Ninguna", "None");
+        case 1: return tx("Moderador", "Moderator");
+        case 2: return tx("Moderador Elder", "Elder Moderator");
+        case 3: return tx("Moderador de leaderboard", "Leaderboard Moderator");
+        default: return fmt::format(fmt::runtime(tx("Desconocida ({})", "Unknown ({})")), badge);
     }
 }
 
 // message and comment history privacy share the same three values.
 std::string audienceName(int state) {
     switch (state) {
-        case 0: return "Todos";
-        case 1: return "Solo amigos";
-        case 2: return "Nadie";
-        default: return fmt::format("Desconocido ({})", state);
+        case 0: return tx("Todos", "Everyone");
+        case 1: return tx("Solo amigos", "Friends only");
+        case 2: return tx("Nadie", "Nobody");
+        default: return fmt::format(fmt::runtime(tx("Desconocido ({})", "Unknown ({})")), state);
     }
 }
 
 std::string friendStateName(int state) {
     switch (state) {
-        case 0: return "No son amigos";
-        case 1: return "Son amigos";
-        case 3: return "Le enviaste una solicitud";
-        case 4: return "Te envio una solicitud";
-        default: return fmt::format("Desconocido ({})", state);
+        case 0: return tx("No son amigos", "Not friends");
+        case 1: return tx("Son amigos", "Friends");
+        case 3: return tx("Le enviaste una solicitud", "Request sent");
+        case 4: return tx("Te envio una solicitud", "Incoming request");
+        default: return fmt::format(fmt::runtime(tx("Desconocido ({})", "Unknown ({})")), state);
     }
 }
 
@@ -99,7 +102,7 @@ std::string difficultyText(progression::DifficultyBreakdown const& info) {
 }
 
 std::string extrasText(progression::DifficultyBreakdown const& info) {
-    return fmt::format("Diarios {}   Gauntlets {}   Map packs {}",
+    return fmt::format(fmt::runtime(tx("Diarios {}   Gauntlets {}   Map packs {}", "Daily {}   Gauntlets {}   Map packs {}")),
         info.daily, info.gauntlet, info.mapPacks);
 }
 
@@ -142,7 +145,7 @@ bool ProfileInfoPopup::init(GJUserScore* score, std::string presence) {
     collectRows(score, presence);
     if (!gdhistory::reachable()) m_historyState = HistoryState::Unavailable;
 
-    this->setTitle(m_userName.empty() ? std::string("Perfil") : m_userName, "goldFont.fnt", 0.7f, 22.f);
+    this->setTitle(m_userName.empty() ? std::string(tx("Perfil", "Profile")) : m_userName, "goldFont.fnt", 0.7f, 22.f);
 
     auto const content = m_mainLayer->getContentSize();
     float const cx = content.width / 2.f;
@@ -163,9 +166,9 @@ bool ProfileInfoPopup::init(GJUserScore* score, std::string presence) {
     menu->setLayout(RowLayout::create()->setGap(10.f)->setAxisAlignment(AxisAlignment::Center));
     m_mainLayer->addChild(menu, 4);
 
-    menu->addChild(paimon::ui::makeButton("Copiar IDs",
+    menu->addChild(paimon::ui::makeButton(tx("Copiar IDs", "Copy IDs"),
         [this] { this->onCopyIDs(); }, paimon::ui::Btn::Gray, 0.f, 0.6f, "bigFont.fnt"));
-    menu->addChild(paimon::ui::makeButton("Copiar todo",
+    menu->addChild(paimon::ui::makeButton(tx("Copiar todo", "Copy all"),
         [this] { this->onCopyAll(); }, paimon::ui::Btn::Cyan, 0.f, 0.6f, "bigFont.fnt"));
     menu->updateLayout();
 
@@ -182,78 +185,78 @@ void ProfileInfoPopup::collectRows(GJUserScore* score, std::string const& presen
         out.push_back({RowKind::Field, label, std::move(value), accent});
     };
 
-    section(m_head, "Cuenta");
-    field(m_head, "Nombre", m_userName, true);
+    section(m_head, tx("Cuenta", "Account"));
+    field(m_head, tx("Nombre", "Name"), m_userName, true);
     field(m_head, "User ID", std::to_string(score->m_userID), true);
-    field(m_head, "Account ID", score->m_accountID > 0 ? std::to_string(score->m_accountID) : "Sin cuenta", true);
+    field(m_head, "Account ID", score->m_accountID > 0 ? std::to_string(score->m_accountID) : tx("Sin cuenta", "No account"), true);
 
-    field(m_tail, "Insignia de mod", modBadgeName(score->m_modBadge));
+    field(m_tail, tx("Insignia de mod", "Mod badge"), modBadgeName(score->m_modBadge));
     if (auto roles = paimon::roles::RoleService::get().lookup(m_userName); roles && roles->any()) {
-        field(m_tail, "Rol en Paimbnails", rolesText(*roles));
+        field(m_tail, tx("Rol en Paimbnails", "Paimbnails role"), rolesText(*roles));
     }
-    if (!presence.empty()) field(m_tail, "Estado", presence);
+    if (!presence.empty()) field(m_tail, tx("Estado", "Status"), presence);
 
     auto const stats = progression::statsFromScore(score);
 
-    section(m_tail, "Estadisticas");
-    field(m_tail, "Estrellas", grouped(score->m_stars));
-    field(m_tail, "Lunas", grouped(score->m_moons));
-    field(m_tail, "Diamantes", grouped(score->m_diamonds));
-    field(m_tail, "Demonios", grouped(score->m_demons));
-    field(m_tail, "Monedas secretas", grouped(score->m_secretCoins));
-    field(m_tail, "Monedas de usuario", grouped(score->m_userCoins));
-    field(m_tail, "Puntos de creador", grouped(score->m_creatorPoints));
-    field(m_tail, "Ranking global", score->m_globalRank > 0
-        ? "#" + grouped(score->m_globalRank) : "Sin ranking");
+    section(m_tail, tx("Estadisticas", "Stats"));
+    field(m_tail, tx("Estrellas", "Stars"), grouped(score->m_stars));
+    field(m_tail, tx("Lunas", "Moons"), grouped(score->m_moons));
+    field(m_tail, tx("Diamantes", "Diamonds"), grouped(score->m_diamonds));
+    field(m_tail, tx("Demonios", "Demons"), grouped(score->m_demons));
+    field(m_tail, tx("Monedas secretas", "Secret coins"), grouped(score->m_secretCoins));
+    field(m_tail, tx("Monedas de usuario", "User coins"), grouped(score->m_userCoins));
+    field(m_tail, tx("Puntos de creador", "Creator points"), grouped(score->m_creatorPoints));
+    field(m_tail, tx("Ranking global", "Global rank"), score->m_globalRank > 0
+        ? "#" + grouped(score->m_globalRank) : tx("Sin ranking", "Unranked"));
     if (score->m_playerRank > 0 && score->m_playerRank != score->m_globalRank) {
-        field(m_tail, "Posicion en tabla", "#" + grouped(score->m_playerRank));
+        field(m_tail, tx("Posicion en tabla", "Leaderboard rank"), "#" + grouped(score->m_playerRank));
     }
 
     if (stats.hasDemonInfo) {
         auto const& demons = stats.demonInfo;
-        field(m_tail, "Demons clasicos", fmt::format(
+        field(m_tail, tx("Demons clasicos", "Classic demons"), fmt::format(
             "Easy {}   Medium {}   Hard {}\nInsane {}   Extreme {}",
             demons.easyClassic, demons.mediumClassic, demons.hardClassic,
             demons.insaneClassic, demons.extremeClassic));
-        field(m_tail, "Demons platformer", fmt::format(
+        field(m_tail, tx("Demons platformer", "Platformer demons"), fmt::format(
             "Easy {}   Medium {}   Hard {}\nInsane {}   Extreme {}",
             demons.easyPlatformer, demons.mediumPlatformer, demons.hardPlatformer,
             demons.insanePlatformer, demons.extremePlatformer));
-        field(m_tail, "Demons especiales", fmt::format(
-            "Semanales {}   Gauntlets {}", demons.weekly, demons.gauntlet));
+        field(m_tail, tx("Demons especiales", "Special demons"), fmt::format(
+            fmt::runtime(tx("Semanales {}   Gauntlets {}", "Weekly {}   Gauntlets {}")), demons.weekly, demons.gauntlet));
     }
     if (stats.hasClassicInfo) {
-        field(m_tail, "Niveles clasicos", difficultyText(stats.classicInfo));
-        field(m_tail, "Clasicos extra", extrasText(stats.classicInfo));
+        field(m_tail, tx("Niveles clasicos", "Classic levels"), difficultyText(stats.classicInfo));
+        field(m_tail, tx("Clasicos extra", "Classic extras"), extrasText(stats.classicInfo));
     }
     if (stats.hasPlatformerInfo) {
-        field(m_tail, "Niveles platformer", difficultyText(stats.platformerInfo));
+        field(m_tail, tx("Niveles platformer", "Platformer levels"), difficultyText(stats.platformerInfo));
     }
 
-    section(m_tail, "Iconos");
-    field(m_tail, "Icono principal", fmt::format("{} #{}", iconTypeName(score->m_iconType), score->m_iconID));
-    field(m_tail, "Iconos equipados", fmt::format(
+    section(m_tail, tx("Iconos", "Icons"));
+    field(m_tail, tx("Icono principal", "Main icon"), fmt::format("{} #{}", iconTypeName(score->m_iconType), score->m_iconID));
+    field(m_tail, tx("Iconos equipados", "Equipped icons"), fmt::format(
         "Cube {}   Ship {}   Ball {}\nUFO {}   Wave {}   Robot {}\nSpider {}   Swing {}   Jetpack {}",
         score->m_playerCube, score->m_playerShip, score->m_playerBall,
         score->m_playerUfo, score->m_playerWave, score->m_playerRobot,
         score->m_playerSpider, score->m_playerSwing, score->m_playerJetpack));
-    field(m_tail, "Colores", fmt::format("Color 1 #{}   Color 2 #{}   Glow #{}",
+    field(m_tail, tx("Colores", "Colors"), fmt::format("Color 1 #{}   Color 2 #{}   Glow #{}",
         score->m_color1, score->m_color2, score->m_color3));
-    field(m_tail, "Glow activado", score->m_glowEnabled ? "Si" : "No");
-    field(m_tail, "Estela", idText(score->m_playerStreak, "Ninguna"));
-    field(m_tail, "Efecto de muerte", idText(score->m_playerExplosion, "Ninguno"));
+    field(m_tail, tx("Glow activado", "Glow enabled"), score->m_glowEnabled ? tx("Si", "Yes") : "No");
+    field(m_tail, tx("Estela", "Trail"), idText(score->m_playerStreak, tx("Ninguna", "None")));
+    field(m_tail, tx("Efecto de muerte", "Death effect"), idText(score->m_playerExplosion, tx("Ninguno", "None")));
 
-    section(m_tail, "Privacidad");
-    field(m_tail, "Mensajes", audienceName(score->m_messageState));
-    field(m_tail, "Solicitudes de amistad", score->m_friendReqStatus == 0 ? "Abiertas" : "Cerradas");
-    field(m_tail, "Historial de comentarios", audienceName(score->m_commentHistoryStatus));
+    section(m_tail, tx("Privacidad", "Privacy"));
+    field(m_tail, tx("Mensajes", "Messages"), audienceName(score->m_messageState));
+    field(m_tail, tx("Solicitudes de amistad", "Friend requests"), score->m_friendReqStatus == 0 ? tx("Abiertas", "Open") : tx("Cerradas", "Closed"));
+    field(m_tail, tx("Historial de comentarios", "Comment history"), audienceName(score->m_commentHistoryStatus));
 
     auto* accounts = GJAccountManager::get();
     bool const ownProfile = accounts && score->m_accountID > 0
         && accounts->m_accountID == score->m_accountID;
-    if (!ownProfile) field(m_tail, "Amistad contigo", friendStateName(score->m_friendStatus));
+    if (!ownProfile) field(m_tail, tx("Amistad contigo", "Friendship"), friendStateName(score->m_friendStatus));
 
-    section(m_tail, "Redes sociales");
+    section(m_tail, tx("Redes sociales", "Socials"));
     size_t const socialsStart = m_tail.size();
     auto social = [&](char const* label, std::string const& value) {
         if (!value.empty()) field(m_tail, label, value);
@@ -264,31 +267,31 @@ void ProfileInfoPopup::collectRows(GJUserScore* score, std::string const& presen
     social("Discord", score->m_discordUsername);
     social("Instagram", score->m_instagramURL);
     social("TikTok", score->m_tiktokURL);
-    if (m_tail.size() == socialsStart) field(m_tail, "Redes", "Ninguna");
+    if (m_tail.size() == socialsStart) field(m_tail, tx("Redes", "Socials"), tx("Ninguna", "None"));
 }
 
 std::vector<ProfileInfoPopup::Row> ProfileInfoPopup::historyRows() const {
-    constexpr char const* kCreated = "Creacion (aprox.)";
+    char const* const kCreated = tx("Creacion (aprox.)", "Created (approx.)");
     std::vector<Row> rows;
 
     switch (m_historyState) {
         case HistoryState::Idle:
-            rows.push_back({RowKind::HistoryPrompt, kCreated, "Toca para consultar GDHistory", false});
+            rows.push_back({RowKind::HistoryPrompt, kCreated, tx("Toca para consultar GDHistory", "Tap to query GDHistory"), false});
             break;
         case HistoryState::Loading:
-            rows.push_back({RowKind::Field, kCreated, "Consultando GDHistory...", false});
+            rows.push_back({RowKind::Field, kCreated, tx("Consultando GDHistory...", "Querying GDHistory..."), false});
             break;
         case HistoryState::Missing:
-            rows.push_back({RowKind::Field, kCreated, "GDHistory no tiene datos", false});
+            rows.push_back({RowKind::Field, kCreated, tx("GDHistory no tiene datos", "GDHistory has no data"), false});
             break;
         case HistoryState::Unavailable:
-            rows.push_back({RowKind::Field, kCreated, "No disponible en servidores privados", false});
+            rows.push_back({RowKind::Field, kCreated, tx("No disponible en servidores privados", "Unavailable on private servers"), false});
             break;
         case HistoryState::Ready: {
             rows.push_back({RowKind::Field, kCreated,
-                m_history.createdApprox.empty() ? "Sin datos" : m_history.createdApprox, true});
+                m_history.createdApprox.empty() ? tx("Sin datos", "No data") : m_history.createdApprox, true});
             if (!m_history.firstSeen.empty()) {
-                rows.push_back({RowKind::Field, "Primer registro", m_history.firstSeen, false});
+                rows.push_back({RowKind::Field, tx("Primer registro", "First seen"), m_history.firstSeen, false});
             }
 
             std::string oldNames;
@@ -305,7 +308,7 @@ std::vector<ProfileInfoPopup::Row> ProfileInfoPopup::historyRows() const {
                 ++count;
             }
             if (skipped > 0) oldNames += fmt::format(" (+{})", skipped);
-            if (!oldNames.empty()) rows.push_back({RowKind::Field, "Nombres anteriores", oldNames, false});
+            if (!oldNames.empty()) rows.push_back({RowKind::Field, tx("Nombres anteriores", "Previous names"), oldNames, false});
             break;
         }
     }
@@ -486,19 +489,19 @@ void ProfileInfoPopup::onRow(CCObject* sender) {
     if (row.kind != RowKind::Field || row.value.empty()) return;
 
     clipboard::write(flat(row.value));
-    PaimonNotify::show(fmt::format("{} copiado", row.label), NotificationIcon::Success);
+    PaimonNotify::show(fmt::format(fmt::runtime(tx("{} copiado", "{} copied")), row.label), NotificationIcon::Success);
 }
 
 void ProfileInfoPopup::onCopyIDs() {
     clipboard::write(m_accountID > 0
         ? fmt::format("user {}  -  acc {}", m_userID, m_accountID)
         : fmt::format("user {}", m_userID));
-    PaimonNotify::show("IDs copiados", NotificationIcon::Success);
+    PaimonNotify::show(tx("IDs copiados", "IDs copied"), NotificationIcon::Success);
 }
 
 void ProfileInfoPopup::onCopyAll() {
     clipboard::write(plainText());
-    PaimonNotify::show("Info del perfil copiada", NotificationIcon::Success);
+    PaimonNotify::show(tx("Info del perfil copiada", "Profile info copied"), NotificationIcon::Success);
 }
 
 } // namespace paimon::info

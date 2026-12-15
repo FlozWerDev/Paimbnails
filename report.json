@@ -1,67 +1,67 @@
 {
   "head_sha": "f48b80f2c1851648b40d206ce089e26d3fe186e8",
   "run_id": "49637672469",
-  "run_attempt": "1",
+  "run_attempt": "2",
   "stage": "summary",
   "status": "cancelled",
   "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469",
-  "updated_at": "2026-12-15T20:33:29.371847+00:00",
+  "updated_at": "2026-12-15T20:59:01.040223+00:00",
   "jobs": [
     {
-      "id": 152876060730,
+      "id": 152903119142,
       "name": "macOS",
       "status": "completed",
       "conclusion": "cancelled",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152876060730"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152903119142"
     },
     {
-      "id": 152876061580,
+      "id": 152903121440,
       "name": "Android32",
       "status": "completed",
       "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152876061580"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152903121440"
     },
     {
-      "id": 152876061842,
-      "name": "Windows",
-      "status": "completed",
-      "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152876061842"
-    },
-    {
-      "id": 152876061843,
+      "id": 152903123511,
       "name": "Android64",
       "status": "completed",
       "conclusion": "success",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152876061843"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152903123511"
     },
     {
-      "id": 152876061905,
+      "id": 152903223176,
+      "name": "Windows",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152903223176"
+    },
+    {
+      "id": 152903229077,
       "name": "iOS",
       "status": "completed",
       "conclusion": "cancelled",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152876061905"
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152903229077"
     },
     {
-      "id": 152886990617,
+      "id": 152905106690,
       "name": "Package all platforms",
       "status": "completed",
-      "conclusion": "skipped",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152886990617"
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152905106690"
     },
     {
-      "id": 152886993466,
+      "id": 152905107866,
       "name": "Build Windows Installer",
       "status": "completed",
-      "conclusion": "skipped",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152886993466"
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152905107866"
     },
     {
-      "id": 152886995671,
+      "id": 152905109351,
       "name": "Create official release",
       "status": "completed",
-      "conclusion": "skipped",
-      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152886995671"
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637672469/job/152905109351"
     }
   ]
 }

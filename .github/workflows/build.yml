@@ -32,12 +32,6 @@ jobs:
           - name: Android64
             os: ubuntu-latest
             target: Android64
-          - name: macOS
-            os: macos-latest
-            target: MacOS
-          - name: iOS
-            os: macos-latest
-            target: iOS
 
     steps:
       - uses: actions/checkout@v4
@@ -221,7 +215,7 @@ jobs:
             echo ""
             echo "- \`flozwer.paimbnails2.geode\` — instalalo desde Geode, o copialo a la carpeta \`geode/mods\`."
             echo "- \`Paimbnails-Installer.exe\` — instalador para Windows."
-            echo "- El archivo \`.geode\` incluye Windows, Android32, Android64, macOS e iOS."
+            echo "- El archivo \`.geode\` incluye Windows, Android32 y Android64."
             echo ""
           } > notes.md
           # Keep the first changelog section as the official release notes.

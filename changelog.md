@@ -1,6 +1,6 @@
 # <cy>v1.3.2</c>
 
-![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.2</c> para <cg>Geode 6.1.0</c> y <cg>Geometry Dash 2.2091</c> con soporte ampliado a <cg>Windows</c>, <cg>Android 32/64</c>, <cg>macOS</c> e <cg>iOS</c>. Incorpora <cl>Paimon OBS Studio</c>, <cl>Quick Control (Status Dock)</c>, <cl>Estado y Presencia de Usuario</c>, el nuevo motor <cl>PaiDraw 2.0</c>, rediseno completo con UI 100% nativa de GD para <cl>Paimon Shop</c> y <cl>Comunidad</c>, nueva galeria artistica de <cl>Logros</c>, <cl>Compat Mods</c> y mejoras de estabilidad OpenGL.
+![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.2</c> para <cg>Geode 6.1.0</c> y <cg>Geometry Dash 2.2091</c> en <cg>Windows</c> y <cg>Android 32/64</c>. Incorpora <cl>Paimon OBS Studio</c>, <cl>Quick Control (Status Dock)</c>, <cl>Estado y Presencia de Usuario</c>, el nuevo motor <cl>PaiDraw 2.0</c>, rediseno completo con UI 100% nativa de GD para <cl>Paimon Shop</c> y <cl>Comunidad</c>, nueva galeria artistica de <cl>Logros</c>, <cl>Compat Mods</c> y mejoras de estabilidad OpenGL.
 
 ---
 
@@ -34,9 +34,9 @@
 
 ---
 
-## ![](frame:GJ_plainBtn_001.png?height=18) <cy>Multiplataforma (macOS/iOS), OpenGL y Correcciones</c>
+## ![](frame:GJ_plainBtn_001.png?height=18) <cy>OpenGL, Android y Correcciones</c>
 
-- <cl>Soporte macOS e iOS</c>: configuracion de `mod.json`, CMake y CI para compilar y empaquetar las 5 plataformas (<cg>Windows, Android32, Android64, macOS e iOS</c>) con frameworks nativos de Apple (`Metal`, `VideoToolbox`, `AVFoundation`, `CoreAudio`, `IOKit`/`UIKit`) y `NEON` en Android armv7.
+- <cl>Compatibilidad Windows y Android</c>: compilacion y empaquetado optimizado para <cg>Windows</c>, <cg>Android 32</c> (con soporte <cg>NEON</c> en armv7) y <cg>Android 64</c>.
 - <cl>Guardias de contexto OpenGL y estabilidad</c>: nuevo `GLContextGuards` y mejoras en `GLContextReload` (limpieza segura de fotos de perfil precargadas, `IconEditorLayer` y `TransitionManager` ante recarga o perdida de contexto), ademas de correcciones en `CommunityItems`, `HoverRuntime`, `CursorManager`, `NowPlayingCard`, `MenuMusicPopup`, `ThreadViewImageHook` y multiples ajustes en editor, perfiles, musica y UI.
 
 ---

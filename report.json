@@ -1,0 +1,67 @@
+{
+  "head_sha": "f48b80f2c1851648b40d206ce089e26d3fe186e8",
+  "run_id": "49637664318",
+  "run_attempt": "1",
+  "stage": "summary",
+  "status": "cancelled",
+  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318",
+  "updated_at": "2026-12-15T20:18:44.286376+00:00",
+  "jobs": [
+    {
+      "id": 152875652160,
+      "name": "iOS",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152875652160"
+    },
+    {
+      "id": 152875652742,
+      "name": "Android64",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152875652742"
+    },
+    {
+      "id": 152875652810,
+      "name": "macOS",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152875652810"
+    },
+    {
+      "id": 152875652909,
+      "name": "Android32",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152875652909"
+    },
+    {
+      "id": 152875653010,
+      "name": "Windows",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152875653010"
+    },
+    {
+      "id": 152876362003,
+      "name": "Package all platforms",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152876362003"
+    },
+    {
+      "id": 152876363018,
+      "name": "Build Windows Installer",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152876363018"
+    },
+    {
+      "id": 152876363924,
+      "name": "Create official release",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "html_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/49637664318/job/152876363924"
+    }
+  ]
+}

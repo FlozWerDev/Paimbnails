@@ -18,6 +18,7 @@ public:
 
     // catalog loads on first tab entry; re-entry retries a failed load.
     void onShown();
+    void onHidden();
     // container popup forwards wheel and smooth-scroll ticks.
     void handleScrollWheel(float x, float y);
     void stepScroll(float dt);
@@ -64,6 +65,7 @@ private:
     std::size_t m_scanIndex = 0;
 
     geode::ScrollLayer* m_grid = nullptr;
+    geode::LoadingSpinner* m_spinner = nullptr;
     float m_gridScrollTargetY = 0.f;
     bool  m_gridScrollTargetSet = false;
 
@@ -76,8 +78,11 @@ private:
     CCMenuItemSpriteExtra* m_overlayButton = nullptr;
     // fires search when the local filter hit but the center overlay never showed.
     CCMenuItemSpriteExtra* m_searchButton = nullptr;
-    ButtonSprite* m_overlayButtonSprite = nullptr;
-    std::array<ButtonSprite*, paimon::cursorshop::kStoreCount> m_storeSprites{};
+    CCMenuItemSpriteExtra* m_clearSearchBtn = nullptr;
+    CCMenuItemSpriteExtra* m_findButton = nullptr;
+    CCMenuItemSpriteExtra* m_prevPageBtn = nullptr;
+    CCMenuItemSpriteExtra* m_nextPageBtn = nullptr;
+    std::array<CCMenuItemSpriteExtra*, paimon::cursorshop::kStoreCount> m_storeButtons{};
 
     bool initWithSize(cocos2d::CCSize size);
     void buildChrome(cocos2d::CCSize size);

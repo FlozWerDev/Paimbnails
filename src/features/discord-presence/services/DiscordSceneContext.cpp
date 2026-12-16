@@ -9,6 +9,7 @@
 #include "../../../features/menu-music/services/MenuMusicPlayer.hpp"
 #include "../../../features/menu-music/ui/MenuMusicPopup.hpp"
 #include "../../../utils/ActivePauseLayer.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../features/profile-music/services/ProfileMusicManager.hpp"
 #include <Geode/Geode.hpp>
 #include <algorithm>
@@ -31,7 +32,7 @@ CCScene* activeScene() {
 }
 template <class T> T* findSceneLayer() {
     auto* scene = activeScene();
-    return scene ? scene->getChildByType<T>(0) : nullptr;
+    return paimon::safeGetChildByType<T>(scene, 0);
 }
 
 std::string featureScreen(CCNode* node, int depth, int& budget) {
@@ -55,12 +56,12 @@ std::string featureScreen(CCNode* node, int depth, int& budget) {
         if (id == suffix || (id.size() > suffix.size() && id.ends_with(suffix) &&
             id[id.size() - suffix.size() - 1] == '/')) return label;
     }
-    if (!depth || !node->getChildren()) return {};
-    auto* children = node->getChildren();
-    for (int i = static_cast<int>(children->count()) - 1; i >= 0 && budget > 0; --i) {
+    if (!depth || !paimon::hasValidChildren(node)) return {};
+    auto* data = node->m_pChildren->data;
+    for (int i = static_cast<int>(data->num) - 1; i >= 0 && budget > 0; --i) {
         if (--budget < 0) break;
-        auto* child = static_cast<CCNode*>(children->objectAtIndex(i));
-        if (!typeinfo_cast<CCLayer*>(child)) continue;
+        auto* child = typeinfo_cast<CCLayer*>(data->arr[i]);
+        if (!child) continue;
         auto label = featureScreen(child, depth - 1, budget);
         if (!label.empty()) return label;
     }

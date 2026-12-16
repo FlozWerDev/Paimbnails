@@ -40,7 +40,7 @@ uint64_t s_backGeneration = 0;
 
 bool eligible(CCScene* scene) {
     return scene && !typeinfo_cast<CCTransitionScene*>(scene) &&
-        !scene->getChildByType<PlayLayer>(0) &&
+        !paimon::safeGetChildByType<PlayLayer>(scene, 0) &&
         !paimon::transitions::requiresNativeSceneNavigation(scene);
 }
 

@@ -2,12 +2,14 @@
 #include "CursorShopDetailPopup.hpp"
 #include "../services/CursorShopImages.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
+#include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
-#include "../../../utils/InfoButton.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
+#include <Geode/ui/LoadingSpinner.hpp>
+#include <Geode/ui/NineSlice.hpp>
 #include <algorithm>
 #include <cctype>
 
@@ -20,13 +22,49 @@ namespace {
 namespace kit = paimon::configkit;
 using paimon::loc::tx;
 
-constexpr float kCellWidth  = 108.f;
-constexpr float kCellHeight = 86.f;
+constexpr float kCellWidth  = 138.f;
+constexpr float kCellHeight = 67.f;
 constexpr float kCellGap    = 6.f;
 // cards per view; each drags a thumb download, so keep it low even when the request brings more.
-constexpr int kPageSize = 20;
+constexpr int kPageSize = 18;
 // max page crawl requests dispatched per deep search to avoid rate limiting remote cursor sources.
 constexpr int kDeepSearchRequests = 12;
+
+class ViewportClippedMenu : public CCMenu {
+public:
+    static ViewportClippedMenu* create(CCNode* viewportNode) {
+        auto* ret = new ViewportClippedMenu();
+        if (ret && ret->init()) {
+            ret->m_viewport = viewportNode;
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        if (!touch || !m_viewport) return CCMenu::ccTouchBegan(touch, event);
+        for (auto* n = m_viewport; n; n = n->getParent()) {
+            if (!n->isVisible()) return false;
+        }
+        auto const sz = m_viewport->getContentSize();
+        auto const bl = m_viewport->convertToWorldSpace({0.f, 0.f});
+        auto const tr = m_viewport->convertToWorldSpace({sz.width, sz.height});
+        float const minX = std::min(bl.x, tr.x);
+        float const maxX = std::max(bl.x, tr.x);
+        float const minY = std::min(bl.y, tr.y);
+        float const maxY = std::max(bl.y, tr.y);
+        auto const pt = touch->getLocation();
+        if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) {
+            return false;
+        }
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+private:
+    CCNode* m_viewport = nullptr;
+};
 
 std::string toLower(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
@@ -81,35 +119,54 @@ bool CursorShopTab::initWithSize(CCSize size) {
 }
 
 void CursorShopTab::onShown() {
+    if (m_search) m_search->setEnabled(true);
     if (m_loading || m_scanning || !m_loadedKey.empty()) return;
     selectStore(m_store);
+}
+
+void CursorShopTab::onHidden() {
+    if (m_search) {
+        m_search->unfocus();
+        m_search->setEnabled(false);
+    }
 }
 
 void CursorShopTab::buildChrome(CCSize size) {
     float centerX = size.width / 2.f;
 
-    auto* menu = CCMenu::create();
-    menu->setPosition({0.f, 0.f});
+    auto* menu = paimon::ui::makeZeroMenu("cursor-shop-menu"_spr);
     this->addChild(menu, 10);
 
-    float storeRowY = size.height - 56.f;
+    // Zone 1: Top store & search bar (x=14..466, y=222..250, h=28)
+    auto* topBarBg = paimon::ui::makeInset({452.f, 28.f}, 90);
+    topBarBg->setPosition({14.f, 222.f});
+    this->addChild(topBarBg, 0);
+
+    auto* topBarBorder = NineSlice::create("GJ_square07.png");
+    topBarBorder->setScaleMultiplier(0.45f);
+    topBarBorder->setAnchorPoint({0.f, 0.f});
+    topBarBorder->setContentSize({452.f, 28.f});
+    topBarBorder->setPosition({14.f, 222.f});
+    topBarBorder->setOpacity(125);
+    this->addChild(topBarBorder, 2);
+
+    float const storeRowY = 236.f;
     char const* labels[] = {"RW-Designer", "Custom-Cursor"};
     for (int i = 0; i < kStoreCount; ++i) {
-        auto* sprite = ButtonSprite::create(labels[i], "bigFont.fnt", "GJ_button_04.png", 0.9f);
-        sprite->setScale(0.5f);
-        auto* button = CCMenuItemSpriteExtra::create(
-            sprite, this, menu_selector(CursorShopTab::onStoreButton));
+        auto* button = paimon::ui::makeButton(
+            labels[i], [this] {}, paimon::ui::Btn::Gray, 94.f, 0.52f, "goldFont.fnt");
+        button->setTarget(this, menu_selector(CursorShopTab::onStoreButton));
         button->setTag(i);
-        button->setPosition({centerX - 250.f + 80.f + i * 96.f, storeRowY});
+        button->setPosition({66.f + i * 99.f, storeRowY});
         menu->addChild(button);
-        m_storeSprites[i] = sprite;
+        m_storeButtons[i] = button;
     }
 
-    m_search = TextInput::create(150.f, tx("Buscar...", "Search..."), "chatFont.fnt");
+    m_search = TextInput::create(205.f, tx("Buscar cursores...", "Search cursors..."), "chatFont.fnt");
     m_search->setMaxCharCount(24);
     m_search->setAlignment(Label::Alignment::Left);
-    m_search->setScale(0.85f);
-    m_search->setPosition({size.width - 92.f, storeRowY});
+    m_search->setScale(0.78f);
+    m_search->setPosition({316.f, storeRowY});
     m_search->setCallback([this](std::string const& text) {
         stopDeepSearch();
         m_query = toLower(text);
@@ -128,107 +185,169 @@ void CursorShopTab::buildChrome(CCSize size) {
     });
     this->addChild(m_search, 5);
 
-    if (auto* info = PaimonInfo::createInfoBtn(tx("Tienda de Cursores", "Cursor Shop"), buildShopInfo(), this, 0.5f)) {
-        info->setPosition({size.width - 16.f, storeRowY});
+    if (auto* clearBtn = paimon::ui::makeFrameButton("GJ_deleteIcon_001.png", 0.36f, [this] {
+        stopDeepSearch();
+        if (m_search) m_search->setString("");
+        m_query.clear();
+        m_localPage = 0;
+        if (m_searchResults) {
+            m_searchResults = false;
+            m_loadedKey.clear();
+            requestPage(0);
+            return;
+        }
+        applyFilter();
+        rebuildGrid();
+        updateChrome();
+    })) {
+        clearBtn->setPosition({386.f, storeRowY});
+        clearBtn->setVisible(false);
+        clearBtn->setEnabled(false);
+        menu->addChild(clearBtn, 12);
+        m_clearSearchBtn = clearBtn;
+    }
+
+    if (auto* findBtn = paimon::ui::makeFrameButton("gj_findBtn_001.png", 0.54f, [this] {
+        startSearch();
+    })) {
+        findBtn->setPosition({414.f, storeRowY});
+        menu->addChild(findBtn);
+        m_findButton = findBtn;
+    } else {
+        auto* fb = paimon::ui::makeButton(
+            tx("Ir", "Go"), [this] { startSearch(); },
+            paimon::ui::Btn::Green, 28.f, 0.45f, "goldFont.fnt");
+        fb->setPosition({414.f, storeRowY});
+        menu->addChild(fb);
+        m_findButton = fb;
+    }
+
+    if (auto* info = paimon::ui::makeInfoButton(
+            tx("Tienda de Cursores", "Cursor Shop"), buildShopInfo(), 0.48f)) {
+        info->setPosition({446.f, storeRowY});
         menu->addChild(info);
     }
 
-    float categoryRowY = size.height - 80.f;
-    if (auto* prev = CCSprite::createWithSpriteFrameName("GJ_arrow_02_001.png")) {
-        prev->setScale(0.45f);
-        auto* button = CCMenuItemSpriteExtra::create(
-            prev, this, menu_selector(CursorShopTab::onCategoryPrev));
-        button->setPosition({centerX - 110.f, categoryRowY});
-        menu->addChild(button);
+    // Zone 2: Category ribbon (x=14..466, y=196..218, h=22)
+    auto* catBg = paimon::ui::makeInset({452.f, 22.f}, 75);
+    catBg->setPosition({14.f, 196.f});
+    this->addChild(catBg, 0);
+
+    float const categoryRowY = 207.f;
+    if (auto* prevBtn = paimon::ui::makeFrameButton("GJ_arrow_02_001.png", 0.40f,
+            [this] { onCategoryPrev(nullptr); })) {
+        prevBtn->setPosition({centerX - 115.f, categoryRowY});
+        menu->addChild(prevBtn);
     }
-    if (auto* next = CCSprite::createWithSpriteFrameName("GJ_arrow_02_001.png")) {
-        next->setScale(0.45f);
-        next->setFlipX(true);
-        auto* button = CCMenuItemSpriteExtra::create(
-            next, this, menu_selector(CursorShopTab::onCategoryNext));
-        button->setPosition({centerX + 110.f, categoryRowY});
-        menu->addChild(button);
+    if (auto* nextBtn = paimon::ui::makeFrameButton("GJ_arrow_02_001.png", 0.40f,
+            [this] { onCategoryNext(nullptr); })) {
+        if (auto* img = typeinfo_cast<CCSprite*>(nextBtn->getNormalImage())) img->setFlipX(true);
+        nextBtn->setPosition({centerX + 115.f, categoryRowY});
+        menu->addChild(nextBtn);
     }
 
-    m_categoryLabel = CCLabelBMFont::create("", "bigFont.fnt");
-    m_categoryLabel->setScale(0.42f);
+    m_categoryLabel = CCLabelBMFont::create("", "goldFont.fnt");
+    m_categoryLabel->limitLabelWidth(200.f, 0.48f, 0.15f);
     m_categoryLabel->setPosition({centerX, categoryRowY});
     this->addChild(m_categoryLabel, 5);
 
-    float gridBottom = 46.f;
-    float gridWidth = size.width - 24.f;
-    float gridHeight = size.height - 96.f - gridBottom;
-    float gridMidY = gridBottom + gridHeight / 2.f;
+    m_creditLabel = CCLabelBMFont::create("", "chatFont.fnt");
+    m_creditLabel->setColor(paimon::ui::palette::dim);
+    m_creditLabel->setAnchorPoint({1.f, 0.5f});
+    m_creditLabel->setPosition({size.width - 22.f, categoryRowY});
+    this->addChild(m_creditLabel, 5);
 
-    auto* backdrop = paimon::ui::makeInset({gridWidth + 8.f, gridHeight + 8.f});
-    backdrop->setPosition({centerX - (gridWidth + 8.f) / 2.f, gridMidY - (gridHeight + 8.f) / 2.f});
+    // Zone 3: Framed native catalog well (x=14..466, y=40..192, h=152)
+    constexpr float kWellX = 14.f;
+    constexpr float kWellY = 40.f;
+    constexpr float kWellW = 452.f;
+    constexpr float kWellH = 152.f;
+    float const gridMidY = kWellY + kWellH * 0.5f;
+
+    auto* backdrop = paimon::ui::makeInset({kWellW, kWellH}, 115);
+    backdrop->setPosition({kWellX, kWellY});
     this->addChild(backdrop, 0);
 
-    m_grid = ScrollLayer::create({gridWidth, gridHeight});
+    auto* wellBorder = NineSlice::create("GJ_square07.png");
+    wellBorder->setScaleMultiplier(0.5f);
+    wellBorder->setAnchorPoint({0.f, 0.f});
+    wellBorder->setContentSize({kWellW, kWellH});
+    wellBorder->setPosition({kWellX, kWellY});
+    wellBorder->setOpacity(140);
+    this->addChild(wellBorder, 4);
+
+    m_grid = ScrollLayer::create({436.f, 144.f});
     if (m_grid) m_grid->setAnchorPoint({0.f, 0.f});
-    m_grid->setPosition({12.f, gridBottom});
-    this->addChild(m_grid, 1);
+    m_grid->setPosition({18.f, 44.f});
+    this->addChild(m_grid, 2);
+
+    if (auto* sb = geode::Scrollbar::create(m_grid)) {
+        sb->setPosition({460.f, gridMidY});
+        this->addChild(sb, 5);
+    }
+
+    m_spinner = geode::LoadingSpinner::create(26.f);
+    if (m_spinner) {
+        m_spinner->setPosition({centerX, gridMidY + 18.f});
+        m_spinner->setVisible(false);
+        this->addChild(m_spinner, 5);
+    }
 
     m_overlayLabel = CCLabelBMFont::create("", "bigFont.fnt");
     m_overlayLabel->setScale(0.32f);
     m_overlayLabel->setAlignment(kCCTextAlignmentCenter);
-    m_overlayLabel->setPosition({centerX, gridMidY + 14.f});
-    this->addChild(m_overlayLabel, 3);
+    m_overlayLabel->setPosition({centerX, gridMidY - 8.f});
+    this->addChild(m_overlayLabel, 5);
 
-    m_overlayButtonSprite = ButtonSprite::create(tx("Buscar en la tienda", "Search store"), "goldFont.fnt",
-                                                 "GJ_button_01.png", 0.7f);
-    m_overlayButtonSprite->setScale(0.55f);
-    m_overlayButton = CCMenuItemSpriteExtra::create(
-        m_overlayButtonSprite, this, menu_selector(CursorShopTab::onOverlayAction));
-    m_overlayButton->setPosition({centerX, gridMidY - 22.f});
+    m_overlayButton = paimon::ui::makeButton(
+        tx("Buscar en la tienda", "Search store"),
+        [this] { onOverlayAction(nullptr); },
+        paimon::ui::Btn::Green, 130.f, 0.56f, "goldFont.fnt");
+    m_overlayButton->setPosition({centerX, gridMidY - 36.f});
     m_overlayButton->setVisible(false);
+    m_overlayButton->setEnabled(false);
     menu->addChild(m_overlayButton);
 
-    float pagerY = 24.f;
-    if (auto* prev = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png")) {
-        prev->setScale(0.5f);
-        auto* button = CCMenuItemSpriteExtra::create(
-            prev, this, menu_selector(CursorShopTab::onPagePrev));
-        button->setPosition({centerX - 52.f, pagerY});
-        menu->addChild(button);
+    // Zone 4: Bottom status & pagination bar (x=14..466, y=10..34, h=24)
+    auto* footerBg = paimon::ui::makeInset({452.f, 24.f}, 90);
+    footerBg->setPosition({14.f, 10.f});
+    this->addChild(footerBg, 0);
+
+    float const pagerY = 22.f;
+    if (auto* prevBtn = paimon::ui::makeFrameButton("GJ_arrow_03_001.png", 0.44f,
+            [this] { onPagePrev(nullptr); })) {
+        prevBtn->setPosition({centerX - 50.f, pagerY});
+        menu->addChild(prevBtn);
+        m_prevPageBtn = prevBtn;
     }
-    if (auto* next = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png")) {
-        next->setScale(0.5f);
-        next->setFlipX(true);
-        auto* button = CCMenuItemSpriteExtra::create(
-            next, this, menu_selector(CursorShopTab::onPageNext));
-        button->setPosition({centerX + 52.f, pagerY});
-        menu->addChild(button);
+    if (auto* nextBtn = paimon::ui::makeFrameButton("GJ_arrow_03_001.png", 0.44f,
+            [this] { onPageNext(nullptr); })) {
+        if (auto* img = typeinfo_cast<CCSprite*>(nextBtn->getNormalImage())) img->setFlipX(true);
+        nextBtn->setPosition({centerX + 50.f, pagerY});
+        menu->addChild(nextBtn);
+        m_nextPageBtn = nextBtn;
     }
 
-    auto* searchSprite = ButtonSprite::create(tx("Buscar web", "Web search"), "goldFont.fnt",
-                                              "GJ_button_01.png", 0.7f);
-    searchSprite->setScale(0.42f);
-    m_searchButton = CCMenuItemSpriteExtra::create(
-        searchSprite, this, menu_selector(CursorShopTab::onOverlayAction));
-    m_searchButton->setPosition({centerX - 125.f, pagerY});
+    m_searchButton = paimon::ui::makeButton(
+        tx("Buscar web", "Web search"),
+        [this] { onOverlayAction(nullptr); },
+        paimon::ui::Btn::Green, 88.f, 0.48f, "goldFont.fnt");
+    m_searchButton->setPosition({414.f, pagerY});
     m_searchButton->setVisible(false);
+    m_searchButton->setEnabled(false);
     menu->addChild(m_searchButton);
 
-    m_pageLabel = CCLabelBMFont::create("", "bigFont.fnt");
-    m_pageLabel->setScale(0.32f);
+    m_pageLabel = CCLabelBMFont::create("", "goldFont.fnt");
+    m_pageLabel->setScale(0.46f);
     m_pageLabel->setPosition({centerX, pagerY});
     this->addChild(m_pageLabel, 5);
 
     m_statusLabel = CCLabelBMFont::create("", "chatFont.fnt");
     m_statusLabel->setScale(0.42f);
-    m_statusLabel->setColor(kit::kDescColor);
+    m_statusLabel->setColor(paimon::ui::palette::muted);
     m_statusLabel->setAnchorPoint({0.f, 0.5f});
-    m_statusLabel->setPosition({14.f, pagerY});
+    m_statusLabel->setPosition({22.f, pagerY});
     this->addChild(m_statusLabel, 5);
-
-    m_creditLabel = CCLabelBMFont::create("", "chatFont.fnt");
-    m_creditLabel->setScale(0.38f);
-    m_creditLabel->setColor(kit::kDescColor);
-    m_creditLabel->setOpacity(150);
-    m_creditLabel->setAnchorPoint({1.f, 0.5f});
-    m_creditLabel->setPosition({size.width - 14.f, pagerY});
-    this->addChild(m_creditLabel, 5);
 }
 
 Category const& CursorShopTab::currentCategory() const {
@@ -261,13 +380,23 @@ int CursorShopTab::localPageCount() const {
 
 void CursorShopTab::applyStoreStyle() {
     for (int i = 0; i < kStoreCount; ++i) {
-        if (!m_storeSprites[i]) continue;
-        bool active = i == storeIndex();
-        m_storeSprites[i]->updateBGImage(active ? "GJ_button_01.png" : "GJ_button_04.png");
-        m_storeSprites[i]->setColor({255, 255, 255});
-        m_storeSprites[i]->setOpacity(active ? 255 : 200);
+        auto* btn = m_storeButtons[i];
+        if (!btn) continue;
+        bool const active = i == storeIndex();
+        float const baseScale = btn->m_baseScale;
+        auto const activeSkin = (i == static_cast<int>(Store::RwDesigner))
+            ? paimon::ui::Btn::Green
+            : paimon::ui::Btn::Cyan;
+        paimon::ui::setButtonSkin(btn, active ? activeSkin : paimon::ui::Btn::Gray);
+        btn->updateSprite();
+        btn->setScale(baseScale);
+        btn->m_baseScale = baseScale;
+        btn->setOpacity(active ? 255 : 210);
     }
-    if (m_creditLabel) m_creditLabel->setString(ShopClient::storeCredit(m_store));
+    if (m_creditLabel) {
+        m_creditLabel->setString(ShopClient::storeCredit(m_store));
+        m_creditLabel->limitLabelWidth(92.f, 0.36f, 0.12f);
+    }
 }
 
 void CursorShopTab::selectStore(Store store) {
@@ -447,6 +576,10 @@ void CursorShopTab::rebuildGrid() {
     );
     layer->addChild(holder);
 
+    ccColor3B const storeAccent = (m_store == Store::RwDesigner)
+        ? ccColor3B{120, 235, 160}
+        : ccColor3B{110, 210, 255};
+
     for (int slot = first; slot < last; ++slot) {
         int index = m_filtered[slot];
         auto const& item = m_items[index];
@@ -456,51 +589,104 @@ void CursorShopTab::rebuildGrid() {
         cell->setAnchorPoint({0.5f, 0.5f});
         holder->addChild(cell);
 
-        auto* bg = paimon::ui::makeInset({kCellWidth, kCellHeight}, 170);
+        auto* bg = NineSlice::create("GJ_square05.png");
+        bg->setScaleMultiplier(0.45f);
+        bg->setAnchorPoint({0.f, 0.f});
+        bg->setContentSize({kCellWidth, kCellHeight});
         bg->setPosition({0.f, 0.f});
         cell->addChild(bg, 0);
 
-        auto* thumbSlot = CCNode::create();
-        thumbSlot->setContentSize({kCellWidth - 10.f, kCellHeight - 26.f});
-        thumbSlot->setPosition({5.f, 21.f});
-        cell->addChild(thumbSlot, 1);
-        mountThumb(thumbSlot, item.thumbUrl, kCellWidth - 14.f, kCellHeight - 30.f);
+        auto* border = NineSlice::create("GJ_square07.png");
+        border->setScaleMultiplier(0.45f);
+        border->setAnchorPoint({0.f, 0.f});
+        border->setContentSize({kCellWidth, kCellHeight});
+        border->setPosition({0.f, 0.f});
+        border->setColor(storeAccent);
+        border->setOpacity(125);
+        cell->addChild(border, 4);
 
-        auto* name = CCLabelBMFont::create(item.name.c_str(), "bigFont.fnt");
-        name->setScale(0.25f);
-        float nameWidth = name->getContentSize().width * 0.25f;
-        if (nameWidth > kCellWidth - 8.f) {
-            name->setScale(0.25f * (kCellWidth - 8.f) / nameWidth);
-        }
-        name->setPosition({kCellWidth / 2.f, 13.f});
-        cell->addChild(name, 2);
+        // Left preview well with light-neutral contrast so both dark and light cursors read clearly.
+        constexpr float kWellSizeW = 52.f;
+        constexpr float kWellSizeH = 55.f;
+        auto* previewBg = paimon::ui::makeInset({kWellSizeW, kWellSizeH}, 75, {190, 200, 215});
+        previewBg->setPosition({6.f, 6.f});
+        cell->addChild(previewBg, 1);
+
+        auto* previewBorder = NineSlice::create("GJ_square07.png");
+        previewBorder->setScaleMultiplier(0.35f);
+        previewBorder->setAnchorPoint({0.f, 0.f});
+        previewBorder->setContentSize({kWellSizeW, kWellSizeH});
+        previewBorder->setPosition({6.f, 6.f});
+        previewBorder->setOpacity(130);
+        cell->addChild(previewBorder, 3);
+
+        auto* thumbSlot = CCNode::create();
+        thumbSlot->setContentSize({kWellSizeW, kWellSizeH});
+        thumbSlot->setPosition({6.f, 6.f});
+        cell->addChild(thumbSlot, 2);
+        mountThumb(thumbSlot, item.thumbUrl, kWellSizeW - 8.f, kWellSizeH - 8.f);
 
         if (item.animated) {
+            auto* aniPill = paimon::ui::makeInset({22.f, 11.f}, 160);
+            aniPill->setPosition({7.f, 49.f});
+            cell->addChild(aniPill, 3);
+
             auto* badge = CCLabelBMFont::create("ANI", "bigFont.fnt");
-            badge->setScale(0.22f);
-            badge->setColor({255, 100, 100});
-            badge->setAnchorPoint({0.f, 1.f});
-            badge->setPosition({4.f, kCellHeight - 3.f});
-            cell->addChild(badge, 3);
+            badge->setScale(0.18f);
+            badge->setColor({255, 110, 110});
+            badge->setPosition({18.f, 54.5f});
+            cell->addChild(badge, 4);
         }
 
+        // Right column: wrapped 2-line title, native divider, metadata pill + Open cue.
+        constexpr float kRightX = 64.f;
+        constexpr float kRightW = kCellWidth - kRightX - 6.f; // 68
+        constexpr float kTitleBaseScale = 0.23f;
+        auto* name = CCLabelBMFont::create(
+            item.name.c_str(), "bigFont.fnt", kRightW / kTitleBaseScale, kCCTextAlignmentLeft);
+        name->setScale(kTitleBaseScale);
+        float const scaledH = name->getContentSize().height * kTitleBaseScale;
+        if (scaledH > 29.f && scaledH > 0.f) {
+            name->setScale(kTitleBaseScale * (29.f / scaledH));
+        }
+        float const scaledW = name->getContentSize().width * name->getScale();
+        if (scaledW > kRightW && scaledW > 0.f) {
+            name->setScale(name->getScale() * (kRightW / scaledW));
+        }
+        name->setAnchorPoint({0.f, 1.f});
+        name->setPosition({kRightX, 60.f});
+        cell->addChild(name, 3);
+
+        auto* cardDiv = paimon::ui::makeDivider(kRightW - 2.f, paimon::ui::palette::gold, 85);
+        cardDiv->setPosition({kRightX + kRightW * 0.5f, 26.f});
+        cell->addChild(cardDiv, 3);
+
         if (!item.extra.empty()) {
-            auto* extra = CCLabelBMFont::create(item.extra.c_str(), "chatFont.fnt");
-            extra->setScale(0.34f);
-            extra->setColor(kit::kValueColor);
-            extra->setAnchorPoint({1.f, 1.f});
-            extra->setPosition({kCellWidth - 4.f, kCellHeight - 3.f});
+            auto* extraPill = paimon::ui::makeInset({36.f, 13.f}, 125);
+            extraPill->setPosition({kRightX, 7.5f});
+            cell->addChild(extraPill, 2);
+
+            auto* extra = CCLabelBMFont::create(item.extra.c_str(), "bigFont.fnt");
+            extra->limitLabelWidth(32.f, 0.19f, 0.10f);
+            extra->setColor(paimon::ui::palette::gold);
+            extra->setPosition({kRightX + 18.f, 14.f});
             cell->addChild(extra, 3);
         }
 
-        auto* cellMenu = CCMenu::create();
+        auto* openCue = CCLabelBMFont::create(tx("Ver >", "Open >"), "bigFont.fnt");
+        openCue->setScale(0.18f);
+        openCue->setColor(paimon::ui::palette::gold);
+        openCue->setAnchorPoint({1.f, 0.5f});
+        openCue->setPosition({kCellWidth - 6.f, 14.f});
+        cell->addChild(openCue, 3);
+
+        auto* cellMenu = ViewportClippedMenu::create(m_grid);
         cellMenu->setPosition({0.f, 0.f});
         cellMenu->setContentSize({kCellWidth, kCellHeight});
         cell->addChild(cellMenu, 5);
 
-        auto* hit = CCSprite::create();
+        auto* hit = CCNode::create();
         hit->setContentSize({kCellWidth, kCellHeight});
-        hit->setOpacity(0);
         auto* button = CCMenuItemSpriteExtra::create(
             hit, this, menu_selector(CursorShopTab::onCard));
         button->setContentSize({kCellWidth, kCellHeight});
@@ -519,17 +705,41 @@ void CursorShopTab::updateChrome() {
 
     if (m_categoryLabel) {
         m_categoryLabel->setString(category.name.empty() ? "-" : category.name.c_str());
-        float width = m_categoryLabel->getContentSize().width * 0.42f;
-        m_categoryLabel->setScale(width > 190.f ? 0.42f * 190.f / width : 0.42f);
+        m_categoryLabel->limitLabelWidth(200.f, 0.48f, 0.15f);
     }
 
+    int const perFetch = localPagesPerFetch();
+    int const page = m_serverPage * perFetch + m_localPage + 1;
+    int const total = std::max(page, (m_searchResults || !category.paged)
+        ? localPageCount()
+        : m_serverPageCount * perFetch);
+
     if (m_pageLabel) {
-        int perFetch = localPagesPerFetch();
-        int page = m_serverPage * perFetch + m_localPage + 1;
-        int total = m_searchResults || !category.paged
-            ? localPageCount()
-            : m_serverPageCount * perFetch;
-        m_pageLabel->setString(fmt::format(fmt::runtime(tx("Pag {}/{}", "Page {}/{}")), page, std::max(page, total)).c_str());
+        m_pageLabel->setString(fmt::format(fmt::runtime(tx("Pag {}/{}", "Page {}/{}")), page, total).c_str());
+        m_pageLabel->limitLabelWidth(76.f, 0.46f, 0.15f);
+    }
+
+    bool const canPrev = !m_loading && !m_scanning
+        && (m_localPage > 0 || (!m_searchResults && category.paged && m_serverPage > 0));
+    bool const canNext = !m_loading && !m_scanning
+        && ((m_localPage + 1 < localPageCount())
+            || (!m_searchResults && category.paged && m_serverPage + 1 < m_serverPageCount));
+    if (m_prevPageBtn) {
+        m_prevPageBtn->setEnabled(canPrev);
+        m_prevPageBtn->setOpacity(canPrev ? 255 : 85);
+    }
+    if (m_nextPageBtn) {
+        m_nextPageBtn->setEnabled(canNext);
+        m_nextPageBtn->setOpacity(canNext ? 255 : 85);
+    }
+
+    if (m_clearSearchBtn) {
+        bool const hasQuery = !m_query.empty();
+        m_clearSearchBtn->setVisible(hasQuery);
+        m_clearSearchBtn->setEnabled(hasQuery);
+    }
+    if (m_spinner) {
+        m_spinner->setVisible(m_loading || m_scanning);
     }
 
     if (m_statusLabel) {
@@ -564,8 +774,18 @@ void CursorShopTab::setOverlay(std::string const& text, ccColor3B color) {
 
 void CursorShopTab::setOverlayAction(char const* label, bool visible) {
     if (!m_overlayButton) return;
-    if (visible && label && *label && m_overlayButtonSprite) {
-        m_overlayButtonSprite->setString(label);
+    if (visible && label && *label) {
+        if (auto* bs = typeinfo_cast<ButtonSprite*>(m_overlayButton->getNormalImage())) {
+            float const baseScale = m_overlayButton->m_baseScale;
+            bs->setString(label);
+            if (bs->m_label) {
+                float const inner = std::max(8.f, bs->getContentSize().width - 14.f);
+                bs->m_label->limitLabelWidth(inner, bs->m_scale, 0.1f);
+            }
+            m_overlayButton->updateSprite();
+            m_overlayButton->setScale(baseScale);
+            m_overlayButton->m_baseScale = baseScale;
+        }
     }
     m_overlayButton->setVisible(visible);
     m_overlayButton->setEnabled(visible);
@@ -791,6 +1011,11 @@ void CursorShopTab::stepScroll(float dt) {
 void CursorShopTab::shutdown() {
     m_alive = false;
     m_scanning = false;
+    if (m_search) {
+        m_search->unfocus();
+        m_search->setEnabled(false);
+    }
     paimon::ui::detachGeodeTextInput(m_search);
+    m_search = nullptr;
     ShopImages::get().clear();
 }

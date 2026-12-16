@@ -2,7 +2,10 @@
 
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GameManager.hpp>
+#include <Geode/binding/LevelEditorLayer.hpp>
+#include <Geode/binding/PlayLayer.hpp>
 #include "../../../utils/AudioInterop.hpp"
+#include "../../../utils/EditorContext.hpp"
 #include "../../../utils/MusicChannel.hpp"
 #include "../../../framework/EventBus.hpp"
 #include "../../../framework/ModEvents.hpp"
@@ -32,6 +35,12 @@ namespace {
         paimon::EventBus::get().publish(paimon::AudioOwnerChangedEvent{
             ownerToString(prev), ownerToString(cur), static_cast<int>(token)
         });
+    }
+
+    bool isInGameplayOrEditorScene() {
+        return PlayLayer::get() != nullptr
+            || LevelEditorLayer::get() != nullptr
+            || paimon::isEditorScene();
     }
 }
 
@@ -102,6 +111,7 @@ bool AudioContextCoordinator::isCurrentProfileSession(uint32_t sessionToken) con
 
 void AudioContextCoordinator::activateLevelSelect(int levelID, bool playImmediately) {
     m_gameplayActive = false;
+    m_editorActive = false;
     m_levelSelectLevelID = levelID;
     m_levelSelectLevel = nullptr;
     // levelselect never reads it; don't hold the old level across the switch.
@@ -148,14 +158,15 @@ void AudioContextCoordinator::deactivateLevelSelect(bool stopSong) {    auto* ds
 
     if (exitDiveIfHandingOff()) return;
 
-    // playlayer already owns the audio.
-    if (m_gameplayActive) return;
+    // playlayer or editor already owns the audio.
+    if (m_gameplayActive || m_editorActive || isInGameplayOrEditorScene()) return;
 
     dsm->stopSong();
 }
 
 void AudioContextCoordinator::activateLevelInfo(GJGameLevel* level, bool playImmediately) {
     m_gameplayActive = false;
+    m_editorActive = false;
     m_levelInfoLevel = level;
     m_levelSelectLevel = nullptr;
     m_dynamicContextLayer = DynSongLayer::LevelInfo;
@@ -188,8 +199,8 @@ void AudioContextCoordinator::deactivateLevelInfo(bool) {
 
     if (exitDiveIfHandingOff()) return;
 
-    // level already took over; menu music here would talk over the level song.
-    if (m_gameplayActive) return;
+    // level or editor already took over; menu music here would talk over it.
+    if (m_gameplayActive || m_editorActive || isInGameplayOrEditorScene()) return;
 
     if (dsm->isActive()) {
         dsm->stopSong();
@@ -224,11 +235,43 @@ void AudioContextCoordinator::prepareGameplayAudio(GJGameLevel* level) {
 void AudioContextCoordinator::notifyGameplayStarted(GJGameLevel* level) {
     paimon::menumusic::MenuMusicEffects::get().deactivate();
     m_gameplayActive = true;
+    m_editorActive = false;
     m_dynamicContextLayer = DynSongLayer::None;
     m_preGameplayLayer = DynSongLayer::None;
     m_levelInfoLevel = nullptr;
     m_levelSelectLevel = nullptr;
     DynamicSongManager::get()->finishGameplayHandoff(level);
+}
+
+void AudioContextCoordinator::notifyGameplayExited() {
+    m_gameplayActive = false;
+}
+
+void AudioContextCoordinator::beginEditorTransition() {
+    paimon::menumusic::MenuMusicEffects::get().deactivate();
+    m_editorActive = true;
+    m_dynamicContextLayer = DynSongLayer::None;
+    m_preGameplayLayer = DynSongLayer::None;
+    DynamicSongManager::get()->stopForEditor();
+}
+
+void AudioContextCoordinator::notifyEditorEntered() {
+    paimon::menumusic::MenuMusicEffects::get().deactivate();
+    m_editorActive = true;
+    m_dynamicContextLayer = DynSongLayer::None;
+    m_preGameplayLayer = DynSongLayer::None;
+    m_levelInfoLevel = nullptr;
+    m_levelSelectLevel = nullptr;
+    DynamicSongManager::get()->stopForEditor();
+}
+
+void AudioContextCoordinator::notifyEditorExited() {
+    m_editorActive = false;
+}
+
+void AudioContextCoordinator::notifyMenuEntered() {
+    m_gameplayActive = false;
+    m_editorActive = false;
 }
 
 void AudioContextCoordinator::activateProfile(int accountID) {
@@ -331,7 +374,7 @@ void AudioContextCoordinator::handleProfileClosedAfterForceStop(bool hadProfileA
 }
 
 bool AudioContextCoordinator::playDynamicForCurrentContext(bool ignoreProfileGate) {
-    if ((m_profileOpen && !ignoreProfileGate) || m_gameplayActive) {
+    if ((m_profileOpen && !ignoreProfileGate) || m_gameplayActive || m_editorActive || isInGameplayOrEditorScene()) {
         return false;
     }
 
@@ -374,6 +417,7 @@ void AudioContextCoordinator::restoreMenuMusic() {
     auto* engine = FMODAudioEngine::sharedEngine();
     auto* gm = GameManager::get();
     if (!engine || !gm) return;
+    if (m_gameplayActive || m_editorActive || isInGameplayOrEditorScene()) return;
     if (gm->getGameVariable("0122")) return;
     if (engine->m_musicVolume <= 0.0f) return;
     if (paimon::isVideoAudioInteropActive()) return;

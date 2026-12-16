@@ -5,12 +5,15 @@
 #include "DynamicSongSubmerge.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/AudioInterop.hpp"
+#include "../../../utils/EditorContext.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../framework/HookInterceptor.hpp"
 #include "../../audio/services/AudioContextCoordinator.hpp"
 #include "../../menu-music/services/MenuMusicPlayer.hpp"
 #include <Geode/binding/EditLevelLayer.hpp>
 #include <Geode/binding/FLAlertLayer.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/LevelInfoLayer.hpp>
 #include <Geode/binding/LevelSelectLayer.hpp>
 #include <Geode/binding/LoadingCircle.hpp>
@@ -49,6 +52,15 @@ cocos2d::CCScheduler* safeScheduler() {
     if (paimon::isRuntimeShuttingDown()) return nullptr;
     auto* director = cocos2d::CCDirector::get();
     return director ? director->getScheduler() : nullptr;
+}
+
+bool isInGameplayOrEditor() {
+    auto const& coordinator = AudioContextCoordinator::get();
+    return coordinator.isGameplayActive()
+        || coordinator.isEditorActive()
+        || PlayLayer::get() != nullptr
+        || LevelEditorLayer::get() != nullptr
+        || paimon::isEditorScene();
 }
 
 } // namespace
@@ -317,7 +329,6 @@ void DynamicSongManager::onFadeComplete() {
     case PostFadeAction::RestoreMenu: {
         stopStreamingPreview();
         SubmergeEffect::get().release();
-        bool const loaded = loadMenuTrack(0.0f);
         m_activeSongPath.clear();
         m_currentPlayingLevelID = 0;
         m_currentLevelName.clear();
@@ -330,6 +341,7 @@ void DynamicSongManager::onFadeComplete() {
         m_state = DynState::Idle;
         paimon::setDynamicSongInteropActive(false);
         AudioContextCoordinator::get().clearDynamicAudio();
+        bool const loaded = loadMenuTrack(0.0f);
         if (loaded) {
             fadeVolume(0.0f, menuVol, getFadeDurationSec(), PostFadeAction::None);
         }
@@ -368,6 +380,7 @@ void DynamicSongManager::playOnMainChannel(const std::string& songPath, float st
 }
 
 bool DynamicSongManager::loadMenuTrack(float startVolume) {
+    if (isInGameplayOrEditor()) return false;
     auto engine = FMODAudioEngine::sharedEngine();
     auto gm = GameManager::get();
     if (!engine || !gm) return false;
@@ -577,6 +590,11 @@ void DynamicSongManager::playSong(GJGameLevel* level) {
     if (!Mod::get()->getSettingValue<bool>("dynamic-song")) return;
     if (!level) return;
     if (!isInValidLayer()) return;
+    if (AudioContextCoordinator::get().isEditorActive()
+        || LevelEditorLayer::get() != nullptr
+        || paimon::isEditorScene()) {
+        return;
+    }
     if (m_currentLayer == DynSongLayer::LevelSelect && !dynsong::config().inLevelSelect) return;
     if (GameManager::get()->getGameVariable("0122")) return;
     if (paimon::isVideoAudioInteropActive()) return;
@@ -913,9 +931,9 @@ bool levelScreenStillShowing() {
     if (!director) return false;
     auto* scene = director->getRunningScene();
     if (!scene) return false;
-    return scene->getChildByType<LevelInfoLayer>(0) != nullptr
-        || scene->getChildByType<LevelSelectLayer>(0) != nullptr
-        || scene->getChildByType<EditLevelLayer>(0) != nullptr;
+    return paimon::safeGetChildByType<LevelInfoLayer>(scene, 0) != nullptr
+        || paimon::safeGetChildByType<LevelSelectLayer>(scene, 0) != nullptr
+        || paimon::safeGetChildByType<EditLevelLayer>(scene, 0) != nullptr;
 }
 
 bool sceneIsTransitioningOrBlocked() {
@@ -924,10 +942,10 @@ bool sceneIsTransitioningOrBlocked() {
     auto* scene = director->getRunningScene();
     if (!scene) return false;
 
-    if (auto* lil = scene->getChildByType<LevelInfoLayer>(0)) {
+    if (auto* lil = paimon::safeGetChildByType<LevelInfoLayer>(scene, 0)) {
         if (lil->m_isBusy || lil->m_playScene != nullptr) return true;
     }
-    if (auto* ell = scene->getChildByType<EditLevelLayer>(0)) {
+    if (auto* ell = paimon::safeGetChildByType<EditLevelLayer>(scene, 0)) {
         if (ell->m_exiting) return true;
     }
 
@@ -971,7 +989,7 @@ void DynamicSongManager::handoffWatchTick(float dt) {
         return;
     }
 
-    if (PlayLayer::get()) {
+    if (PlayLayer::get() || LevelEditorLayer::get()) {
         finishGameplayHandoff();
         return;
     }
@@ -1085,6 +1103,11 @@ void DynamicSongManager::cancelGameplayHandoff() {
 
 void DynamicSongManager::forceKill() {
     resetToIdle(false);
+    m_surfaceLevelID = 0;
+}
+
+void DynamicSongManager::stopForEditor() {
+    resetToIdle(true);
     m_surfaceLevelID = 0;
 }
 
@@ -1217,6 +1240,7 @@ void DynamicSongManager::resumeSuspendedPlayback() {
               m_activeSongPath, static_cast<int>(m_currentLayer), m_savedDynamicPosMs);
 
     if (!Mod::get()->getSettingValue<bool>("dynamic-song")
+        || isInGameplayOrEditor()
         || GameManager::get()->getGameVariable("0122")
         || paimon::isVideoAudioInteropActive()
         || paimon::isProfileMusicInteropActive()) {
@@ -1823,7 +1847,10 @@ void DynamicSongManager::checkPreviewSwap() {
         || (gm && gm->getGameVariable("0122"))
         || paimon::isVideoAudioInteropActive()
         || paimon::isProfileMusicInteropActive()
-        || AudioContextCoordinator::get().isGameplayActive()) {
+        || AudioContextCoordinator::get().isGameplayActive()
+        || AudioContextCoordinator::get().isEditorActive()
+        || LevelEditorLayer::get() != nullptr
+        || paimon::isEditorScene()) {
         cancelFade();
         goIdle();
         return;

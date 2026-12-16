@@ -2,6 +2,7 @@
 
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
@@ -389,7 +390,7 @@ bool DynamicVolumeManager::contextAllowed() const {
 
     auto* director = CCDirector::get();
     auto* scene = director ? director->getRunningScene() : nullptr;
-    if (scene && scene->getChildByType<LevelEditorLayer>(0)) return m_cfg.inEditor;
+    if (paimon::safeGetChildByType<LevelEditorLayer>(scene, 0)) return m_cfg.inEditor;
 
     return m_cfg.inMenus;
 }

@@ -337,12 +337,18 @@ class $modify(TouchHoldView, CCEGLViewProtocol) {
     void handleTouchesEnd(int num, int ids[], float xs[], float ys[], double timestamp) {
         CCEGLViewProtocol::handleTouchesEnd(num, ids, xs, ys, timestamp);
 
-        paimon::gestures::GestureManager::get().onTouchesEnd(num, ids, xs, ys, timestamp, false);
+        if (num > 0 && ids && xs && ys) {
+            paimon::gestures::GestureManager::get().onTouchesEnd(num, ids, xs, ys, timestamp, false);
+        }
 
         if (!s_touch.active) return;
 
-        for (int i = 0; i < num; ++i) {
-            std::erase_if(s_touch.touches, [id = ids[i]](auto const& e) { return e.first == id; });
+        if (num > 0 && ids) {
+            for (int i = 0; i < num; ++i) {
+                std::erase_if(s_touch.touches, [id = ids[i]](auto const& e) { return e.first == id; });
+            }
+        } else {
+            s_touch.touches.clear();
         }
         s_touch.fingerCount = static_cast<int>(s_touch.touches.size());
         if (s_touch.fingerCount <= 0) {
@@ -354,7 +360,9 @@ class $modify(TouchHoldView, CCEGLViewProtocol) {
     void handleTouchesCancel(int num, int ids[], float xs[], float ys[], double timestamp) {
         CCEGLViewProtocol::handleTouchesCancel(num, ids, xs, ys, timestamp);
 
-        paimon::gestures::GestureManager::get().onTouchesEnd(num, ids, xs, ys, timestamp, true);
+        if (num > 0 && ids && xs && ys) {
+            paimon::gestures::GestureManager::get().onTouchesEnd(num, ids, xs, ys, timestamp, true);
+        }
 
         resetTouch();
     }

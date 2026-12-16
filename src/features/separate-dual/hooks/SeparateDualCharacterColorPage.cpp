@@ -47,8 +47,12 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
     }
 
     void hangSideTag(char const* text, ccColor3B color, float anchorX, float insetX) {
-        auto cursor = static_cast<CCNode*>(m_cursors->objectAtIndex(0));
-        m_fields->sideTag = CCLabelBMFont::create(text, "bigFont.fnt");
+        if (!m_cursors || m_cursors->count() == 0) return;
+        auto* cursor = typeinfo_cast<CCNode*>(m_cursors->objectAtIndex(0));
+        if (!cursor) return;
+        auto* label = CCLabelBMFont::create(text, "bigFont.fnt");
+        if (!label) return;
+        m_fields->sideTag = label;
         m_fields->sideTag->setScale(0.3f);
         m_fields->sideTag->setAnchorPoint({anchorX, 1.f});
         m_fields->sideTag->setColor(color);
@@ -80,9 +84,11 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
                 );
             }
 
-            m_glowToggler->toggle(!vault->haloEnabled(Side::Secondary));
-            hangSideTag("P2", {0, 255, 255}, 1.f,
-                static_cast<CCNode*>(m_cursors->objectAtIndex(0))->getContentWidth() - 2.5f);
+            if (m_glowToggler) m_glowToggler->toggle(!vault->haloEnabled(Side::Secondary));
+            float cursorW = (m_cursors && m_cursors->count() > 0 && m_cursors->objectAtIndex(0))
+                ? static_cast<CCNode*>(m_cursors->objectAtIndex(0))->getContentWidth()
+                : 0.f;
+            hangSideTag("P2", {0, 255, 255}, 1.f, cursorW - 2.5f);
         } else {
             hangSideTag("P1", {255, 255, 0}, 0.f, 2.5f);
         }
@@ -92,13 +98,14 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
 
     void toggleShip(CCObject* sender) {
         CharacterColorPage::toggleShip(sender);
-        if (!moduleEnabled()) return;
+        if (!moduleEnabled() || !sender) return;
 
-        if (DualKitVault::get()->sideActiveIsSecondary()
-            && (sender->getTag() == 1 || sender->getTag() == 8)) {
-            auto ship = static_cast<SimplePlayer*>(
-                static_cast<CCMenuItemSprite*>(sender)->getNormalImage());
-            DualKitVault::get()->dressDoll(ship, shipToggleType(sender->getTag()), Side::Secondary);
+        auto* senderNode = typeinfo_cast<CCMenuItemSprite*>(sender);
+        if (DualKitVault::get()->sideActiveIsSecondary() && senderNode
+            && (senderNode->getTag() == 1 || senderNode->getTag() == 8)) {
+            if (auto* ship = typeinfo_cast<SimplePlayer*>(senderNode->getNormalImage())) {
+                DualKitVault::get()->dressDoll(ship, shipToggleType(senderNode->getTag()), Side::Secondary);
+            }
         }
     }
 
@@ -107,19 +114,25 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
         if (!moduleEnabled()) return;
         auto vault = DualKitVault::get();
 
-        if (m_fields->sideTag) {
-            m_fields->sideTag->removeFromParentAndCleanup(false);
-            static_cast<CCNode*>(m_cursors->objectAtIndex(p0))->addChild(m_fields->sideTag);
+        if (m_fields->sideTag && m_cursors && p0 >= 0 && p0 < static_cast<int>(m_cursors->count())) {
+            if (auto* targetCursor = typeinfo_cast<CCNode*>(m_cursors->objectAtIndex(p0))) {
+                m_fields->sideTag->removeFromParentAndCleanup(false);
+                targetCursor->addChild(m_fields->sideTag);
+            }
         }
 
-        if (vault->sideActiveIsSecondary()) {
+        if (vault->sideActiveIsSecondary() && m_colorButtons && m_cursors && m_mainLayer && m_buttonMenu) {
             int ink = vault->inkOf(Side::Secondary);
             int trim = vault->trimOf(Side::Secondary);
             int halo = vault->haloOf(Side::Secondary);
 
             for (auto [i, sprite] : CCDictionaryExt<intptr_t, ColorChannelSprite*>(m_colorButtons)) {
                 auto placeAt = [&](int cursorIdx) {
-                    static_cast<CCNode*>(m_cursors->objectAtIndex(cursorIdx))->setPosition(
+                    if (cursorIdx < 0 || cursorIdx >= static_cast<int>(m_cursors->count())) return;
+                    if (!sprite || !sprite->getParent()) return;
+                    auto* cursor = typeinfo_cast<CCNode*>(m_cursors->objectAtIndex(cursorIdx));
+                    if (!cursor) return;
+                    cursor->setPosition(
                         m_mainLayer->convertToNodeSpace(m_buttonMenu->convertToWorldSpace(
                             sprite->getParent()->getPosition())));
                 };
@@ -132,20 +145,26 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
 
     void onPlayerColor(CCObject* sender) {
         if (!moduleEnabled()) return CharacterColorPage::onPlayerColor(sender);
+        if (!sender) return;
         auto vault = DualKitVault::get();
         auto gm = GameManager::get();
 
         UnlockType unlock = m_colorMode == 0 ? UnlockType::Col1 : UnlockType::Col2;
 
-        if (vault->sideActiveIsSecondary() && gm->isColorUnlocked(sender->getTag(), unlock)) {
+        if (vault->sideActiveIsSecondary() && gm && gm->isColorUnlocked(sender->getTag(), unlock)) {
             char const* key = keyForColorMode(m_colorMode);
 
             if (vault->load<int64_t>(key, 0) != sender->getTag()) {
-                static_cast<CCNode*>(m_cursors->objectAtIndex(m_colorMode))->setPosition(
-                    m_mainLayer->convertToNodeSpace(m_buttonMenu->convertToWorldSpace(
-                        static_cast<CCNode*>(sender)->getPosition())));
+                if (m_cursors && m_colorMode >= 0 && m_colorMode < static_cast<int>(m_cursors->count())
+                    && m_mainLayer && m_buttonMenu) {
+                    if (auto* cursor = typeinfo_cast<CCNode*>(m_cursors->objectAtIndex(m_colorMode))) {
+                        cursor->setPosition(
+                            m_mainLayer->convertToNodeSpace(m_buttonMenu->convertToWorldSpace(
+                                static_cast<CCNode*>(sender)->getPosition())));
+                    }
+                }
                 vault->storeColor(m_colorMode, sender->getTag());
-            } else {
+            } else if (m_delegate) {
                 m_delegate->showUnlockPopup(sender->getTag(), unlock);
             }
 

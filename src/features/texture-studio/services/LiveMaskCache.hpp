@@ -5,14 +5,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
-#include <vector>
 
 namespace paimon::texture_studio::live_mask_cache {
 
-// one cache file per source texture. `content` covers the source files
+// One cache file per source texture. `content` covers the source files
 // (path, size, mtime), the analysis options and the engine revision; a file
-// holding another content hash is a miss and gets overwritten. Editing
-// sliders therefore replaces one entry per texture instead of piling up.
+// holding another content hash is a miss and gets overwritten.
 struct Key {
     std::string file;
     std::uint64_t content = 0;
@@ -22,12 +20,10 @@ struct Key {
 Key makeKey(std::string const& png, std::string const& plist,
             LiveMaskOptions const& options, bool forceTint, int scope);
 
-// worker-thread safe: plain file I/O, no Cocos/Geode state. Never throw:
+// Worker-thread safe: plain file I/O, no Cocos/Geode state. Never throws:
 // any I/O or format error is a miss (and a corrupt file is deleted).
-bool load(std::filesystem::path const& dir, Key const& key,
-          std::vector<std::uint16_t>& texels, int& width, int& height);
-void store(std::filesystem::path const& dir, Key const& key,
-           std::vector<std::uint16_t> const& texels, int width, int height);
+bool load(std::filesystem::path const& dir, Key const& key, LiveMaskOutput& out);
+void store(std::filesystem::path const& dir, Key const& key, LiveMaskOutput const& out);
 
 void clear(std::filesystem::path const& dir);
 std::uintmax_t sizeOnDisk(std::filesystem::path const& dir);

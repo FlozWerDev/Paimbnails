@@ -1,9 +1,5 @@
 #include "LiveMaskAnalyzer.hpp"
 
-#include "ClusterClassifier.hpp"
-#include "ColorClustering.hpp"
-#include "../../colorful-icons/services/IconColorMath.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,74 +9,32 @@
 #include <tuple>
 
 namespace paimon::texture_studio {
-
 namespace {
 
-constexpr float kFarAway = 1.0e30f;
-constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+enum PixelClass : std::uint8_t {
+    kTrans = 0,
+    kDark = 1,
+    kWhite = 2,
+    kGray = 3,
+    kChroma = 4,
+};
 
-// plane order used by the analyzer.
-enum Plane : int { kColor1 = 0, kColor2, kGlow, kOutline, kDetail, kPlaneCount };
+enum SourceFamily : std::uint8_t {
+    kFamNone = 0,
+    kFamGreen,
+    kFamCyan,
+    kFamBlue,
+    kFamPink,
+    kFamRed,
+    kFamBrown,
+    kFamGold,
+    kFamGray,
+    kFamCount,
+};
 
-int planeForRole(ClusterRole role) {
-    switch (role) {
-        case ClusterRole::Color1:  return kColor1;
-        case ClusterRole::Color2:  return kColor2;
-        case ClusterRole::Glow:    return kGlow;
-        case ClusterRole::Outline: return kOutline;
-        case ClusterRole::Detail:  return kDetail;
-        default:                   return -1;
-    }
-}
-
-std::uint32_t hashRgb(std::uint32_t rgb) {
-    rgb ^= rgb >> 15;
-    rgb *= 0x2C1B3C6DU;
-    rgb ^= rgb >> 12;
-    rgb *= 0x297A2D39U;
-    rgb ^= rgb >> 15;
-    return rgb;
-}
-
-std::uint32_t nextPow2(std::uint32_t v) {
-    std::uint32_t p = 64;
-    while (p < v) p <<= 1;
-    return p;
-}
-
-// body family of every cluster holding `role`, weighted by pixel mass.
-// saturation weights the hue so a white highlight cannot steer it.
-bool groupFamily(ClassifiedSet const& set, ClusterRole role, LiveTone& out) {
-    double mass = 0.0, hueX = 0.0, hueY = 0.0, sat = 0.0, val = 0.0;
-    for (auto const& cluster : set.clusters) {
-        if (cluster.role != role) continue;
-        double w = cluster.source.pixelCount;
-        mass += w;
-        double hw = w * cluster.source.s;
-        hueX += hw * std::cos(cluster.source.h * kDegToRad);
-        hueY += hw * std::sin(cluster.source.h * kDegToRad);
-        sat += w * cluster.source.s;
-        val += w * cluster.source.v;
-    }
-    if (mass <= 0.0) return false;
-    float hue = static_cast<float>(std::atan2(hueY, hueX)) * kRadToDeg;
-    if (hue < 0.0f) hue += 360.0f;
-    out = liveToneFamily(hue, static_cast<float>(sat / mass), static_cast<float>(val / mass));
-    return true;
-}
-
-// joint-bilateral weights: exp(-d2/(2*32^2)), quantized to 256 steps.
-std::array<float, 256> const& similarityLut() {
-    static const std::array<float, 256> lut = [] {
-        std::array<float, 256> table{};
-        for (int i = 0; i < 256; ++i) {
-            float d2 = static_cast<float>(i) * 256.0f;
-            table[i] = std::exp(-d2 / (2.0f * 32.0f * 32.0f));
-        }
-        return table;
-    }();
-    return lut;
+inline float smoothstepf(float e0, float e1, float x) {
+    float t = std::clamp((x - e0) / (e1 - e0), 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
 }
 
 bool overlaps(LiveFrameRect const& a, LiveFrameRect const& b) {
@@ -93,334 +47,486 @@ LiveTone liveToneFamily(float hueDeg, float sat, float val) {
     if (val < 0.10f || sat < 0.15f) return LiveTone::Neutral;
     float h = std::fmod(hueDeg, 360.0f);
     if (h < 0.0f) h += 360.0f;
-    if (h < 12.0f || h >= 345.0f) return LiveTone::Red;
-    // vivid orange-red (delete crosses) reads as red; muted browns stay surface.
-    if (h < 26.0f && sat >= 0.75f && val >= 0.80f) return LiveTone::Red;
-    if (h < 62.0f) return LiveTone::Surface;
-    if (h < 160.0f) return LiveTone::Primary;
-    if (h < 200.0f) return LiveTone::Secondary;
-    if (h < 255.0f) return LiveTone::Blue;
+    if (h < 12.0f || h >= 342.0f) return LiveTone::Red;
+    // Vivid orange-red (delete crosses) reads as Red.
+    if (h < 25.0f && sat >= 0.76f && val >= 0.78f) return LiveTone::Red;
+    // Bright gold/yellow maps to Secondary; warm brown stays Surface (lists/frames).
+    if (h < 39.0f) {
+        return (h >= 27.0f && val >= 0.80f && sat >= 0.70f)
+            ? LiveTone::Secondary : LiveTone::Surface;
+    }
+    if (h < 68.0f) {
+        return (val >= 0.55f && sat >= 0.32f)
+            ? LiveTone::Secondary : LiveTone::Surface;
+    }
+    if (h < 158.0f) return LiveTone::Primary;
+    if (h < 208.0f) return LiveTone::Secondary;
+    if (h < 258.0f) return LiveTone::Blue;
     return LiveTone::Pink;
 }
 
-int LiveMaskAnalyzer::findOrInsert(std::uint32_t rgb) {
-    std::uint32_t slot = hashRgb(rgb) & m_tableMask;
-    while (true) {
-        std::int32_t index = m_table[slot];
-        if (index < 0) {
-            index = static_cast<std::int32_t>(m_colors.size());
-            m_table[slot] = index;
-            Color color;
-            color.rgb = rgb;
-            m_colors.push_back(color);
-            return index;
-        }
-        if (m_colors[static_cast<std::size_t>(index)].rgb == rgb) return index;
-        slot = (slot + 1) & m_tableMask;
-    }
-}
-
-void LiveMaskAnalyzer::analyze(std::uint8_t const* atlas, int atlasW, int atlasH,
-                               LiveFrameRect rect, LiveMaskOptions const& options,
-                               std::uint16_t* out) {
-    if (!atlas || !out || rect.w <= 0 || rect.h <= 0) return;
+void LiveMaskAnalyzer::analyzeFrame(std::uint8_t const* atlas, int atlasW, int atlasH,
+                                    LiveFrameRect rect, LiveMaskOptions const& options,
+                                    std::uint8_t* outRgba, int outW, int outH,
+                                    int outOffX, int outOffY, int downscaleShift) {
+    if (!atlas || !outRgba || rect.w <= 0 || rect.h <= 0) return;
     if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > atlasW || rect.y + rect.h > atlasH) return;
 
-    int const W = rect.w;
-    int const H = rect.h;
+    int const shift = std::clamp(downscaleShift, 0, 2);
+    int const step = 1 << shift;
+    int const W = std::max(1, (rect.w + step - 1) >> shift);
+    int const H = std::max(1, (rect.h + step - 1) >> shift);
     std::size_t const total = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
-    std::size_t const atlasStride = static_cast<std::size_t>(atlasW) * 4;
-    int const cutoff = std::clamp(options.alphaCutoff, 1, 255);
-    auto pixel = [&](int x, int y) {
-        return atlas + static_cast<std::size_t>(rect.y + y) * atlasStride +
-            static_cast<std::size_t>(rect.x + x) * 4;
-    };
-    auto outAt = [&](int x, int y) -> std::uint16_t& {
-        return out[static_cast<std::size_t>(rect.y + y) * static_cast<std::size_t>(atlasW) +
-            static_cast<std::size_t>(rect.x + x)];
-    };
 
-    // 1. distinct colors with their alpha-weighted mass.
-    m_colors.clear();
-    m_pixelColor.assign(total, -1);
-    m_alpha.resize(total);
-    std::uint32_t tableSize = nextPow2(static_cast<std::uint32_t>(std::min<std::size_t>(total, 1u << 16) * 2));
-    m_table.assign(tableSize, -1);
-    m_tableMask = tableSize - 1;
-    std::size_t opaque = 0;
+    m_cls.assign(total, kTrans);
+    m_fam.assign(total, kFamNone);
+    m_bodyW.assign(total, 0);
+    m_whiteW.assign(total, 0);
+    m_extReach.assign(total, 0);
+
+    float const soft = std::clamp(options.softness, 0.f, 1.f);
+    float const darkLo = 0.14f - 0.03f * soft;
+    float const darkHi = 0.22f + 0.06f * soft;
+    float const satLo  = 0.09f - 0.03f * soft;
+    float const satHi  = 0.21f + 0.05f * soft;
+    int const cutoff = std::clamp(options.alphaCutoff, 1, 255);
+
+    std::array<int, kFamCount> famCounts{};
+    int brightGoldCount = 0;
+    int limeGoldCount = 0;
+    int darkBrownCount = 0;
+    int chromaCount = 0;
+    int grayCount = 0;
+    int darkCount = 0;
+    int nonDarkCount = 0;
+    int opaqueCount = 0;
+    int cyanBlueTransition = 0;
+    int pinkRedTransition = 0;
+    int bluePinkTransition = 0;
+    int warmBridgeCount = 0;
+
+    // Pass 1: Fast pixel classification & chromatic profile.
     for (int y = 0; y < H; ++y) {
+        int const sy0 = rect.y + (y << shift);
+        int const sy1 = std::min(rect.y + rect.h, sy0 + step);
         for (int x = 0; x < W; ++x) {
-            auto const* p = pixel(x, y);
-            std::size_t i = static_cast<std::size_t>(y) * W + x;
-            m_alpha[i] = p[3];
-            if (p[3] < cutoff) continue;
-            // the table holds at most `total` colors; grow it before it gets dense.
-            if (m_colors.size() * 2 >= tableSize) {
-                tableSize <<= 1;
-                m_table.assign(tableSize, -1);
-                m_tableMask = tableSize - 1;
-                for (std::size_t c = 0; c < m_colors.size(); ++c) {
-                    std::uint32_t slot = hashRgb(m_colors[c].rgb) & m_tableMask;
-                    while (m_table[slot] >= 0) slot = (slot + 1) & m_tableMask;
-                    m_table[slot] = static_cast<std::int32_t>(c);
+            int const sx0 = rect.x + (x << shift);
+            int const sx1 = std::min(rect.x + rect.w, sx0 + step);
+            int rSum = 0, gSum = 0, bSum = 0, aSum = 0, wSum = 0, nPx = 0;
+            for (int sy = sy0; sy < sy1; ++sy) {
+                auto const* row = atlas + (static_cast<std::size_t>(sy) * atlasW + sx0) * 4;
+                for (int sx = sx0; sx < sx1; ++sx, row += 4) {
+                    int const a = row[3];
+                    aSum += a;
+                    ++nPx;
+                    if (a >= cutoff) {
+                        rSum += row[0] * a;
+                        gSum += row[1] * a;
+                        bSum += row[2] * a;
+                        wSum += a;
+                    }
                 }
             }
-            std::uint32_t rgb = (static_cast<std::uint32_t>(p[0]) << 16) |
-                (static_cast<std::uint32_t>(p[1]) << 8) | p[2];
-            int index = findOrInsert(rgb);
-            auto& color = m_colors[static_cast<std::size_t>(index)];
-            color.weight += static_cast<float>(p[3]) / 255.0f;
-            ++color.count;
-            m_pixelColor[i] = index;
-            ++opaque;
-        }
-    }
+            int const a = nPx > 0 ? (aSum / nPx) : 0;
+            std::size_t const i = static_cast<std::size_t>(y) * W + x;
+            if (a < cutoff || wSum == 0) {
+                m_cls[i] = kTrans;
+                continue;
+            }
+            ++opaqueCount;
+            int const r = rSum / wSum;
+            int const g = gSum / wSum;
+            int const b = bSum / wSum;
+            int const mx = std::max({r, g, b});
+            int const mn = std::min({r, g, b});
+            int const delta = mx - mn;
+            float const v = static_cast<float>(mx) * (1.f / 255.f);
+            float const s = mx > 0 ? static_cast<float>(delta) / static_cast<float>(mx) : 0.f;
 
-    for (int y = 0; y < H; ++y) {
-        for (int x = 0; x < W; ++x) outAt(x, y) = 0;
-    }
-    if (m_colors.empty()) return;
+            if (v < darkLo) {
+                m_cls[i] = kDark;
+                ++darkCount;
+                continue;
+            }
 
-    // 2. k-means over distinct colors (identical weights to a full-pixel run).
-    std::vector<WeightedColor> weighted;
-    weighted.reserve(m_colors.size());
-    for (auto& color : m_colors) {
-        auto hsv = paimon::icons::math::toHSV(cocos2d::ccColor3B{
-            static_cast<std::uint8_t>(color.rgb >> 16), static_cast<std::uint8_t>(color.rgb >> 8),
-            static_cast<std::uint8_t>(color.rgb)});
-        color.h = hsv.h;
-        color.s = hsv.s;
-        color.v = hsv.v;
-        weighted.push_back({hsv.h, hsv.s, hsv.v, color.weight, color.count});
-    }
-    ClusteringOptions copts;
-    copts.k = std::clamp(options.clusterPrecision, 2, 10);
-    copts.alphaCutoff = cutoff;
-    // distinct colors make restarts cheap; more of them land on the
-    // lowest-inertia split more often, which keeps roles stable.
-    copts.restarts = 4;
-    std::uint64_t seed = static_cast<std::uint64_t>(W) * 73856093u
-        ^ static_cast<std::uint64_t>(H) * 19349663u
-        ^ static_cast<std::uint64_t>(opaque) * 83492791u;
-    auto clusters = ColorClustering::computeWeighted(weighted, seed, copts);
-    if (clusters.clusters.empty()) return;
-    int const n = static_cast<int>(clusters.clusters.size());
+            float const vGate = smoothstepf(darkLo, darkHi, v);
+            ++nonDarkCount;
 
-    // 3. nearest two clusters per color: the per-pixel passes only read these.
-    float const softness = std::clamp(options.softness, 0.0f, 1.0f);
-    for (auto& color : m_colors) {
-        int i0 = -1, i1 = -1;
-        float d0 = kFarAway, d1 = kFarAway;
-        for (int c = 0; c < n; ++c) {
-            auto const& cl = clusters.clusters[static_cast<std::size_t>(c)];
-            float d = ColorClustering::hsvDistance(color.h, color.s, color.v, cl.h, cl.s, cl.v);
-            if (d < d0) {
-                i1 = i0; d1 = d0;
-                i0 = c;  d0 = d;
-            } else if (d < d1) {
-                i1 = c;  d1 = d;
+            // Pure white candidate (rim or interior glyph; light-gray bevels stay Neutral).
+            if (s < 0.12f && v > 0.90f) {
+                float const wGate = smoothstepf(0.89f, 0.96f, v) * (1.f - smoothstepf(0.06f, 0.13f, s));
+                m_cls[i] = kWhite;
+                m_whiteW[i] = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(wGate * 255.f)), 0, 255));
+                if (wGate < 0.99f) {
+                    m_bodyW[i] = static_cast<std::uint8_t>(
+                        std::clamp(static_cast<int>(std::lround((1.f - wGate) * vGate * 255.f)), 0, 255));
+                }
+                continue;
+            }
+
+            if (s < satLo) {
+                m_cls[i] = kGray;
+                m_fam[i] = kFamGray;
+                m_bodyW[i] = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(vGate * 255.f)), 0, 255));
+                ++grayCount;
+                ++famCounts[kFamGray];
+                continue;
+            }
+
+            float h = 0.f;
+            if (delta > 0) {
+                if (mx == r) h = 60.f * (static_cast<float>(g - b) / delta + (g < b ? 6.f : 0.f));
+                else if (mx == g) h = 60.f * (static_cast<float>(b - r) / delta + 2.f);
+                else h = 60.f * (static_cast<float>(r - g) / delta + 4.f);
+            }
+
+            std::uint8_t f = kFamPink;
+            if (h < 12.f || h >= 342.f) {
+                f = kFamRed;
+                if (h >= 335.f && h <= 355.f) ++pinkRedTransition;
+            }
+            else if (h < 25.f && s >= 0.76f && v >= 0.78f) {
+                f = kFamRed;
+                if (h >= 19.f) ++warmBridgeCount;
+            }
+            else if (h < 39.f) {
+                if (h <= 34.f) ++warmBridgeCount;
+                if (h >= 27.f && v >= 0.80f && s >= 0.70f) { f = kFamGold; ++brightGoldCount; }
+                else { f = kFamBrown; ++darkBrownCount; }
+            }
+            else if (h < 68.f) {
+                if (v >= 0.55f && s >= 0.32f) {
+                    f = kFamGold;
+                    if (v >= 0.72f) ++brightGoldCount;
+                    if (h >= 58.f) ++limeGoldCount;
+                } else {
+                    f = kFamBrown;
+                    ++darkBrownCount;
+                }
+            }
+            else if (h < 158.f) f = kFamGreen;
+            else if (h < 208.f) { f = kFamCyan; if (h >= 198.f) ++cyanBlueTransition; }
+            else if (h < 258.f) {
+                f = kFamBlue;
+                if (h <= 218.f) ++cyanBlueTransition;
+                if (h >= 248.f) ++bluePinkTransition;
+            }
+            else {
+                f = kFamPink;
+                if (h <= 268.f) ++bluePinkTransition;
+                if (h >= 335.f) ++pinkRedTransition;
+            }
+
+            float const sGate = smoothstepf(satLo, satHi, s);
+            float const bw = (v > 0.85f && s >= 0.12f) ? 1.f : (sGate * vGate);
+            m_cls[i] = kChroma;
+            m_fam[i] = f;
+            m_bodyW[i] = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(bw * 255.f)), 0, 255));
+            if (s >= 0.16f) {
+                ++chromaCount;
+                ++famCounts[f];
+            } else {
+                ++grayCount;
+                ++famCounts[kFamGray];
             }
         }
-        color.nearest = i0;
-        color.second = i1;
-        float ratio = (d1 > 1e-6f) ? std::clamp(d0 / d1, 0.0f, 1.0f) : 0.0f;
-        color.secondShare = (softness > 0.0f && i1 >= 0) ? 0.5f * softness * ratio : 0.0f;
     }
 
-    // 4. silhouette contact per cluster (outline/glow evidence for the classifier).
-    std::vector<int> inCluster(static_cast<std::size_t>(n), 0);
-    std::vector<int> onBorder(static_cast<std::size_t>(n), 0);
-    auto transparent = [&](int x, int y) {
-        if (x < 0 || y < 0 || x >= W || y >= H) return true;
-        return m_alpha[static_cast<std::size_t>(y) * W + x] < 16;
+    if (opaqueCount == 0) return;
+
+    bool const isChromatic = chromaCount >= std::max(8, nonDarkCount / 7);
+
+    // Pure white tintable shapes with no dark outline (e.g. smallDot, square02b, square04):
+    // full neutral body coverage so setColor() and Neutral tone apply uniformly.
+    bool const isPureWhiteShape = !isChromatic && (darkCount == 0) && (grayCount * 10 < opaqueCount);
+    if (isPureWhiteShape) {
+        auto const codeByte = static_cast<std::uint8_t>(static_cast<int>(LiveTone::Neutral) * 17);
+        for (int y = 0; y < H; ++y) {
+            int const dy = outOffY + y;
+            if (dy < 0 || dy >= outH) continue;
+            auto* dstRow = outRgba + (static_cast<std::size_t>(dy) * outW + outOffX) * 4;
+            for (int x = 0; x < W; ++x) {
+                int const dx = outOffX + x;
+                if (dx < 0 || dx >= outW) continue;
+                std::size_t const i = static_cast<std::size_t>(y) * W + x;
+                auto* d = dstRow + static_cast<std::size_t>(x) * 4;
+                if (m_cls[i] == kTrans) {
+                    d[0] = d[1] = d[2] = d[3] = 0;
+                } else {
+                    d[0] = 255;
+                    d[1] = 0;
+                    d[2] = 0;
+                    d[3] = codeByte;
+                }
+            }
+        }
+        return;
+    }
+
+    // Unify continuous warm orange-gold-brown gradients (e.g. wooden doors, fire labels)
+    // while leaving isolated red icons on green buttons (GJ_deleteBtn, warmBridgeCount == 0) as Red.
+    int const warmGoldBrown = famCounts[kFamGold] + famCounts[kFamBrown];
+    if (famCounts[kFamRed] > 0 && warmGoldBrown > 0 &&
+        warmBridgeCount * 6 >= std::min(famCounts[kFamRed], warmGoldBrown)) {
+        std::uint8_t const warmTarget = (brightGoldCount >= darkBrownCount * 2) ? kFamGold : kFamBrown;
+        for (std::size_t i = 0; i < total; ++i) {
+            if (m_fam[i] == kFamRed || m_fam[i] == kFamGold || m_fam[i] == kFamBrown) {
+                m_fam[i] = warmTarget;
+            }
+        }
+        famCounts[warmTarget] += famCounts[kFamRed] +
+            (warmTarget == kFamGold ? famCounts[kFamBrown] : famCounts[kFamGold]);
+        famCounts[kFamRed] = 0;
+        if (warmTarget == kFamGold) famCounts[kFamBrown] = 0;
+        else famCounts[kFamGold] = 0;
+    }
+
+    // Fold darker gold-brown shading into Gold on bright gold sprites (sliderthumb, GJ_lock, etc.)
+    bool const isGoldDominant = brightGoldCount > 0 && brightGoldCount * 3 >= darkBrownCount;
+    if (isGoldDominant && famCounts[kFamBrown] > 0) {
+        for (std::size_t i = 0; i < total; ++i) {
+            if (m_fam[i] == kFamBrown) m_fam[i] = kFamGold;
+        }
+        famCounts[kFamGold] += famCounts[kFamBrown];
+        famCounts[kFamBrown] = 0;
+    }
+
+    // Fold bright lime-yellow gradient highlights (h in [58, 68), e.g. GJ_logo_001)
+    // into Green when a green sprite has no substantial true-gold (< 58 deg) region.
+    if (famCounts[kFamGreen] > famCounts[kFamGold] && famCounts[kFamGold] > 0 &&
+        limeGoldCount * 2 >= famCounts[kFamGold]) {
+        for (std::size_t i = 0; i < total; ++i) {
+            if (m_fam[i] == kFamGold) m_fam[i] = kFamGreen;
+        }
+        famCounts[kFamGreen] += famCounts[kFamGold];
+        famCounts[kFamGold] = 0;
+    }
+
+    // Unify smooth Cyan-to-Blue single-button gradients (GJ_infoIcon, GJ_profileButton, accountBtn_*)
+    int const mergeFactor = std::clamp(11 - options.clusterPrecision, 2, 10);
+    auto unifyPair = [&](std::uint8_t a, std::uint8_t b, int bridgeCount) {
+        if (famCounts[a] <= 0 || famCounts[b] <= 0) return;
+        if (bridgeCount * mergeFactor < std::min(famCounts[a], famCounts[b])) return;
+        std::uint8_t const winner = famCounts[a] >= famCounts[b] ? a : b;
+        std::uint8_t const loser  = winner == a ? b : a;
+        for (std::size_t i = 0; i < total; ++i) {
+            if (m_fam[i] == loser) m_fam[i] = winner;
+        }
+        famCounts[winner] += famCounts[loser];
+        famCounts[loser] = 0;
     };
+    unifyPair(kFamCyan, kFamBlue, cyanBlueTransition);
+    unifyPair(kFamPink, kFamRed, pinkRedTransition);
+    unifyPair(kFamBlue, kFamPink, bluePinkTransition);
+
+    SourceFamily domBody = kFamGreen;
+    int domCount = 0;
+    for (std::uint8_t f : {kFamGreen, kFamCyan, kFamBlue, kFamPink, kFamRed, kFamBrown}) {
+        if (famCounts[f] > domCount) {
+            domCount = famCounts[f];
+            domBody = static_cast<SourceFamily>(f);
+        }
+    }
+
+    std::array<std::uint8_t, kFamCount> famToTone{};
+    famToTone[kFamNone]  = static_cast<std::uint8_t>(LiveTone::Neutral);
+    famToTone[kFamGreen] = static_cast<std::uint8_t>(LiveTone::Primary);
+    famToTone[kFamCyan]  = static_cast<std::uint8_t>(LiveTone::Secondary);
+    famToTone[kFamBlue]  = static_cast<std::uint8_t>(LiveTone::Blue);
+    famToTone[kFamPink]  = static_cast<std::uint8_t>(LiveTone::Pink);
+    famToTone[kFamRed]   = static_cast<std::uint8_t>(LiveTone::Red);
+    famToTone[kFamBrown] = static_cast<std::uint8_t>(LiveTone::Surface);
+    famToTone[kFamGray]  = static_cast<std::uint8_t>(LiveTone::Neutral);
+    // Gold flips to Primary when the dominant button body is Cyan so glyphs pop cleanly.
+    famToTone[kFamGold]  = (domBody == kFamCyan && domCount > famCounts[kFamGold] / 2)
+        ? static_cast<std::uint8_t>(LiveTone::Primary)
+        : static_cast<std::uint8_t>(LiveTone::Secondary);
+
+    // Pass 2: Exterior flood-fill to separate Outer White Rim (Glow) from Interior White Glyph (Detail).
+    m_queue.clear();
+    m_glowSeeds.clear();
+    m_darkDist.assign(total, 255);
+    int const maxDarkSteps = shift > 0 ? 5 : 9;
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
-            std::size_t i = static_cast<std::size_t>(y) * W + x;
-            if (m_alpha[i] < 16 || m_pixelColor[i] < 0) continue;
-            int c = m_colors[static_cast<std::size_t>(m_pixelColor[i])].nearest;
-            if (c < 0) continue;
-            ++inCluster[static_cast<std::size_t>(c)];
-            if (transparent(x - 1, y) || transparent(x + 1, y) ||
-                transparent(x, y - 1) || transparent(x, y + 1)) {
-                ++onBorder[static_cast<std::size_t>(c)];
+            std::size_t const i = static_cast<std::size_t>(y) * W + x;
+            if (m_cls[i] == kTrans) {
+                m_extReach[i] = 1;
+                m_darkDist[i] = 0;
+                m_queue.push_back(static_cast<int>(i));
+            } else if (x == 0 || y == 0 || x == W - 1 || y == H - 1) {
+                if (m_cls[i] == kDark) {
+                    m_extReach[i] = 1;
+                    m_darkDist[i] = 1;
+                    m_queue.push_back(static_cast<int>(i));
+                } else if (m_cls[i] == kWhite) {
+                    m_extReach[i] = 2;
+                    m_glowSeeds.push_back(static_cast<int>(i));
+                }
             }
         }
     }
-    std::vector<float> ratios(static_cast<std::size_t>(n), 0.0f);
-    for (int c = 0; c < n; ++c) {
-        auto k = static_cast<std::size_t>(c);
-        if (clusters.clusters[k].pixelCount > 0 && inCluster[k] > 0) {
-            ratios[k] = static_cast<float>(onBorder[k]) / static_cast<float>(inCluster[k]);
-        }
-    }
-    auto classified = ClusterClassifier::classifyUiWithRatios(clusters, ratios);
-    if (classified.clusters.size() != clusters.clusters.size()) return;
 
-    LiveTone family1 = LiveTone::Primary;
-    LiveTone family2 = LiveTone::Secondary;
-    bool hasBody = groupFamily(classified, ClusterRole::Color1, family1);
-    if (!groupFamily(classified, ClusterRole::Color2, family2)) family2 = family1;
-    else if (hasBody && family2 == family1) {
-        // a second body color in the same family keeps its two-tone look.
-        family2 = family1 == LiveTone::Secondary ? LiveTone::Primary : LiveTone::Secondary;
-    }
+    constexpr int dx4[4] = {1, -1, 0, 0};
+    constexpr int dy4[4] = {0, 0, 1, -1};
+    constexpr int dx8[8] = {1, -1, 0, 0, 1, -1, 1, -1};
+    constexpr int dy8[8] = {0, 0, 1, -1, 1, 1, -1, -1};
 
-    std::vector<int> clusterPlane(static_cast<std::size_t>(n), -1);
-    for (int c = 0; c < n; ++c) {
-        clusterPlane[static_cast<std::size_t>(c)] =
-            planeForRole(classified.clusters[static_cast<std::size_t>(c)].role);
-    }
-
-    // 5. role planes in alpha units, soft-split between the two nearest roles.
-    for (auto& plane : m_planes) plane.assign(total, 0);
-    for (std::size_t i = 0; i < total; ++i) {
-        int a = m_alpha[i];
-        if (a < cutoff || m_pixelColor[i] < 0) continue;
-        auto const& color = m_colors[static_cast<std::size_t>(m_pixelColor[i])];
-        if (color.nearest < 0) continue;
-        int p0 = clusterPlane[static_cast<std::size_t>(color.nearest)];
-        if (p0 < 0) continue;
-        if (color.secondShare <= 0.0f) {
-            m_planes[p0][i] = static_cast<std::uint8_t>(a);
-            continue;
-        }
-        int v0 = static_cast<int>(std::lround((1.0f - color.secondShare) * static_cast<float>(a)));
-        int v1 = a - v0;
-        m_planes[p0][i] = static_cast<std::uint8_t>(std::clamp(v0, 0, 255));
-        int p1 = clusterPlane[static_cast<std::size_t>(color.second)];
-        if (p1 >= 0 && p1 != p0) {
-            m_planes[p1][i] = static_cast<std::uint8_t>(std::clamp(v1, 0, 255));
-        } else if (p1 == p0) {
-            m_planes[p0][i] = static_cast<std::uint8_t>(std::clamp(v0 + v1, 0, 255));
+    std::size_t head = 0;
+    while (head < m_queue.size()) {
+        int const idx = m_queue[head++];
+        int const x = idx % W;
+        int const y = idx / W;
+        std::uint8_t const d = m_darkDist[idx];
+        for (int k = 0; k < 4; ++k) {
+            int const nx = x + dx4[k];
+            int const ny = y + dy4[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            std::size_t const ni = static_cast<std::size_t>(ny) * W + nx;
+            if (m_extReach[ni]) continue;
+            std::uint8_t const nc = m_cls[ni];
+            if ((nc == kDark || (nc == kGray && isChromatic)) && d < maxDarkSteps) {
+                m_extReach[ni] = 1;
+                m_darkDist[ni] = static_cast<std::uint8_t>(d + 1);
+                m_queue.push_back(static_cast<int>(ni));
+            } else if (nc == kWhite) {
+                m_extReach[ni] = 2;
+                m_glowSeeds.push_back(static_cast<int>(ni));
+            }
         }
     }
 
-    // 6. enclosed glow belongs to the glyph (detail); only the outer ring is glow.
-    {
-        auto& glow = m_planes[kGlow];
-        auto& detail = m_planes[kDetail];
-        m_visited.assign(total, 0);
-        auto outside = [&](int x, int y) {
-            if (x < 0 || y < 0 || x >= W || y >= H) return true;
-            return m_alpha[static_cast<std::size_t>(y) * W + x] < cutoff;
-        };
-        for (std::size_t seed0 = 0; seed0 < total; ++seed0) {
-            if (m_visited[seed0] || glow[seed0] == 0) continue;
-            m_stack.clear();
-            m_component.clear();
-            bool touchesOutside = false;
-            m_visited[seed0] = 1;
-            m_stack.push_back(static_cast<int>(seed0));
-            while (!m_stack.empty()) {
-                int idx = m_stack.back();
-                m_stack.pop_back();
-                m_component.push_back(idx);
-                int x = idx % W;
-                int y = idx / W;
-                constexpr int dx[4] = {1, -1, 0, 0};
-                constexpr int dy[4] = {0, 0, 1, -1};
-                for (int d = 0; d < 4; ++d) {
-                    int nx = x + dx[d];
-                    int ny = y + dy[d];
-                    if (outside(nx, ny)) {
-                        touchesOutside = true;
+    // 8-connected propagation along outer white rim so diagonal corners stay intact.
+    head = 0;
+    while (head < m_glowSeeds.size()) {
+        int const idx = m_glowSeeds[head++];
+        int const x = idx % W;
+        int const y = idx / W;
+        for (int k = 0; k < 8; ++k) {
+            int const nx = x + dx8[k];
+            int const ny = y + dy8[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            std::size_t const ni = static_cast<std::size_t>(ny) * W + nx;
+            if (m_extReach[ni] == 2) continue;
+            if (m_cls[ni] == kWhite) {
+                m_extReach[ni] = 2;
+                m_glowSeeds.push_back(static_cast<int>(ni));
+            }
+        }
+    }
+
+    // Pass 3: Resolve per-pixel role weights and tone codes.
+    m_toneMap.assign(total, 0);
+    bool const suppressSmallGrayFringe = isChromatic && (grayCount * 15 < chromaCount);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            std::size_t const i = static_cast<std::size_t>(y) * W + x;
+            std::uint8_t const c = m_cls[i];
+            if (c == kTrans || c == kDark) {
+                m_bodyW[i] = 0;
+                continue;
+            }
+            if (c == kWhite) {
+                m_toneMap[i] = isChromatic ? famToTone[domBody] : static_cast<std::uint8_t>(LiveTone::Neutral);
+                continue;
+            }
+            if (c == kGray) {
+                if (isChromatic) {
+                    if (m_extReach[i] != 0 || suppressSmallGrayFringe) {
+                        m_bodyW[i] = 0;
                         continue;
                     }
-                    std::size_t ni = static_cast<std::size_t>(ny) * W + nx;
-                    if (!m_visited[ni] && glow[ni] > 0) {
-                        m_visited[ni] = 1;
-                        m_stack.push_back(static_cast<int>(ni));
-                    }
-                }
-            }
-            if (touchesOutside) continue;
-            for (int idx : m_component) {
-                auto k = static_cast<std::size_t>(idx);
-                detail[k] = static_cast<std::uint8_t>(std::min(255, detail[k] + glow[k]));
-                glow[k] = 0;
-            }
-        }
-    }
-
-    // 7. edge-aware cleanup: follows color edges and keeps each pixel's coverage.
-    auto const& lut = similarityLut();
-    int passes = std::clamp(options.edgeCleanup, 0, 4);
-    for (int pass = 0; pass < passes; ++pass) {
-        for (auto& plane : m_scratch) plane.assign(total, 0);
-        for (int y = 0; y < H; ++y) {
-            for (int x = 0; x < W; ++x) {
-                std::size_t idx = static_cast<std::size_t>(y) * W + x;
-                int a = m_alpha[idx];
-                if (a < cutoff) continue;
-                auto const* p = pixel(x, y);
-                float acc[kPlaneCount] = {};
-                float wSum = 0.0f;
-                for (int dy = -1; dy <= 1; ++dy) {
-                    int yy = y + dy;
-                    if (yy < 0 || yy >= H) continue;
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        int xx = x + dx;
-                        if (xx < 0 || xx >= W) continue;
-                        std::size_t nIdx = static_cast<std::size_t>(yy) * W + xx;
-                        int qa = m_alpha[nIdx];
-                        if (qa < cutoff || qa <= 0) continue;
-                        auto const* q = pixel(xx, yy);
-                        int dr = static_cast<int>(p[0]) - q[0];
-                        int dg = static_cast<int>(p[1]) - q[1];
-                        int db = static_cast<int>(p[2]) - q[2];
-                        float w = lut[static_cast<std::size_t>(std::min((dr * dr + dg * dg + db * db) >> 8, 255))];
-                        float scale = w / static_cast<float>(qa);
-                        for (int m = 0; m < kPlaneCount; ++m) {
-                            acc[m] += scale * static_cast<float>(m_planes[m][nIdx]);
+                    bool nearWhite = false;
+                    for (int k = 0; k < 4; ++k) {
+                        int const nx = x + dx4[k];
+                        int const ny = y + dy4[k];
+                        if (nx >= 0 && ny >= 0 && nx < W && ny < H &&
+                            m_cls[static_cast<std::size_t>(ny) * W + nx] == kWhite) {
+                            nearWhite = true;
+                            break;
                         }
-                        wSum += w;
+                    }
+                    if (nearWhite) {
+                        m_bodyW[i] = 0;
+                        continue;
                     }
                 }
-                if (wSum <= 0.0f) continue;
-                float fracSum = 0.0f;
-                for (float v : acc) fracSum += v;
-                if (fracSum <= 1e-6f) continue;
-                float rescale = static_cast<float>(a) / fracSum;
-                for (int m = 0; m < kPlaneCount; ++m) {
-                    int v = static_cast<int>(std::lround(acc[m] * rescale));
-                    m_scratch[m][idx] = static_cast<std::uint8_t>(std::clamp(v, 0, 255));
-                }
+                m_toneMap[i] = static_cast<std::uint8_t>(LiveTone::Neutral);
+                continue;
             }
+            m_toneMap[i] = famToTone[m_fam[i]];
         }
-        for (int m = 0; m < kPlaneCount; ++m) m_planes[m].swap(m_scratch[m]);
     }
 
-    // 8. pack fractions of the pixel's own coverage plus the body tone code.
-    auto nibble = [](int value, int alpha) {
-        return static_cast<std::uint16_t>(std::clamp((value * 15 + alpha / 2) / alpha, 0, 15));
-    };
-    auto code1 = static_cast<std::uint16_t>(family1);
-    auto code2 = static_cast<std::uint16_t>(family2);
+    // Pass 4 (optional sparse edge cleanup): smooth only soft body transition ramps
+    // (0 < bodyW < 255) across matching-tone neighbors, skipping flat interiors/glyphs.
+    int const cleanupPasses = std::clamp(options.edgeCleanup, 0, 4);
+    for (int pass = 0; pass < cleanupPasses; ++pass) {
+        m_edgeScratch = m_bodyW;
+        for (int y = 1; y + 1 < H; ++y) {
+            for (int x = 1; x + 1 < W; ++x) {
+                std::size_t const i = static_cast<std::size_t>(y) * W + x;
+                std::uint8_t const bw = m_bodyW[i];
+                if (bw == 0 || bw == 255 || m_cls[i] == kWhite) continue;
+                std::uint8_t const tone = m_toneMap[i];
+                int sum = bw * 2;
+                int wSum = 2;
+                for (int k = 0; k < 4; ++k) {
+                    std::size_t const ni = static_cast<std::size_t>(y + dy4[k]) * W + (x + dx4[k]);
+                    std::uint8_t const nc = m_cls[ni];
+                    if (nc == kTrans || nc == kWhite) continue;
+                    if (nc == kDark || m_toneMap[ni] == tone) {
+                        sum += m_bodyW[ni];
+                        wSum += 1;
+                    }
+                }
+                m_edgeScratch[i] = static_cast<std::uint8_t>((sum + wSum / 2) / wSum);
+            }
+        }
+        m_bodyW.swap(m_edgeScratch);
+    }
+
+    // Write final 8-bit RGBA8888 output texels.
     for (int y = 0; y < H; ++y) {
+        int const dy = outOffY + y;
+        if (dy < 0 || dy >= outH) continue;
+        auto* dstRow = outRgba + (static_cast<std::size_t>(dy) * outW + outOffX) * 4;
         for (int x = 0; x < W; ++x) {
-            std::size_t i = static_cast<std::size_t>(y) * W + x;
-            int a = m_alpha[i];
-            if (a < cutoff) continue;
-            int c1 = m_planes[kColor1][i];
-            int c2 = m_planes[kColor2][i];
-            int glow = m_planes[kGlow][i];
-            int detail = m_planes[kDetail][i];
-            std::uint16_t body = nibble(c1 + c2, a);
-            std::uint16_t g = nibble(detail, a);
-            std::uint16_t b = nibble(glow, a);
-            if ((body | g | b) == 0) continue;
-            std::uint16_t code = c1 >= c2 ? code1 : code2;
-            outAt(x, y) = static_cast<std::uint16_t>((body << 12) | (g << 8) | (b << 4) | code);
+            int const dx = outOffX + x;
+            if (dx < 0 || dx >= outW) continue;
+            std::size_t const i = static_cast<std::size_t>(y) * W + x;
+            auto* d = dstRow + static_cast<std::size_t>(x) * 4;
+            std::uint8_t rBody = 0;
+            std::uint8_t gDet = 0;
+            std::uint8_t bGlow = 0;
+            if (m_cls[i] == kWhite) {
+                if (m_extReach[i] == 2) bGlow = m_whiteW[i];
+                else gDet = m_whiteW[i];
+            } else {
+                rBody = m_bodyW[i];
+            }
+            if ((rBody | gDet | bGlow) == 0) {
+                d[0] = d[1] = d[2] = d[3] = 0;
+            } else {
+                d[0] = rBody;
+                d[1] = gDet;
+                d[2] = bGlow;
+                d[3] = static_cast<std::uint8_t>(m_toneMap[i] * 17);
+            }
         }
     }
 }
 
-bool LiveMaskAnalyzer::analyzeAll(std::uint8_t const* atlas, int atlasW, int atlasH,
-                                  std::vector<LiveFrameRect> rects,
-                                  LiveMaskOptions const& options, std::uint16_t* out,
-                                  unsigned threads, std::function<bool()> const& cancelled,
-                                  std::atomic<int>* framesDone, std::atomic<int>* framesTotal) {
+bool LiveMaskAnalyzer::buildMask(std::uint8_t const* atlas, int atlasW, int atlasH,
+                                 std::vector<LiveFrameRect> rects,
+                                 LiveMaskOptions const& options, unsigned threads,
+                                 std::function<bool()> const& cancelled,
+                                 LiveMaskOutput& out,
+                                 std::atomic<int>* framesDone,
+                                 std::atomic<int>* framesTotal) {
+    out = {};
+    if (!atlas || atlasW <= 0 || atlasH <= 0) return !(cancelled && cancelled());
+
     std::erase_if(rects, [&](LiveFrameRect const& r) {
         return r.w <= 0 || r.h <= 0 || r.x < 0 || r.y < 0 ||
             r.x + r.w > atlasW || r.y + r.h > atlasH;
@@ -434,21 +540,71 @@ bool LiveMaskAnalyzer::analyzeAll(std::uint8_t const* atlas, int atlasW, int atl
     if (framesTotal) framesTotal->store(static_cast<int>(rects.size()));
     if (rects.empty()) return !(cancelled && cancelled());
 
-    // frames write disjoint texels. Packers never overlap slots, but a
-    // malformed plist must not turn into a data race.
+    // Packers never overlap slots, but a malformed plist must not cause a data race.
     bool disjoint = true;
     for (std::size_t i = 0; i < rects.size() && disjoint; ++i) {
         for (std::size_t j = i + 1; j < rects.size(); ++j) {
             if (rects[j].x >= rects[i].x + rects[i].w) break;
-            if (overlaps(rects[i], rects[j])) { disjoint = false; break; }
+            if (overlaps(rects[i], rects[j])) {
+                disjoint = false;
+                break;
+            }
         }
     }
-    // largest first keeps the workers balanced at the end of the batch.
+
+    int const shift = (atlasW >= 2048 || atlasH >= 2048) ? 1 : 0;
+    int const scale = 1 << shift;
+
+    int minX = atlasW, minY = atlasH, maxX = 0, maxY = 0;
+    for (auto const& r : rects) {
+        minX = std::min(minX, r.x);
+        minY = std::min(minY, r.y);
+        maxX = std::max(maxX, r.x + r.w);
+        maxY = std::max(maxY, r.y + r.h);
+    }
+    minX = (minX / scale) * scale;
+    minY = (minY / scale) * scale;
+    int const boxW = std::max(1, maxX - minX);
+    int const boxH = std::max(1, maxY - minY);
+
+    bool const useSubRect =
+        (static_cast<long long>(boxW) * boxH) * 4 <
+        (static_cast<long long>(atlasW) * atlasH) * 3;
+
+    int maskW = 0, maskH = 0;
+    int originX = 0, originY = 0;
+    int border = 0;
+    if (useSubRect) {
+        border = 1;
+        originX = minX;
+        originY = minY;
+        maskW = ((boxW + scale - 1) >> shift) + 2;
+        maskH = ((boxH + scale - 1) >> shift) + 2;
+        out.scaleX = static_cast<float>(atlasW) / static_cast<float>(scale * maskW);
+        out.scaleY = static_cast<float>(atlasH) / static_cast<float>(scale * maskH);
+        out.offsetX = (1.0f - static_cast<float>(minX) / static_cast<float>(scale)) / static_cast<float>(maskW);
+        out.offsetY = (1.0f - static_cast<float>(minY) / static_cast<float>(scale)) / static_cast<float>(maskH);
+    } else {
+        maskW = (atlasW + scale - 1) >> shift;
+        maskH = (atlasH + scale - 1) >> shift;
+        out.scaleX = static_cast<float>(atlasW) / static_cast<float>(scale * maskW);
+        out.scaleY = static_cast<float>(atlasH) / static_cast<float>(scale * maskH);
+        out.offsetX = 0.0f;
+        out.offsetY = 0.0f;
+    }
+
+    out.width = maskW;
+    out.height = maskH;
+    out.atlasWidth = atlasW;
+    out.atlasHeight = atlasH;
+    out.rgba.assign(static_cast<std::size_t>(maskW) * static_cast<std::size_t>(maskH) * 4, 0);
+
+    // Largest first keeps workers balanced at the tail of the batch.
     std::sort(rects.begin(), rects.end(), [](auto const& a, auto const& b) {
         return static_cast<long long>(a.w) * a.h > static_cast<long long>(b.w) * b.h;
     });
 
-    unsigned workers = disjoint ? std::clamp(threads, 1u, static_cast<unsigned>(rects.size())) : 1u;
+    unsigned const workers = disjoint ? std::clamp(threads, 1u, static_cast<unsigned>(rects.size())) : 1u;
     std::atomic<std::size_t> next{0};
     std::atomic<bool> stop{false};
     std::atomic<bool> wasCancelled{false};
@@ -459,14 +615,18 @@ bool LiveMaskAnalyzer::analyzeAll(std::uint8_t const* atlas, int atlasW, int atl
         LiveMaskAnalyzer analyzer;
         try {
             while (!stop.load(std::memory_order_relaxed)) {
-                std::size_t index = next.fetch_add(1, std::memory_order_relaxed);
+                std::size_t const index = next.fetch_add(1, std::memory_order_relaxed);
                 if (index >= rects.size()) break;
                 if (cancelled && cancelled()) {
                     wasCancelled = true;
                     stop = true;
                     break;
                 }
-                analyzer.analyze(atlas, atlasW, atlasH, rects[index], options, out);
+                auto const& r = rects[index];
+                int const offX = border + ((r.x - originX) >> shift);
+                int const offY = border + ((r.y - originY) >> shift);
+                analyzer.analyzeFrame(atlas, atlasW, atlasH, r, options,
+                                      out.rgba.data(), maskW, maskH, offX, offY, shift);
                 if (framesDone) framesDone->fetch_add(1, std::memory_order_relaxed);
             }
         } catch (...) {
@@ -477,18 +637,22 @@ bool LiveMaskAnalyzer::analyzeAll(std::uint8_t const* atlas, int atlasW, int atl
     };
 
     std::vector<std::thread> pool;
-    pool.reserve(workers - 1);
+    pool.reserve(workers > 1 ? workers - 1 : 0);
     for (unsigned i = 1; i < workers; ++i) {
         try {
             pool.emplace_back(work);
         } catch (...) {
-            break;  // fewer threads is still correct.
+            break;
         }
     }
     work();
     for (auto& thread : pool) thread.join();
     if (error) std::rethrow_exception(error);
-    return !wasCancelled.load();
+    if (wasCancelled.load()) {
+        out = {};
+        return false;
+    }
+    return true;
 }
 
 }  // namespace paimon::texture_studio

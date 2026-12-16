@@ -153,6 +153,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         if (!logoSpr) return nullptr;
 
         auto bgBtn = CCScale9Sprite::create("GJ_button_01.png");
+        if (!bgBtn) return nullptr;
         bgBtn->setContentSize({44.f, 44.f});
         auto sz = logoSpr->getContentSize();
         float targetH = 46.f;
@@ -161,6 +162,7 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         bgBtn->addChild(logoSpr);
 
         auto btn = CCMenuItemSpriteExtra::create(bgBtn, this, menu_selector(PaimonMenuLayer::onPaimonHub));
+        if (!btn) return nullptr;
         btn->setID("paimon-hub-btn"_spr);
         return btn;
     }

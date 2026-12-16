@@ -474,8 +474,12 @@ class $modify(VolumeScrollTouchView, CCEGLViewProtocol) {
 
     void handleTouchesEnd(int num, int ids[], float xs[], float ys[], double timestamp) {
         CCEGLViewProtocol::handleTouchesEnd(num, ids, xs, ys, timestamp);
-        for (int i = 0; i < num; ++i) {
-            std::erase_if(g_volTouch.touches, [id = ids[i]](auto const& e) { return e.first == id; });
+        if (num > 0 && ids) {
+            for (int i = 0; i < num; ++i) {
+                std::erase_if(g_volTouch.touches, [id = ids[i]](auto const& e) { return e.first == id; });
+            }
+        } else {
+            g_volTouch.touches.clear();
         }
         g_volTouch.baselineValid = false;
         g_volTouch.accMusic = 0.f;

@@ -1,5 +1,6 @@
 #include "CustomTransitionScene.hpp"
 #include "TransitionObjectVisual.hpp"
+#include "../services/LevelEntryEffects.hpp"
 #include "../../../features/cursor/services/CursorManager.hpp"
 #include <algorithm>
 #include <cmath>
@@ -56,11 +57,23 @@ bool CustomTransitionScene::capture(CCScene* scene, Ref<CCRenderTexture>& surfac
     auto size = CCDirector::get()->getWinSize();
     surface = CCRenderTexture::create(static_cast<int>(size.width), static_cast<int>(size.height));
     if (!surface || !surface->getSprite()) return false;
+    GLboolean const hadScissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLint prevScissor[4] = {0, 0, 0, 0};
+    if (hadScissor) {
+        glGetIntegerv(GL_SCISSOR_BOX, prevScissor);
+        glDisable(GL_SCISSOR_TEST);
+    }
     // scenes stay where gd put them; only their pixels enter here, so
     // commands can't touch gameplay.
     surface->beginWithClear(0, 0, 0, 1);
     scene->visit();
     surface->end();
+    if (hadScissor) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(prevScissor[0], prevScissor[1], prevScissor[2], prevScissor[3]);
+    } else {
+        glDisable(GL_SCISSOR_TEST);
+    }
     auto* sprite = CCSprite::createWithTexture(surface->getSprite()->getTexture(), surface->getSprite()->getTextureRect());
     if (!sprite) return false;
     sprite->setFlipY(true);
@@ -81,6 +94,15 @@ bool CustomTransitionScene::capture(CCScene* scene, Ref<CCRenderTexture>& surfac
 }
 void CustomTransitionScene::onEnter() {
     CCTransitionScene::onEnter();
+    m_startedAt = std::chrono::steady_clock::now();
+    this->resumeSchedulerAndActions();
+    paimon::transitions::armTransitionWatchdog(
+        this,
+        m_fDuration,
+        [weak = WeakRef<CustomTransitionScene>(this)] {
+            if (auto s = weak.lock()) s->recoverFromWatchdog();
+        }
+    );
     auto size = CCDirector::get()->getWinSize();
     if (m_stinger) {
         m_stingerSprite = CCSprite::create();
@@ -118,11 +140,25 @@ void CustomTransitionScene::draw() {
 }
 void CustomTransitionScene::onExit() {
     // navigation may interrupt the scene; cancel the native finish callback too.
+    paimon::transitions::disarmTransitionWatchdog(this);
     unscheduleAllSelectors();
     CCTransitionScene::onExit();
+    CCTouchDispatcher::get()->setDispatchEvents(true);
 }
 void CustomTransitionScene::update(float dt) {
     if (m_finished) return;
+    if (!std::isfinite(m_fDuration) || m_fDuration <= 0.f) {
+        complete();
+        return;
+    }
+    float const wallElapsed = std::chrono::duration<float>(
+        std::chrono::steady_clock::now() - m_startedAt
+    ).count();
+    if (wallElapsed >= m_fDuration + 0.25f) {
+        m_elapsed = m_fDuration;
+        complete();
+        return;
+    }
     m_elapsed = std::min(m_fDuration, m_elapsed + bounded(dt, 0.f, 0.f, 30.f));
     if (m_stinger) {
         float sourceTime = m_elapsed / m_fDuration * m_stinger->duration();
@@ -131,6 +167,15 @@ void CustomTransitionScene::update(float dt) {
         applyFrame();
     }
     if (m_elapsed >= m_fDuration) complete();
+}
+void CustomTransitionScene::recoverFromWatchdog() {
+    log::warn("[CustomTransition] Watchdog recovered a stuck transition");
+    CCTouchDispatcher::get()->setDispatchEvents(true);
+    complete();
+    auto* director = CCDirector::get();
+    if (director && director->getRunningScene() == this && !director->getNextScene() && m_pInScene) {
+        director->replaceScene(m_pInScene);
+    }
 }
 void CustomTransitionScene::complete() {
     if (m_finished) return;

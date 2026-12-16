@@ -10,11 +10,13 @@ using namespace geode::prelude;
 
 $execute {
     bool initial = paimon::settings::general::enableDebugLogs();
-    Mod::get()->setLoggingEnabled(initial);
+    Mod::get()->setLoggingEnabled(true);
+    Mod::get()->setLogLevel(initial ? Severity::Debug : Severity::Warning);
     PaimonDebug::setEnabled(initial);
 
     geode::listenForSettingChanges<bool>("enable-debug-logs", +[](bool value) {
-        Mod::get()->setLoggingEnabled(value);
+        Mod::get()->setLoggingEnabled(true);
+        Mod::get()->setLogLevel(value ? Severity::Debug : Severity::Warning);
         PaimonDebug::setEnabled(value);
         paimon::logger::LoggerModeService::get().onDebugSettingChanged(value);
         if (value && paimon::isMainThread()) paimon::hooks::logRegisteredHooks();

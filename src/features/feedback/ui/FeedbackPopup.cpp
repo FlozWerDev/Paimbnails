@@ -1543,7 +1543,7 @@ void FeedbackPopup::onSubmit(CCObject*) {
         Loader::get()->queueInMainThread([self, ok]() {
             if (paimon::isRuntimeShuttingDown()) return;
             auto popup = self.lock();
-            if (!popup) return;
+            if (!popup || !popup->getParent()) return;
             if (ok) {
                 PaimonNotify::show(
                     Localization::get().getString("feedback.sent").c_str(),
@@ -1562,10 +1562,20 @@ void FeedbackPopup::onCancel(CCObject*) {
     this->onClose(nullptr);
 }
 
+void FeedbackPopup::onExit() {
+    if (s_active == this) s_active = nullptr;
+    Popup::onExit();
+}
+
 void FeedbackPopup::onClose(CCObject* sender) {
     if (m_textInput) paimon::ui::detachGeodeTextInput(m_textInput);
     if (s_active == this) s_active = nullptr;
     Popup::onClose(sender);
+}
+
+void FeedbackPopup::cleanup() {
+    if (s_active == this) s_active = nullptr;
+    Popup::cleanup();
 }
 
 } // namespace paimon::feedback

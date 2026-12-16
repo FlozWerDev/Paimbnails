@@ -4,6 +4,7 @@
 #include "../render/CommentCardRenderer.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/ui/NodeEvent.hpp>
@@ -206,7 +207,8 @@ void placeCard(CommentCell* cell, CardCellState* state, CommentCardNode* card) {
 }
 
 bool stillShowing(CommentCell* cell, CardCellState* state, int token, int accountID) {
-    return cell && !isProfileCommentCell(cell) && state && state->token == token && cell->m_comment
+    return cell && cell->getParent() && !isProfileCommentCell(cell) && state && state->token == token
+        && cell->m_comment && !cell->m_comment->m_commentDeleted
         && cell->m_comment->m_accountID == accountID && findState(cell) == state;
 }
 
@@ -217,7 +219,7 @@ void applyStyle(CommentCell* cell, CardCellState* state, CommentCardStyle style,
     if (tooSmall(size)) {
         // a cell can be sized after loadFromComment; try again shortly.
         if (retries <= 0) return;
-        WeakRef<CommentCell> weak = cell;
+        paimon::SafeNodeHandle<CommentCell> weak(cell);
         paimon::scheduleMainThreadDelay(0.05f, [weak, token, accountID, style, retries] {
             auto ref = weak.lock();
             auto* cell = ref.data();
@@ -240,7 +242,7 @@ void applyStyle(CommentCell* cell, CardCellState* state, CommentCardStyle style,
 
     // the dark panel stays until the image is ready, so nothing flashes while scrolling.
     geode::Ref<CommentCardNode> cardRef = card;
-    WeakRef<CommentCell> weak = cell;
+    paimon::SafeNodeHandle<CommentCell> weak(cell);
     std::string username = cell->m_comment ? std::string(cell->m_comment->m_userName) : "";
     loadCardImage(style, accountID, username, layout.size, false, [weak, token, accountID, cardRef](CCNode* image) {
         if (paimon::isRuntimeShuttingDown() || !image) return;
@@ -262,22 +264,22 @@ void attach(CommentCell* cell, CardCellState* state) {
     if (isProfileCommentCell(cell)) return;
 
     auto* comment = cell->m_comment;
-    if (!comment || comment->m_accountID <= 0) return;
+    if (!comment || comment->m_commentDeleted || comment->m_accountID <= 0) return;
     int accountID = comment->m_accountID;
     if (accountID != ownAccountID() && !prefs::showOthers()) return;
 
     if (!installPanel(cell, state)) {
-        WeakRef<CommentCell> weak = cell;
+        paimon::SafeNodeHandle<CommentCell> weak(cell);
         paimon::scheduleMainThreadDelay(0.05f, [weak, token] {
             auto ref = weak.lock();
             auto* cell = ref.data();
             auto* state = findState(cell);
-            if (!cell || !state || state->token != token || state->panel || state->card) return;
+            if (!cell || !cell->getParent() || !state || state->token != token || state->panel || state->card) return;
             installPanel(cell, state);
         });
     }
 
-    WeakRef<CommentCell> weak = cell;
+    paimon::SafeNodeHandle<CommentCell> weak(cell);
     CommentCardStore::get().request(accountID, [weak, token, accountID](std::optional<CommentCardStyle> const& style) {
         if (paimon::isRuntimeShuttingDown() || !style || style->type == CardType::None) return;
         auto ref = weak.lock();
@@ -297,7 +299,7 @@ void onCellExit(CommentCell* cell) {
 
 void onCellEnter(CommentCell* cell) {
     auto* state = findState(cell);
-    if (!state || !state->detached || !cell->m_comment) return;
+    if (!state || !state->detached || !cell->m_comment || cell->m_comment->m_commentDeleted) return;
     attach(cell, state);
 }
 
@@ -306,7 +308,8 @@ void collectCells(CCNode* node, int accountID, std::vector<geode::Ref<CommentCel
     if (!children) return;
     for (auto* child : CCArrayExt<CCNode*>(children)) {
         if (auto* cell = typeinfo_cast<CommentCell*>(child)) {
-            if (!isProfileCommentCell(cell) && cell->m_comment && (accountID == 0 || cell->m_comment->m_accountID == accountID)) {
+            if (!isProfileCommentCell(cell) && cell->m_comment && !cell->m_comment->m_commentDeleted
+                && (accountID == 0 || cell->m_comment->m_accountID == accountID)) {
                 out.emplace_back(cell);
             }
             continue;

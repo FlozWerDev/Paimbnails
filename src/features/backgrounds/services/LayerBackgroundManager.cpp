@@ -31,6 +31,7 @@
 #include <unordered_set>
 
 #include "../../../utils/ThreadTracker.hpp"
+#include "../../../utils/MainThread.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/Shaders.hpp"
 #include "../../../utils/GLSLLoader.hpp"
@@ -776,10 +777,13 @@ LayerBackgroundManager& LayerBackgroundManager::get() {
     return *s_instance;
 }
 
+static void invalidateAllVideoBlurNodes();
+
 void LayerBackgroundManager::onGLContextReload() {
     customBgCache().clear();
     videoPreviewCache().clear();
     proceduralBaseTextureSlot() = nullptr;
+    invalidateAllVideoBlurNodes();
 
     // shared players outlive the context (unlike cctexturecache entries):
     // drop their gl names now, while the old context is alive, so the next
@@ -1554,6 +1558,16 @@ bool LayerBackgroundManager::applyProceduralShaderBg(CCLayer* layer, LayerBgConf
     return true;
 }
 
+static std::mutex& videoBlurNodesMutex() {
+    static std::mutex mtx;
+    return mtx;
+}
+
+static std::unordered_set<struct VideoBlurNode*>& videoBlurNodesSet() {
+    static auto* set = new std::unordered_set<struct VideoBlurNode*>();
+    return *set;
+}
+
 // blur node with render targets allocated once.
 struct VideoBlurNode : public CCNode {
     std::shared_ptr<paimon::video::VideoPlayer> m_player;
@@ -1602,6 +1616,16 @@ struct VideoBlurNode : public CCNode {
     GLint m_locKawaseDownHalfpixel = -1;
     GLint m_locKawaseUpHalfpixel   = -1;
 
+    VideoBlurNode() {
+        std::lock_guard<std::mutex> lock(videoBlurNodesMutex());
+        videoBlurNodesSet().insert(this);
+    }
+
+    ~VideoBlurNode() override {
+        std::lock_guard<std::mutex> lock(videoBlurNodesMutex());
+        videoBlurNodesSet().erase(this);
+    }
+
     static VideoBlurNode* create(
         std::shared_ptr<paimon::video::VideoPlayer> player,
         CCSize const& winSize, float intensity, bool isPaimon
@@ -1628,9 +1652,12 @@ struct VideoBlurNode : public CCNode {
     }
 
     CCSprite* makeRTSprite(CCRenderTexture* rt, CCSize const& dstSize) {
+        if (!rt || !rt->getSprite()) return nullptr;
         auto* tex = rt->getSprite()->getTexture();
+        if (!tex) return nullptr;
         tex->setTexParameters(&m_linear);
         auto spr = CCSprite::createWithTexture(tex);
+        if (!spr) return nullptr;
         fitSprite(spr, dstSize, true);
         return spr;
     }
@@ -1767,6 +1794,10 @@ struct VideoBlurNode : public CCNode {
             m_displaySprite->setVisible(false);
             m_displaySprite->removeFromParentAndCleanup(true);
         }
+        m_blurH = nullptr;
+        m_blurV = nullptr;
+        m_blurDown = nullptr;
+        m_blurUp = nullptr;
         m_displaySprite = nullptr;
         m_srcSprite = nullptr;
         m_midSprite = nullptr;
@@ -1784,6 +1815,9 @@ struct VideoBlurNode : public CCNode {
         m_pU1 = nullptr;
         m_pU0 = nullptr;
         m_pFinal = nullptr;
+        if (m_player) {
+            m_playerGLGeneration = m_player->getGLGeneration();
+        }
         m_glInvalid = true;
     }
 
@@ -1885,9 +1919,21 @@ struct VideoBlurNode : public CCNode {
         doUp(m_pSprU1, m_pU0,    m_hpu1x, m_hpu1y);
         doUp(m_pSprU0, m_pFinal, m_hpu0x, m_hpu0y);
     }
-
-    ~VideoBlurNode() override = default;
 };
+
+static void invalidateAllVideoBlurNodes() {
+    std::vector<VideoBlurNode*> nodes;
+    {
+        std::lock_guard<std::mutex> lock(videoBlurNodesMutex());
+        nodes.reserve(videoBlurNodesSet().size());
+        for (auto* n : videoBlurNodesSet()) {
+            if (n) nodes.push_back(n);
+        }
+    }
+    for (auto* n : nodes) {
+        n->invalidateForGLReload();
+    }
+}
 
 // applies saved rotation without losing screen coverage.
 static void applyVideoRotation(CCNode* sprite, CCSize const& winSize) {
@@ -2754,42 +2800,61 @@ std::shared_ptr<paimon::video::VideoPlayer> LayerBackgroundManager::acquireExist
         return nullptr;
     }
 
-    std::lock_guard lk(m_sharedVideosMutex);
-    evictExpiredSharedVideos();
+    std::shared_ptr<paimon::video::VideoPlayer> player;
+    bool revived = false;
+    int refCount = 0;
+    {
+        std::lock_guard lk(m_sharedVideosMutex);
+        evictExpiredSharedVideos();
 
-    auto it = m_sharedVideos.find(path);
-    if (it == m_sharedVideos.end() || !it->second.player) return nullptr;
+        auto it = m_sharedVideos.find(path);
+        if (it == m_sharedVideos.end() || !it->second.player) return nullptr;
 
-    auto discard = [&](char const* why) {
-        log::warn("[LayerBgMgr] Discarding shared video player ({}): {}", why, path);
-        auto playerToRelease = std::move(it->second.player);
-        m_sharedVideos.erase(it);
-        scheduleSharedVideoTeardown(std::move(playerToRelease));
+        auto discard = [&](char const* why) {
+            log::warn("[LayerBgMgr] Discarding shared video player ({}): {}", why, path);
+            auto playerToRelease = std::move(it->second.player);
+            m_sharedVideos.erase(it);
+            scheduleSharedVideoTeardown(std::move(playerToRelease));
+        };
+
+        if (!it->second.player->isPlaying() || !it->second.player->hasVisibleFrame()) {
+            // a live player (refCount > 0) can read unhealthy transiently between
+            // loops or while a frame decodes; tearing it down here would run
+            // forceStop on a worker thread against the owner's main-thread tick.
+            // leave it alone — release/expiry reaps it once unreferenced.
+            if (it->second.refCount <= 0) discard("unhealthy");
+            return nullptr;
+        }
+
+        revived = it->second.stale;
+        it->second.stale = false;
+        it->second.refCount++;
+        refCount = it->second.refCount;
+        it->second.expiry = std::chrono::steady_clock::time_point::max();
+        it->second.lastUsed = std::chrono::steady_clock::now();
+        rebalanceAdaptiveFPS_locked();
+        player = it->second.player;
+    }
+
+    auto resumeOrPlay = [player, path]() {
+        if (!player || paimon::isRuntimeShuttingDown() || g_layerBgShutdown.load(std::memory_order_acquire)) {
+            return;
+        }
+        player->resume();
+        if (!player->isPlaying()) {
+            log::info("[LayerBgMgr] Resuming shared video playback: {}", path);
+            player->play();
+        }
     };
-
-    if (!it->second.player->isPlaying() || !it->second.player->hasVisibleFrame()) {
-        // a live player (refCount > 0) can read unhealthy transiently between
-        // loops or while a frame decodes; tearing it down here would run
-        // forceStop on a worker thread against the owner's main-thread tick.
-        // leave it alone — release/expiry reaps it once unreferenced.
-        if (it->second.refCount <= 0) discard("unhealthy");
-        return nullptr;
+    if (paimon::isMainThread()) {
+        resumeOrPlay();
+    } else {
+        Loader::get()->queueInMainThread(std::move(resumeOrPlay));
     }
 
-    bool revived = it->second.stale;
-    it->second.stale = false;
-    it->second.refCount++;
-    it->second.expiry = std::chrono::steady_clock::time_point::max();
-    it->second.lastUsed = std::chrono::steady_clock::now();
-    it->second.player->resume();
-    if (!it->second.player->isPlaying()) {
-        log::info("[LayerBgMgr] Resuming shared video playback: {}", path);
-        it->second.player->play();
-    }
-    rebalanceAdaptiveFPS_locked();
     log::info("[LayerBgMgr] Reusing {} shared video player: {} (refCount={})",
-              revived ? "TTL-parked" : "live", path, it->second.refCount);
-    return it->second.player;
+              revived ? "TTL-parked" : "live", path, refCount);
+    return player;
 }
 
 std::shared_ptr<paimon::video::VideoPlayer> LayerBackgroundManager::acquireSharedVideo(

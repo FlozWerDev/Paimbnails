@@ -95,14 +95,20 @@ void TintPreviewSprite::pushUniforms(cocos2d::CCGLProgram* program) {
 }
 
 void TintPreviewSprite::draw() {
+    bool boundExtraTex = false;
     if (m_usesTintProgram && m_maskTex) {
-        auto* program = getShaderProgram();
-        program->use();
-        program->setUniformsForBuiltins();
-        ccGLBindTexture2DN(1, m_maskTex->getName());
-        pushUniforms(program);
+        if (auto* program = getShaderProgram()) {
+            program->use();
+            program->setUniformsForBuiltins();
+            ccGLBindTexture2DN(1, m_maskTex->getName());
+            boundExtraTex = true;
+            pushUniforms(program);
+        }
     }
     CCSprite::draw();
+    if (boundExtraTex) {
+        glActiveTexture(GL_TEXTURE0);
+    }
 }
 
 }  // namespace paimon::texture_studio

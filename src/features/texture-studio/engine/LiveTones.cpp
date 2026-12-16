@@ -54,6 +54,10 @@ cocos2d::ccColor3B fromHsl(Hsl c) {
             toByte(hueChannel(p, q, h - 1.f / 3.f))};
 }
 
+float hueDiff(float a, float b) {
+    return std::fabs(std::fmod(a - b + 540.f, 360.f) - 180.f);
+}
+
 // moves a color along hue/lightness. A shade that cannot go darker (or
 // lighter) flips direction so it still separates from its base color.
 cocos2d::ccColor3B shade(cocos2d::ccColor3B color, float hueShift, float light, float satScale = 1.f) {
@@ -61,7 +65,7 @@ cocos2d::ccColor3B shade(cocos2d::ccColor3B color, float hueShift, float light, 
     hsl.h += hueShift;
     hsl.s = std::clamp(hsl.s * satScale, 0.f, 1.f);
     if (light >= 0.f) {
-        hsl.l = hsl.l > .85f ? hsl.l * (1.f - light * .7f) : hsl.l + (1.f - hsl.l) * light;
+        hsl.l = hsl.l > .85f ? hsl.l * (1.f - light * .65f) : hsl.l + (1.f - hsl.l) * light;
     } else {
         hsl.l = hsl.l < .18f ? hsl.l + (1.f - hsl.l) * -light : hsl.l * (1.f + light);
     }
@@ -82,9 +86,12 @@ float luma(cocos2d::ccColor3B c) {
 
 }  // namespace
 
-cocos2d::ccColor3B autoSurfaceTone(cocos2d::ccColor3B, cocos2d::ccColor3B secondary) {
-    // muted, darker secondary: panels recede behind the buttons on them.
-    return shade(secondary, 0.f, -.30f, .55f);
+cocos2d::ccColor3B autoSurfaceTone(cocos2d::ccColor3B primary, cocos2d::ccColor3B secondary) {
+    // Sleek muted panel anchored in Primary + subtle Secondary warmth, avoiding muddy olive.
+    auto hsl = toHsl(mix(primary, secondary, .28f));
+    hsl.s = std::clamp(hsl.s * .52f, .08f, .54f);
+    hsl.l = std::clamp(hsl.l * .52f, .17f, .35f);
+    return fromHsl(hsl);
 }
 
 cocos2d::ccColor3B autoBackgroundTone(cocos2d::ccColor3B primary, cocos2d::ccColor3B secondary) {
@@ -92,8 +99,8 @@ cocos2d::ccColor3B autoBackgroundTone(cocos2d::ccColor3B primary, cocos2d::ccCol
     // so it sits darker than the buttons drawn over it (never lighter: a
     // black palette keeps a dark scene, warmed slightly by the secondary).
     auto hsl = toHsl(primary);
-    hsl.l *= .65f;
-    hsl.s *= .85f;
+    hsl.l *= .62f;
+    hsl.s *= .88f;
     auto tone = fromHsl(hsl);
     if (luma(tone) < 30.f) tone = mix(tone, secondary, .2f);
     return tone;
@@ -103,9 +110,11 @@ LiveTonePalette buildLiveTones(LiveToneInputs const& in) {
     float k = std::isfinite(in.spread) ? std::clamp(in.spread, 0.f, 1.f) : .6f;
     auto const p = in.primary;
     auto const s = in.secondary;
+    auto const hp = toHsl(p);
+    auto const hs = toHsl(s);
     auto const middle = mix(p, s, .5f);
     std::uint8_t gray = static_cast<std::uint8_t>(std::clamp(
-        static_cast<int>(std::lround((luma(p) + luma(s)) * .5f)), 0, 255));
+        static_cast<int>(std::lround((luma(p) + luma(s)) * .5f)), 90, 200));
 
     LiveTonePalette tones{};
     auto set = [&](LiveTone tone, cocos2d::ccColor3B color) {
@@ -113,12 +122,37 @@ LiveTonePalette buildLiveTones(LiveToneInputs const& in) {
     };
     set(LiveTone::Primary, p);
     set(LiveTone::Secondary, s);
-    set(LiveTone::Blue, shade(s, 18.f * k, -.32f * k));
-    set(LiveTone::Pink, shade(mix(p, middle, k), 30.f * k, .30f * k));
-    set(LiveTone::Red, shade(p, -25.f * k, -.38f * k));
+
+    // Deep (Blue): avoid shifting yellow/amber secondary into muddy olive-green.
+    cocos2d::ccColor3B deep;
+    if (hs.h >= 28.f && hs.h <= 80.f && hs.s > .28f) {
+        auto hDeep = hs;
+        hDeep.h -= 24.f * k;
+        hDeep.l = std::clamp(hs.l * (1.f - .22f * k), .24f, .72f);
+        hDeep.s = std::clamp(hs.s * 1.05f, 0.f, 1.f);
+        deep = fromHsl(hDeep);
+    } else {
+        deep = shade(s, 18.f * k, -.24f * k, 1.06f);
+    }
+    set(LiveTone::Blue, deep);
+
+    set(LiveTone::Pink, shade(mix(p, middle, k * .65f), 26.f * k, .22f * k, .96f));
+
+    // Strong (Red): unmistakable contrast against Primary and Secondary.
+    cocos2d::ccColor3B strong;
+    if (hp.s < .15f) {
+        strong = shade(s, -20.f * k, -.26f * k, 1.1f);
+    } else {
+        float candA = std::fmod(hp.h - 52.f * k + 360.f, 360.f);
+        float candB = std::fmod(hp.h + 52.f * k, 360.f);
+        float strongShift = hueDiff(candA, hs.h) >= hueDiff(candB, hs.h) ? -52.f * k : 52.f * k;
+        strong = shade(p, strongShift, -.22f * k, 1.12f);
+    }
+    set(LiveTone::Red, strong);
+
     set(LiveTone::Surface, in.autoSurface ? autoSurfaceTone(p, s) : in.surface);
     // gray UI must not vanish into a gray/white primary.
-    auto neutral = mix({gray, gray, gray}, p, .15f);
+    auto neutral = mix({gray, gray, gray}, p, .14f);
     float dr = static_cast<float>(neutral.r) - p.r;
     float dg = static_cast<float>(neutral.g) - p.g;
     float db = static_cast<float>(neutral.b) - p.b;
@@ -160,7 +194,9 @@ char const* liveToneSource(LiveTone tone) {
 
 cocos2d::ccColor3B liveTintColor(cocos2d::ccColor3B source, cocos2d::ccColor3B tone,
                                  int brightness, float saturation, float contrast) {
-    float lum = luma(source);
+    float r601 = luma(source);
+    float vmax = static_cast<float>(std::max({source.r, source.g, source.b}));
+    float lum = r601 + 0.38f * (vmax - r601) * (1.0f - r601 / 255.0f);
     float b = static_cast<float>(std::max(brightness, 1));
     float lx, ly;
     if (lum <= b) {

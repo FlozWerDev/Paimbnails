@@ -645,6 +645,7 @@ void GestureManager::onTouchesMoved(int num, int ids[], float xs[], float ys[], 
 }
 
 void GestureManager::onTouchesEnd(int num, int ids[], float xs[], float ys[], double, bool cancelled) {
+    if (num <= 0 || !ids || !xs || !ys) return;
     if (!cancelled) {
         for (int i = 0; i < num; ++i) {
             CCPoint pt = viewPixelsToPoint(xs[i], ys[i]);

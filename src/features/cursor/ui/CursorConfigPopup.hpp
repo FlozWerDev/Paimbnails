@@ -123,9 +123,11 @@ protected:
     void buildShopTab();
     void refreshPackList();
     void refreshGallery();
+    void queueRefreshGallery();
     void updateSlotPreviews();
     static char const* slotDisplayName(CursorState state);
     std::string currentPack() const;
+    void deleteGalleryImage(std::string const& filename);
     void onActivateSlot(cocos2d::CCObject*);
     void onPackPrev(cocos2d::CCObject*);
     void onPackNext(cocos2d::CCObject*);

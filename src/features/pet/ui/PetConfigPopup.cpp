@@ -13,10 +13,11 @@
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/Localization.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
-#include <Geode/cocos/extensions/GUI/CCControlExtension/CCScale9Sprite.h>
 #include <Geode/ui/ColorPickPopup.hpp>
+#include <Geode/ui/NineSlice.hpp>
 #include <Geode/ui/PopupManager.hpp>
 #include <Geode/utils/cocos.hpp>
+#include <algorithm>
 #include <unordered_map>
 
 using namespace geode::prelude;
@@ -25,6 +26,42 @@ using namespace cocos2d;
 namespace {
 namespace kit = paimon::configkit;
 using paimon::loc::tx;
+
+class ViewportClippedMenu : public CCMenu {
+public:
+    static ViewportClippedMenu* create(CCNode* viewportNode) {
+        auto* ret = new ViewportClippedMenu();
+        if (ret && ret->init()) {
+            ret->m_viewport = viewportNode;
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        if (!touch || !m_viewport) return CCMenu::ccTouchBegan(touch, event);
+        for (auto* n = m_viewport; n; n = n->getParent()) {
+            if (!n->isVisible()) return false;
+        }
+        auto const sz = m_viewport->getContentSize();
+        auto const bl = m_viewport->convertToWorldSpace({0.f, 0.f});
+        auto const tr = m_viewport->convertToWorldSpace({sz.width, sz.height});
+        float const minX = std::min(bl.x, tr.x);
+        float const maxX = std::max(bl.x, tr.x);
+        float const minY = std::min(bl.y, tr.y);
+        float const maxY = std::max(bl.y, tr.y);
+        auto const pt = touch->getLocation();
+        if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) {
+            return false;
+        }
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+private:
+    CCNode* m_viewport = nullptr;
+};
 
 std::string const& petLayerLabel(std::string const& layerName) {
     static std::unordered_map<std::string, std::string> const labelsEs = {
@@ -237,7 +274,7 @@ protected:
         sc->addChild(scrollContent);
         sc = scrollContent;
 
-        auto navMenu = CCMenu::create();
+        auto navMenu = ViewportClippedMenu::create(m_scrollLayer);
         navMenu->setPosition({0.f, 0.f});
         scrollContent->addChild(navMenu, 10);
 
@@ -265,16 +302,16 @@ protected:
             y -= 16.f;
         }
 
-        auto selectAllSpr = paimon::ui::makeButtonSprite(tx("Todas", "All"), paimon::ui::Btn::Green, 55.f, 0.6f, "bigFont.fnt");
-        auto selectAllBtn = CCMenuItemSpriteExtra::create(
-            selectAllSpr, this, menu_selector(PetLayerPickerPopup::onSelectAll));
-        selectAllBtn->setPosition({content.width / 2.f - 55.f, 15.f});
+        auto selectAllBtn = paimon::ui::makeButton(
+            tx("Todas", "All"), [this] { onSelectAll(nullptr); },
+            paimon::ui::Btn::Green, 68.f, 0.56f, "goldFont.fnt");
+        selectAllBtn->setPosition({content.width / 2.f - 52.f, 16.f});
         menu->addChild(selectAllBtn);
 
-        auto clearSpr = paimon::ui::makeButtonSprite(tx("Ninguna", "None"), paimon::ui::Btn::Red, 69.f, 0.6f, "bigFont.fnt");
-        auto clearBtn = CCMenuItemSpriteExtra::create(
-            clearSpr, this, menu_selector(PetLayerPickerPopup::onClearAll));
-        clearBtn->setPosition({content.width / 2.f + 55.f, 15.f});
+        auto clearBtn = paimon::ui::makeButton(
+            tx("Ninguna", "None"), [this] { onClearAll(nullptr); },
+            paimon::ui::Btn::Red, 76.f, 0.56f, "goldFont.fnt");
+        clearBtn->setPosition({content.width / 2.f + 52.f, 16.f});
         menu->addChild(clearBtn);
 
         m_scrollLayer->scrollToTop();
@@ -368,11 +405,11 @@ PetIconState kIconStateEnums[kIconStateCount] = {
     PetIconState::Idle, PetIconState::Walk, PetIconState::Sleep, PetIconState::React
 };
 
-void addTabIntro(CCNode* tab, float width, char const* text) {
+void addTabIntro(CCNode* tab, float width, float y, char const* text) {
     auto* label = CCLabelBMFont::create(text, "chatFont.fnt");
     label->setColor({255, 229, 166});
-    label->limitLabelWidth(width - 32.f, 0.55f, 0.1f);
-    label->setPosition({width / 2.f, 224.f});
+    label->limitLabelWidth(width - 36.f, 0.52f, 0.1f);
+    label->setPosition({width / 2.f, y});
     tab->addChild(label);
 }
 
@@ -391,10 +428,20 @@ PetConfigPopup* PetConfigPopup::create() {
 
 
 bool PetConfigPopup::init() {
-    if (!PaimonPopup::init(420.f, 290.f)) return false;
+    if (!PaimonPopup::init(460.f, 300.f)) return false;
 
-    this->setTitle(tx("Mascota", "Pet"));
+    this->setTitle(tx("Mascota", "Pet"), "goldFont.fnt", 0.68f, 18.f);
     this->setMouseEnabled(true);
+    this->addInfoButton(
+        tx("Mascota", "Pet"),
+        tx("1. <cg>Importa</c> una imagen o GIF, o descarga una desde <cb>Tienda</c>.\n"
+           "2. Toca una tarjeta para seleccionarla como tu mascota.\n"
+           "3. Usa el interruptor en <cy>Vista previa</c> (o en <co>Ajustes</c>) para activarla.\n"
+           "4. Toca la <cr>X</c> arriba a la derecha de una tarjeta o <cr>Quitar imagen</c> para borrarla.",
+           "1. <cg>Import</c> an image or GIF, or download one from the <cb>Shop</c>.\n"
+           "2. Tap a card to select it as your pet.\n"
+           "3. Use the switch under <cy>Preview</c> (or in <co>Settings</c>) to enable it.\n"
+           "4. Tap the top-right <cr>X</c> on a card or <cr>Remove image</c> to delete it."));
 
     auto content = m_mainLayer->getContentSize();
 
@@ -450,37 +497,46 @@ void PetConfigPopup::updateSmoothScroll(float dt) {
 
 void PetConfigPopup::createTabButtons() {
     auto content = m_mainLayer->getContentSize();
-    float topY = content.height - 38.f;
-    float cx = content.width / 2.f;
+    float const topY = content.height - 40.f;
+    float const cx = content.width / 2.f;
 
-    auto menu = CCMenu::create();
-    menu->setID("tab-buttons-menu"_spr);
-    menu->setPosition({0, 0});
+    auto menu = paimon::ui::makeZeroMenu("tab-buttons-menu"_spr);
     m_mainLayer->addChild(menu, 10);
 
-    auto spr1 = paimon::ui::makeButtonSprite(tx("1 Imagen", "1 Image"), paimon::ui::Btn::Green, 84.f, 0.7f, "bigFont.fnt");
-    auto tab1 = CCMenuItemSpriteExtra::create(spr1, this, menu_selector(PetConfigPopup::onTabSwitch));
+    auto tab1 = paimon::ui::makeButton(
+        tx("1. Imagen", "1. Image"), [this] {},
+        paimon::ui::Btn::Gray, 118.f, 0.62f, "goldFont.fnt");
+    tab1->setTarget(this, menu_selector(PetConfigPopup::onTabSwitch));
     tab1->setTag(0);
     tab1->setID("pet-gallery-tab-btn"_spr);
-    tab1->setPosition({cx - 98.f, topY});
     menu->addChild(tab1);
     m_tabs.push_back(tab1);
 
-    auto spr2 = paimon::ui::makeButtonSprite(tx("2 Ajustes", "2 Settings"), paimon::ui::Btn::Gray, 84.f, 0.7f, "bigFont.fnt");
-    auto tab2 = CCMenuItemSpriteExtra::create(spr2, this, menu_selector(PetConfigPopup::onTabSwitch));
+    auto tab2 = paimon::ui::makeButton(
+        tx("2. Ajustes", "2. Settings"), [this] {},
+        paimon::ui::Btn::Gray, 118.f, 0.62f, "goldFont.fnt");
+    tab2->setTarget(this, menu_selector(PetConfigPopup::onTabSwitch));
     tab2->setTag(1);
     tab2->setID("pet-settings-tab-btn"_spr);
-    tab2->setPosition({cx, topY});
     menu->addChild(tab2);
     m_tabs.push_back(tab2);
 
-    auto spr3 = paimon::ui::makeButtonSprite(tx("3 Extras", "3 Extras"), paimon::ui::Btn::Gray, 84.f, 0.7f, "bigFont.fnt");
-    auto tab3 = CCMenuItemSpriteExtra::create(spr3, this, menu_selector(PetConfigPopup::onTabSwitch));
+    auto tab3 = paimon::ui::makeButton(
+        tx("3. Extras", "3. Extras"), [this] {},
+        paimon::ui::Btn::Gray, 118.f, 0.62f, "goldFont.fnt");
+    tab3->setTarget(this, menu_selector(PetConfigPopup::onTabSwitch));
     tab3->setTag(2);
     tab3->setID("pet-advanced-tab-btn"_spr);
-    tab3->setPosition({cx + 98.f, topY});
     menu->addChild(tab3);
     m_tabs.push_back(tab3);
+
+    paimon::ui::matchButtonLabels(m_tabs);
+    paimon::ui::layoutButtonRow(
+        {tab1, tab2, tab3}, 16.f, content.width - 16.f, topY, 8.f, paimon::ui::RowAlign::Center);
+
+    auto* divider = paimon::ui::makeDivider(content.width - 36.f, paimon::ui::palette::gold, 110);
+    divider->setPosition({cx, content.height - 54.f});
+    m_mainLayer->addChild(divider, 6);
 
     onTabSwitch(tab1);
 }
@@ -497,115 +553,202 @@ void PetConfigPopup::onTabSwitch(CCObject* sender) {
 
     for (auto* tab : m_tabs) {
         bool selected = tab->getTag() == m_currentTab;
+        float const baseScale = tab->m_baseScale;
         paimon::ui::setButtonSkin(tab, selected ? paimon::ui::Btn::Green : paimon::ui::Btn::Gray);
+        tab->updateSprite();
+        tab->setScale(baseScale);
+        tab->m_baseScale = baseScale;
     }
+}
+
+void PetConfigPopup::syncEnableToggles() {
+    bool const enabled = PetManager::get().config().enabled;
+    if (m_quickEnableToggle) m_quickEnableToggle->toggle(enabled);
+    if (m_settingsEnableToggle) m_settingsEnableToggle->toggle(enabled);
+}
+
+void PetConfigPopup::queueRefreshGallery() {
+    WeakRef<PetConfigPopup> self = this;
+    Loader::get()->queueInMainThread([self] {
+        auto popup = self.lock();
+        if (!popup || !popup->getParent()) return;
+        static_cast<PetConfigPopup*>(popup.data())->refreshGallery();
+    });
 }
 
 
 void PetConfigPopup::buildGalleryTab() {
     auto content = m_mainLayer->getContentSize();
-    float cx = content.width / 2.f;
-
-    addTabIntro(m_galleryTab, content.width, tx("Elige una imagen para tu mascota y despues activala en Ajustes.",
-                                                "Choose an image for your pet, then enable it in Settings."));
 
     int cleaned = PetManager::get().cleanupInvalidImages();
     if (cleaned > 0) {
         log::info("[PetConfig] Cleaned up {} invalid image files from gallery", cleaned);
     }
 
-    auto* previewPanel = paimon::ui::makeInset({140.f, 140.f});
-    previewPanel->setPosition({82.f - 70.f, 138.f - 70.f});
-    m_galleryTab->addChild(previewPanel);
+    constexpr float kCardY = 44.f;
+    constexpr float kCardH = 192.f;
+    constexpr float kLeftX = 16.f;
+    constexpr float kLeftW = 150.f;
+    constexpr float kLeftCX = kLeftX + kLeftW * 0.5f; // 91
+    constexpr float kRightX = 174.f;
+    constexpr float kRightW = 270.f;
+    constexpr float kRightCX = kRightX + kRightW * 0.5f; // 309
 
-    auto* galleryPanel = paimon::ui::makeInset({246.f, 140.f});
-    galleryPanel->setPosition({284.f - 123.f, 138.f - 70.f});
-    m_galleryTab->addChild(galleryPanel);
+    // Left panel: native GD showcase card for the currently selected pet.
+    auto* previewCard = NineSlice::create("GJ_square05.png");
+    previewCard->setScaleMultiplier(0.5f);
+    previewCard->setAnchorPoint({0.f, 0.f});
+    previewCard->setContentSize({kLeftW, kCardH});
+    previewCard->setPosition({kLeftX, kCardY});
+    m_galleryTab->addChild(previewCard, 0);
 
-    auto* previewTitle = CCLabelBMFont::create(tx("Vista previa", "Preview"), "bigFont.fnt");
-    previewTitle->setScale(0.38f);
-    previewTitle->setPosition({82.f, 195.f});
-    m_galleryTab->addChild(previewTitle);
+    auto* previewCardBorder = NineSlice::create("GJ_square07.png");
+    previewCardBorder->setScaleMultiplier(0.5f);
+    previewCardBorder->setAnchorPoint({0.f, 0.f});
+    previewCardBorder->setContentSize({kLeftW, kCardH});
+    previewCardBorder->setPosition({kLeftX, kCardY});
+    previewCardBorder->setOpacity(120);
+    m_galleryTab->addChild(previewCardBorder, 1);
 
-    auto* previewFrame = paimon::ui::makeInset({78.f, 70.f}, 60);
-    previewFrame->setPosition({82.f - 39.f, 146.f - 35.f});
-    m_galleryTab->addChild(previewFrame);
+    auto* previewTitle = paimon::ui::makeTitle(tx("Vista previa", "Preview"), 130.f, 0.50f);
+    previewTitle->setPosition({kLeftCX, 222.f});
+    m_galleryTab->addChild(previewTitle, 2);
+
+    auto* previewDiv = paimon::ui::makeDivider(130.f, paimon::ui::palette::gold, 90);
+    previewDiv->setPosition({kLeftCX, 209.f});
+    m_galleryTab->addChild(previewDiv, 2);
+
+    // Mid-contrast recessed frame so both light and dark pets stay legible.
+    auto* previewFrame = paimon::ui::makeInset({96.f, 76.f}, 115, {170, 180, 195});
+    previewFrame->setPosition({kLeftCX - 48.f, 162.f - 38.f});
+    m_galleryTab->addChild(previewFrame, 1);
+
+    auto* previewFrameBorder = NineSlice::create("GJ_square07.png");
+    previewFrameBorder->setScaleMultiplier(0.45f);
+    previewFrameBorder->setAnchorPoint({0.f, 0.f});
+    previewFrameBorder->setContentSize({96.f, 76.f});
+    previewFrameBorder->setPosition({kLeftCX - 48.f, 162.f - 38.f});
+    previewFrameBorder->setOpacity(150);
+    m_galleryTab->addChild(previewFrameBorder, 2);
 
     m_emptyPreviewIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_plusBtn_001.png");
     if (m_emptyPreviewIcon) {
         m_emptyPreviewIcon->setScale(0.55f);
-        m_emptyPreviewIcon->setOpacity(155);
-        m_emptyPreviewIcon->setPosition({82.f, 146.f});
-        m_galleryTab->addChild(m_emptyPreviewIcon);
+        m_emptyPreviewIcon->setOpacity(165);
+        m_emptyPreviewIcon->setPosition({kLeftCX, 162.f});
+        m_galleryTab->addChild(m_emptyPreviewIcon, 3);
     }
 
     m_selectedLabel = CCLabelBMFont::create(tx("Sin imagen", "No image"), "bigFont.fnt");
-    m_selectedLabel->setPosition({82.f, 101.f});
-    m_selectedLabel->limitLabelWidth(120.f, 0.32f, 0.1f);
-    m_galleryTab->addChild(m_selectedLabel);
+    m_selectedLabel->setPosition({kLeftCX, 113.f});
+    m_selectedLabel->limitLabelWidth(134.f, 0.28f, 0.1f);
+    m_galleryTab->addChild(m_selectedLabel, 3);
 
-    m_galleryStatusLabel = CCLabelBMFont::create(tx("Elige una imagen", "Choose an image"), "chatFont.fnt");
-    m_galleryStatusLabel->setColor({255, 222, 150});
-    m_galleryStatusLabel->setPosition({82.f, 79.f});
-    m_galleryStatusLabel->limitLabelWidth(124.f, 0.49f, 0.1f);
-    m_galleryTab->addChild(m_galleryStatusLabel);
-
-    m_galleryCountLabel = CCLabelBMFont::create(tx("Tus imagenes", "Your images"), "bigFont.fnt");
-    m_galleryCountLabel->setAnchorPoint({0.f, 0.5f});
-    m_galleryCountLabel->setPosition({174.f, 195.f});
-    m_galleryCountLabel->limitLabelWidth(130.f, 0.38f, 0.1f);
-    m_galleryTab->addChild(m_galleryCountLabel);
-
-    m_galleryHintLabel = CCLabelBMFont::create(tx("Toca una imagen para seleccionarla.", "Tap an image to select it."), "chatFont.fnt");
-    m_galleryHintLabel->setAnchorPoint({0.f, 0.5f});
-    m_galleryHintLabel->setColor({255, 222, 150});
-    m_galleryHintLabel->setPosition({174.f, 178.f});
-    m_galleryHintLabel->limitLabelWidth(216.f, 0.44f, 0.1f);
-    m_galleryTab->addChild(m_galleryHintLabel);
-
-    m_galleryScroll = ScrollLayer::create({226.f, 100.f});
-    if (m_galleryScroll) m_galleryScroll->setAnchorPoint({0.f, 0.f});
-    m_galleryScroll->setID("pet-gallery-scroll"_spr);
-    m_galleryScroll->setPosition({171.f, 70.f});
-    m_galleryTab->addChild(m_galleryScroll, 5);
-
-    m_galleryMenu = CCMenu::create();
-    m_galleryMenu->setID("gallery-menu"_spr);
-    m_galleryMenu->setPosition({0, 0});
+    m_galleryMenu = paimon::ui::makeZeroMenu("gallery-menu"_spr);
     m_galleryTab->addChild(m_galleryMenu, 10);
 
-    auto* refreshSpr = paimon::ui::makeButtonSprite(tx("Actualizar", "Refresh"), paimon::ui::Btn::Gray, 75.f, 0.55f, "bigFont.fnt");
-    auto* refreshBtn = CCMenuItemExt::createSpriteExtra(
-        refreshSpr, [this](CCMenuItemSpriteExtra*) { refreshGallery(); });
-    refreshBtn->setPosition({356.f, 195.f});
+    bool const enabled = PetManager::get().config().enabled;
+    m_quickEnableToggle = paimon::ui::makeToggle(
+        enabled,
+        [this](bool v) {
+            auto& c = PetManager::get().config();
+            c.enabled = v;
+            syncEnableToggles();
+            applyLive();
+            if (v && c.selectedImage.empty()) {
+                PaimonNotify::show(
+                    tx("Elige una imagen de la galeria primero.",
+                       "Pick an image from the gallery first."),
+                    NotificationIcon::Info);
+            }
+        },
+        0.52f);
+    m_quickEnableToggle->setPosition({kLeftX + 26.f, 92.f});
+    m_galleryMenu->addChild(m_quickEnableToggle);
+
+    m_galleryStatusLabel = CCLabelBMFont::create(tx("Activa", "Enabled"), "bigFont.fnt");
+    m_galleryStatusLabel->setAnchorPoint({0.f, 0.5f});
+    m_galleryStatusLabel->setPosition({kLeftX + 44.f, 92.f});
+    m_galleryStatusLabel->limitLabelWidth(94.f, 0.26f, 0.1f);
+    m_galleryTab->addChild(m_galleryStatusLabel, 3);
+
+    m_deleteSelectedBtn = paimon::ui::makeButton(
+        tx("Quitar imagen", "Remove image"),
+        [this] { onDeleteSelectedImage(nullptr); },
+        paimon::ui::Btn::Red, 126.f, 0.50f, "goldFont.fnt");
+    m_deleteSelectedBtn->setPosition({kLeftCX, 63.f});
+    m_galleryMenu->addChild(m_deleteSelectedBtn);
+
+    // Right panel: recessed gallery well with header, scroll grid, and native scrollbar.
+    auto* galleryPanel = paimon::ui::makeInset({kRightW, kCardH}, 105);
+    galleryPanel->setPosition({kRightX, kCardY});
+    m_galleryTab->addChild(galleryPanel, 0);
+
+    auto* galleryBorder = NineSlice::create("GJ_square07.png");
+    galleryBorder->setScaleMultiplier(0.5f);
+    galleryBorder->setAnchorPoint({0.f, 0.f});
+    galleryBorder->setContentSize({kRightW, kCardH});
+    galleryBorder->setPosition({kRightX, kCardY});
+    galleryBorder->setOpacity(140);
+    m_galleryTab->addChild(galleryBorder, 4);
+
+    m_galleryCountLabel = CCLabelBMFont::create(tx("Tus imagenes", "Your images"), "goldFont.fnt");
+    m_galleryCountLabel->setAnchorPoint({0.f, 0.5f});
+    m_galleryCountLabel->setPosition({kRightX + 10.f, 222.f});
+    m_galleryCountLabel->limitLabelWidth(214.f, 0.48f, 0.1f);
+    m_galleryTab->addChild(m_galleryCountLabel, 3);
+
+    auto* refreshBtn = paimon::ui::makeFrameButton("GJ_updateBtn_001.png", 0.44f, [this] {
+        refreshGallery();
+    });
+    refreshBtn->setPosition({kRightX + kRightW - 15.f, 222.f});
     m_galleryMenu->addChild(refreshBtn);
 
-    auto addSpr = paimon::ui::makeButtonSprite(tx("Importar", "Import"), paimon::ui::Btn::Green, 78.f, 0.65f, "bigFont.fnt");
-    auto addBtn = CCMenuItemSpriteExtra::create(addSpr, this, menu_selector(PetConfigPopup::onAddImage));
-    addBtn->setPosition({57.f, 45.f});
+    auto* galleryDiv = paimon::ui::makeDivider(kRightW - 20.f, paimon::ui::palette::gold, 90);
+    galleryDiv->setPosition({kRightCX, 209.f});
+    m_galleryTab->addChild(galleryDiv, 3);
+
+    m_galleryScroll = ScrollLayer::create({248.f, 156.f});
+    if (m_galleryScroll) m_galleryScroll->setAnchorPoint({0.f, 0.f});
+    m_galleryScroll->setID("pet-gallery-scroll"_spr);
+    m_galleryScroll->setPosition({kRightX + 6.f, kCardY + 5.f});
+    m_galleryTab->addChild(m_galleryScroll, 2);
+
+    if (auto* sb = geode::Scrollbar::create(m_galleryScroll)) {
+        sb->setPosition({kRightX + kRightW - 8.f, kCardY + 5.f + 78.f});
+        m_galleryTab->addChild(sb, 5);
+    }
+
+    m_galleryHintLabel = CCLabelBMFont::create(
+        tx("Toca una tarjeta para seleccionarla.", "Tap a card to select it."), "chatFont.fnt");
+    m_galleryHintLabel->setAnchorPoint({0.5f, 0.5f});
+    m_galleryHintLabel->setColor({255, 222, 150});
+    m_galleryHintLabel->setPosition({kRightCX, kCardY + 80.f});
+    m_galleryHintLabel->limitLabelWidth(220.f, 0.45f, 0.1f);
+    m_galleryHintLabel->setVisible(false);
+    m_galleryTab->addChild(m_galleryHintLabel, 3);
+
+    auto* addBtn = paimon::ui::makeButton(
+        tx("Importar", "Import"), [this] { onAddImage(nullptr); },
+        paimon::ui::Btn::Green, 98.f, 0.58f, "goldFont.fnt");
+    auto* shopBtn = paimon::ui::makeButton(
+        tx("Tienda", "Shop"), [this] { onOpenShop(nullptr); },
+        paimon::ui::Btn::Cyan, 90.f, 0.58f, "goldFont.fnt");
+    auto* delAllBtn = paimon::ui::makeButton(
+        tx("Borrar todo", "Delete all"), [this] { onDeleteAllImages(nullptr); },
+        paimon::ui::Btn::Red, 108.f, 0.58f, "goldFont.fnt");
+    auto* nextBtn = paimon::ui::makeButton(
+        tx("Ajustes >", "Settings >"), [this] { onNextStep(nullptr); },
+        paimon::ui::Btn::Blue, 100.f, 0.58f, "goldFont.fnt");
+
+    paimon::ui::matchButtonLabels({addBtn, shopBtn, delAllBtn, nextBtn});
+    paimon::ui::layoutButtonRow(
+        {addBtn, shopBtn, delAllBtn, nextBtn},
+        16.f, content.width - 16.f, 22.f, 6.f, paimon::ui::RowAlign::Center);
     m_galleryMenu->addChild(addBtn);
-
-    auto shopSpr = paimon::ui::makeButtonSprite(tx("Tienda", "Shop"), paimon::ui::Btn::Cyan, 70.f, 0.65f, "bigFont.fnt");
-    auto shopBtn = CCMenuItemSpriteExtra::create(shopSpr, this, menu_selector(PetConfigPopup::onOpenShop));
-    shopBtn->setPosition({148.f, 45.f});
     m_galleryMenu->addChild(shopBtn);
-
-    auto delAllSpr = paimon::ui::makeButtonSprite(tx("Borrar todo", "Delete all"), paimon::ui::Btn::Red, 91.f, 0.6f, "bigFont.fnt");
-    auto delAllBtn = CCMenuItemSpriteExtra::create(delAllSpr, this, menu_selector(PetConfigPopup::onDeleteAllImages));
-    delAllBtn->setPosition({252.f, 45.f});
     m_galleryMenu->addChild(delAllBtn);
-
-    auto nextSpr = paimon::ui::makeButtonSprite(tx("Ajustes >", "Settings >"), paimon::ui::Btn::Green, 82.f, 0.6f, "bigFont.fnt");
-    auto nextBtn = CCMenuItemSpriteExtra::create(nextSpr, this, menu_selector(PetConfigPopup::onNextStep));
-    nextBtn->setPosition({361.f, 45.f});
     m_galleryMenu->addChild(nextBtn);
-
-    auto* footer = CCLabelBMFont::create(tx("Importa una imagen tuya o busca una en la Tienda.",
-                                            "Import your own image or browse one in the Shop."), "chatFont.fnt");
-    footer->setColor({255, 225, 175});
-    footer->limitLabelWidth(content.width - 28.f, 0.47f, 0.1f);
-    footer->setPosition({cx, 16.f});
-    m_galleryTab->addChild(footer);
 
     refreshGallery();
 }
@@ -620,98 +763,115 @@ void PetConfigPopup::refreshGallery() {
     auto images = pet.getGalleryImages();
     auto const& cfg = pet.config();
 
-    m_galleryCountLabel->setString(fmt::format(fmt::runtime(tx("Tus imagenes ({})", "Your images ({})")), images.size()).c_str());
-    m_galleryCountLabel->limitLabelWidth(130.f, 0.38f, 0.1f);
-    m_galleryHintLabel->setString(images.empty()
-        ? tx("Importa una imagen o entra en Tienda.", "Import an image or open the Shop.")
-        : tx("Toca una imagen para seleccionarla.", "Tap an image to select it."));
-    m_galleryHintLabel->limitLabelWidth(216.f, 0.44f, 0.1f);
+    if (m_galleryCountLabel) {
+        m_galleryCountLabel->setString(
+            fmt::format(fmt::runtime(tx("Tus imagenes ({})", "Your images ({})")), images.size()).c_str());
+        m_galleryCountLabel->limitLabelWidth(214.f, 0.48f, 0.1f);
+    }
+    if (m_galleryHintLabel) m_galleryHintLabel->setVisible(false);
 
     float const scrollW = m_galleryScroll->getContentSize().width;
     float const scrollH = m_galleryScroll->getContentSize().height;
-    float constexpr cellSize = 42.f;
-    float constexpr gap = 6.f;
-    int constexpr cols = 4;
+    constexpr float cellW = 76.f;
+    constexpr float cellH = 68.f;
+    constexpr float gap = 6.f;
+    constexpr int cols = 3;
     int const rows = (static_cast<int>(images.size()) + cols - 1) / cols;
-    float const gridH = std::max(scrollH, 10.f + rows * cellSize + std::max(0, rows - 1) * gap);
+    float const gridH = std::max(scrollH, 10.f + rows * cellH + std::max(0, rows - 1) * gap);
     scrollContent->setContentSize({scrollW, gridH});
 
     if (images.empty()) {
-        auto* empty = CCLabelBMFont::create(tx("Aun no hay imagenes.\nUsa Importar o Tienda.",
-                                               "No images yet.\nUse Import or Shop."), "chatFont.fnt");
+        auto* empty = CCLabelBMFont::create(
+            tx("Aun no hay imagenes.\nUsa Importar o Tienda abajo.",
+               "No images yet.\nUse Import or Shop below."), "chatFont.fnt");
         empty->setAlignment(kCCTextAlignmentCenter);
         empty->setColor({255, 229, 180});
-        empty->setScale(0.58f);
+        empty->setScale(0.55f);
         empty->setPosition({scrollW / 2.f, scrollH / 2.f});
         scrollContent->addChild(empty);
     }
 
-    float const left = (scrollW - (cols * cellSize + (cols - 1) * gap)) / 2.f;
+    float const left = (scrollW - (cols * cellW + (cols - 1) * gap)) / 2.f;
     for (int i = 0; i < static_cast<int>(images.size()); ++i) {
-        float const x = left + (i % cols) * (cellSize + gap) + cellSize / 2.f;
-        float const y = gridH - 5.f - (i / cols) * (cellSize + gap) - cellSize / 2.f;
+        float const x = left + (i % cols) * (cellW + gap);
+        float const y = gridH - 5.f - (i / cols) * (cellH + gap) - cellH;
         bool const selected = images[i] == cfg.selectedImage;
 
         auto* cell = CCNode::create();
-        cell->setContentSize({cellSize, cellSize});
-        cell->setPosition({x - cellSize / 2.f, y - cellSize / 2.f});
+        cell->setContentSize({cellW, cellH});
+        cell->setPosition({x, y});
         scrollContent->addChild(cell);
 
-        auto* bg = cocos2d::extension::CCScale9Sprite::create("GJ_square01.png");
-        bg->setContentSize({cellSize, cellSize});
-        bg->setPosition({cellSize / 2.f, cellSize / 2.f});
-        bg->setColor(selected ? ccc3(120, 240, 130) : ccc3(255, 255, 255));
-        cell->addChild(bg);
+        auto* bg = NineSlice::create("GJ_square05.png");
+        bg->setScaleMultiplier(0.4f);
+        bg->setAnchorPoint({0.f, 0.f});
+        bg->setContentSize({cellW, cellH});
+        bg->setPosition({0.f, 0.f});
+        cell->addChild(bg, 0);
+
+        auto* border = NineSlice::create("GJ_square07.png");
+        border->setScaleMultiplier(0.4f);
+        border->setAnchorPoint({0.f, 0.f});
+        border->setContentSize({cellW, cellH});
+        border->setPosition({0.f, 0.f});
+        border->setColor(selected ? ccColor3B{115, 245, 130} : ccColor3B{255, 255, 255});
+        border->setOpacity(selected ? 235 : 90);
+        cell->addChild(border, 4);
+
+        auto* thumbWell = paimon::ui::makeInset({cellW - 10.f, 36.f}, 75, {180, 190, 205});
+        thumbWell->setPosition({5.f, 15.f});
+        cell->addChild(thumbWell, 1);
 
         if (auto* tex = pet.loadGalleryThumb(images[i])) {
             if (auto* thumb = CCSprite::createWithTexture(tex)) {
                 float const maxDim = std::max(thumb->getContentSize().width, thumb->getContentSize().height);
-                if (maxDim > 0.f) thumb->setScale(35.f / maxDim);
-                thumb->setPosition({cellSize / 2.f, cellSize / 2.f});
-                cell->addChild(thumb, 1);
+                if (maxDim > 0.f) thumb->setScale(32.f / maxDim);
+                thumb->setPosition({cellW / 2.f, 33.f});
+                cell->addChild(thumb, 2);
             }
             tex->release();
         }
 
+        auto* nameLbl = CCLabelBMFont::create(images[i].c_str(), "bigFont.fnt");
+        nameLbl->limitLabelWidth(cellW - 10.f, 0.20f, 0.1f);
+        nameLbl->setColor(selected ? paimon::ui::palette::success : paimon::ui::palette::text);
+        nameLbl->setPosition({cellW / 2.f, 8.f});
+        cell->addChild(nameLbl, 3);
+
         if (selected) {
             if (auto* check = paimon::SpriteHelper::safeCreateWithFrameName("GJ_checkOn_001.png")) {
                 check->setScale(0.28f);
-                check->setPosition({8.f, 8.f});
-                cell->addChild(check, 2);
+                check->setPosition({10.f, cellH - 8.f});
+                cell->addChild(check, 5);
             }
         } else if (ImageLoadHelper::isAnimatedImage(pet.galleryDir() / images[i])) {
             auto* gif = CCLabelBMFont::create("GIF", "bigFont.fnt");
-            gif->setColor({255, 180, 100});
-            gif->setScale(0.21f);
-            gif->setPosition({10.f, 8.f});
-            cell->addChild(gif, 2);
+            gif->setColor({255, 190, 95});
+            gif->setScale(0.20f);
+            gif->setPosition({14.f, cellH - 8.f});
+            cell->addChild(gif, 5);
         }
 
-        auto* cellMenu = CCMenu::create();
+        auto* cellMenu = ViewportClippedMenu::create(m_galleryScroll);
         cellMenu->setPosition({0.f, 0.f});
-        cell->addChild(cellMenu, 5);
+        cellMenu->setContentSize({cellW, cellH});
+        cell->addChild(cellMenu, 6);
 
-        auto* selectArea = CCSprite::create();
-        selectArea->setContentSize({cellSize, cellSize});
-        selectArea->setOpacity(0);
-        auto* selectBtn = CCMenuItemSpriteExtra::create(selectArea, this, menu_selector(PetConfigPopup::onSelectImage));
-        selectBtn->setPosition({cellSize / 2.f, cellSize / 2.f});
-        selectBtn->setUserObject(CCString::create(images[i]));
-        cellMenu->addChild(selectBtn);
-
-        if (auto* deleteIcon = paimon::SpriteHelper::safeCreateWithFrameName("GJ_deleteIcon_001.png")) {
-            deleteIcon->setScale(0.32f);
-            auto* deleteArea = CCSprite::create();
-            deleteArea->setContentSize({18.f, 18.f});
-            deleteArea->setOpacity(0);
-            deleteIcon->setPosition({9.f, 9.f});
-            deleteArea->addChild(deleteIcon);
-            auto* deleteBtn = CCMenuItemSpriteExtra::create(
-                deleteArea, this, menu_selector(PetConfigPopup::onDeleteImage));
-            deleteBtn->setPosition({cellSize - 6.f, cellSize - 6.f});
-            deleteBtn->setUserObject(CCString::create(images[i]));
+        // Top 16pt strip belongs exclusively to the X delete button; select sits strictly below it.
+        if (auto* deleteBtn = paimon::ui::makeFrameButton("GJ_deleteIcon_001.png", 0.42f,
+                [this, fname = images[i]] { deleteGalleryImage(fname); })) {
+            deleteBtn->setPosition({cellW - 9.f, cellH - 8.f});
             cellMenu->addChild(deleteBtn, 10);
         }
+
+        constexpr float kSelectH = cellH - 16.f;
+        auto* selectArea = CCNode::create();
+        selectArea->setContentSize({cellW, kSelectH});
+        auto* selectBtn = CCMenuItemSpriteExtra::create(selectArea, this, menu_selector(PetConfigPopup::onSelectImage));
+        selectBtn->setContentSize({cellW, kSelectH});
+        selectBtn->setPosition({cellW / 2.f, kSelectH / 2.f});
+        selectBtn->setUserObject(CCString::create(images[i]));
+        cellMenu->addChild(selectBtn, 0);
     }
 
     m_galleryScroll->scrollToTop();
@@ -727,20 +887,45 @@ void PetConfigPopup::refreshGallery() {
             if (m_previewSprite) {
                 float const maxDim = std::max(
                     m_previewSprite->getContentSize().width, m_previewSprite->getContentSize().height);
-                if (maxDim > 0.f) m_previewSprite->setScale(62.f / maxDim);
-                m_previewSprite->setPosition({82.f, 146.f});
+                if (maxDim > 0.f) m_previewSprite->setScale(60.f / maxDim);
+                m_previewSprite->setPosition({91.f, 162.f});
                 m_galleryTab->addChild(m_previewSprite, 5);
             }
             tex->release();
         }
     }
     if (m_emptyPreviewIcon) m_emptyPreviewIcon->setVisible(m_previewSprite == nullptr);
-    m_selectedLabel->setString(cfg.selectedImage.empty() ? tx("Sin imagen", "No image") : cfg.selectedImage.c_str());
-    m_selectedLabel->limitLabelWidth(120.f, 0.32f, 0.1f);
-    m_galleryStatusLabel->setString(cfg.selectedImage.empty()
-        ? tx("Elige una imagen", "Choose an image")
-        : (cfg.enabled ? tx("Mascota activada", "Pet enabled") : tx("Activala en Ajustes", "Enable in Settings")));
-    m_galleryStatusLabel->limitLabelWidth(124.f, 0.49f, 0.1f);
+    if (m_selectedLabel) {
+        m_selectedLabel->setString(cfg.selectedImage.empty() ? tx("Sin imagen", "No image") : cfg.selectedImage.c_str());
+        m_selectedLabel->limitLabelWidth(134.f, 0.28f, 0.1f);
+    }
+    syncEnableToggles();
+    if (m_galleryStatusLabel) {
+        if (cfg.selectedImage.empty()) {
+            m_galleryStatusLabel->setString(tx("Sin imagen", "No image"));
+            m_galleryStatusLabel->setColor(paimon::ui::palette::muted);
+        } else if (cfg.enabled) {
+            m_galleryStatusLabel->setString(tx("Activa", "Enabled"));
+            m_galleryStatusLabel->setColor(paimon::ui::palette::success);
+        } else {
+            m_galleryStatusLabel->setString(tx("Desactivada", "Disabled"));
+            m_galleryStatusLabel->setColor(paimon::ui::palette::muted);
+        }
+        m_galleryStatusLabel->limitLabelWidth(94.f, 0.26f, 0.1f);
+    }
+    if (m_deleteSelectedBtn) {
+        bool const hasSelected = !cfg.selectedImage.empty();
+        float const baseScale = m_deleteSelectedBtn->m_baseScale;
+        paimon::ui::setButtonSkin(
+            m_deleteSelectedBtn, hasSelected ? paimon::ui::Btn::Red : paimon::ui::Btn::Gray);
+        if (auto* bs = typeinfo_cast<ButtonSprite*>(m_deleteSelectedBtn->getNormalImage()); bs && bs->m_label) {
+            bs->m_label->setColor(hasSelected ? ccColor3B{255, 255, 255} : ccColor3B{170, 170, 170});
+        }
+        m_deleteSelectedBtn->updateSprite();
+        m_deleteSelectedBtn->setScale(baseScale);
+        m_deleteSelectedBtn->m_baseScale = baseScale;
+        m_deleteSelectedBtn->setEnabled(hasSelected);
+    }
 }
 
 void PetConfigPopup::onAddImage(CCObject*) {
@@ -764,13 +949,8 @@ void PetConfigPopup::onAddImage(CCObject*) {
     });
 }
 
-void PetConfigPopup::onDeleteImage(CCObject* sender) {
-    auto btn = typeinfo_cast<CCMenuItemSpriteExtra*>(sender);
-    if (!btn) return;
-    auto nameObj = typeinfo_cast<CCString*>(btn->getUserObject());
-    if (!nameObj) return;
-
-    std::string filename = nameObj->getCString();
+void PetConfigPopup::deleteGalleryImage(std::string const& filename) {
+    if (filename.empty()) return;
 
     WeakRef<PetConfigPopup> self = this;
     PopupManager::get().quickPopup(
@@ -784,9 +964,29 @@ void PetConfigPopup::onDeleteImage(CCObject* sender) {
             if (!popup || !popup->getParent()) return;
             PetManager::get().removeFromGallery(filename);
             PaimonNotify::show(tx("Imagen eliminada", "Image deleted"), NotificationIcon::Info);
-            static_cast<PetConfigPopup*>(popup.data())->refreshGallery();
+            auto* p = static_cast<PetConfigPopup*>(popup.data());
+            p->refreshGallery();
+            p->applyLive();
         }
     ).showInstant();
+}
+
+void PetConfigPopup::onDeleteImage(CCObject* sender) {
+    auto btn = typeinfo_cast<CCMenuItemSpriteExtra*>(sender);
+    if (!btn) return;
+    auto nameObj = typeinfo_cast<CCString*>(btn->getUserObject());
+    if (!nameObj) return;
+
+    deleteGalleryImage(nameObj->getCString());
+}
+
+void PetConfigPopup::onDeleteSelectedImage(CCObject*) {
+    auto const& selected = PetManager::get().config().selectedImage;
+    if (selected.empty()) {
+        PaimonNotify::show(tx("No hay ninguna imagen seleccionada", "No image selected"), NotificationIcon::Info);
+        return;
+    }
+    deleteGalleryImage(selected);
 }
 
 void PetConfigPopup::onDeleteAllImages(CCObject*) {
@@ -834,7 +1034,7 @@ void PetConfigPopup::onSelectImage(CCObject* sender) {
     std::string filename = nameObj->getCString();
     PetManager::get().setImage(filename);
     PaimonNotify::show(tx("Mascota elegida!", "Pet selected!"), NotificationIcon::Success);
-    refreshGallery();
+    queueRefreshGallery();
 }
 
 void PetConfigPopup::onOpenShop(CCObject*) {
@@ -850,11 +1050,12 @@ void PetConfigPopup::onNextStep(CCObject*) {
 void PetConfigPopup::buildSettingsTab() {
     auto content = m_mainLayer->getContentSize();
     float scrollW = content.width - 24.f;
-    float scrollH = content.height - 89.f;
+    float scrollH = content.height - 92.f;
     float innerW = kit::cardInnerWidth(scrollW);
 
-    addTabIntro(m_settingsTab, content.width, tx("Activa la mascota y decide donde quieres verla.",
-                                                 "Enable the pet and choose where you want to see it."));
+    addTabIntro(m_settingsTab, content.width, content.height - 66.f,
+                tx("Activa la mascota y decide donde quieres verla.",
+                   "Enable the pet and choose where you want to see it."));
 
     auto& cfg = PetManager::get().config();
 
@@ -872,6 +1073,7 @@ void PetConfigPopup::buildSettingsTab() {
         [this](bool v) {
             auto& c = PetManager::get().config();
             c.enabled = v;
+            syncEnableToggles();
             applyLive();
             if (v && c.selectedImage.empty()) {
                 PaimonNotify::show(
@@ -881,7 +1083,7 @@ void PetConfigPopup::buildSettingsTab() {
                 );
             }
         },
-        nullptr, nullptr);
+        &m_settingsEnableToggle, nullptr);
 
     auto* lookCard = kit::makeCard(scrollW, tx("Apariencia", "Appearance"), {120, 210, 255}, {
         kit::makeSliderRow(innerW,
@@ -982,7 +1184,7 @@ void PetConfigPopup::buildSettingsTab() {
 
     m_scrollLayer = kit::makeScrollStack({scrollW, scrollH},
         {hero, whereCard, lookCard, moveCard, footer});
-    m_scrollLayer->setPosition({12.f, 8.f});
+    m_scrollLayer->setPosition({12.f, 12.f});
     m_settingsTab->addChild(m_scrollLayer, 5);
 }
 
@@ -990,11 +1192,12 @@ void PetConfigPopup::buildSettingsTab() {
 void PetConfigPopup::buildAdvancedTab() {
     auto content = m_mainLayer->getContentSize();
     float scrollW = content.width - 24.f;
-    float scrollH = content.height - 89.f;
+    float scrollH = content.height - 92.f;
     float innerW = kit::cardInnerWidth(scrollW);
 
-    addTabIntro(m_advancedTab, content.width, tx("Opcional: ajusta los efectos y las reacciones de tu mascota.",
-                                                 "Optional: customize your pet's effects and reactions."));
+    addTabIntro(m_advancedTab, content.width, content.height - 66.f,
+                tx("Opcional: ajusta los efectos y las reacciones de tu mascota.",
+                   "Optional: customize your pet's effects and reactions."));
 
     auto& cfg = PetManager::get().config();
 
@@ -1036,10 +1239,10 @@ void PetConfigPopup::buildAdvancedTab() {
             CCDirector::get()->getTouchDispatcher()->getTargetPrio() - 2);
         row->addChild(menu, 5);
 
-        auto* spr = paimon::ui::makeButtonSprite(tx("Cambiar", "Change"), paimon::ui::Btn::Gray, 69.f, 0.6f, "bigFont.fnt");
-        auto* btn = CCMenuItemExt::createSpriteExtra(
-            spr, [this, idx](CCMenuItemSpriteExtra*) { pickIconStateImage(idx); });
-        btn->setPosition({innerW - 14.f - btn->getScaledContentSize().width / 2.f, 15.f});
+        auto* btn = paimon::ui::makeButton(
+            tx("Cambiar", "Change"), [this, idx] { pickIconStateImage(idx); },
+            paimon::ui::Btn::Gray, 69.f, 0.56f, "bigFont.fnt");
+        btn->setPosition({innerW - 14.f - btn->getContentSize().width * std::abs(btn->getScaleX()) / 2.f, 15.f});
         menu->addChild(btn);
 
         return row;
@@ -1536,7 +1739,7 @@ void PetConfigPopup::buildAdvancedTab() {
     m_advancedScroll = kit::makeScrollStack({scrollW, scrollH},
         {speechCard, audioGestureCard, funCard, clickCard, reactCard,
          offsetCard, animCard, trailCard, shadowCard, particleCard, sleepCard, statesCard});
-    m_advancedScroll->setPosition({12.f, 8.f});
+    m_advancedScroll->setPosition({12.f, 12.f});
     m_advancedTab->addChild(m_advancedScroll, 5);
 }
 
@@ -1609,12 +1812,20 @@ void PetConfigPopup::applyLive() {
     auto& pet = PetManager::get();
     pet.applyConfigLive();
 
+    syncEnableToggles();
     if (m_galleryStatusLabel) {
         auto const& cfg = pet.config();
-        m_galleryStatusLabel->setString(cfg.selectedImage.empty()
-            ? tx("Elige una imagen", "Choose an image")
-            : (cfg.enabled ? tx("Mascota activada", "Pet enabled") : tx("Activala en Ajustes", "Enable in Settings")));
-        m_galleryStatusLabel->limitLabelWidth(124.f, 0.49f, 0.1f);
+        if (cfg.selectedImage.empty()) {
+            m_galleryStatusLabel->setString(tx("Sin imagen", "No image"));
+            m_galleryStatusLabel->setColor(paimon::ui::palette::muted);
+        } else if (cfg.enabled) {
+            m_galleryStatusLabel->setString(tx("Activa", "Enabled"));
+            m_galleryStatusLabel->setColor(paimon::ui::palette::success);
+        } else {
+            m_galleryStatusLabel->setString(tx("Desactivada", "Disabled"));
+            m_galleryStatusLabel->setColor(paimon::ui::palette::muted);
+        }
+        m_galleryStatusLabel->limitLabelWidth(94.f, 0.26f, 0.1f);
     }
 
     auto scene = CCDirector::get()->getRunningScene();

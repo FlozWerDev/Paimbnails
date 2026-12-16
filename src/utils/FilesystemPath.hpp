@@ -30,7 +30,7 @@ inline std::filesystem::path fromUtf8(std::string_view path) {
 
 #if __has_include(<asp/fs/std.hpp>)
 inline std::filesystem::path toStdPath(asp::fs::PathView path) {
-    return path.toStdPath().unwrap();
+    return path.toStdPath().unwrapOrDefault();
 }
 
 inline asp::fs::Path toSdkPath(std::filesystem::path const& path) {

@@ -3,7 +3,9 @@
 
 #include <Geode/modify/MenuLayer.hpp>
 #include <memory>
+#include <Geode/modify/CustomSongWidget.hpp>
 #include <Geode/modify/MusicDownloadManager.hpp>
+#include <Geode/binding/SongInfoObject.hpp>
 #include <Geode/ui/NodeEvent.hpp>
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
@@ -11,6 +13,8 @@
 #include <Geode/utils/cocos.hpp>
 #include <Geode/loader/Mod.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/binding/LevelEditorLayer.hpp>
+#include <Geode/binding/PlayLayer.hpp>
 
 #include "../ui/MenuMusicPopup.hpp"
 #include "../ui/components/NowPlayingToast.hpp"
@@ -29,6 +33,14 @@ using namespace paimon::menumusic;
 namespace {
     std::string s_lastToastTrackId;
     bool s_restoredSessionPlayback = false;
+
+    void scheduleDownloadedSync() {
+        if (paimon::isRuntimeShuttingDown()) return;
+        Loader::get()->queueInMainThread([] {
+            if (paimon::isRuntimeShuttingDown()) return;
+            MenuMusicLibrary::get().syncDownloadedSongsAsync();
+        });
+    }
 }
 
 class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
@@ -85,6 +97,7 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
     }
 
     void startSavedPlayback(float) {
+        AudioContextCoordinator::get().notifyMenuEntered();
         auto& lib = MenuMusicLibrary::get();
         lib.load();
         auto& player = MenuMusicPlayer::get();
@@ -112,6 +125,11 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
                             library.removeListener(*token);
                             auto& playback = MenuMusicPlayer::get();
                             if (playback.currentTrack()) return;
+                            auto& coordinator = AudioContextCoordinator::get();
+                            if (coordinator.isGameplayActive() || coordinator.isEditorActive()
+                                || PlayLayer::get() || LevelEditorLayer::get()) {
+                                return;
+                            }
                             if (!playback.playNext()) return;
                             if (auto* menu = self.data(); menu && menu->getParent()) {
                                 NowPlayingToast::showForCurrent(menu);
@@ -158,7 +176,9 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
         }
 
         auto& coordinator = AudioContextCoordinator::get();
-        if (coordinator.isGameplayActive() || coordinator.isProfileOpen() ||
+        if (coordinator.isGameplayActive() || coordinator.isEditorActive() ||
+            coordinator.isProfileOpen() ||
+            LevelEditorLayer::get() != nullptr ||
             paimon::isProfileMusicInteropActive() ||
             paimon::isDynamicSongInteropActive() ||
             paimon::isVideoAudioInteropActive()) {
@@ -204,17 +224,61 @@ class $modify(PaimonMenuMusicMenuLayer, MenuLayer) {
 };
 
 // A finished download can keep the same metadata count. Invalidate without
-// enumerating files from the native songStateChanged callback.
+// enumerating files before native callbacks read cached presence.
 class $modify(PaimonMusicDownloadState, MusicDownloadManager) {
+    static void onModify(auto& self) {
+        (void)self.setHookPriorityPre("MusicDownloadManager::songStateChanged", Priority::Early);
+        (void)self.setHookPriorityPre("MusicDownloadManager::onDownloadSongCompleted", Priority::Early);
+        (void)self.setHookPriorityPre("MusicDownloadManager::downloadSong", Priority::Early);
+        (void)self.setHookPriorityPre("MusicDownloadManager::downloadCustomSong", Priority::Early);
+        (void)self.setHookPriorityPre("MusicDownloadManager::clearUnusedSongs", Priority::Early);
+        (void)self.setHookPriorityPre("MusicDownloadManager::isSongDownloaded", Priority::Late);
+    }
+
     $override
     void songStateChanged() {
+        if (!paimon::isRuntimeShuttingDown()) {
+            MenuMusicLibrary::get().invalidateDownloadedSongs();
+        }
         MusicDownloadManager::songStateChanged();
-        if (paimon::isRuntimeShuttingDown()) return;
-        MenuMusicLibrary::get().invalidateDownloadedSongs();
-        Loader::get()->queueInMainThread([] {
-            if (paimon::isRuntimeShuttingDown()) return;
-            MenuMusicLibrary::get().syncDownloadedSongsAsync();
-        });
+        scheduleDownloadedSync();
+    }
+
+    $override
+    void onDownloadSongCompleted(
+        cocos2d::extension::CCHttpClient* client,
+        cocos2d::extension::CCHttpResponse* response
+    ) {
+        if (!paimon::isRuntimeShuttingDown()) {
+            MenuMusicLibrary::get().invalidateDownloadedSongs();
+        }
+        MusicDownloadManager::onDownloadSongCompleted(client, response);
+        scheduleDownloadedSync();
+    }
+
+    $override
+    void downloadSong(int id) {
+        if (!paimon::isRuntimeShuttingDown()) {
+            MenuMusicLibrary::get().forgetDownloadedPresence(id);
+        }
+        MusicDownloadManager::downloadSong(id);
+    }
+
+    $override
+    void downloadCustomSong(int id) {
+        if (!paimon::isRuntimeShuttingDown()) {
+            MenuMusicLibrary::get().forgetDownloadedPresence(id);
+        }
+        MusicDownloadManager::downloadCustomSong(id);
+    }
+
+    $override
+    void clearUnusedSongs() {
+        if (!paimon::isRuntimeShuttingDown()) {
+            MenuMusicLibrary::get().invalidateDownloadedSongs();
+        }
+        MusicDownloadManager::clearUnusedSongs();
+        scheduleDownloadedSync();
     }
 
     $override
@@ -223,5 +287,52 @@ class $modify(PaimonMusicDownloadState, MusicDownloadManager) {
             return *cached;
         }
         return MusicDownloadManager::isSongDownloaded(id);
+    }
+};
+
+class $modify(PaimonMenuMusicSongWidget, CustomSongWidget) {
+    static void onModify(auto& self) {
+        (void)self.setHookPriorityPre("CustomSongWidget::downloadSongFinished", Priority::Early);
+        (void)self.setHookPriorityPre("CustomSongWidget::downloadAssetFinished", Priority::Early);
+        (void)self.setHookPriorityPre("CustomSongWidget::deleteSong", Priority::Early);
+    }
+
+    $override
+    void downloadSongFinished(int id) {
+        if (!paimon::isRuntimeShuttingDown()) {
+            auto& lib = MenuMusicLibrary::get();
+            lib.forgetDownloadedPresence(id);
+            lib.invalidateDownloadedSongs();
+        }
+        CustomSongWidget::downloadSongFinished(id);
+        scheduleDownloadedSync();
+    }
+
+    $override
+    void downloadAssetFinished(int id, GJAssetType type) {
+        bool const isSong = (type == GJAssetType::Song);
+        if (isSong && !paimon::isRuntimeShuttingDown()) {
+            auto& lib = MenuMusicLibrary::get();
+            lib.forgetDownloadedPresence(id);
+            lib.invalidateDownloadedSongs();
+        }
+        CustomSongWidget::downloadAssetFinished(id, type);
+        if (isSong) {
+            scheduleDownloadedSync();
+        }
+    }
+
+    $override
+    void deleteSong() {
+        if (!paimon::isRuntimeShuttingDown()) {
+            int const songID = m_customSongID > 0
+                ? m_customSongID
+                : (m_songInfoObject ? m_songInfoObject->m_songID : 0);
+            auto& lib = MenuMusicLibrary::get();
+            lib.forgetDownloadedPresence(songID);
+            lib.invalidateDownloadedSongs();
+        }
+        CustomSongWidget::deleteSong();
+        scheduleDownloadedSync();
     }
 };

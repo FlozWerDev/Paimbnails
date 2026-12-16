@@ -5,6 +5,7 @@
 #include "../../utils/AtomicFileWrite.hpp"
 #include "../../utils/FilesystemPath.hpp"
 #include "../../utils/LocalAssetStore.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/ProfilePage.hpp>
 #include <algorithm>
@@ -142,12 +143,12 @@ matjson::Value localizeGradients(matjson::Value const& shared, GradientPaths con
 void renderProfileGradients(ProfilePage* page) {
     if (!page || page->m_ownProfile || page->m_accountID <= 0) return;
     if (!Mod::get()->getSettingValue<bool>("global-icons-enabled") || !grad::moduleEnabled()) return;
-    WeakRef<ProfilePage> weak = page;
+    paimon::SafeNodeHandle<ProfilePage> weak(page);
     GlobalIconClient::get().getMetadata(page->m_accountID, [weak](bool ok, bool found, GlobalIconMeta const& meta) {
         if (!ok || !found || !meta.share.gradients || !meta.gradients.isObject()) return;
         ensureGradientImages(meta, [weak, shared = meta.gradients](GradientPaths const& paths) {
             auto page = weak.lock();
-            if (!page || !page->m_mainLayer) return;
+            if (!page || !page->getParent() || !page->m_mainLayer) return;
             auto* menu = page->m_mainLayer->getChildByID("player-menu");
             if (!menu) return;
             auto localized = localizeGradients(shared, paths);
@@ -155,7 +156,7 @@ void renderProfileGradients(ProfilePage* page) {
             for (auto* entry : menu->getChildrenExt<CCNode*>()) {
                 // only the gamemodes have gradient slots; trail and death effect come after them.
                 if (slot > static_cast<int>(IconType::Jetpack)) break;
-                if (auto* doll = entry->getChildByType<SimplePlayer>(0)) {
+                if (auto* doll = paimon::safeGetChildByType<SimplePlayer>(entry, 0)) {
                     grad::GradientUtils::applyGradient(doll, gradientFor(localized, slotType(slot)), false, false, 99);
                 }
                 slot++;

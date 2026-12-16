@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <Geode/Geode.hpp>
 
 class PaimonInfoTarget : public cocos2d::CCNode {
@@ -21,7 +21,6 @@ namespace PaimonInfo {
 
         auto spr = CCSprite::createWithSpriteFrameName("GJ_infoIcon_001.png");
         if (!spr) return nullptr;
-        spr->setScale(scale);
 
         auto* target = PaimonInfoTarget::shared();
 
@@ -30,6 +29,8 @@ namespace PaimonInfo {
             menu_selector(PaimonInfoTarget::onInfo)
         );
         if (!btn) return nullptr;
+        btn->setScale(scale);
+        btn->m_baseScale = scale;
 
         auto data = CCString::createWithFormat("%s\n---\n%s", title.c_str(), desc.c_str());
         btn->setUserObject(data);

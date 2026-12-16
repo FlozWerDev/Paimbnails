@@ -435,7 +435,7 @@ void WallpaperPickerPopup::startScan(bool bypassCache) {
         Loader::get()->queueInMainThread([weakSelf, items = std::move(items), generation]() mutable {
             if (paimon::isRuntimeShuttingDown()) return;
             auto self = weakSelf.lock();
-            if (!self || self->m_scanGeneration != generation) return;
+            if (!self || !self->getParent() || self->m_scanGeneration != generation) return;
             self->onScanComplete(std::move(items));
         });
     });

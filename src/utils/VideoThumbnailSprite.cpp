@@ -45,6 +45,16 @@ namespace {
         static std::unordered_map<std::string, std::chrono::steady_clock::time_point> m;
         return m;
     }
+
+    std::mutex& liveSpritesMutex() {
+        static std::mutex mtx;
+        return mtx;
+    }
+
+    std::unordered_set<VideoThumbnailSprite*>& liveSpritesSet() {
+        static auto* set = new std::unordered_set<VideoThumbnailSprite*>();
+        return *set;
+    }
 }
 
 int VideoThumbnailSprite::adaptiveSpriteFPS(int activeCount) {
@@ -212,18 +222,20 @@ void VideoThumbnailSprite::cleanupOrphanedDiskFiles() {
     size_t ffTotal = 0;
     int orphans = 0;
 
-    fs::directory_iterator it(dir, ec);
-    if (ec) return;
-    for (auto const& entry : it) {
-        if (!entry.is_regular_file(ec) || ec) continue;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto const& entry = *it;
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc) continue;
         auto p = entry.path();
         auto name = paimon::paths::toUtf8(p.filename());
 
         if (name.starts_with("ff_") && name.ends_with(".raw")) {
-            size_t sz = static_cast<size_t>(entry.file_size(ec));
-            if (ec) sz = 0;
+            size_t sz = static_cast<size_t>(entry.file_size(fileEc));
+            if (fileEc) { sz = 0; fileEc.clear(); }
             ffTotal += sz;
-            ffFiles.push_back({p, sz, entry.last_write_time(ec)});
+            auto mtime = entry.last_write_time(fileEc);
+            if (fileEc) mtime = std::filesystem::file_time_type::min();
+            ffFiles.push_back({p, sz, mtime});
         } else if (name.starts_with("video_") && name.ends_with(".mp4")) {
             // drop mp4s not in s_tempfiles; the map rebuilds from disk.
             if (known.find(paimon::paths::toUtf8(p)) == known.end()) {
@@ -806,6 +818,10 @@ bool VideoThumbnailSprite::initWithPlayer(std::unique_ptr<paimon::video::VideoPl
 
     m_player = std::move(player);
     m_player->setLoop(true);
+    {
+        std::lock_guard lock(liveSpritesMutex());
+        liveSpritesSet().insert(this);
+    }
 
     // no texturerect until the real frame or the placeholder would stretch.
     int vw = m_player->getVideoWidth();
@@ -821,6 +837,10 @@ bool VideoThumbnailSprite::initWithPlayer(std::unique_ptr<paimon::video::VideoPl
 }
 
 VideoThumbnailSprite::~VideoThumbnailSprite() {
+    {
+        std::lock_guard lock(liveSpritesMutex());
+        liveSpritesSet().erase(this);
+    }
     this->unscheduleUpdate();
     releaseActiveSlot();
     if (m_player) {
@@ -1254,4 +1274,17 @@ void VideoThumbnailSprite::clearPlayerCache() {
 
 void VideoThumbnailSprite::onGLContextReload() {
     clearPlayerCache();
+    std::vector<VideoThumbnailSprite*> live;
+    {
+        std::lock_guard lock(liveSpritesMutex());
+        live.reserve(liveSpritesSet().size());
+        for (auto* spr : liveSpritesSet()) {
+            if (spr) live.push_back(spr);
+        }
+    }
+    for (auto* spr : live) {
+        if (spr->m_player) {
+            spr->m_player->invalidateGLResources();
+        }
+    }
 }

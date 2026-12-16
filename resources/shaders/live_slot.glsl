@@ -7,10 +7,9 @@ precision mediump float;
 #endif
 varying vec4 v_fragmentColor;
 varying vec2 v_texCoord;
-uniform sampler2D u_texture; 
+uniform sampler2D u_texture;
 
-// role mask (packed nibbles uploaded as rgba8888): r = body, g = detail, b = glow
-
+// 8-bit RGBA8888 role mask: r = body, g = detail, b = glow, a = tone code * 17
 uniform sampler2D u_roleMask;
 uniform vec3 u_tonePrimary;
 uniform vec3 u_toneSecondary;
@@ -33,9 +32,10 @@ uniform float u_glowStrength;
 uniform float u_premultiplied;
 uniform float u_maskScaleX;
 uniform float u_maskScaleY;
+uniform float u_maskOffsetX;
+uniform float u_maskOffsetY;
 
-// backgrounds: no mask, the whole texture takes the background tone.
-
+// Backgrounds: no mask, the whole texture takes the background tone.
 uniform float u_fullPaint;
 
 float rec601(vec3 c) {
@@ -59,7 +59,7 @@ vec3 tintByLum(vec2 light, vec3 tint) {
     if (u_contrast != 0.0) {
         f = (f - 127.5) * (1.0 + u_contrast) + 127.5;
     }
-    return clamp(floor(f + 0.5), 0.0, 255.0);
+    return clamp(f, 0.0, 255.0);
 }
 
 // Order matches LiveTone in LiveMaskAnalyzer.hpp.
@@ -90,6 +90,38 @@ void main() {
     if (premultiplied && v_fragmentColor.a > 0.0) vertexRgb /= v_fragmentColor.a;
     float vMax = max(max(vertexRgb.r, vertexRgb.g), vertexRgb.b);
 
+    if (u_fullPaint > 1.5) {
+        // Tinted 9-slice UI panels (square02b_*, square02c/d): repaint GD dark-blue,
+        // brown, and neutral gray panel tints while preserving black overlays and color swatches.
+        float vMinPanel = min(min(vertexRgb.r, vertexRgb.g), vertexRgb.b);
+        float panelChroma = vMax - vMinPanel;
+        bool isDarkBluePanel = vertexRgb.b > 0.18 && vertexRgb.b <= 0.80 && vertexRgb.r < 0.25 &&
+            vertexRgb.b > vertexRgb.g * 1.25 && vertexRgb.b > vertexRgb.r * 1.8;
+        bool isBrownPanel = vertexRgb.r > 0.25 && vertexRgb.r < 0.86 &&
+            vertexRgb.r > vertexRgb.g * 1.25 && vertexRgb.g > vertexRgb.b * 1.15 && vertexRgb.b < 0.40;
+        bool isNeutralPanel = panelChroma < 0.18 && vMax > 0.08;
+        vec3 panelRgb;
+        if (isDarkBluePanel) {
+            panelRgb = (u_toneSurface / 255.0) * (rec601(texRgb) * (0.28 + 0.72 * vMax));
+        } else if (isBrownPanel) {
+            vec3 panelSrc = clamp(texRgb * vertexRgb, 0.0, 1.0) * 255.0;
+            float pr601 = rec601(panelSrc);
+            float pMax = max(max(panelSrc.r, panelSrc.g), panelSrc.b);
+            float pLum = pr601 + 0.38 * (pMax - pr601) * (1.0 - pr601 * (1.0 / 255.0));
+            panelRgb = tintByLum(lightFactors(pLum), u_toneSurface) / 255.0;
+        } else if (isNeutralPanel) {
+            vec3 panelSrc = clamp(texRgb * vertexRgb, 0.0, 1.0) * 255.0;
+            float pLum = rec601(panelSrc);
+            panelRgb = tintByLum(lightFactors(pLum), u_toneNeutral) / 255.0;
+        } else {
+            gl_FragColor = vec4(originalRgb, outAlpha);
+            return;
+        }
+        if (premultiplied) panelRgb *= outAlpha;
+        gl_FragColor = vec4(mix(originalRgb, panelRgb, u_strength), outAlpha);
+        return;
+    }
+
     if (u_fullPaint > 0.5) {
         // GD tints gray background art with setColor. Keep the art's shading and
         // the tint's brightness, replace its (often cycling) hue with the tone.
@@ -99,20 +131,22 @@ void main() {
         return;
     }
 
-    vec4 m = texture2D(u_roleMask, v_texCoord * vec2(u_maskScaleX, u_maskScaleY));
+    vec4 m = texture2D(
+        u_roleMask,
+        v_texCoord * vec2(u_maskScaleX, u_maskScaleY) + vec2(u_maskOffsetX, u_maskOffsetY)
+    );
     float code = floor(m.a * 15.0 + 0.5);
+    float vMin = min(min(vertexRgb.r, vertexRgb.g), vertexRgb.b);
     float body = m.r;
     if (code > 5.5 && code < 6.5) {
         // Gray art tinted by code (color previews, progress fills) keeps that color.
-        float vMin = min(min(vertexRgb.r, vertexRgb.g), vertexRgb.b);
         float vSat = vMax > 0.0 ? (vMax - vMin) / vMax : 0.0;
         body *= 1.0 - smoothstep(0.15, 0.35, vSat);
     }
     // Exact code/user colors (color swatches, meter fills, per-row tints) ride
     // on gray or white art: a saturated vertex means the on-screen color is
     // intentional, so keep it instead of replacing the hue for every family.
-    float vMinAll = min(min(vertexRgb.r, vertexRgb.g), vertexRgb.b);
-    float exactColorKeep = 1.0 - smoothstep(0.18, 0.35, vMax - vMinAll);
+    float exactColorKeep = 1.0 - smoothstep(0.18, 0.35, vMax - vMin);
     body *= exactColorKeep;
     float detailWeight = m.g * u_applyDetail * exactColorKeep;
     float glowWeight = m.b * u_glowStrength * exactColorKeep;
@@ -122,23 +156,35 @@ void main() {
         gl_FragColor = vec4(originalRgb, outAlpha);
         return;
     }
-    // Dark protect judges the art itself, so dimmed sprites do not speckle.
-    if (u_darkThreshold > 0.5 && rec601(texRgb * 255.0) < u_darkThreshold) {
-        gl_FragColor = vec4(originalRgb, outAlpha);
-        return;
+    // Smooth dark outline protection judges the art itself so dimmed sprites do not speckle.
+    if (u_darkThreshold > 0.5) {
+        float texLum = rec601(texRgb * 255.0);
+        float darkKeep = smoothstep(u_darkThreshold - 10.0, u_darkThreshold + 10.0, texLum);
+        if (darkKeep <= 0.0) {
+            gl_FragColor = vec4(originalRgb, outAlpha);
+            return;
+        }
+        body *= darkKeep;
+        detailWeight *= darkKeep;
+        glowWeight *= darkKeep;
+        paintWeight = body + detailWeight + glowWeight;
     }
 
-    // Brightness comes from what is on screen: texture times vertex color.
+    // Shadow-recovery perceptual luminance: preserves deep blue/purple/red saturation
+    // without blowing out white highlights.
     vec3 src = clamp(texRgb * vertexRgb, 0.0, 1.0) * 255.0;
-    float lum = rec601(src);
+    float r601 = rec601(src);
+    float srcMax = max(max(src.r, src.g), src.b);
+    float lum = r601 + 0.38 * (srcMax - r601) * (1.0 - r601 * (1.0 / 255.0));
     vec2 light = lightFactors(lum);
-    vec3 tintedSum = vec3(0.0);
-    if (body > 0.0) tintedSum += tintByLum(light, toneForCode(code)) * body;
-    if (detailWeight > 0.0) tintedSum += tintByLum(light, u_detailColor) * detailWeight;
-    if (glowWeight > 0.0) tintedSum += tintByLum(light, u_glowColor) * glowWeight;
 
-    // Weighted partition: role weights that add up to 100% leave no original hue.
-    vec3 paintedRgb = tintedSum / max(paintWeight, 1.0 / 255.0) / 255.0;
+    vec3 tintSum = vec3(0.0);
+    if (body > 0.0) tintSum += toneForCode(code) * body;
+    if (detailWeight > 0.0) tintSum += u_detailColor * detailWeight;
+    if (glowWeight > 0.0) tintSum += u_glowColor * glowWeight;
+    vec3 blendedTone = tintSum / max(paintWeight, 1.0 / 255.0);
+    vec3 paintedRgb = tintByLum(light, blendedTone) / 255.0;
+
     if (premultiplied) paintedRgb *= outAlpha;
     vec3 outRgb = mix(originalRgb, paintedRgb, u_strength * clamp(paintWeight, 0.0, 1.0));
     gl_FragColor = vec4(outRgb, outAlpha);

@@ -3,26 +3,25 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <string>
 #include <vector>
 
 namespace paimon::texture_studio {
 
-// tone code stored in the live role mask. Keep the order in sync with
+// Tone code stored in the live role mask. Keep the order in sync with
 // toneForCode() in resources/shaders/live_slot.glsl.
 enum class LiveTone : std::uint8_t {
     Primary = 0,  // GD green UI (main buttons, arrows)
-    Secondary,    // cyan UI
+    Secondary,    // cyan & gold UI
     Blue,         // blue / blue-gray UI
     Pink,         // pink and purple UI
     Red,          // red UI (delete, cancel)
-    Surface,      // brown, orange and gold UI (popups, lists, frames)
+    Surface,      // brown & warm dark UI (popups, lists, frames)
     Neutral,      // gray and white UI
     Background,   // scene backgrounds (painted without analysis)
     Count
 };
 
-// vanilla color family of an HSV color (h in degrees, s/v in 0..1).
+// Vanilla color family of an HSV color (h in degrees, s/v in 0..1).
 LiveTone liveToneFamily(float hueDeg, float sat, float val);
 
 struct LiveMaskOptions {
@@ -32,61 +31,58 @@ struct LiveMaskOptions {
     int alphaCutoff = 16;
 };
 
-// frame slot in atlas pixels (rotated frames use their transposed slot).
+// Frame slot in atlas pixels (rotated frames use their transposed slot).
 struct LiveFrameRect {
     int x = 0, y = 0, w = 0, h = 0;
 };
 
-// builds the GPU role mask for live UI painting. Each texel is RGBA4444:
-// r = body, g = detail, b = glow (fractions of the pixel's own coverage)
-// and a = LiveTone code of the body. A zero texel keeps the original pixel.
-//
-// the analysis works on the distinct colors of a frame instead of every
-// pixel: k-means, nearest-cluster lookups and the mask split run once per
-// color, then a per-pixel pass only reads the lookup tables.
+// True 8-bit RGBA8888 live role mask ready for direct GPU upload:
+// R = body weight (0..255), G = detail weight (0..255), B = glow weight (0..255),
+// A = LiveTone code * 17. Sub-rected and/or 2x downscaled masks carry UV
+// scale/offset transform so the shader maps atlas texCoords accurately.
+struct LiveMaskOutput {
+    std::vector<std::uint8_t> rgba;
+    int width = 0;
+    int height = 0;
+    int atlasWidth = 0;
+    int atlasHeight = 0;
+    float scaleX = 1.f;
+    float scaleY = 1.f;
+    float offsetX = 0.f;
+    float offsetY = 0.f;
+};
+
+// Fast single-pass perceptual role mask analyzer for live UI painting.
 class LiveMaskAnalyzer final {
 public:
-    // analyzes one frame of a straight-alpha RGBA8 atlas into `out`
-    // (atlasW * atlasH texels). Only texels inside `rect` are written.
-    void analyze(std::uint8_t const* atlas, int atlasW, int atlasH,
-                 LiveFrameRect rect, LiveMaskOptions const& options,
-                 std::uint16_t* out);
+    // Analyzes one frame into an RGBA8888 mask buffer at (outOffX, outOffY).
+    void analyzeFrame(std::uint8_t const* atlas, int atlasW, int atlasH,
+                      LiveFrameRect rect, LiveMaskOptions const& options,
+                      std::uint8_t* outRgba, int outW, int outH,
+                      int outOffX, int outOffY, int downscaleShift);
 
-    // analyzes every rect on up to `threads` workers. Overlapping rects run
-    // on one worker. Returns false when cancelled; throws on worker errors.
-    // `framesTotal` receives the count left after dropping duplicate/invalid rects.
-    static bool analyzeAll(std::uint8_t const* atlas, int atlasW, int atlasH,
-                           std::vector<LiveFrameRect> rects,
-                           LiveMaskOptions const& options, std::uint16_t* out,
-                           unsigned threads, std::function<bool()> const& cancelled,
-                           std::atomic<int>* framesDone = nullptr,
-                           std::atomic<int>* framesTotal = nullptr);
+    // Analyzes every rect on up to `threads` workers, producing a compact
+    // RGBA8888 mask (with automatic 2x downscale on >=2048px atlases and tight
+    // sub-rect crop with 1-texel zero border on sparse atlases).
+    static bool buildMask(std::uint8_t const* atlas, int atlasW, int atlasH,
+                          std::vector<LiveFrameRect> rects,
+                          LiveMaskOptions const& options, unsigned threads,
+                          std::function<bool()> const& cancelled,
+                          LiveMaskOutput& out,
+                          std::atomic<int>* framesDone = nullptr,
+                          std::atomic<int>* framesTotal = nullptr);
 
 private:
-    struct Color {
-        std::uint32_t rgb = 0;
-        float weight = 0.f;
-        int count = 0;
-        float h = 0.f, s = 0.f, v = 0.f;
-        // nearest clusters and the soft split towards the second one.
-        int nearest = -1;
-        int second = -1;
-        float secondShare = 0.f;
-    };
-
-    int findOrInsert(std::uint32_t rgb);
-
-    std::vector<Color> m_colors;
-    std::vector<std::int32_t> m_table;
-    std::uint32_t m_tableMask = 0;
-    std::vector<std::int32_t> m_pixelColor;
-    std::vector<std::uint8_t> m_alpha;
-    // role planes in alpha units: c1, c2, glow, outline, detail.
-    std::vector<std::uint8_t> m_planes[5];
-    std::vector<std::uint8_t> m_scratch[5];
-    std::vector<std::uint8_t> m_visited;
-    std::vector<int> m_stack;
-    std::vector<int> m_component;
+    std::vector<std::uint8_t> m_cls;
+    std::vector<std::uint8_t> m_fam;
+    std::vector<std::uint8_t> m_bodyW;
+    std::vector<std::uint8_t> m_whiteW;
+    std::vector<std::uint8_t> m_extReach;
+    std::vector<std::uint8_t> m_darkDist;
+    std::vector<std::uint8_t> m_toneMap;
+    std::vector<std::uint8_t> m_edgeScratch;
+    std::vector<int> m_queue;
+    std::vector<int> m_glowSeeds;
 };
 
 }  // namespace paimon::texture_studio

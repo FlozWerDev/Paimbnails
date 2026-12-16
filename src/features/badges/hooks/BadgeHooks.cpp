@@ -12,6 +12,7 @@
 #include "../../../utils/CommentTextSelector.hpp"
 #include "../../../utils/CommentTextLayout.hpp"
 #include "../../../utils/AnimatedGIFSprite.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../profiles/services/CustomBadgeService.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../services/RoleService.hpp"
@@ -40,7 +41,7 @@ void showBadgeInfoPopup(CCNode* sender) {
 }
 
 // defined after $modify because it needs badgecommentcell.
-static void deferEmoteRetry(WeakRef<CommentCell> weakSelf,
+static void deferEmoteRetry(paimon::SafeNodeHandle<CommentCell> weakSelf,
                             std::string text, std::string font, int retries);
 
 namespace {
@@ -112,7 +113,7 @@ class $modify(BadgeCommentCell, CommentCell) {
                 this->tryRenderWithFont(fontResult.remainingText, fontResult.fontFile);
             }
             if (!serviceLoaded && hasEmoteSyntax) {
-                WeakRef<CommentCell> weakSelf = static_cast<CommentCell*>(this);
+                paimon::SafeNodeHandle<CommentCell> weakSelf(static_cast<CommentCell*>(this));
                 deferEmoteRetry(weakSelf, fontResult.remainingText, fontResult.fontFile, 10);
             }
             refreshCommentTextSelector(fontResult.remainingText);
@@ -122,24 +123,26 @@ class $modify(BadgeCommentCell, CommentCell) {
         int accountID = comment->m_accountID;
 
         {
-            WeakRef<BadgeCommentCell> weakSelf = this;
+            paimon::SafeNodeHandle<CommentCell> weakSelf(static_cast<CommentCell*>(this));
             std::string capturedUser = username;
             paimon::roles::RoleService::get().fetch(username,
                 [weakSelf, capturedUser](paimon::roles::UserRoles roles) {
                     if (!roles.any()) return;
-                    auto self = weakSelf.lock();
-                    if (!self || !self->getParent() || !self->m_comment) return;
+                    auto ref = weakSelf.lock();
+                    auto* self = static_cast<BadgeCommentCell*>(ref.data());
+                    if (!self || !self->getParent() || !self->m_comment || self->m_comment->m_commentDeleted) return;
                     if (std::string(self->m_comment->m_userName) != capturedUser) return;
                     self->addRoleBadgesToComment(roles);
                 });
         }
 
         if (accountID > 0) {
-            WeakRef<BadgeCommentCell> weakSelf = this;
+            paimon::SafeNodeHandle<CommentCell> weakSelf(static_cast<CommentCell*>(this));
             CustomBadgeService::get().fetchBadge(accountID, [weakSelf, accountID](bool success, std::string const& emoteName) {
                 if (!success || emoteName.empty()) return;
-                auto self = weakSelf.lock();
-                if (!self || !self->getParent() || !self->m_comment) return;
+                auto ref = weakSelf.lock();
+                auto* self = static_cast<BadgeCommentCell*>(ref.data());
+                if (!self || !self->getParent() || !self->m_comment || self->m_comment->m_commentDeleted) return;
                 if (self->m_comment->m_accountID != accountID) return;
                 self->addCustomBadgeToComment(emoteName);
             });
@@ -174,7 +177,7 @@ class $modify(BadgeCommentCell, CommentCell) {
         auto emoteInfo = *emoteOpt;
         float targetHeight = 15.5f;
 
-        WeakRef<BadgeCommentCell> weakSelf = this;
+        paimon::SafeNodeHandle<CommentCell> weakSelf(static_cast<CommentCell*>(this));
 
         paimon::emotes::EmoteCache::get().loadEmote(emoteInfo,
             [weakSelf, targetHeight, emoteName](cocos2d::CCTexture2D* tex, bool isGif, std::vector<uint8_t> const& gifData) {
@@ -184,12 +187,14 @@ class $modify(BadgeCommentCell, CommentCell) {
                     auto dataCopy = gifData;
                     Loader::get()->queueInMainThread([weakSelf, targetHeight, emoteName, dataCopy = std::move(dataCopy)]() mutable {
                         if (paimon::isRuntimeShuttingDown()) return;
-                        auto self = weakSelf.lock();
-                        if (!self || !self->getParent() || !self->m_comment) return;
+                        auto ref = weakSelf.lock();
+                        auto* self = static_cast<BadgeCommentCell*>(ref.data());
+                        if (!self || !self->getParent() || !self->m_comment || self->m_comment->m_commentDeleted) return;
                         AnimatedGIFSprite::createAsync(dataCopy, emoteName, [weakSelf, targetHeight](AnimatedGIFSprite* gifSpr) {
                             if (!gifSpr) return;
-                            auto self = weakSelf.lock();
-                            if (!self || !self->getParent() || !self->m_comment) return;
+                            auto ref = weakSelf.lock();
+                            auto* self = static_cast<BadgeCommentCell*>(ref.data());
+                            if (!self || !self->getParent() || !self->m_comment || self->m_comment->m_commentDeleted) return;
                             auto menu = typeinfo_cast<CCMenu*>(self->getChildByIDRecursive("username-menu"));
                             if (!menu) return;
                             if (menu->getChildByID("paimon-custom-badge"_spr)) return;
@@ -205,8 +210,8 @@ class $modify(BadgeCommentCell, CommentCell) {
                                 menu->addChild(btn);
                             }
                             menu->updateLayout();
-                            if (!paimon::levelcomments::isProfileComment(self.data())) {
-                                paimon::levelcomments::applyLayout(self.data());
+                            if (!paimon::levelcomments::isProfileComment(self)) {
+                                paimon::levelcomments::applyLayout(self);
                             }
                         });
                     });
@@ -214,8 +219,9 @@ class $modify(BadgeCommentCell, CommentCell) {
                     Ref<CCTexture2D> textureRef = tex;
                     Loader::get()->queueInMainThread([weakSelf, textureRef, targetHeight]() {
                         if (paimon::isRuntimeShuttingDown()) return;
-                        auto self = weakSelf.lock();
-                        if (!self || !self->getParent() || !self->m_comment) return;
+                        auto ref = weakSelf.lock();
+                        auto* self = static_cast<BadgeCommentCell*>(ref.data());
+                        if (!self || !self->getParent() || !self->m_comment || self->m_comment->m_commentDeleted) return;
                         auto menu = typeinfo_cast<CCMenu*>(self->getChildByIDRecursive("username-menu"));
                         if (!menu) return;
                         if (menu->getChildByID("paimon-custom-badge"_spr)) return;
@@ -232,8 +238,8 @@ class $modify(BadgeCommentCell, CommentCell) {
                             menu->addChild(btn);
                         }
                         menu->updateLayout();
-                        if (!paimon::levelcomments::isProfileComment(self.data())) {
-                            paimon::levelcomments::applyLayout(self.data());
+                        if (!paimon::levelcomments::isProfileComment(self)) {
+                            paimon::levelcomments::applyLayout(self);
                         }
                     });
                 }
@@ -332,15 +338,15 @@ class $modify(BadgeCommentCell, CommentCell) {
 };
 
 // retry until emotes load, aborting if the recycled cell's text changes.
-static void deferEmoteRetry(WeakRef<CommentCell> weakSelf,
+static void deferEmoteRetry(paimon::SafeNodeHandle<CommentCell> weakSelf,
                             std::string text, std::string font, int retries) {
     paimon::scheduleMainThreadDelay(0.5f,
         [weakSelf, text = std::move(text), font = std::move(font), retries]() {
-            auto self = weakSelf.lock();
-            if (!self || !self->getParent()) return;
+            auto ref = weakSelf.lock();
+            if (!ref || !ref->getParent()) return;
 
-            auto* commentCell = static_cast<BadgeCommentCell*>(self.data());
-            if (!commentCell->m_comment) return;
+            auto* commentCell = static_cast<BadgeCommentCell*>(ref.data());
+            if (!commentCell->m_comment || commentCell->m_comment->m_commentDeleted) return;
             std::string currentText = commentCell->m_comment->m_commentString;
             auto currentParse = paimon::fonts::parseFontTag(currentText);
             if (currentParse.remainingText != text || currentParse.fontFile != font) {

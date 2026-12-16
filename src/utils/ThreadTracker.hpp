@@ -64,26 +64,34 @@ public:
         auto work = [f = std::forward<Function>(f), ...args = std::forward<Args>(args)]() mutable {
             f(std::forward<Args>(args)...);
         };
-        std::thread t([completed, doneSignal, nameCopy, work = std::optional{std::move(work)}]() mutable {
-            try {
-                (*work)();
-            } catch (const std::exception& e) {
-                geode::log::error("[ThreadTracker] Exception in thread '{}': {}", nameCopy, e.what());
-            } catch (...) {
-                geode::log::error("[ThreadTracker] Unknown exception in thread '{}'.", nameCopy);
-            }
-            // destroy captured state before marking done: destructors can be slow.
-            work.reset();
-            completed->store(true, std::memory_order_release);
-            {
-                std::lock_guard<std::mutex> doneLock(doneSignal->mutex);
-                ++doneSignal->seq;
-            }
-            doneSignal->cv.notify_all();
-        });
+        try {
+            std::thread t([completed, doneSignal, nameCopy, work = std::optional{std::move(work)}]() mutable {
+                try {
+                    (*work)();
+                } catch (const std::exception& e) {
+                    geode::log::error("[ThreadTracker] Exception in thread '{}': {}", nameCopy, e.what());
+                } catch (...) {
+                    geode::log::error("[ThreadTracker] Unknown exception in thread '{}'.", nameCopy);
+                }
+                // destroy captured state before marking done: destructors can be slow.
+                work.reset();
+                completed->store(true, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> doneLock(doneSignal->mutex);
+                    ++doneSignal->seq;
+                }
+                doneSignal->cv.notify_all();
+            });
 
-        m_threads.push_back({ std::move(nameCopy), std::move(t), std::move(completed), policy });
-        return true;
+            m_threads.push_back({ std::move(nameCopy), std::move(t), std::move(completed), policy });
+            return true;
+        } catch (std::exception const& e) {
+            geode::log::error("[ThreadTracker] Failed to spawn thread '{}': {}", nameCopy, e.what());
+            return false;
+        } catch (...) {
+            geode::log::error("[ThreadTracker] Failed to spawn thread '{}': unknown exception.", nameCopy);
+            return false;
+        }
     }
 
     template<typename Function, typename... Args>

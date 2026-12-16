@@ -9,7 +9,7 @@ using namespace paimon::icon_gradients;
 LoadLayer* LoadLayer::create(GradientLayer* layer) {
     auto ret = new LoadLayer();
 
-    ret->m_layer = layer;
+    ret->m_layer.reset(layer);
 
     if (!ret->init()) {
         delete ret;
@@ -57,8 +57,11 @@ void LoadLayer::onSelect(CCObject* sender) {
 void LoadLayer::onLoad(CCObject*) {
     auto it = m_toggleGradients.find(m_selected);
 
-    if (it != m_toggleGradients.end() && m_selected)
-        m_layer->load(it->second);
+    if (it != m_toggleGradients.end() && m_selected) {
+        if (auto layerRef = m_layer.lock(); layerRef && layerRef->getParent()) {
+            static_cast<GradientLayer*>(layerRef.data())->load(it->second);
+        }
+    }
 
     onClose(nullptr);
 
@@ -91,7 +94,10 @@ void LoadLayer::onDelete(CCObject*) {
 
     onClose(nullptr);
 
-    auto fresh = create(m_layer);
+    auto layerRef = m_layer.lock();
+    if (!layerRef || !layerRef->getParent()) return;
+    auto fresh = create(static_cast<GradientLayer*>(layerRef.data()));
+    if (!fresh) return;
     fresh->m_noElasticity = true;
 
     fresh->show();
@@ -160,8 +166,9 @@ bool LoadLayer::init() {
     float scale = 1.1f;
 
     // paint after showing the popup; no synchronous batch of shader previews.
+    auto* gradientLayer = static_cast<GradientLayer*>(m_layer.get());
     for (auto const& gradient : gradients) {
-        auto toggle = ColorToggle::create(this, menu_selector(LoadLayer::onSelect), ColorType::Main, m_layer, false, scale, false);
+        auto toggle = ColorToggle::create(this, menu_selector(LoadLayer::onSelect), ColorType::Main, gradientLayer, false, scale, false);
         toggle->setPosition(size * scale * 0.5f);
 
         auto container = CCMenu::create();

@@ -20,6 +20,7 @@
 #include <Geode/loader/Mod.hpp>
 #elif defined(GEODE_IS_ANDROID)
 #include <Geode/cocos/platform/android/jni/JniHelper.h>
+#include <android/api-level.h>
 #endif
 
 namespace paimon::statusdock {
@@ -202,22 +203,169 @@ bool clearIfException(JNIEnv* env) {
     return true;
 }
 
-jobject androidContext(JNIEnv*& env) {
-    cocos2d::JniMethodInfo info;
-    char const* classes[] = {
-        "org/cocos2dx/lib/Cocos2dxActivity",
-        "org/cocos2dx/lib/Cocos2dxHelper",
-    };
-    char const* methods[] = {"getContext", "getActivity"};
-    char const* sigs[] = {"()Landroid/content/Context;", "()Landroid/app/Activity;"};
-    for (int i = 0; i < 2; ++i) {
-        if (!cocos2d::JniHelper::getStaticMethodInfo(info, classes[i], methods[i], sigs[i])) continue;
-        env = info.env;
-        jobject ctx = env->CallStaticObjectMethod(info.classID, info.methodID);
-        env->DeleteLocalRef(info.classID);
-        if (clearIfException(env) || !ctx) continue;
-        return ctx;
+JNIEnv* getAttachedJniEnv() {
+    JavaVM* vm = cocos2d::JniHelper::getJavaVM();
+    if (!vm) return nullptr;
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) {
+        return nullptr;
     }
+    if (env->ExceptionCheck()) {
+        return nullptr;
+    }
+    return env;
+}
+
+jobject unwrapWeakReference(JNIEnv* env, jobject weakRef) {
+    if (!env || !weakRef) return nullptr;
+    jclass weakCls = env->GetObjectClass(weakRef);
+    LocalRef weakClsRef(env, weakCls);
+    if (!weakCls || clearIfException(env)) return nullptr;
+    jmethodID getMethod = env->GetMethodID(weakCls, "get", "()Ljava/lang/Object;");
+    if (!getMethod || clearIfException(env)) return nullptr;
+    jobject target = env->CallObjectMethod(weakRef, getMethod);
+    if (clearIfException(env) || !target) {
+        if (target) env->DeleteLocalRef(target);
+        return nullptr;
+    }
+    return target;
+}
+
+enum class ContextStrategy {
+    Unknown,
+    BaseRobTopGetMe,
+    BaseRobTopFieldMe,
+    ActivityThread,
+    CocosActivity,
+    CocosHelper,
+    Unavailable,
+};
+
+jobject tryContextStrategy(JNIEnv* env, ContextStrategy strategy, bool& methodAvailable) {
+    methodAvailable = false;
+    switch (strategy) {
+        case ContextStrategy::BaseRobTopGetMe: {
+            jclass cls = env->FindClass("com/customRobTop/BaseRobTopActivity");
+            LocalRef clsRef(env, cls);
+            if (!cls || clearIfException(env)) return nullptr;
+            jfieldID instanceField = env->GetStaticFieldID(
+                cls, "INSTANCE", "Lcom/customRobTop/BaseRobTopActivity;");
+            if (!instanceField || clearIfException(env)) return nullptr;
+            jmethodID getMe = env->GetMethodID(cls, "getMe", "()Ljava/lang/ref/WeakReference;");
+            if (!getMe || clearIfException(env)) return nullptr;
+            methodAvailable = true;
+            jobject instance = env->GetStaticObjectField(cls, instanceField);
+            LocalRef instanceRef(env, instance);
+            if (!instance || clearIfException(env)) return nullptr;
+            jobject weakRef = env->CallObjectMethod(instance, getMe);
+            LocalRef weakRefHolder(env, weakRef);
+            if (!weakRef || clearIfException(env)) return nullptr;
+            return unwrapWeakReference(env, weakRef);
+        }
+        case ContextStrategy::BaseRobTopFieldMe: {
+            jclass cls = env->FindClass("com/customRobTop/BaseRobTopActivity");
+            LocalRef clsRef(env, cls);
+            if (!cls || clearIfException(env)) return nullptr;
+            jfieldID meField = env->GetStaticFieldID(cls, "me", "Ljava/lang/ref/WeakReference;");
+            if (!meField || clearIfException(env)) return nullptr;
+            methodAvailable = true;
+            jobject weakRef = env->GetStaticObjectField(cls, meField);
+            LocalRef weakRefHolder(env, weakRef);
+            if (!weakRef || clearIfException(env)) return nullptr;
+            return unwrapWeakReference(env, weakRef);
+        }
+        case ContextStrategy::ActivityThread: {
+            jclass cls = env->FindClass("android/app/ActivityThread");
+            LocalRef clsRef(env, cls);
+            if (!cls || clearIfException(env)) return nullptr;
+            jmethodID currentApp = env->GetStaticMethodID(
+                cls, "currentApplication", "()Landroid/app/Application;");
+            if (!currentApp || clearIfException(env)) return nullptr;
+            methodAvailable = true;
+            jobject app = env->CallStaticObjectMethod(cls, currentApp);
+            if (clearIfException(env) || !app) {
+                if (app) env->DeleteLocalRef(app);
+                return nullptr;
+            }
+            return app;
+        }
+        case ContextStrategy::CocosActivity: {
+            jclass cls = env->FindClass("org/cocos2dx/lib/Cocos2dxActivity");
+            LocalRef clsRef(env, cls);
+            if (!cls || clearIfException(env)) return nullptr;
+            jmethodID getContext = env->GetStaticMethodID(
+                cls, "getContext", "()Landroid/content/Context;");
+            if (!getContext || clearIfException(env)) return nullptr;
+            methodAvailable = true;
+            jobject ctx = env->CallStaticObjectMethod(cls, getContext);
+            if (clearIfException(env) || !ctx) {
+                if (ctx) env->DeleteLocalRef(ctx);
+                return nullptr;
+            }
+            return ctx;
+        }
+        case ContextStrategy::CocosHelper: {
+            jclass cls = env->FindClass("org/cocos2dx/lib/Cocos2dxHelper");
+            LocalRef clsRef(env, cls);
+            if (!cls || clearIfException(env)) return nullptr;
+            jmethodID getActivity = env->GetStaticMethodID(
+                cls, "getActivity", "()Landroid/app/Activity;");
+            if (!getActivity || clearIfException(env)) return nullptr;
+            methodAvailable = true;
+            jobject act = env->CallStaticObjectMethod(cls, getActivity);
+            if (clearIfException(env) || !act) {
+                if (act) env->DeleteLocalRef(act);
+                return nullptr;
+            }
+            return act;
+        }
+        case ContextStrategy::Unknown:
+        case ContextStrategy::Unavailable:
+            return nullptr;
+    }
+    return nullptr;
+}
+
+jobject androidContext(JNIEnv*& env) {
+    env = getAttachedJniEnv();
+    if (!env) return nullptr;
+
+    static ContextStrategy cachedStrategy = ContextStrategy::Unknown;
+    if (cachedStrategy == ContextStrategy::Unavailable) {
+        env = nullptr;
+        return nullptr;
+    }
+    if (cachedStrategy != ContextStrategy::Unknown) {
+        bool available = false;
+        jobject ctx = tryContextStrategy(env, cachedStrategy, available);
+        if (ctx) return ctx;
+        if (available) {
+            env = nullptr;
+            return nullptr;
+        }
+        cachedStrategy = ContextStrategy::Unknown;
+    }
+
+    constexpr ContextStrategy kOrder[] = {
+        ContextStrategy::BaseRobTopGetMe,
+        ContextStrategy::BaseRobTopFieldMe,
+        ContextStrategy::ActivityThread,
+        ContextStrategy::CocosActivity,
+        ContextStrategy::CocosHelper,
+    };
+    ContextStrategy fallbackAvailable = ContextStrategy::Unavailable;
+    for (ContextStrategy strategy : kOrder) {
+        bool available = false;
+        jobject ctx = tryContextStrategy(env, strategy, available);
+        if (ctx) {
+            cachedStrategy = strategy;
+            return ctx;
+        }
+        if (available && fallbackAvailable == ContextStrategy::Unavailable) {
+            fallbackAvailable = strategy;
+        }
+    }
+    cachedStrategy = fallbackAvailable;
     env = nullptr;
     return nullptr;
 }
@@ -225,20 +373,18 @@ jobject androidContext(JNIEnv*& env) {
 jobject systemService(JNIEnv* env, jobject context, char const* name) {
     if (!env || !context) return nullptr;
     jclass cls = env->GetObjectClass(context);
-    if (!cls) {
-        clearIfException(env);
-        return nullptr;
-    }
+    LocalRef clsRef(env, cls);
+    if (!cls || clearIfException(env)) return nullptr;
     jmethodID get = env->GetMethodID(cls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
-    env->DeleteLocalRef(cls);
-    if (!get) {
-        clearIfException(env);
+    if (!get || clearIfException(env)) return nullptr;
+    jstring key = env->NewStringUTF(name);
+    LocalRef keyRef(env, key);
+    if (!key || clearIfException(env)) return nullptr;
+    jobject service = env->CallObjectMethod(context, get, key);
+    if (clearIfException(env) || !service) {
+        if (service) env->DeleteLocalRef(service);
         return nullptr;
     }
-    jstring key = env->NewStringUTF(name);
-    jobject service = env->CallObjectMethod(context, get, key);
-    env->DeleteLocalRef(key);
-    if (clearIfException(env)) return nullptr;
     return service;
 }
 
@@ -293,54 +439,104 @@ PowerInfo readPower() {
     jobject context = androidContext(env);
     LocalRef contextRef(env, context);
     if (!env || !context) return info;
+
+    if (jobject battery = systemService(env, context, "batterymanager")) {
+        LocalRef batteryRef(env, battery);
+        jclass batteryCls = env->GetObjectClass(battery);
+        LocalRef batteryClsRef(env, batteryCls);
+        if (batteryCls && !clearIfException(env)) {
+            jmethodID getIntProp = env->GetMethodID(batteryCls, "getIntProperty", "(I)I");
+            if (getIntProp && !clearIfException(env)) {
+                constexpr jint kBatteryPropertyCapacity = 4; // BatteryManager.BATTERY_PROPERTY_CAPACITY
+                jint cap = env->CallIntMethod(battery, getIntProp, kBatteryPropertyCapacity);
+                if (!clearIfException(env) && cap >= 0 && cap <= 100) {
+                    bool charging = false;
+                    jmethodID isCharging = env->GetMethodID(batteryCls, "isCharging", "()Z");
+                    if (isCharging && !clearIfException(env)) {
+                        jboolean res = env->CallBooleanMethod(battery, isCharging);
+                        if (!clearIfException(env)) {
+                            charging = (res == JNI_TRUE);
+                        }
+                    } else {
+                        clearIfException(env);
+                    }
+                    info.hasBattery = true;
+                    info.percent = std::clamp(static_cast<int>(cap), 0, 100);
+                    info.charging = charging;
+                    return info;
+                }
+            } else {
+                clearIfException(env);
+            }
+        } else {
+            clearIfException(env);
+        }
+    }
+
     jclass filterCls = env->FindClass("android/content/IntentFilter");
-    if (!filterCls) {
-        clearIfException(env);
-        return info;
-    }
     LocalRef filterClsRef(env, filterCls);
+    if (!filterCls || clearIfException(env)) return info;
     jmethodID ctor = env->GetMethodID(filterCls, "<init>", "(Ljava/lang/String;)V");
-    if (!ctor) {
-        clearIfException(env);
-        return info;
-    }
+    if (!ctor || clearIfException(env)) return info;
     jstring action = env->NewStringUTF("android.intent.action.BATTERY_CHANGED");
+    LocalRef actionRef(env, action);
+    if (!action || clearIfException(env)) return info;
     jobject filter = env->NewObject(filterCls, ctor, action);
-    env->DeleteLocalRef(action);
     LocalRef filterRef(env, filter);
     if (!filter || clearIfException(env)) return info;
     jclass ctxCls = env->GetObjectClass(context);
-    jmethodID reg = ctxCls
-        ? env->GetMethodID(ctxCls, "registerReceiver",
-            "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;")
-        : nullptr;
-    if (ctxCls) env->DeleteLocalRef(ctxCls);
-    if (!reg) {
-        clearIfException(env);
-        return info;
+    LocalRef ctxClsRef(env, ctxCls);
+    if (!ctxCls || clearIfException(env)) return info;
+
+    jobject intent = nullptr;
+    if (android_get_device_api_level() >= 33) {
+        jmethodID regFlags = env->GetMethodID(ctxCls, "registerReceiver",
+            "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;I)Landroid/content/Intent;");
+        if (regFlags && !clearIfException(env)) {
+            constexpr jint kReceiverExported = 2; // Context.RECEIVER_EXPORTED
+            intent = env->CallObjectMethod(context, regFlags, nullptr, filter, kReceiverExported);
+            if (clearIfException(env)) {
+                if (intent) env->DeleteLocalRef(intent);
+                intent = nullptr;
+            }
+        } else {
+            clearIfException(env);
+        }
     }
-    jobject intent = env->CallObjectMethod(context, reg, nullptr, filter);
+    if (!intent) {
+        jmethodID reg = env->GetMethodID(ctxCls, "registerReceiver",
+            "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;");
+        if (!reg || clearIfException(env)) return info;
+        intent = env->CallObjectMethod(context, reg, nullptr, filter);
+        if (clearIfException(env)) {
+            if (intent) env->DeleteLocalRef(intent);
+            return info;
+        }
+    }
     LocalRef intentRef(env, intent);
-    if (!intent || clearIfException(env)) return info;
+    if (!intent) return info;
     jclass intentCls = env->GetObjectClass(intent);
-    jmethodID extra = intentCls
-        ? env->GetMethodID(intentCls, "getIntExtra", "(Ljava/lang/String;I)I")
-        : nullptr;
-    if (intentCls) env->DeleteLocalRef(intentCls);
-    if (!extra) {
-        clearIfException(env);
-        return info;
-    }
+    LocalRef intentClsRef(env, intentCls);
+    if (!intentCls || clearIfException(env)) return info;
+    jmethodID extra = env->GetMethodID(intentCls, "getIntExtra", "(Ljava/lang/String;I)I");
+    if (!extra || clearIfException(env)) return info;
     jstring levelKey = env->NewStringUTF("level");
-    jstring scaleKey = env->NewStringUTF("scale");
-    jstring statusKey = env->NewStringUTF("status");
+    LocalRef levelKeyRef(env, levelKey);
+    if (!levelKey || clearIfException(env)) return info;
     jint level = env->CallIntMethod(intent, extra, levelKey, -1);
+    if (clearIfException(env) || level < 0) return info;
+
+    jstring scaleKey = env->NewStringUTF("scale");
+    LocalRef scaleKeyRef(env, scaleKey);
+    if (!scaleKey || clearIfException(env)) return info;
     jint scale = env->CallIntMethod(intent, extra, scaleKey, 100);
+    if (clearIfException(env) || scale <= 0) return info;
+
+    jstring statusKey = env->NewStringUTF("status");
+    LocalRef statusKeyRef(env, statusKey);
+    if (!statusKey || clearIfException(env)) return info;
     jint state = env->CallIntMethod(intent, extra, statusKey, -1);
-    env->DeleteLocalRef(levelKey);
-    env->DeleteLocalRef(scaleKey);
-    env->DeleteLocalRef(statusKey);
-    if (clearIfException(env) || level < 0 || scale <= 0) return info;
+    if (clearIfException(env)) return info;
     info.hasBattery = true;
     info.percent = std::clamp(static_cast<int>(std::lround(100.0 * level / scale)), 0, 100);
     info.charging = state == 2 || state == 5;
@@ -436,14 +632,18 @@ SystemVolume readSystemVolume() {
         return out;
     }
     jmethodID getCur = env->GetMethodID(cls, "getStreamVolume", "(I)I");
+    if (!getCur || clearIfException(env)) {
+        env->DeleteLocalRef(cls);
+        return out;
+    }
     jmethodID getMax = env->GetMethodID(cls, "getStreamMaxVolume", "(I)I");
     env->DeleteLocalRef(cls);
-    if (!getCur || !getMax) {
-        clearIfException(env);
+    if (!getMax || clearIfException(env)) {
         return out;
     }
     constexpr jint kStreamMusic = 3;
     jint cur = env->CallIntMethod(audio, getCur, kStreamMusic);
+    if (clearIfException(env)) return out;
     jint max = env->CallIntMethod(audio, getMax, kStreamMusic);
     if (clearIfException(env) || max <= 0) return out;
     out.available = true;
@@ -471,10 +671,13 @@ bool writeSystemVolume(float level) {
         return false;
     }
     jmethodID getMax = env->GetMethodID(cls, "getStreamMaxVolume", "(I)I");
+    if (!getMax || clearIfException(env)) {
+        env->DeleteLocalRef(cls);
+        return false;
+    }
     jmethodID setVol = env->GetMethodID(cls, "setStreamVolume", "(III)V");
     env->DeleteLocalRef(cls);
-    if (!getMax || !setVol) {
-        clearIfException(env);
+    if (!setVol || clearIfException(env)) {
         return false;
     }
     constexpr jint kStreamMusic = 3;

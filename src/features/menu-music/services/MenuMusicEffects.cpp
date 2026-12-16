@@ -5,10 +5,15 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../utils/AudioInterop.hpp"
+#include "../../../utils/EditorContext.hpp"
 #include "../../audio/services/AudioContextCoordinator.hpp"
+#include "../../dynamic-songs/services/DynamicSongManager.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/binding/LevelEditorLayer.hpp>
+#include <Geode/binding/PlayLayer.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -51,6 +56,33 @@ bool moduleOn() {
 
 bool spatialModuleOn() {
     return paimon::modules::isEnabled("paimbnails.spatialaudio.menu");
+}
+
+bool isInGameplayOrEditor() {
+    auto const& coordinator = AudioContextCoordinator::get();
+    return coordinator.isGameplayActive()
+        || coordinator.isEditorActive()
+        || PlayLayer::get() != nullptr
+        || LevelEditorLayer::get() != nullptr
+        || paimon::isEditorScene();
+}
+
+bool isExternalAudioActive() {
+    return paimon::isDynamicSongInteropActive()
+        || paimon::isProfileMusicInteropActive()
+        || paimon::isVideoAudioInteropActive()
+        || DynamicSongManager::get()->isActive();
+}
+
+bool isMenuTrackCurrentlyPlaying() {
+    if (isInGameplayOrEditor() || isExternalAudioActive()) return false;
+    auto& player = MenuMusicPlayer::get();
+    if (!player.isManagingPlayback()) return false;
+    auto const& state = player.state();
+    if (state.currentAudioPath.empty()) return false;
+    auto* engine = FMODAudioEngine::sharedEngine();
+    if (!engine || !engine->isMusicPlaying(0)) return false;
+    return engine->getActiveMusic(0) == state.currentAudioPath;
 }
 
 float wetLevelDb(float percent) {
@@ -411,21 +443,38 @@ void MenuMusicEffects::applySpatialPreset(SpatialPreset preset) {
 
 void MenuMusicEffects::activateForCurrentTrack() {
     m_menuTrackActive = MenuMusicPlayer::get().isManagingPlayback()
-        && !AudioContextCoordinator::get().isGameplayActive();
+        && !isInGameplayOrEditor()
+        && !isExternalAudioActive();
     update();
 }
 
-void MenuMusicEffects::onMusicStarted(std::string_view path) {
+void MenuMusicEffects::onMusicStarted(std::string_view path, int channel) {
     if (m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
+
+    if (isInGameplayOrEditor()) {
+        deactivate();
+        return;
+    }
+
+    if (channel != 0) return;
+
+    if (isExternalAudioActive()) {
+        deactivate();
+        return;
+    }
 
     auto const& state = MenuMusicPlayer::get().state();
     m_menuTrackActive = !state.currentAudioPath.empty()
         && path == state.currentAudioPath
-        && MenuMusicPlayer::get().isManagingPlayback()
-        && !AudioContextCoordinator::get().isGameplayActive();
+        && MenuMusicPlayer::get().isManagingPlayback();
 
     if (m_menuTrackActive) update();
     else detachDsps();
+}
+
+void MenuMusicEffects::onMusicStopped() {
+    if (m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
+    deactivate();
 }
 
 bool MenuMusicEffects::ensureDsps() {
@@ -576,6 +625,10 @@ void MenuMusicEffects::update() {
 
     m_cfg.enabled = Mod::get()->getSavedValue<bool>(kKeyEnabled, false);
     m_cfg.spatialEnabled = Mod::get()->getSavedValue<bool>(kKeySpatialEnabled, false);
+    if (isInGameplayOrEditor() || isExternalAudioActive()) {
+        deactivate();
+        return;
+    }
     if (!m_cfg.enabled || !moduleOn() || !m_menuTrackActive
         || !MenuMusicPlayer::get().isManagingPlayback()) {
         detachDsps();
@@ -601,6 +654,13 @@ void MenuMusicEffects::tick(float dt) {
     if (!m_loaded) loadConfig();
     if (m_shuttingDown || paimon::isRuntimeShuttingDown()) return;
 
+    if (isInGameplayOrEditor() || isExternalAudioActive()) {
+        if (m_menuTrackActive || m_attachedGroup) {
+            deactivate();
+        }
+        return;
+    }
+
     float const frameDt = std::max(dt, 0.f);
     m_modulePollTime += frameDt;
     if (m_modulePollTime >= 0.25f) {
@@ -614,6 +674,10 @@ void MenuMusicEffects::tick(float dt) {
             m_cfg.enabled = enabled;
             m_cfg.spatialEnabled = spatialEnabled;
             update();
+        }
+
+        if (!m_menuTrackActive && m_cfg.enabled && moduleOn() && isMenuTrackCurrentlyPlaying()) {
+            m_menuTrackActive = true;
         }
 
         bool const shouldRun = m_cfg.enabled && moduleOn() && m_menuTrackActive
@@ -673,23 +737,27 @@ bool MenuMusicEffects::isSpatialActive() const {
 
 void MenuMusicEffects::deactivate() {
     m_menuTrackActive = false;
+    m_modulePollTime = 0.25f;
     detachDsps();
 }
 
 void MenuMusicEffects::detachDsps() {
     m_configApplied = false;
     if (m_attachedGroup) {
-        m_attachedGroup->setPitch(1.f);
-        m_attachedGroup->setPan(0.f);
-        if (m_eqDsp) m_attachedGroup->removeDSP(m_eqDsp);
-        if (m_lowpassDsp) m_attachedGroup->removeDSP(m_lowpassDsp);
-        if (m_highpassDsp) m_attachedGroup->removeDSP(m_highpassDsp);
-        if (m_spatialPanDsp) m_attachedGroup->removeDSP(m_spatialPanDsp);
-        if (m_spatialReverbDsp) m_attachedGroup->removeDSP(m_spatialReverbDsp);
-        if (m_reverbDsp) m_attachedGroup->removeDSP(m_reverbDsp);
-        if (m_echoDsp) m_attachedGroup->removeDSP(m_echoDsp);
-        if (m_gainDsp) m_attachedGroup->removeDSP(m_gainDsp);
-        if (m_meterDsp) m_attachedGroup->removeDSP(m_meterDsp);
+        auto* engine = FMODAudioEngine::sharedEngine();
+        if (engine && engine->m_backgroundMusicChannel == m_attachedGroup) {
+            m_attachedGroup->setPitch(1.f);
+            m_attachedGroup->setPan(0.f);
+            if (m_eqDsp) m_attachedGroup->removeDSP(m_eqDsp);
+            if (m_lowpassDsp) m_attachedGroup->removeDSP(m_lowpassDsp);
+            if (m_highpassDsp) m_attachedGroup->removeDSP(m_highpassDsp);
+            if (m_spatialPanDsp) m_attachedGroup->removeDSP(m_spatialPanDsp);
+            if (m_spatialReverbDsp) m_attachedGroup->removeDSP(m_spatialReverbDsp);
+            if (m_reverbDsp) m_attachedGroup->removeDSP(m_reverbDsp);
+            if (m_echoDsp) m_attachedGroup->removeDSP(m_echoDsp);
+            if (m_gainDsp) m_attachedGroup->removeDSP(m_gainDsp);
+            if (m_meterDsp) m_attachedGroup->removeDSP(m_meterDsp);
+        }
         m_attachedGroup = nullptr;
     }
 

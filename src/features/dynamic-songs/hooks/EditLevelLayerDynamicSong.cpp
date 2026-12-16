@@ -17,7 +17,8 @@ class $modify(PaimonDynamicSongEditLevelLayer, EditLevelLayer) {
         if (!EditLevelLayer::init(level)) return false;
         this->scheduleOnce(schedule_selector(PaimonDynamicSongEditLevelLayer::forcePlayDynamic), 0.f);
         this->addOnExitCallback([this] {
-            if (!AudioContextCoordinator::get().isGameplayActive()) {
+            auto& audio = AudioContextCoordinator::get();
+            if (!audio.isGameplayActive() && !audio.isEditorActive()) {
                 deactivateDynamic();
             }
         });
@@ -58,13 +59,16 @@ class $modify(PaimonDynamicSongEditLevelLayer, EditLevelLayer) {
 
     $override
     void onEdit(CCObject* sender) {
-        deactivateDynamic();
+        this->unschedule(schedule_selector(PaimonDynamicSongEditLevelLayer::forcePlayDynamic));
+        m_fields->m_audioActivated = false;
+        AudioContextCoordinator::get().beginEditorTransition();
         EditLevelLayer::onEdit(sender);
     }
 
     $override
     void onPlay(CCObject* sender) {
         this->unschedule(schedule_selector(PaimonDynamicSongEditLevelLayer::forcePlayDynamic));
+        m_fields->m_audioActivated = false;
         AudioContextCoordinator::get().beginGameplayTransition();
         EditLevelLayer::onPlay(sender);
     }

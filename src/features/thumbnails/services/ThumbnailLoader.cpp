@@ -2015,6 +2015,7 @@ ThumbnailLoader::DecodeResult ThumbnailLoader::decodeImageData(std::vector<uint8
         } else if (hasInfo) {
             log::warn("[ThumbnailLoader] rechazando imagen {}x{} para nivel {} (limite {}px/{}MP)",
                 infoW, infoH, realID, kMaxSourceDim, kMaxSourcePixels / (1024 * 1024));
+            return result;
         }
     }
 

@@ -10,6 +10,7 @@
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/GeodeTextInputSafe.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/ui/PopupManager.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
@@ -1325,12 +1326,12 @@ void ProfileMusicPopup::onSave(CCObject*) {
     }
     std::string username = accountManager->m_username;
 
-    WeakRef<ProfileMusicPopup> self = this;
+    paimon::SafeNodeHandle<ProfileMusicPopup> self(this);
 
     if (m_isCustomFile) {
         ProfileMusicManager::get().uploadCustomProfileMusic(m_accountID, username, m_customFilePath, config, [self](bool success, std::string const& msg) {
             auto popup = self.lock();
-            if (!popup) return;
+            if (!popup || !popup->getParent()) return;
 
             popup->hideLoading();
 
@@ -1344,7 +1345,7 @@ void ProfileMusicPopup::onSave(CCObject*) {
     } else {
         ProfileMusicManager::get().uploadProfileMusic(m_accountID, username, config, [self](bool success, std::string const& msg) {
             auto popup = self.lock();
-            if (!popup) return;
+            if (!popup || !popup->getParent()) return;
 
             popup->hideLoading();
 
@@ -1368,7 +1369,7 @@ void ProfileMusicPopup::onDelete(CCObject*) {
         tr("music.delete_btn").c_str(),
         [self](auto, bool confirmed) {
             auto popup = self.lock();
-            if (!popup) return;
+            if (!popup || !popup->getParent()) return;
 
             if (confirmed) {
                 popup->showLoading();

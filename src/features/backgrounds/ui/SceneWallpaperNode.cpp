@@ -13,7 +13,11 @@
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
+#include "../../../core/GLContextReload.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#if defined(GEODE_IS_ANDROID)
+#include <EGL/egl.h>
+#endif
 #include "../../../video/VideoPlayer.hpp"
 
 #include <Geode/Geode.hpp>
@@ -56,7 +60,11 @@ constexpr ccBlendFunc kAdditiveBlend{GL_SRC_ALPHA, GL_ONE};
 constexpr ccBlendFunc kScreenBlend{GL_ONE_MINUS_DST_COLOR, GL_ONE};
 constexpr ccBlendFunc kMultiplyBlend{GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA};
 constexpr ccBlendFunc kBrightenBlend{GL_DST_COLOR, GL_ONE};
+#if defined(GEODE_IS_MOBILE)
+constexpr size_t kTextureCacheBudget = 96ull * 1024 * 1024;
+#else
 constexpr size_t kTextureCacheBudget = 384ull * 1024 * 1024;
+#endif
 
 ccBlendFunc blendFuncOf(SceneBlend blend) {
     switch (blend) {
@@ -438,7 +446,11 @@ public:
     }
 
     ~SceneParticleNode() override {
-        if (m_vbo && m_vboEpoch == glEpoch()) glDeleteBuffers(1, &m_vbo);
+        bool canDeleteGL = !paimon::isRuntimeShuttingDown() && !paimon::glreload::isCleaningLostContext();
+#if defined(GEODE_IS_ANDROID)
+        if (eglGetCurrentContext() == EGL_NO_CONTEXT) canDeleteGL = false;
+#endif
+        if (m_vbo && m_vboEpoch == glEpoch() && canDeleteGL) glDeleteBuffers(1, &m_vbo);
     }
 
     void step(float dt) {
@@ -742,10 +754,26 @@ void SceneWallpaperNode::requestPoster() {
         geode::utils::thread::setName("ScenePosterLoad");
         if (paimon::isRuntimeShuttingDown()) return;
         auto bytes = utils::file::readBinary(paimon::paths::toSdkPath(path)).unwrapOr(std::vector<uint8_t>{});
-        if (bytes.empty()) return;
+        if (bytes.empty() || bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max())) return;
+        int infoW = 0, infoH = 0, infoComp = 0;
+        if (!stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &infoW, &infoH, &infoComp)) return;
+#if defined(GEODE_IS_MOBILE)
+        constexpr int kMaxPosterDim = 4096;
+        constexpr uint64_t kMaxPosterPixels = 16ull * 1024 * 1024;
+#else
+        constexpr int kMaxPosterDim = 8192;
+        constexpr uint64_t kMaxPosterPixels = 64ull * 1024 * 1024;
+#endif
+        if (infoW < 1 || infoH < 1 || infoW > kMaxPosterDim || infoH > kMaxPosterDim ||
+            static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) > kMaxPosterPixels) {
+            return;
+        }
         int w = 0, h = 0, comp = 0;
         auto* pixels = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &comp, 4);
-        if (!pixels) return;
+        if (!pixels || w < 1 || h < 1 || w > kMaxPosterDim || h > kMaxPosterDim) {
+            if (pixels) stbi_image_free(pixels);
+            return;
+        }
         auto rgba = std::make_shared<std::vector<uint8_t>>(pixels, pixels + static_cast<size_t>(w) * h * 4);
         stbi_image_free(pixels);
         geode::Loader::get()->queueInMainThread([weak, rgba, w, h]() {

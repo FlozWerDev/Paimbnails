@@ -401,22 +401,27 @@ bool ObsScenesConfig::moveSourceZ(std::string const& sceneId, std::string const&
     return false;
 }
 
+namespace {
+std::filesystem::path obsFallbackBaseDir() {
+    if (auto* mod = Mod::get()) {
+        return paimon::paths::toStdPath(mod->getSaveDir());
+    }
+    std::error_code ec;
+    auto tmp = std::filesystem::temp_directory_path(ec);
+    return (!ec && !tmp.empty()) ? tmp : std::filesystem::path(".");
+}
+} // namespace
+
 std::filesystem::path ObsConfig::defaultRecordingsDir() {
-    auto* mod = Mod::get();
-    auto base = mod ? paimon::paths::toStdPath(mod->getSaveDir()) : std::filesystem::temp_directory_path();
-    return base / "obs" / "recordings";
+    return obsFallbackBaseDir() / "obs" / "recordings";
 }
 
 std::filesystem::path ObsConfig::defaultClipsDir() {
-    auto* mod = Mod::get();
-    auto base = mod ? paimon::paths::toStdPath(mod->getSaveDir()) : std::filesystem::temp_directory_path();
-    return base / "obs" / "clips";
+    return obsFallbackBaseDir() / "obs" / "clips";
 }
 
 std::filesystem::path ObsConfig::configFilePath() {
-    auto* mod = Mod::get();
-    auto base = mod ? paimon::paths::toStdPath(mod->getSaveDir()) : std::filesystem::temp_directory_path();
-    return base / "obs" / "config.json";
+    return obsFallbackBaseDir() / "obs" / "config.json";
 }
 
 void ObsConfig::ensureDefaults() {

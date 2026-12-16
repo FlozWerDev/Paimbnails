@@ -5,12 +5,15 @@
 #include "../GradientCache.hpp"
 #include "../GradientUtils.hpp"
 #include "GradientBaseGameLayer.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 using namespace geode::prelude;
 using namespace paimon::icon_gradients;
 
 void GradientSimplePlayer::updatePlayerFrame(int p0, IconType type) {
     SimplePlayer::updatePlayerFrame(p0, type);
+    if (paimon::isRuntimeShuttingDown()) return;
 
     m_fields->m_type = type;
 
@@ -23,16 +26,30 @@ void GradientSimplePlayer::updatePlayerFrame(int p0, IconType type) {
 
     if (!moduleEnabled() || !paimon::modules::isEnabled("paimbnails.paimonicons.global")) return;
 
-    auto* scene = CCDirector::get() ? CCDirector::get()->getRunningScene() : nullptr;
-    bool p2 = sdiEnabled()
-        && scene && scene->getChildByType<GJGarageLayer>(0)
-        && sdiSaved<bool>("2pselected", false);
-
-    Loader::get()->queueInMainThread([self = Ref(this), p2] {
+    Loader::get()->queueInMainThread([self = Ref(this)] {
+        if (paimon::isRuntimeShuttingDown() || !self) return;
         if (!self->getParent() || !typeinfo_cast<GJItemIcon*>(self->getParent())) return;
-        if (CCSprite* spr = self->getChildByType<CCSprite>(0)) {
+        if (CCSprite* spr = paimon::safeGetChildByType<CCSprite>(self.data(), 0)) {
             if (spr->getOpacity() <= 120) return;
         }
+
+        bool p2 = false;
+        if (sdiEnabled() && sdiSaved<bool>("2pselected", false)) {
+            for (CCNode* p = self->getParent(); p; p = p->getParent()) {
+                if (typeinfo_cast<GJGarageLayer*>(p)) {
+                    p2 = true;
+                    break;
+                }
+            }
+            if (!p2) {
+                auto* director = CCDirector::get();
+                auto* scene = (director && !director->getNextScene()) ? director->getRunningScene() : nullptr;
+                if (scene && !typeinfo_cast<CCTransitionScene*>(scene)) {
+                    p2 = paimon::safeGetChildByType<GJGarageLayer>(scene, 0) != nullptr;
+                }
+            }
+        }
+
         GradientUtils::paintMenuIcon(self, p2, 66);
     });
 }

@@ -105,8 +105,8 @@ struct AtlasCache {
 };
 
 AtlasCache& atlasCache() {
-    static AtlasCache cache;
-    return cache;
+    static auto* cache = new AtlasCache();
+    return *cache;
 }
 
 std::shared_ptr<Pixels> loadTile(SourceStamp const& source, int& decodes, Clock::time_point now) {
@@ -233,6 +233,16 @@ std::shared_ptr<GradientImageAtlas> paimon::icon_gradients::getGradientImageAtla
     return atlas;
 }
 
+void paimon::icon_gradients::onGLContextReload() {
+    auto& cache = atlasCache();
+    cache.index.clear();
+    cache.recent.clear();
+    cache.tiles.clear();
+    cache.sources.clear();
+    cache.bytes = 0;
+    clearGradientImageStates();
+}
+
 void paimon::icon_gradients::shutdownGradientImageCache() {
     auto& cache = atlasCache();
     cache.stopped = true;
@@ -241,4 +251,5 @@ void paimon::icon_gradients::shutdownGradientImageCache() {
     cache.tiles.clear();
     cache.sources.clear();
     cache.bytes = 0;
+    clearGradientImageStates();
 }

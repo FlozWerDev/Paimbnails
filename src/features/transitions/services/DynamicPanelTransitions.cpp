@@ -1,6 +1,7 @@
 #include "DynamicPanelTransitions.hpp"
 #include "DynamicTransitionManager.hpp"
 #include "TransitionManager.hpp"
+#include "LevelEntryEffects.hpp"
 #include "NativeSceneNavigation.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/Settings.hpp"
@@ -100,8 +101,8 @@ bool allowsPanel(PanelKind kind, CCNode* node, CCScene* scene, Config const& con
     if (typeinfo_cast<EditorWindowPopup*>(node)) return false;
     if (!config.animateOtherMods && typeinfo_cast<geode::Popup*>(node)) return false;
     if (!config.animateEditorPanels &&
-        (scene->getChildByType<LevelEditorLayer>(0) || scene->getChildByType<EditorUI>(0))) return false;
-    if (!config.animateGameplayPanels && scene->getChildByType<PlayLayer>(0)) return false;
+        (paimon::safeGetChildByType<LevelEditorLayer>(scene, 0) || paimon::safeGetChildByType<EditorUI>(scene, 0))) return false;
+    if (!config.animateGameplayPanels && paimon::safeGetChildByType<PlayLayer>(scene, 0)) return false;
     switch (kind) {
         case PanelKind::Popup: return config.animatePopups;
         case PanelKind::Dropdown: return config.animateDropdowns;
@@ -121,7 +122,8 @@ CCNode* contentOf(CCNode* panel) {
 }
 
 std::optional<Plan> planFor(CCNode* panel, CCNode* parent, bool opening) {
-    if (!parent || paimon::isRuntimeShuttingDown()) return std::nullopt;
+    if (!parent || paimon::isRuntimeShuttingDown() ||
+        paimon::transitions::isLevelExitTransitionPending()) return std::nullopt;
     if (paimon::isPauseLayerClosing(typeinfo_cast<PauseLayer*>(panel))) return std::nullopt;
     auto kind = panelKind(panel);
     if (paimon::isManagedDynamicPopup(panel)) return std::nullopt;

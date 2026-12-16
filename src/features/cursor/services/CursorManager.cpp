@@ -1664,8 +1664,8 @@ void CursorManager::update(float dt) {
         bool modHide = s_modHide;
 
         bool inMenuOverlay = pl->m_isPaused
-            || pl->getChildByType<RetryLevelLayer>(0) != nullptr
-            || pl->getChildByType<EndLevelLayer>(0) != nullptr;
+            || paimon::safeGetChildByType<RetryLevelLayer>(pl, 0) != nullptr
+            || paimon::safeGetChildByType<EndLevelLayer>(pl, 0) != nullptr;
 
         hideInGameplay = (nativeHide || modHide) && !inMenuOverlay;
     }
@@ -2001,8 +2001,8 @@ void CursorManager::updateClickOverlay(float dt) {
     bool inGameplay = false;
     if (auto* pl = paimon::getLivePlayLayer()) {
         inGameplay = !(pl->m_isPaused
-            || pl->getChildByType<RetryLevelLayer>(0) != nullptr
-            || pl->getChildByType<EndLevelLayer>(0) != nullptr);
+            || paimon::safeGetChildByType<RetryLevelLayer>(pl, 0) != nullptr
+            || paimon::safeGetChildByType<EndLevelLayer>(pl, 0) != nullptr);
     }
 
     if (inGameplay || !m_sceneVisible) {

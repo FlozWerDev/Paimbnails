@@ -1,28 +1,88 @@
 #include "ForYouPreferencesPopup.hpp"
 #include "TagPreferencesPopup.hpp"
+#include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
-#include "../../../core/modules/ModuleRegistry.hpp"
-#include "../services/TasteProfile.hpp"
 #include "../../../utils/Localization.hpp"
-#include "../../../utils/InfoButton.hpp"
 #include "../../../utils/SpriteHelper.hpp"
-#include <Geode/binding/ButtonSprite.hpp>
-#include <Geode/binding/GJDifficultySprite.hpp>
+#include "../services/TasteProfile.hpp"
+
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
+#include <Geode/binding/GJDifficultySprite.hpp>
+#include <fmt/format.h>
+#include <algorithm>
+#include <array>
 
 using namespace geode::prelude;
 using namespace cocos2d;
 using namespace paimon::foryou;
 
-static constexpr float POPUP_W = 384.f;
-static constexpr float POPUP_H = 288.f;
-
-static constexpr ccColor3B kColorSelected = {100, 200, 255};
-static constexpr ccColor3B kColorIdle     = {255, 255, 255};
-static constexpr ccColor3B kColorDimmed   = {170, 170, 170};
-
 namespace {
+
+constexpr float kPopupW = 440.f;
+constexpr float kPopupH = 304.f;
+constexpr float kInnerW = 392.f;
+constexpr float kLeftX  = 24.f;
+constexpr float kRightX = kLeftX + kInnerW; // 416.f
+constexpr float kCx     = kPopupW * 0.5f;   // 220.f
+
+constexpr ccColor3B kLabelSelected = {255, 255, 255};
+constexpr ccColor3B kLabelIdle     = {200, 206, 218};
+constexpr ccColor3B kLabelDiffIdle = {185, 190, 200};
+
+NineSlice* makeGDFrame(
+    char const* texture,
+    CCSize size,
+    float scaleMult = 0.42f,
+    GLubyte opacity = 255,
+    ccColor3B color = {255, 255, 255}
+) {
+    auto* frame = NineSlice::create(texture);
+    if (!frame) return nullptr;
+    frame->setScaleMultiplier(scaleMult);
+    frame->setContentSize(size);
+    frame->setAnchorPoint({0.f, 0.f});
+    frame->setOpacity(opacity);
+    frame->setColor(color);
+    return frame;
+}
+
+void addCard(CCNode* parent, float bottomY, float height) {
+    if (auto* inset = paimon::ui::makeInset({kInnerW, height}, 95)) {
+        inset->setPosition({kLeftX, bottomY});
+        parent->addChild(inset, -1);
+    }
+    if (auto* border = makeGDFrame("GJ_square07.png", {kInnerW, height}, 0.50f, 70)) {
+        border->setPosition({kLeftX, bottomY});
+        parent->addChild(border, 0);
+    }
+}
+
+CCSprite* createFittedSprite(char const* frameName, float targetHeight) {
+    auto* spr = paimon::SpriteHelper::safeCreateWithFrameName(frameName);
+    if (!spr) return nullptr;
+    float const h = std::max(1.f, spr->getContentSize().height);
+    spr->setScale(targetHeight / h);
+    return spr;
+}
+
+CCSprite* createFittedSpriteFallback(char const* primary, char const* fallback, float targetHeight) {
+    auto* spr = createFittedSprite(primary, targetHeight);
+    if (!spr && fallback) spr = createFittedSprite(fallback, targetHeight);
+    return spr;
+}
+
+void setSpritesOpacityRecursive(CCNode* node, GLubyte opacity) {
+    if (!node) return;
+    if (auto* spr = typeinfo_cast<CCSprite*>(node)) {
+        spr->setOpacity(opacity);
+    }
+    if (auto* children = node->getChildren()) {
+        for (auto* child : CCArrayExt<CCNode*>(children)) {
+            setSpritesOpacityRecursive(child, opacity);
+        }
+    }
+}
 
 int difficultySpriteValueFor(int difficulty) {
     switch (difficulty) {
@@ -36,65 +96,76 @@ int difficultySpriteValueFor(int difficulty) {
     }
 }
 
-// try fallbacks so older gd installs still show rating icons.
+char const* difficultyFrameFor(int difficulty) {
+    switch (difficulty) {
+        case 10: return "diffIcon_01_btn_001.png";
+        case 20: return "diffIcon_02_btn_001.png";
+        case 30: return "diffIcon_03_btn_001.png";
+        case 40: return "diffIcon_04_btn_001.png";
+        case 50: return "diffIcon_05_btn_001.png";
+        case 60: return "diffIcon_06_btn_001.png";
+        default: return "diffIcon_03_btn_001.png";
+    }
+}
+
+char const* difficultyShortLabel(int difficulty) {
+    switch (difficulty) {
+        case 10: return "Easy";
+        case 20: return "Normal";
+        case 30: return "Hard";
+        case 40: return "Harder";
+        case 50: return "Insane";
+        case 60: return "Demon";
+        default: return "Hard";
+    }
+}
+
+char const* demonSubLabel(int demonDiff) {
+    switch (demonDiff) {
+        case 0: return paimon::loc::tx("Todos", "Any");
+        case 1: return "Easy";
+        case 2: return "Medium";
+        case 3: return "Hard";
+        case 4: return "Insane";
+        case 5: return "Extreme";
+        default: return "Any";
+    }
+}
+
 struct RatingTierInfo {
-    const char* labelKey;
-    std::vector<const char*> spriteFrames;
-    float scale;
+    char const* labelKey;
+    char const* shortEs;
+    char const* shortEn;
+    std::array<char const*, 3> spriteFrames;
 };
 
 RatingTierInfo const& ratingTierInfo(int tier) {
-    static std::vector<RatingTierInfo> const infos = {
-        { "foryou.prefs_rating_star",
-          { "GJ_starsIcon_001.png", "GJ_bigStar_001.png" },
-          0.85f },
-        { "foryou.prefs_rating_featured",
-          { "GJ_featuredCoin_001.png" },
-          0.70f },
-        { "foryou.prefs_rating_epic",
-          { "GJ_epicCoin_001.png" },
-          0.70f },
-        { "foryou.prefs_rating_legendary",
-          { "GJ_epicCoin2_001.png", "GJ_epicCoin_001.png" },
-          0.70f },
-        { "foryou.prefs_rating_mythic",
-          { "GJ_epicCoin3_001.png", "GJ_epicCoin2_001.png", "GJ_epicCoin_001.png" },
-          0.70f },
-    };
+    static std::array<RatingTierInfo, 5> const infos = {{
+        { "foryou.prefs_rating_star", "Estrella", "Star",
+          {"GJ_starsIcon_001.png", "GJ_bigStar_001.png", nullptr} },
+        { "foryou.prefs_rating_featured", "Dest.", "Feat.",
+          {"GJ_featuredCoin_001.png", "GJ_starsIcon_001.png", nullptr} },
+        { "foryou.prefs_rating_epic", "Epico", "Epic",
+          {"GJ_epicCoin_001.png", "GJ_featuredCoin_001.png", nullptr} },
+        { "foryou.prefs_rating_legendary", "Leg.", "Leg.",
+          {"GJ_epicCoin2_001.png", "GJ_epicCoin_001.png", nullptr} },
+        { "foryou.prefs_rating_mythic", "Mitico", "Mythic",
+          {"GJ_epicCoin3_001.png", "GJ_epicCoin2_001.png", "GJ_epicCoin_001.png"} },
+    }};
     if (tier < 0 || tier >= static_cast<int>(infos.size())) return infos[0];
     return infos[tier];
 }
 
-CCSprite* createRatingSprite(int tier) {
+CCSprite* createRatingSprite(int tier, float targetHeight) {
     auto const& info = ratingTierInfo(tier);
-    CCSprite* spr = nullptr;
     for (auto const* frameName : info.spriteFrames) {
-        spr = paimon::SpriteHelper::safeCreateWithFrameName(frameName);
-        if (spr) break;
+        if (!frameName) continue;
+        if (auto* spr = createFittedSprite(frameName, targetHeight)) return spr;
     }
-    if (!spr) spr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_bigStar_001.png");
-    if (spr) spr->setScale(info.scale);
-    return spr;
+    return createFittedSprite("GJ_bigStar_001.png", targetHeight);
 }
 
-// keep labels readable on tinted buttons.
-static void resetLabelsWhite(CCNode* node) {
-    if (!node) return;
-    if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(node)) {
-        lbl->setColor({255, 255, 255});
-    }
-    for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) {
-        resetLabelsWhite(child);
-    }
-}
-
-static void setBtnColor(CCMenuItemSpriteExtra* btn, ccColor3B color) {
-    if (!btn) return;
-    btn->setColor(color);
-    resetLabelsWhite(btn);
-}
-
-}
+} // namespace
 
 ForYouPreferencesPopup* ForYouPreferencesPopup::create(std::function<void()> onConfirm) {
     if (!paimon::modules::isEnabled("paimbnails.foryou.browser")) return nullptr;
@@ -109,233 +180,455 @@ ForYouPreferencesPopup* ForYouPreferencesPopup::create(std::function<void()> onC
 }
 
 bool ForYouPreferencesPopup::init(std::function<void()> onConfirm) {
-    if (!PaimonPopup::init(POPUP_W, POPUP_H)) return false;
+    if (!PaimonPopup::init(kPopupW, kPopupH)) return false;
     paimon::markDynamicPopup(this);
+    this->setID("foryou-preferences-popup"_spr);
 
     m_onConfirm = std::move(onConfirm);
 
-    auto const content = m_mainLayer->getContentSize();
-    float const cx = content.width / 2.f;
+    auto& loc = Localization::get();
+    this->setTitle(loc.getString("foryou.prefs_title").c_str(), "goldFont.fnt", 0.68f, 20.f);
+    this->addInfoButton(
+        loc.getString("foryou.prefs_title"),
+        paimon::loc::tx(
+            "<cy>Dificultad</c>: elige la dificultad base. Si eliges <cr>Demon</c>, podras filtrar por subdificultad.\n"
+            "<cy>Modo de juego</c>: niveles <cg>Clasico</c>, <cg>Platformer</c> o <cg>Ambos</c>.\n"
+            "<cy>Duracion</c>: largo aproximado del nivel.\n"
+            "<cy>Calidad</c>: tier minimo (cada nivel incluye los anteriores).\n"
+            "<cb>Etiquetas</c>: prioriza o evita estilos y mecanicas especificas.",
+            "<cy>Difficulty</c>: pick your base difficulty. Choosing <cr>Demon</c> unlocks sub-difficulty filters.\n"
+            "<cy>Game Mode</c>: <cg>Classic</c>, <cg>Platformer</c>, or <cg>Both</c>.\n"
+            "<cy>Length</c>: preferred level duration.\n"
+            "<cy>Rating</c>: minimum quality tier (each tier includes earlier ones).\n"
+            "<cb>Tags</c>: prioritise or avoid specific styles and gameplay tags."
+        )
+    );
 
-    this->setTitle(Localization::get().getString("foryou.prefs_title").c_str());
+    auto makePillOption = [&](CCMenu* menu, int value, CCSize size, CCPoint pos,
+                              char const* text, char const* iconFrame, char const* iconFallback,
+                              float iconH, float labelScale, SEL_MenuHandler sel,
+                              std::vector<OptionControl>& out) {
+        auto* face = CCNode::create();
+        face->setContentSize(size);
 
-    auto addPanel = [&](float top, float height) {
-        float const width = POPUP_W - 26.f;
-        if (auto* panel = paimon::ui::makeInset({width, height})) {
-            panel->setPosition({cx - width / 2.f, top - height});
-            m_mainLayer->addChild(panel, -1);
+        auto* idleBg = makeGDFrame("GJ_button_04.png", size, 0.34f, 235);
+        auto* activeBg = makeGDFrame("GJ_button_02.png", size, 0.34f, 255);
+        if (idleBg) face->addChild(idleBg, 0);
+        if (activeBg) {
+            activeBg->setVisible(false);
+            face->addChild(activeBg, 1);
         }
-    };
 
-    auto addSectionHeader = [&](CCNode* parent, const char* labelKey,
-                                 const char* infoTitleKey, const char* infoDescKey,
-                                 float posY, float labelScale = 0.42f) {
-        auto lbl = CCLabelBMFont::create(
-            Localization::get().getString(labelKey).c_str(), "goldFont.fnt");
-        lbl->setScale(labelScale);
-        lbl->setPosition({cx, posY});
-        parent->addChild(lbl);
-
-        auto infoMenu = CCMenu::create();
-        infoMenu->setPosition({0.f, 0.f});
-        parent->addChild(infoMenu);
-
-        auto iBtn = PaimonInfo::createInfoBtn(
-            Localization::get().getString(infoTitleKey),
-            Localization::get().getString(infoDescKey),
-            this, 0.32f);
-        if (iBtn) {
-            float halfW = lbl->getContentSize().width * labelScale * 0.5f;
-            iBtn->setPosition({cx + halfW + 9.f, posY + 1.f});
-            infoMenu->addChild(iBtn);
+        CCSprite* icon = nullptr;
+        if (iconFrame) {
+            icon = createFittedSpriteFallback(iconFrame, iconFallback, iconH);
         }
-    };
 
-    auto makeRowMenu = [&](CCNode* parent, float posY, float gap) {
-        auto menu = CCMenu::create();
-        menu->setPosition({cx, posY});
-        menu->setContentSize({POPUP_W - 34.f, 28.f});
-        menu->setLayout(
-            RowLayout::create()
-                ->setGap(gap)
-                ->setAxisAlignment(AxisAlignment::Center)
-                ->setDefaultScaleLimits(0.5f, 1.f));
-        parent->addChild(menu);
-        return menu;
-    };
+        float const padX = 10.f;
+        float const gap = 4.f;
+        float const iconReserve = icon ? (icon->getScaledContentSize().width + gap) : 0.f;
+        float const maxLabelW = std::max(14.f, size.width - padX - iconReserve);
 
-    auto addPillBtn = [&](CCMenu* menu, const char* text, int tag,
-                           SEL_MenuHandler sel,
-                           std::vector<CCMenuItemSpriteExtra*>& out) {
-        auto spr = ButtonSprite::create(
-            text, 0, false, "bigFont.fnt",
-            "GJ_button_04.png", 18.f, 0.40f);
-        auto btn = CCMenuItemSpriteExtra::create(spr, this, sel);
-        btn->setTag(tag);
+        auto* label = CCLabelBMFont::create(text ? text : "", "bigFont.fnt");
+        label->limitLabelWidth(maxLabelW, labelScale, 0.11f);
+        label->setColor(kLabelIdle);
+
+        if (icon) {
+            float const iw = icon->getScaledContentSize().width;
+            float const lw = label->getScaledContentSize().width;
+            float const leftX = (size.width - (iw + gap + lw)) * 0.5f;
+            icon->setPosition({leftX + iw * 0.5f, size.height * 0.5f});
+            label->setPosition({leftX + iw + gap + lw * 0.5f, size.height * 0.5f});
+            face->addChild(icon, 2);
+        } else {
+            label->setPosition({size.width * 0.5f, size.height * 0.5f});
+        }
+        face->addChild(label, 2);
+
+        auto* btn = CCMenuItemSpriteExtra::create(face, this, sel);
+        btn->setTag(value);
+        btn->setPosition(pos);
+        btn->setScale(1.f);
+        btn->m_baseScale = 1.f;
+        btn->m_scaleMultiplier = 1.05f;
         menu->addChild(btn);
-        out.push_back(btn);
+
+        out.push_back(OptionControl{value, btn, idleBg, activeBg, icon, label});
     };
 
-    addPanel(content.height - 26.f, 84.f);
-
-    addSectionHeader(m_mainLayer, "foryou.prefs_difficulty",
-        "foryou.info_difficulty_title", "foryou.info_difficulty_desc",
-        content.height - 38.f);
-
-    auto diffMenu = makeRowMenu(m_mainLayer, content.height - 61.f, 3.f);
-    for (int v : {10, 20, 30, 40, 50, 60}) {
-        auto holder = CCNode::create();
-        holder->setContentSize({32.f, 32.f});
-
-        auto diffSpr = GJDifficultySprite::create(
-            difficultySpriteValueFor(v), GJDifficultyName::Short);
-        if (diffSpr) {
-            diffSpr->setScale(0.55f);
-            diffSpr->setPosition({16.f, 16.f});
-            holder->addChild(diffSpr);
-        }
-
-        auto btn = CCMenuItemSpriteExtra::create(
-            holder, this,
-            menu_selector(ForYouPreferencesPopup::onDifficultySelect));
-        btn->setTag(v);
-        diffMenu->addChild(btn);
-        m_diffButtons.push_back(btn);
-    }
-    diffMenu->updateLayout();
-
-    m_demonRow = CCNode::create();
-    m_demonRow->setContentSize(content);
-    m_demonRow->setPosition({0.f, 0.f});
-    m_mainLayer->addChild(m_demonRow);
-
-    auto demonMenu = makeRowMenu(m_demonRow, content.height - 87.f, 2.f);
-    struct DemonOpt { const char* lbl; int v; };
-    std::vector<DemonOpt> const demons = {
-        {"Any", 0}, {"Easy", 1}, {"Medium", 2},
-        {"Hard", 3}, {"Insane", 4}, {"Extreme", 5}
-    };
-    for (auto const& d : demons) {
-        addPillBtn(demonMenu, d.lbl, d.v,
-            menu_selector(ForYouPreferencesPopup::onDemonDiffSelect),
-            m_demonButtons);
-    }
-    demonMenu->updateLayout();
-
-    m_demonHint = CCLabelBMFont::create(
-        Localization::get().getString("foryou.prefs_demon_hint").c_str(), "chatFont.fnt");
-    m_demonHint->setScale(0.36f);
-    m_demonHint->setOpacity(120);
-    m_demonHint->setPosition({cx, content.height - 87.f});
-    m_mainLayer->addChild(m_demonHint);
-
-    addPanel(content.height - 118.f, 50.f);
-
-    addSectionHeader(m_mainLayer, "foryou.prefs_gamemode",
-        "foryou.info_mode_title", "foryou.info_mode_desc",
-        content.height - 130.f);
-
-    auto modeMenu = makeRowMenu(m_mainLayer, content.height - 152.f, 4.f);
-    struct KV { const char* key; int v; };
-    std::vector<KV> const modes = {
-        {"foryou.prefs_classic", 0},
-        {"foryou.prefs_platformer", 1},
-        {"foryou.prefs_both", 2}
-    };
-    for (auto const& m : modes) {
-        addPillBtn(modeMenu, Localization::get().getString(m.key).c_str(), m.v,
-            menu_selector(ForYouPreferencesPopup::onGameModeSelect),
-            m_modeButtons);
-    }
-    modeMenu->updateLayout();
-
-    addPanel(content.height - 176.f, 50.f);
-
-    addSectionHeader(m_mainLayer, "foryou.prefs_length",
-        "foryou.info_length_title", "foryou.info_length_desc",
-        content.height - 188.f);
-
-    auto lenMenu = makeRowMenu(m_mainLayer, content.height - 210.f, 2.f);
-    std::vector<KV> const lengths = {
-        {"foryou.prefs_tiny", 0}, {"foryou.prefs_short", 1},
-        {"foryou.prefs_medium", 2}, {"foryou.prefs_long", 3},
-        {"foryou.prefs_xl", 4}, {"foryou.prefs_any_length", 5}
-    };
-    for (auto const& l : lengths) {
-        addPillBtn(lenMenu, Localization::get().getString(l.key).c_str(), l.v,
-            menu_selector(ForYouPreferencesPopup::onLengthSelect),
-            m_lengthButtons);
-    }
-    lenMenu->updateLayout();
-
-    float const bottomY = 26.f;
-    addPanel(content.height - 232.f, 44.f);
-
+    // -------------------------------------------------------------------------
+    // Card 1: Difficulty & Demon Sub-Difficulty (y = 174..264, height = 90)
+    // -------------------------------------------------------------------------
+    addCard(m_mainLayer, 174.f, 90.f);
     {
-        auto ratingMenu = CCMenu::create();
-        ratingMenu->setPosition({0.f, 0.f});
-        m_mainLayer->addChild(ratingMenu);
+        float const headerY = 253.f;
+        if (auto* hdrIcon = createFittedSpriteFallback("diffIcon_04_btn_001.png", "GJ_starsIcon_001.png", 12.f)) {
+            hdrIcon->setPosition({kLeftX + 14.f, headerY});
+            m_mainLayer->addChild(hdrIcon, 2);
+        }
+        auto* hdrLabel = CCLabelBMFont::create(
+            loc.getString("foryou.prefs_difficulty").c_str(), "goldFont.fnt");
+        hdrLabel->setScale(0.40f);
+        hdrLabel->setAnchorPoint({0.f, 0.5f});
+        hdrLabel->setPosition({kLeftX + 24.f, headerY});
+        paimon::ui::shrinkLabelToFit(hdrLabel, 170.f);
+        m_mainLayer->addChild(hdrLabel, 2);
 
-        auto container = CCNode::create();
-        container->setContentSize({26.f, 26.f});
-        container->setAnchorPoint({0.5f, 0.5f});
+        m_diffSummaryLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_diffSummaryLabel->setScale(0.26f);
+        m_diffSummaryLabel->setColor(paimon::ui::palette::info);
+        m_diffSummaryLabel->setAnchorPoint({1.f, 0.5f});
+        m_diffSummaryLabel->setPosition({kRightX - 10.f, headerY});
+        m_mainLayer->addChild(m_diffSummaryLabel, 2);
 
-        m_ratingSprites.reserve(static_cast<int>(RatingTier::Count));
-        for (int t = 0; t < static_cast<int>(RatingTier::Count); ++t) {
-            auto spr = createRatingSprite(t);
-            if (spr) {
-                spr->setScale(spr->getScale() * 0.85f);
-                spr->setPosition({13.f, 13.f});
-                container->addChild(spr);
-            }
-            m_ratingSprites.push_back(spr);
+        if (auto* div = paimon::ui::makeDivider(kInnerW - 16.f, paimon::ui::palette::gold, 85)) {
+            div->setPosition({kCx, 243.f});
+            m_mainLayer->addChild(div, 1);
         }
 
-        auto ratingBtn = CCMenuItemSpriteExtra::create(
-            container, this,
-            menu_selector(ForYouPreferencesPopup::onRatingCycle));
-        ratingBtn->setPosition({28.f, bottomY});
-        ratingBtn->m_scaleMultiplier = 1.06f;
-        ratingMenu->addChild(ratingBtn);
+        // 6 Difficulty Face Cards (56 x 36, 8pt gap => 376pt total, centered at kCx)
+        auto* diffMenu = paimon::ui::makeZeroMenu("difficulty-menu"_spr);
+        m_mainLayer->addChild(diffMenu, 3);
+
+        constexpr float kDiffW = 56.f;
+        constexpr float kDiffH = 36.f;
+        constexpr float kDiffGap = 8.f;
+        float const diffStartX = kLeftX + 8.f;
+        float const diffY = 222.f;
+
+        static constexpr int kDiffValues[] = {10, 20, 30, 40, 50, 60};
+        for (int i = 0; i < 6; ++i) {
+            int const val = kDiffValues[i];
+            float const centerX = diffStartX + kDiffW * 0.5f + i * (kDiffW + kDiffGap);
+
+            auto* face = CCNode::create();
+            face->setContentSize({kDiffW, kDiffH});
+
+            auto* idleBg = paimon::ui::makeInset({kDiffW, kDiffH}, 65);
+            auto* activeBg = makeGDFrame("GJ_button_02.png", {kDiffW, kDiffH}, 0.35f, 255);
+            if (idleBg) face->addChild(idleBg, 0);
+            if (activeBg) {
+                activeBg->setVisible(false);
+                face->addChild(activeBg, 1);
+            }
+
+            CCNode* iconNode = createFittedSprite(difficultyFrameFor(val), 20.f);
+            if (!iconNode) {
+                if (auto* gjSpr = GJDifficultySprite::create(difficultySpriteValueFor(val), GJDifficultyName::Short)) {
+                    gjSpr->setScale(20.f / std::max(1.f, gjSpr->getContentSize().height));
+                    iconNode = gjSpr;
+                }
+            }
+            if (iconNode) {
+                iconNode->setPosition({kDiffW * 0.5f, 23.f});
+                face->addChild(iconNode, 2);
+            }
+
+            auto* lbl = CCLabelBMFont::create(difficultyShortLabel(val), "bigFont.fnt");
+            lbl->limitLabelWidth(kDiffW - 8.f, 0.22f, 0.12f);
+            lbl->setColor(kLabelDiffIdle);
+            lbl->setPosition({kDiffW * 0.5f, 7.f});
+            face->addChild(lbl, 2);
+
+            auto* btn = CCMenuItemSpriteExtra::create(
+                face, this, menu_selector(ForYouPreferencesPopup::onDifficultySelect));
+            btn->setTag(val);
+            btn->setPosition({centerX, diffY});
+            btn->setScale(1.f);
+            btn->m_baseScale = 1.f;
+            btn->m_scaleMultiplier = 1.05f;
+            diffMenu->addChild(btn);
+
+            m_diffOptions.push_back(OptionControl{val, btn, idleBg, activeBg, iconNode, lbl});
+        }
+
+        // Demon Sub-Difficulty Row (y = 188)
+        m_demonRow = CCNode::create();
+        m_demonRow->setContentSize({kPopupW, kPopupH});
+        m_demonRow->setPosition({0.f, 0.f});
+        m_mainLayer->addChild(m_demonRow, 3);
+
+        m_demonMenu = paimon::ui::makeZeroMenu("demon-sub-menu"_spr);
+        m_demonRow->addChild(m_demonMenu, 1);
+
+        struct DemonOpt { int val; char const* frame; };
+        static constexpr DemonOpt kDemons[] = {
+            {0, "GJ_demonIcon_001.png"},
+            {1, "diffIcon_07_btn_001.png"},
+            {2, "diffIcon_08_btn_001.png"},
+            {3, "diffIcon_06_btn_001.png"},
+            {4, "diffIcon_09_btn_001.png"},
+            {5, "diffIcon_10_btn_001.png"},
+        };
+
+        constexpr float kDemonW = 58.f;
+        constexpr float kDemonH = 20.f;
+        constexpr float kDemonGap = 5.5f;
+        float const demonTotalW = 6.f * kDemonW + 5.f * kDemonGap;
+        float const demonStartX = kCx - demonTotalW * 0.5f;
+        for (int i = 0; i < 6; ++i) {
+            float const centerX = demonStartX + kDemonW * 0.5f + i * (kDemonW + kDemonGap);
+            makePillOption(
+                m_demonMenu,
+                kDemons[i].val,
+                {kDemonW, kDemonH},
+                {centerX, 188.f},
+                demonSubLabel(kDemons[i].val),
+                kDemons[i].frame,
+                "GJ_demonIcon_001.png",
+                11.f,
+                0.22f,
+                menu_selector(ForYouPreferencesPopup::onDemonDiffSelect),
+                m_demonOptions
+            );
+        }
+
+        m_demonHint = CCLabelBMFont::create(
+            loc.getString("foryou.prefs_demon_hint").c_str(), "chatFont.fnt");
+        m_demonHint->setScale(0.42f);
+        m_demonHint->setOpacity(165);
+        m_demonHint->setPosition({kCx, 188.f});
+        paimon::ui::shrinkLabelToFit(m_demonHint, kInnerW - 20.f);
+        m_mainLayer->addChild(m_demonHint, 2);
+    }
+
+    // -------------------------------------------------------------------------
+    // Card 2: Game Mode (y = 133..169, height = 36)
+    // -------------------------------------------------------------------------
+    addCard(m_mainLayer, 133.f, 36.f);
+    {
+        float const rowY = 151.f;
+        auto* lbl = CCLabelBMFont::create(
+            loc.getString("foryou.prefs_gamemode").c_str(), "goldFont.fnt");
+        lbl->setScale(0.38f);
+        lbl->setAnchorPoint({0.f, 0.5f});
+        lbl->setPosition({kLeftX + 12.f, rowY});
+        paimon::ui::shrinkLabelToFit(lbl, 106.f);
+        m_mainLayer->addChild(lbl, 2);
+
+        auto* modeMenu = paimon::ui::makeZeroMenu("gamemode-menu"_spr);
+        m_mainLayer->addChild(modeMenu, 3);
+
+        struct ModeDef { char const* key; int val; char const* icon; };
+        static constexpr ModeDef kModes[] = {
+            {"foryou.prefs_classic",    0, "GJ_starsIcon_001.png"},
+            {"foryou.prefs_platformer", 1, "GJ_moonsIcon_001.png"},
+            {"foryou.prefs_both",       2, nullptr},
+        };
+
+        constexpr float kModeW = 88.5f;
+        constexpr float kModeH = 24.f;
+        constexpr float kModeGap = 5.f;
+        float const modeStartX = 132.f;
+        for (int i = 0; i < 3; ++i) {
+            float const centerX = modeStartX + kModeW * 0.5f + i * (kModeW + kModeGap);
+            makePillOption(
+                modeMenu,
+                kModes[i].val,
+                {kModeW, kModeH},
+                {centerX, rowY},
+                loc.getString(kModes[i].key).c_str(),
+                kModes[i].icon,
+                nullptr,
+                11.f,
+                0.27f,
+                menu_selector(ForYouPreferencesPopup::onGameModeSelect),
+                m_modeOptions
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Card 3: Length (y = 92..128, height = 36)
+    // -------------------------------------------------------------------------
+    addCard(m_mainLayer, 92.f, 36.f);
+    {
+        float const rowY = 110.f;
+        if (auto* timeIcon = createFittedSprite("GJ_timeIcon_001.png", 12.f)) {
+            timeIcon->setPosition({kLeftX + 15.f, rowY});
+            m_mainLayer->addChild(timeIcon, 2);
+        }
+        auto* lbl = CCLabelBMFont::create(
+            loc.getString("foryou.prefs_length").c_str(), "goldFont.fnt");
+        lbl->setScale(0.38f);
+        lbl->setAnchorPoint({0.f, 0.5f});
+        lbl->setPosition({kLeftX + 25.f, rowY});
+        paimon::ui::shrinkLabelToFit(lbl, 74.f);
+        m_mainLayer->addChild(lbl, 2);
+
+        auto* lenMenu = paimon::ui::makeZeroMenu("length-menu"_spr);
+        m_mainLayer->addChild(lenMenu, 3);
+
+        struct LenDef { char const* key; int val; float w; };
+        static constexpr LenDef kLengths[] = {
+            {"foryou.prefs_tiny",       0, 46.f},
+            {"foryou.prefs_short",      1, 46.f},
+            {"foryou.prefs_medium",     2, 46.f},
+            {"foryou.prefs_long",       3, 46.f},
+            {"foryou.prefs_xl",         4, 34.f},
+            {"foryou.prefs_any_length", 5, 58.f},
+        };
+
+        float cursorX = 112.f;
+        constexpr float kLenH = 24.f;
+        constexpr float kLenGap = 4.f;
+        for (auto const& l : kLengths) {
+            makePillOption(
+                lenMenu,
+                l.val,
+                {l.w, kLenH},
+                {cursorX + l.w * 0.5f, rowY},
+                loc.getString(l.key).c_str(),
+                nullptr,
+                nullptr,
+                0.f,
+                0.25f,
+                menu_selector(ForYouPreferencesPopup::onLengthSelect),
+                m_lengthOptions
+            );
+            cursorX += l.w + kLenGap;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Card 4: Minimum Rating Tier (y = 43..87, height = 44)
+    // -------------------------------------------------------------------------
+    addCard(m_mainLayer, 43.f, 44.f);
+    {
+        auto* hdr = CCLabelBMFont::create(
+            loc.getString("foryou.prefs_rating").c_str(), "goldFont.fnt");
+        hdr->setScale(0.38f);
+        hdr->setAnchorPoint({0.f, 0.5f});
+        hdr->setPosition({kLeftX + 12.f, 72.f});
+        paimon::ui::shrinkLabelToFit(hdr, 102.f);
+        m_mainLayer->addChild(hdr, 2);
 
         m_ratingName = CCLabelBMFont::create(
-            Localization::get().getString("foryou.prefs_rating_star").c_str(),
-            "goldFont.fnt");
-        m_ratingName->setScale(0.34f);
+            loc.getString("foryou.prefs_rating_star").c_str(), "bigFont.fnt");
+        m_ratingName->setScale(0.25f);
+        m_ratingName->setColor(paimon::ui::palette::info);
         m_ratingName->setAnchorPoint({0.f, 0.5f});
-        m_ratingName->setPosition({45.f, bottomY});
-        m_mainLayer->addChild(m_ratingName);
+        m_ratingName->setPosition({kLeftX + 12.f, 56.f});
+        m_mainLayer->addChild(m_ratingName, 2);
 
-        auto iBtn = PaimonInfo::createInfoBtn(
-            Localization::get().getString("foryou.info_rating_title"),
-            Localization::get().getString("foryou.info_rating_desc"),
-            this, 0.28f);
-        if (iBtn) {
-            iBtn->setPosition({45.f + 74.f, bottomY + 1.f});
-            ratingMenu->addChild(iBtn);
+        auto* ratingMenu = paimon::ui::makeZeroMenu("rating-menu"_spr);
+        m_mainLayer->addChild(ratingMenu, 3);
+
+        constexpr float kRateW = 52.4f;
+        constexpr float kRateH = 32.f;
+        constexpr float kRateGap = 5.f;
+        float const rateStartX = 126.f;
+        float const rateY = 65.f;
+
+        for (int t = 0; t < static_cast<int>(RatingTier::Count); ++t) {
+            auto const& info = ratingTierInfo(t);
+            float const centerX = rateStartX + kRateW * 0.5f + t * (kRateW + kRateGap);
+
+            auto* face = CCNode::create();
+            face->setContentSize({kRateW, kRateH});
+
+            auto* idleBg = makeGDFrame("GJ_button_04.png", {kRateW, kRateH}, 0.35f, 235);
+            auto* activeBg = makeGDFrame("GJ_button_02.png", {kRateW, kRateH}, 0.35f, 255);
+            if (idleBg) face->addChild(idleBg, 0);
+            if (activeBg) {
+                activeBg->setVisible(false);
+                face->addChild(activeBg, 1);
+            }
+
+            auto* icon = createRatingSprite(t, 16.f);
+            if (icon) {
+                icon->setPosition({kRateW * 0.5f, 20.5f});
+                face->addChild(icon, 2);
+            }
+
+            auto* lbl = CCLabelBMFont::create(
+                paimon::loc::tx(info.shortEs, info.shortEn), "bigFont.fnt");
+            lbl->limitLabelWidth(kRateW - 8.f, 0.19f, 0.11f);
+            lbl->setColor(kLabelIdle);
+            lbl->setPosition({kRateW * 0.5f, 6.5f});
+            face->addChild(lbl, 2);
+
+            auto* btn = CCMenuItemSpriteExtra::create(
+                face, this, menu_selector(ForYouPreferencesPopup::onRatingSelect));
+            btn->setTag(t);
+            btn->setPosition({centerX, rateY});
+            btn->setScale(1.f);
+            btn->m_baseScale = 1.f;
+            btn->m_scaleMultiplier = 1.05f;
+            ratingMenu->addChild(btn);
+
+            m_ratingOptions.push_back(OptionControl{t, btn, idleBg, activeBg, icon, lbl});
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Footer Bar (y = 21)
+    // -------------------------------------------------------------------------
     {
-        auto tagsSpr = ButtonSprite::create(
-            Localization::get().getString("foryou.tags_button").c_str(),
-            0, false, "bigFont.fnt", "GJ_button_05.png", 18.f, 0.45f);
-        auto tagsBtn = CCMenuItemSpriteExtra::create(tagsSpr, this,
-            menu_selector(ForYouPreferencesPopup::onTagPreferences));
-        tagsBtn->setPosition({POPUP_W - 118.f, bottomY});
-        tagsBtn->m_scaleMultiplier = 1.04f;
-        m_buttonMenu->addChild(tagsBtn);
-    }
+        float const footerY = 21.f;
+        constexpr float kBtnW = 126.f;
+        constexpr float kBtnH = 24.f;
 
-    {
-        auto confirmSpr = ButtonSprite::create(
-            Localization::get().getString("foryou.prefs_confirm").c_str(),
-            70, true, "bigFont.fnt", "GJ_button_01.png", 18.f, 0.45f);
-        auto confirmBtn = CCMenuItemSpriteExtra::create(confirmSpr, this,
-            menu_selector(ForYouPreferencesPopup::onConfirm));
-        confirmBtn->setPosition({POPUP_W - 48.f, bottomY});
-        confirmBtn->m_scaleMultiplier = 1.04f;
-        m_buttonMenu->addChild(confirmBtn);
+        // Left: Tags button (blue when empty, cyan when pinned tags > 0)
+        {
+            auto* face = CCNode::create();
+            face->setContentSize({kBtnW, kBtnH});
+
+            m_tagsIdleBg = makeGDFrame("GJ_button_05.png", {kBtnW, kBtnH}, 0.36f, 255);
+            m_tagsActiveBg = makeGDFrame("GJ_button_02.png", {kBtnW, kBtnH}, 0.36f, 255);
+            if (m_tagsIdleBg) face->addChild(m_tagsIdleBg, 0);
+            if (m_tagsActiveBg) {
+                m_tagsActiveBg->setVisible(false);
+                face->addChild(m_tagsActiveBg, 1);
+            }
+
+            if (auto* icon = createFittedSpriteFallback("GJ_sMagicIcon_001.png", "GJ_colorBtn_001.png", 12.f)) {
+                icon->setPosition({16.f, kBtnH * 0.5f});
+                face->addChild(icon, 2);
+            }
+
+            m_tagsLabel = CCLabelBMFont::create(
+                loc.getString("foryou.tags_button").c_str(), "goldFont.fnt");
+            m_tagsLabel->limitLabelWidth(kBtnW - 34.f, 0.46f, 0.20f);
+            m_tagsLabel->setPosition({71.f, kBtnH * 0.5f + 0.5f});
+            face->addChild(m_tagsLabel, 2);
+
+            m_tagsBtn = CCMenuItemSpriteExtra::create(
+                face, this, menu_selector(ForYouPreferencesPopup::onTagPreferences));
+            m_tagsBtn->setPosition({kLeftX + kBtnW * 0.5f, footerY});
+            m_tagsBtn->setScale(1.f);
+            m_tagsBtn->m_baseScale = 1.f;
+            m_tagsBtn->m_scaleMultiplier = 1.05f;
+            m_buttonMenu->addChild(m_tagsBtn);
+        }
+
+        // Right: Confirm button (green)
+        {
+            auto* face = CCNode::create();
+            face->setContentSize({kBtnW, kBtnH});
+
+            if (auto* bg = makeGDFrame("GJ_button_01.png", {kBtnW, kBtnH}, 0.36f, 255)) {
+                face->addChild(bg, 0);
+            }
+            if (auto* icon = createFittedSpriteFallback("GJ_completesIcon_001.png", "GJ_checkOn_001.png", 12.f)) {
+                icon->setPosition({16.f, kBtnH * 0.5f});
+                face->addChild(icon, 2);
+            }
+
+            auto* lbl = CCLabelBMFont::create(
+                loc.getString("foryou.prefs_confirm").c_str(), "goldFont.fnt");
+            lbl->limitLabelWidth(kBtnW - 34.f, 0.48f, 0.20f);
+            lbl->setPosition({71.f, kBtnH * 0.5f + 0.5f});
+            face->addChild(lbl, 2);
+
+            auto* confirmBtn = CCMenuItemSpriteExtra::create(
+                face, this, menu_selector(ForYouPreferencesPopup::onConfirm));
+            confirmBtn->setPosition({kRightX - kBtnW * 0.5f, footerY});
+            confirmBtn->setScale(1.f);
+            confirmBtn->m_baseScale = 1.f;
+            confirmBtn->m_scaleMultiplier = 1.05f;
+            m_buttonMenu->addChild(confirmBtn);
+        }
     }
 
     auto const prefs = TasteProfile::get().currentPreferences();
@@ -353,38 +646,52 @@ bool ForYouPreferencesPopup::init(std::function<void()> onConfirm) {
     refreshLengthButtons();
     refreshRatingTier();
     refreshDemonRowVisibility();
+    refreshTagsButton();
 
     return true;
 }
 
 void ForYouPreferencesPopup::onDifficultySelect(CCObject* sender) {
+    if (!sender) return;
     m_difficulty = sender->getTag();
     refreshDifficultyButtons();
     refreshDemonRowVisibility();
 }
 
 void ForYouPreferencesPopup::onDemonDiffSelect(CCObject* sender) {
+    if (!sender) return;
     m_demonDiff = sender->getTag();
     refreshDemonButtons();
+    refreshDifficultySummary();
 }
 
 void ForYouPreferencesPopup::onGameModeSelect(CCObject* sender) {
+    if (!sender) return;
     m_gameMode = sender->getTag();
     refreshGameModeButtons();
 }
 
 void ForYouPreferencesPopup::onLengthSelect(CCObject* sender) {
+    if (!sender) return;
     m_length = sender->getTag();
     refreshLengthButtons();
 }
 
-void ForYouPreferencesPopup::onRatingCycle(CCObject*) {
-    m_ratingTier = (m_ratingTier + 1) % static_cast<int>(RatingTier::Count);
+void ForYouPreferencesPopup::onRatingSelect(CCObject* sender) {
+    if (!sender) return;
+    m_ratingTier = std::clamp(sender->getTag(), 0, static_cast<int>(RatingTier::Count) - 1);
     refreshRatingTier();
 }
 
 void ForYouPreferencesPopup::onTagPreferences(CCObject*) {
-    if (auto popup = TagPreferencesPopup::create()) popup->show();
+    WeakRef<ForYouPreferencesPopup> weak = this;
+    if (auto* popup = TagPreferencesPopup::create([weak]() {
+            if (auto self = weak.lock()) {
+                self->refreshTagsButton();
+            }
+        })) {
+        popup->show();
+    }
 }
 
 void ForYouPreferencesPopup::onConfirm(CCObject*) {
@@ -407,49 +714,95 @@ void ForYouPreferencesPopup::onConfirm(CCObject*) {
 }
 
 void ForYouPreferencesPopup::refreshDifficultyButtons() {
-    for (auto* btn : m_diffButtons) {
-        bool sel = btn->getTag() == m_difficulty;
-        btn->setScale(sel ? 1.15f : 0.95f);
-        btn->setColor(sel ? kColorSelected : kColorIdle);
+    for (auto const& opt : m_diffOptions) {
+        bool const sel = opt.value == m_difficulty;
+        if (opt.idleBg) opt.idleBg->setVisible(!sel);
+        if (opt.activeBg) opt.activeBg->setVisible(sel);
+        if (opt.icon) setSpritesOpacityRecursive(opt.icon, sel ? 255 : 165);
+        if (opt.label) opt.label->setColor(sel ? kLabelSelected : kLabelDiffIdle);
     }
+    refreshDifficultySummary();
 }
 
 void ForYouPreferencesPopup::refreshDemonButtons() {
-    for (auto* btn : m_demonButtons) {
-        bool sel = btn->getTag() == m_demonDiff;
-        btn->setScale(sel ? 1.15f : 1.0f);
-        setBtnColor(btn, sel ? kColorSelected : kColorDimmed);
+    for (auto const& opt : m_demonOptions) {
+        bool const sel = opt.value == m_demonDiff;
+        if (opt.idleBg) opt.idleBg->setVisible(!sel);
+        if (opt.activeBg) opt.activeBg->setVisible(sel);
+        if (opt.icon) setSpritesOpacityRecursive(opt.icon, sel ? 255 : 185);
+        if (opt.label) opt.label->setColor(sel ? kLabelSelected : kLabelIdle);
     }
 }
 
 void ForYouPreferencesPopup::refreshGameModeButtons() {
-    for (auto* btn : m_modeButtons) {
-        bool sel = btn->getTag() == m_gameMode;
-        btn->setScale(sel ? 1.15f : 1.0f);
-        setBtnColor(btn, sel ? kColorSelected : kColorDimmed);
+    for (auto const& opt : m_modeOptions) {
+        bool const sel = opt.value == m_gameMode;
+        if (opt.idleBg) opt.idleBg->setVisible(!sel);
+        if (opt.activeBg) opt.activeBg->setVisible(sel);
+        if (opt.icon) setSpritesOpacityRecursive(opt.icon, sel ? 255 : 185);
+        if (opt.label) opt.label->setColor(sel ? kLabelSelected : kLabelIdle);
     }
 }
 
 void ForYouPreferencesPopup::refreshLengthButtons() {
-    for (auto* btn : m_lengthButtons) {
-        bool sel = btn->getTag() == m_length;
-        btn->setScale(sel ? 1.15f : 1.0f);
-        setBtnColor(btn, sel ? kColorSelected : kColorDimmed);
+    for (auto const& opt : m_lengthOptions) {
+        bool const sel = opt.value == m_length;
+        if (opt.idleBg) opt.idleBg->setVisible(!sel);
+        if (opt.activeBg) opt.activeBg->setVisible(sel);
+        if (opt.label) opt.label->setColor(sel ? kLabelSelected : kLabelIdle);
     }
 }
 
 void ForYouPreferencesPopup::refreshRatingTier() {
-    for (int i = 0; i < static_cast<int>(m_ratingSprites.size()); ++i) {
-        if (m_ratingSprites[i]) m_ratingSprites[i]->setVisible(i == m_ratingTier);
+    for (auto const& opt : m_ratingOptions) {
+        bool const sel = opt.value == m_ratingTier;
+        if (opt.idleBg) opt.idleBg->setVisible(!sel);
+        if (opt.activeBg) opt.activeBg->setVisible(sel);
+        if (opt.icon) setSpritesOpacityRecursive(opt.icon, sel ? 255 : 185);
+        if (opt.label) opt.label->setColor(sel ? kLabelSelected : kLabelIdle);
     }
     if (m_ratingName) {
         m_ratingName->setString(
             Localization::get().getString(ratingTierInfo(m_ratingTier).labelKey).c_str());
+        m_ratingName->setScale(0.25f);
+        paimon::ui::shrinkLabelToFit(m_ratingName, 104.f);
     }
 }
 
 void ForYouPreferencesPopup::refreshDemonRowVisibility() {
     bool const isDemon = m_difficulty == 60;
     if (m_demonRow) m_demonRow->setVisible(isDemon);
+    if (m_demonMenu) {
+        m_demonMenu->setEnabled(isDemon);
+        m_demonMenu->setTouchEnabled(isDemon);
+    }
     if (m_demonHint) m_demonHint->setVisible(!isDemon);
+    refreshDifficultySummary();
+}
+
+void ForYouPreferencesPopup::refreshDifficultySummary() {
+    if (!m_diffSummaryLabel) return;
+    std::string summary = difficultyShortLabel(m_difficulty);
+    if (m_difficulty == 60) {
+        summary = fmt::format("Demon - {}", demonSubLabel(m_demonDiff));
+    }
+    m_diffSummaryLabel->setString(summary.c_str());
+    m_diffSummaryLabel->setScale(0.26f);
+    paimon::ui::shrinkLabelToFit(m_diffSummaryLabel, 180.f);
+}
+
+void ForYouPreferencesPopup::refreshTagsButton() {
+    auto const [loved, avoided] = TasteProfile::get().pinnedTagCounts();
+    int const total = loved + avoided;
+    bool const hasActive = total > 0;
+
+    if (m_tagsIdleBg) m_tagsIdleBg->setVisible(!hasActive);
+    if (m_tagsActiveBg) m_tagsActiveBg->setVisible(hasActive);
+
+    if (m_tagsLabel) {
+        auto const base = Localization::get().getString("foryou.tags_button");
+        std::string text = hasActive ? fmt::format("{} ({})", base, total) : base;
+        m_tagsLabel->setString(text.c_str());
+        m_tagsLabel->limitLabelWidth(92.f, 0.46f, 0.20f);
+    }
 }

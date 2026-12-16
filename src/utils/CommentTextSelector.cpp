@@ -36,6 +36,7 @@ public:
     }
 
     bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        if (!touch) return false;
         if (acceptsTouch && !acceptsTouch(touch->getLocation())) return false;
         return CCMenu::ccTouchBegan(touch, event);
     }
@@ -179,6 +180,7 @@ bool CommentTextSelector::isVisibleAt(CCPoint const& worldPoint) {
 }
 
 bool CommentTextSelector::ccTouchBegan(CCTouch* touch, CCEvent*) {
+    if (!touch) return false;
     auto textNode = m_textNode.lock();
     if (m_touch || !textNode || !textNode->getParent() || !textNode->isVisible() ||
         !isVisibleAt(touch->getLocation())) return false;
@@ -210,7 +212,7 @@ bool CommentTextSelector::ccTouchBegan(CCTouch* touch, CCEvent*) {
 }
 
 void CommentTextSelector::ccTouchMoved(CCTouch* touch, CCEvent*) {
-    if (!m_touch || touch->getID() != m_touch->getID() || m_gestureCancelled) return;
+    if (!touch || !m_touch || touch->getID() != m_touch->getID() || m_gestureCancelled) return;
     auto point = convertTouchToNodeSpace(touch);
     if (!m_selecting) {
         if (ccpDistance(touch->getStartLocation(), touch->getLocation()) >= kMinSelectionDistance) {
@@ -224,7 +226,7 @@ void CommentTextSelector::ccTouchMoved(CCTouch* touch, CCEvent*) {
 }
 
 void CommentTextSelector::ccTouchEnded(CCTouch* touch, CCEvent*) {
-    if (!m_touch || touch->getID() != m_touch->getID()) return;
+    if (!touch || !m_touch || touch->getID() != m_touch->getID()) return;
     unschedule(schedule_selector(CommentTextSelector::onLongPress));
     auto point = convertTouchToNodeSpace(touch);
     bool dragged = ccpDistance(touch->getStartLocation(), touch->getLocation()) >= kMinSelectionDistance;
@@ -274,7 +276,7 @@ void CommentTextSelector::ccTouchEnded(CCTouch* touch, CCEvent*) {
 }
 
 void CommentTextSelector::ccTouchCancelled(CCTouch* touch, CCEvent*) {
-    if (!m_touch || touch->getID() != m_touch->getID()) return;
+    if (!touch || !m_touch || touch->getID() != m_touch->getID()) return;
     unschedule(schedule_selector(CommentTextSelector::onLongPress));
     unlockParentScroll();
     m_touch = nullptr;

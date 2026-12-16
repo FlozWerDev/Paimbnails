@@ -6,71 +6,21 @@
 #endif
 
 #if defined(GEODE_IS_ANDROID)
-#include <Geode/cocos/platform/android/jni/JniHelper.h>
+#include <android/api-level.h>
+#include <Geode/utils/permission.hpp>
 #endif
 
 namespace paimon::obs {
 
 #if defined(GEODE_IS_ANDROID)
 namespace {
-bool clearException(JNIEnv* env) {
-    if (env && env->ExceptionCheck()) {
-        env->ExceptionClear();
-        return true;
-    }
-    return false;
-}
-
 bool androidMicAvailable() {
-    cocos2d::JniMethodInfo info;
-    if (!cocos2d::JniHelper::getStaticMethodInfo(
-            info, "org/cocos2dx/lib/Cocos2dxActivity", "getContext", "()Landroid/content/Context;")) {
+    if (android_get_device_api_level() < 26) {
         return false;
     }
-    JNIEnv* env = info.env;
-    jobject context = env->CallStaticObjectMethod(info.classID, info.methodID);
-    env->DeleteLocalRef(info.classID);
-    if (!context || clearException(env)) {
-        if (context) env->DeleteLocalRef(context);
-        return false;
-    }
-
-    int sdkInt = 0;
-    jclass versionCls = env->FindClass("android/os/Build$VERSION");
-    if (versionCls) {
-        jfieldID sdkField = env->GetStaticFieldID(versionCls, "SDK_INT", "I");
-        if (sdkField && !clearException(env)) {
-            sdkInt = env->GetStaticIntField(versionCls, sdkField);
-        } else {
-            clearException(env);
-        }
-        env->DeleteLocalRef(versionCls);
-    } else {
-        clearException(env);
-    }
-    if (sdkInt < 26) {
-        env->DeleteLocalRef(context);
-        return false;
-    }
-
-    bool granted = false;
-    jclass cls = env->GetObjectClass(context);
-    jmethodID check = cls ? env->GetMethodID(cls, "checkSelfPermission", "(Ljava/lang/String;)I") : nullptr;
-    if (cls) env->DeleteLocalRef(cls);
-    if (check && !clearException(env)) {
-        jstring perm = env->NewStringUTF("android.permission.RECORD_AUDIO");
-        if (perm) {
-            jint result = env->CallIntMethod(context, check, perm);
-            env->DeleteLocalRef(perm);
-            if (!clearException(env)) granted = (result == 0);
-        } else {
-            clearException(env);
-        }
-    } else {
-        clearException(env);
-    }
-    env->DeleteLocalRef(context);
-    return granted;
+    return geode::utils::permission::getPermissionStatus(
+        geode::utils::permission::Permission::RecordAudio
+    );
 }
 } // namespace
 #endif

@@ -784,14 +784,15 @@ void ChatImageService::pruneDiskCacheLocked() {
     size_t totalBytes = 0;
     auto const now = std::filesystem::file_time_type::clock::now();
 
-    for (auto const& item : std::filesystem::directory_iterator(dir, ec)) {
-        if (ec) break;
-        if (!item.is_regular_file(ec)) continue;
-        auto mtime = item.last_write_time(ec);
-        auto fsize = item.file_size(ec);
-        if (ec) continue;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto const& item = *it;
+        std::error_code itemEc;
+        if (!item.is_regular_file(itemEc) || itemEc) continue;
+        auto mtime = item.last_write_time(itemEc);
+        auto fsize = item.file_size(itemEc);
+        if (itemEc) continue;
         if (now - mtime > kMaxDiskCacheAge) {
-            std::filesystem::remove(item.path(), ec);
+            std::filesystem::remove(item.path(), itemEc);
             continue;
         }
         entries.push_back({item.path(), mtime, static_cast<size_t>(fsize)});
@@ -852,7 +853,16 @@ void ChatImageService::saveRawBytesToPath(std::vector<uint8_t> bytes, std::files
 }
 
 void ChatImageService::decodeRawToRgbaAsync(std::vector<uint8_t> bytes, RgbaCallback cb) {
-    if (bytes.size() < 12) {
+#if defined(GEODE_IS_MOBILE)
+    constexpr size_t kMaxRawDecodeBytes = 16ull * 1024 * 1024;
+    constexpr uint64_t kMaxDecodedPixels = 16ull * 1024 * 1024;
+    constexpr int kMaxDecodedDim = 4096;
+#else
+    constexpr size_t kMaxRawDecodeBytes = 48ull * 1024 * 1024;
+    constexpr uint64_t kMaxDecodedPixels = 64ull * 1024 * 1024;
+    constexpr int kMaxDecodedDim = 8192;
+#endif
+    if (bytes.size() < 12 || bytes.size() > kMaxRawDecodeBytes) {
         if (cb) cb(false, {}, 0, 0);
         return;
     }
@@ -862,7 +872,10 @@ void ChatImageService::decodeRawToRgbaAsync(std::vector<uint8_t> bytes, RgbaCall
         int w = 0;
         int h = 0;
         bool const ok = img.initWithImageData(bytes.data(), static_cast<int>(bytes.size()))
-            && ccImageToRgba(img, rgba, w, h);
+            && ccImageToRgba(img, rgba, w, h)
+            && w >= 1 && h >= 1 && w <= kMaxDecodedDim && h <= kMaxDecodedDim
+            && static_cast<uint64_t>(w) * static_cast<uint64_t>(h) <= kMaxDecodedPixels;
+        if (!ok) rgba.clear();
         if (cb) cb(ok, std::move(rgba), w, h);
         return;
     }
@@ -871,7 +884,8 @@ void ChatImageService::decodeRawToRgbaAsync(std::vector<uint8_t> bytes, RgbaCall
         int w = 0;
         int h = 0;
         auto decoded = ImageLoadHelper::decodeRGBAFromMemory(bytes.data(), bytes.size(), w, h);
-        if (!decoded || w < 1 || h < 1) {
+        if (!decoded || w < 1 || h < 1 || w > kMaxDecodedDim || h > kMaxDecodedDim ||
+            static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxDecodedPixels) {
             dispatchOnMain([cb = std::move(cb)]() mutable {
                 if (cb) cb(false, {}, 0, 0);
             });

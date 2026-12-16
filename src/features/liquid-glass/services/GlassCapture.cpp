@@ -395,12 +395,21 @@ CaptureView GlassCapture::viewFor(Slot const& slot) const {
 }
 
 bool GlassCapture::ensureTarget(GlassTarget& target, int width, int height, bool renderable, int step) {
+    if (width <= 0 || height <= 0) return false;
+    GLint maxTex = 2048;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+    if (maxTex > 0 && (width > maxTex || height > maxTex)) return false;
     if (target.tex && target.width >= width && target.height >= height) return true;
     // grow only: shrinking would reallocate on every popup animation frame.
-    int const allocW = bucketUp(std::max(width, target.width), step);
-    int const allocH = bucketUp(std::max(height, target.height), step);
+    int allocW = bucketUp(std::max(width, target.width), step);
+    int allocH = bucketUp(std::max(height, target.height), step);
+    if (maxTex > 0) {
+        allocW = std::min(allocW, static_cast<int>(maxTex));
+        allocH = std::min(allocH, static_cast<int>(maxTex));
+    }
     releaseTarget(target, true);
 
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
     GLuint texture = 0;
     glGenTextures(1, &texture);
     if (!texture) return false;
@@ -410,6 +419,10 @@ bool GlassCapture::ensureTarget(GlassTarget& target, int width, int height, bool
     GLenum const format = renderable ? GL_RGBA : GL_RGB;
     glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(format), allocW, allocH, 0, format,
                  GL_UNSIGNED_BYTE, nullptr);
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteTextures(1, &texture);
+        return false;
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

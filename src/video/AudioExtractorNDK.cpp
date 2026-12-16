@@ -83,7 +83,7 @@ AudioPcm extractAudioToPcm(const std::string& videoPath) {
     bool inputDone = false;
     bool failed = false;
     auto lastProgress = std::chrono::steady_clock::now();
-    constexpr size_t kMaxPcmBytes = 256u * 1024u * 1024u;
+    constexpr size_t kMaxPcmBytes = 64u * 1024u * 1024u;
 
     while (true) {
         if (paimon::isRuntimeShuttingDown() ||

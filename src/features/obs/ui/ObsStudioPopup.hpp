@@ -26,8 +26,11 @@ public:
     static void toggle(Tab initialTab = Tab::Control);
 
 protected:
+    ~ObsStudioPopup() override;
     bool init(Tab initialTab);
     void update(float dt) override;
+    void onExit() override;
+    void cleanup() override;
     void onClose(cocos2d::CCObject* sender) override;
 
 private:

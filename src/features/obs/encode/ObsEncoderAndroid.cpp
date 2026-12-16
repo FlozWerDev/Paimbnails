@@ -107,6 +107,7 @@ bool ObsEncoderAndroid::start(
 
     auto configureVideo = [&](int32_t colorFmt) -> bool {
         AMediaFormat* vFmt = AMediaFormat_new();
+        if (!vFmt) return false;
         AMediaFormat_setString(vFmt, AMEDIAFORMAT_KEY_MIME, videoMime);
         AMediaFormat_setInt32(vFmt, AMEDIAFORMAT_KEY_WIDTH, width);
         AMediaFormat_setInt32(vFmt, AMEDIAFORMAT_KEY_HEIGHT, height);
@@ -324,9 +325,11 @@ void ObsEncoderAndroid::drainVideoLocked(bool eos) {
     auto* codec = static_cast<AMediaCodec*>(m_videoCodec);
     AMediaCodecBufferInfo info{};
     int const maxIter = eos ? 128 : 16;
+    int emptyTries = 0;
     for (int iter = 0; iter < maxIter; ++iter) {
         ssize_t const outIdx = AMediaCodec_dequeueOutputBuffer(codec, &info, eos ? 10000 : 0);
         if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            emptyTries = 0;
             AMediaFormat* fmt = AMediaCodec_getOutputFormat(codec);
             if (fmt) {
                 auto csd = extractCsdFromFormat(fmt);
@@ -342,15 +345,18 @@ void ObsEncoderAndroid::drainVideoLocked(bool eos) {
             continue;
         }
         if (outIdx == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
-            if (!eos) break;
+            if (!eos || ++emptyTries >= 12) break;
             continue;
         }
         if (outIdx == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) continue;
         if (outIdx < 0) break;
+        emptyTries = 0;
 
         size_t bufSize = 0;
         uint8_t* buf = AMediaCodec_getOutputBuffer(codec, static_cast<size_t>(outIdx), &bufSize);
-        if (buf && info.size > 0) {
+        if (buf && info.offset >= 0 && info.size > 0 &&
+            static_cast<size_t>(info.offset) <= bufSize &&
+            static_cast<size_t>(info.size) <= bufSize - static_cast<size_t>(info.offset)) {
             uint8_t const* ptr = buf + info.offset;
             size_t const len = static_cast<size_t>(info.size);
             if (info.flags & kFlagCodecConfig) {
@@ -378,9 +384,11 @@ void ObsEncoderAndroid::drainAudioLocked(bool eos) {
     auto* codec = static_cast<AMediaCodec*>(m_audioCodec);
     AMediaCodecBufferInfo info{};
     int const maxIter = eos ? 128 : 16;
+    int emptyTries = 0;
     for (int iter = 0; iter < maxIter; ++iter) {
         ssize_t const outIdx = AMediaCodec_dequeueOutputBuffer(codec, &info, eos ? 10000 : 0);
         if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            emptyTries = 0;
             AMediaFormat* fmt = AMediaCodec_getOutputFormat(codec);
             if (fmt) {
                 auto csd = extractCsdFromFormat(fmt);
@@ -396,15 +404,18 @@ void ObsEncoderAndroid::drainAudioLocked(bool eos) {
             continue;
         }
         if (outIdx == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
-            if (!eos) break;
+            if (!eos || ++emptyTries >= 12) break;
             continue;
         }
         if (outIdx == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) continue;
         if (outIdx < 0) break;
+        emptyTries = 0;
 
         size_t bufSize = 0;
         uint8_t* buf = AMediaCodec_getOutputBuffer(codec, static_cast<size_t>(outIdx), &bufSize);
-        if (buf && info.size > 0) {
+        if (buf && info.offset >= 0 && info.size > 0 &&
+            static_cast<size_t>(info.offset) <= bufSize &&
+            static_cast<size_t>(info.size) <= bufSize - static_cast<size_t>(info.offset)) {
             uint8_t const* ptr = buf + info.offset;
             size_t const len = static_cast<size_t>(info.size);
             if (info.flags & kFlagCodecConfig) {
@@ -434,10 +445,9 @@ void ObsEncoderAndroid::stop() {
     if (m_videoCodec) {
         auto* codec = static_cast<AMediaCodec*>(m_videoCodec);
         ssize_t inIdx = AMediaCodec_dequeueInputBuffer(codec, 10000);
-        if (inIdx >= 0) {
-            AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(inIdx), 0, 0, 0, kFlagEos);
-        }
-        drainVideoLocked(true);
+        bool const eosQueued = inIdx >= 0 &&
+            AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(inIdx), 0, 0, 0, kFlagEos) == AMEDIA_OK;
+        drainVideoLocked(eosQueued);
         AMediaCodec_stop(codec);
         AMediaCodec_delete(codec);
         m_videoCodec = nullptr;
@@ -446,10 +456,9 @@ void ObsEncoderAndroid::stop() {
     if (m_audioCodec) {
         auto* codec = static_cast<AMediaCodec*>(m_audioCodec);
         ssize_t inIdx = AMediaCodec_dequeueInputBuffer(codec, 10000);
-        if (inIdx >= 0) {
-            AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(inIdx), 0, 0, 0, kFlagEos);
-        }
-        drainAudioLocked(true);
+        bool const eosQueued = inIdx >= 0 &&
+            AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(inIdx), 0, 0, 0, kFlagEos) == AMEDIA_OK;
+        drainAudioLocked(eosQueued);
         AMediaCodec_stop(codec);
         AMediaCodec_delete(codec);
         m_audioCodec = nullptr;

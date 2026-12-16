@@ -258,20 +258,23 @@ std::vector<ObsClipMetadata> ObsSmartClips::loadSavedClips(std::filesystem::path
     std::error_code ec;
     if (!std::filesystem::is_directory(clipsDir, ec)) return clips;
 
-    for (auto const& entry : std::filesystem::directory_iterator(clipsDir, ec)) {
-        if (!entry.is_regular_file(ec)) continue;
+    for (std::filesystem::directory_iterator it(clipsDir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto const& entry = *it;
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc) continue;
         auto ext = entry.path().extension().string();
         if (ext != ".mp4" && ext != ".mkv") continue;
 
         ObsClipMetadata m;
         m.filePath = paimon::paths::toUtf8(entry.path());
         m.id = entry.path().stem().string();
-        m.fileSizeBytes = entry.file_size(ec);
+        m.fileSizeBytes = entry.file_size(fileEc);
+        if (fileEc) { m.fileSizeBytes = 0; fileEc.clear(); }
         m.triggerReason = "Clip";
 
         auto sidecar = entry.path();
         sidecar.replace_extension(".json");
-        if (std::filesystem::is_regular_file(sidecar, ec)) {
+        if (std::filesystem::is_regular_file(sidecar, fileEc) && !fileEc) {
             if (auto txt = geode::utils::file::readString(paimon::paths::toSdkPath(sidecar))) {
                 if (auto parsed = matjson::parse(txt.unwrap())) {
                     auto const& o = parsed.unwrap();

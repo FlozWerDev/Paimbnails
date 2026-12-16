@@ -31,6 +31,9 @@ protected:
 
     CCMenuItemToggler* m_allLayersToggle = nullptr;
     CCMenuItemToggler* m_showInGameplayToggle = nullptr;
+    CCMenuItemToggler* m_quickEnableToggle = nullptr;
+    CCMenuItemToggler* m_settingsEnableToggle = nullptr;
+    CCMenuItemSpriteExtra* m_deleteSelectedBtn = nullptr;
     std::array<cocos2d::CCLabelBMFont*, 4> m_iconStateValueLabels{};
 
     int m_currentTab = 0;
@@ -46,8 +49,12 @@ protected:
 
     void buildGalleryTab();
     void refreshGallery();
+    void queueRefreshGallery();
+    void syncEnableToggles();
+    void deleteGalleryImage(std::string const& filename);
     void onAddImage(cocos2d::CCObject*);
     void onDeleteImage(cocos2d::CCObject*);
+    void onDeleteSelectedImage(cocos2d::CCObject*);
     void onDeleteAllImages(cocos2d::CCObject*);
     void onSelectImage(cocos2d::CCObject*);
     void onOpenShop(cocos2d::CCObject*);

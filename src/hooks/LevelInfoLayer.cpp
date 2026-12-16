@@ -1840,7 +1840,7 @@ int m_fallbackOrigin = -1;
         showImageWarningIfNeeded(level);
 
         if (auto scene = CCDirector::get()->getRunningScene()) {
-            if (scene->getChildByType<LeaderboardsLayer>(0)) {
+            if (paimon::safeGetChildByType<LeaderboardsLayer>(scene, 0)) {
                 m_fields->m_fromLeaderboards = true;
                 m_fields->m_leaderboardType = LeaderboardType::Default;
             }
@@ -2099,13 +2099,14 @@ int m_fallbackOrigin = -1;
         );
         if (!btnSprite) return;
 
-        auto* badge = CCLabelBMFont::create("", "bigFont.fnt");
-        badge->setScale(0.32f);
-        badge->setColor({95, 245, 255});
-        badge->setPosition({btnSprite->getContentWidth() - 5.f, btnSprite->getContentHeight() - 5.f});
-        badge->setVisible(false);
-        btnSprite->addChild(badge, 10);
-        m_fields->m_collabBadgeLabel = badge;
+        if (auto* badge = CCLabelBMFont::create("", "bigFont.fnt")) {
+            badge->setScale(0.32f);
+            badge->setColor({95, 245, 255});
+            badge->setPosition({btnSprite->getContentWidth() - 5.f, btnSprite->getContentHeight() - 5.f});
+            badge->setVisible(false);
+            btnSprite->addChild(badge, 10);
+            m_fields->m_collabBadgeLabel = badge;
+        }
 
         auto* collabBtn = CCMenuItemSpriteExtra::create(
             btnSprite,
@@ -2727,7 +2728,7 @@ void LocalThumbnailViewPopup::onSettings(CCObject*) {
         auto scene = CCDirector::get()->getRunningScene();
         if (!scene) return;
 
-        auto layer = scene->getChildByType<LevelInfoLayer>(0);
+        auto layer = paimon::safeGetChildByType<LevelInfoLayer>(scene, 0);
         if (!layer) return;
 
         if (auto old = layer->getChildByID("paimon-levelinfo-pixel-bg"_spr)) {

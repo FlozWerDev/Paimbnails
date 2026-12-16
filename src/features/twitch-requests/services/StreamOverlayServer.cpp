@@ -13,6 +13,7 @@
 #include "../../../utils/JoinWithWarning.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/GJGameLevel.hpp>
 #include <Geode/binding/PlayLayer.hpp>
@@ -63,64 +64,63 @@ std::string urlFor(char const* path) {
 
 struct OptionInfo {
     char const* key;
-    char const* nameEs;
-    char const* nameEn;
+    char const* name;
 };
 
 constexpr OptionInfo kStyles[] = {
-    {"glass", "Cristal", "Glass"},
-    {"gd", "Geometry Dash", "Geometry Dash"},
-    {"neon", "Neon", "Neon"},
-    {"synthwave", "Synthwave", "Synthwave"},
-    {"arcade", "Arcade 8-bit", "Arcade 8-bit"},
-    {"terminal", "Terminal", "Terminal"},
-    {"minimal", "Minimalista", "Minimal"},
-    {"comic", "Comic", "Comic"},
-    {"glitch", "Glitch", "Glitch"},
-    {"holo", "Holografico", "Holographic"},
-    {"aurora", "Aurora", "Aurora"},
-    {"inferno", "Infierno", "Inferno"},
-    {"frost", "Hielo", "Frost"},
-    {"galaxy", "Galaxia", "Galaxy"},
-    {"royal", "Real dorado", "Royal Gold"},
-    {"pastel", "Pastel kawaii", "Pastel Kawaii"},
-    {"brutal", "Brutalista", "Brutalist"},
-    {"cozy", "Lo-fi calido", "Cozy Lo-fi"},
-    {"esports", "Esports HUD", "Esports HUD"},
-    {"gameboy", "Consola de bolsillo", "Handheld Console"},
-    {"retro95", "Retro OS 95", "Retro OS 95"},
-    {"blueprint", "Plano tecnico", "Blueprint"},
-    {"cyberpunk", "Cyberpunk", "Cyberpunk"},
-    {"ticket", "Ticket de cine", "Movie Ticket"},
-    {"vhs", "VHS", "VHS"},
-    {"notebook", "Cuaderno", "Notebook"},
-    {"quest", "Tablon de misiones", "Quest Board"},
+    {"glass", "Cristal"},
+    {"gd", "Geometry Dash"},
+    {"neon", "Neon"},
+    {"synthwave", "Synthwave"},
+    {"arcade", "Arcade 8-bit"},
+    {"terminal", "Terminal"},
+    {"minimal", "Minimalista"},
+    {"comic", "Comic"},
+    {"glitch", "Glitch"},
+    {"holo", "Holografico"},
+    {"aurora", "Aurora"},
+    {"inferno", "Infierno"},
+    {"frost", "Hielo"},
+    {"galaxy", "Galaxia"},
+    {"royal", "Real dorado"},
+    {"pastel", "Pastel kawaii"},
+    {"brutal", "Brutalista"},
+    {"cozy", "Lo-fi calido"},
+    {"esports", "Esports HUD"},
+    {"gameboy", "Consola de bolsillo"},
+    {"retro95", "Retro OS 95"},
+    {"blueprint", "Plano tecnico"},
+    {"cyberpunk", "Cyberpunk"},
+    {"ticket", "Ticket de cine"},
+    {"vhs", "VHS"},
+    {"notebook", "Cuaderno"},
+    {"quest", "Tablon de misiones"},
 };
 static_assert(std::size(kStyles) == kStreamOverlayStyleCount);
 
 constexpr OptionInfo kLayouts[] = {
-    {"cards", "Tarjetas", "Cards"},
-    {"compact", "Compacto", "Compact"},
-    {"ticker", "Cinta inferior", "Bottom Ticker"},
-    {"sidebar", "Lateral derecho", "Right Sidebar"},
-    {"spotlight", "Solo nivel actual", "Current Level Only"},
-    {"corner", "Esquina mini", "Mini Corner"},
-    {"banner", "Banner superior", "Top Banner"},
+    {"cards", "Tarjetas"},
+    {"compact", "Compacto"},
+    {"ticker", "Cinta inferior"},
+    {"sidebar", "Lateral derecho"},
+    {"spotlight", "Solo nivel actual"},
+    {"corner", "Esquina mini"},
+    {"banner", "Banner superior"},
 };
 static_assert(std::size(kLayouts) == kStreamOverlayLayoutCount);
 
 constexpr OptionInfo kAnimations[] = {
-    {"flow", "Flotante", "Floating"},
-    {"slide", "Deslizar", "Slide"},
-    {"pulse", "Pulso", "Pulse"},
-    {"none", "Sin animacion", "No animation"},
-    {"bounce", "Rebote", "Bounce"},
-    {"flip", "Giro 3D", "3D Flip"},
-    {"zoom", "Zoom", "Zoom"},
-    {"glitch", "Glitch", "Glitch"},
-    {"drop", "Caida", "Drop"},
-    {"blur", "Desenfoque", "Blur"},
-    {"typewriter", "Maquina de escribir", "Typewriter"},
+    {"flow", "Flotante"},
+    {"slide", "Deslizar"},
+    {"pulse", "Pulso"},
+    {"none", "Sin animacion"},
+    {"bounce", "Rebote"},
+    {"flip", "Giro 3D"},
+    {"zoom", "Zoom"},
+    {"glitch", "Glitch"},
+    {"drop", "Caida"},
+    {"blur", "Desenfoque"},
+    {"typewriter", "Maquina de escribir"},
 };
 static_assert(std::size(kAnimations) == kStreamOverlayAnimationCount);
 
@@ -145,9 +145,7 @@ template <size_t N>
 std::vector<std::string> optionNames(OptionInfo const (&options)[N]) {
     std::vector<std::string> names;
     names.reserve(N);
-    for (auto const& option : options) {
-        names.emplace_back(paimon::loc::tx(option.nameEs, option.nameEn));
-    }
+    for (auto const& option : options) names.emplace_back(option.name);
     return names;
 }
 
@@ -155,10 +153,7 @@ template <size_t N>
 matjson::Value optionJson(OptionInfo const (&options)[N]) {
     auto list = matjson::Value::array();
     for (auto const& option : options) {
-        list.push(matjson::makeObject({
-            {"key", option.key},
-            {"name", paimon::loc::tx(option.nameEs, option.nameEn)},
-        }));
+        list.push(matjson::makeObject({{"key", option.key}, {"name", option.name}}));
     }
     return list;
 }
@@ -811,8 +806,6 @@ void StreamOverlayServer::waitShutdown(std::chrono::steady_clock::time_point dea
         );
         if (joined) {
             m_impl->finished = true;
-        } else {
-            m_impl = std::make_shared<Impl>();
         }
     } else {
         m_impl->finished = true;
@@ -876,8 +869,6 @@ void StreamOverlayServer::stopServer() {
         );
         if (joined) {
             m_impl->finished = true;
-        } else {
-            m_impl = std::make_shared<Impl>();
         }
     } else {
         m_impl->finished = true;
@@ -940,7 +931,7 @@ void StreamOverlayServer::refreshSnapshot() {
         {"requester", ""}, {"percent", 0}, {"platform", ""},
     });
 
-    if (auto* play = PlayLayer::get(); play && play->m_level) {
+    if (auto* play = paimon::getLivePlayLayer(); play && play->m_level) {
         auto* level = play->m_level;
         int const currentID = level->m_levelID.value();
         std::string requester;
@@ -1063,7 +1054,7 @@ bool StreamOverlayServer::isRunning() const {
 }
 
 std::string StreamOverlayServer::statusText() const {
-    if (!supported()) return paimon::loc::tx("Solo disponible en Windows y macOS", "Only available on Windows and macOS");
+    if (!supported()) return "Solo disponible en Windows y macOS";
     std::lock_guard lock(m_impl->mutex);
     return m_impl->status;
 }

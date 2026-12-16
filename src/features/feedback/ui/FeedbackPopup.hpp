@@ -168,6 +168,8 @@ protected:
     void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
     void ccTouchCancelled(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override;
 
+    void onExit() override;
+    void cleanup() override;
     void onClose(cocos2d::CCObject* sender) override;
 
     struct EncodedImage {

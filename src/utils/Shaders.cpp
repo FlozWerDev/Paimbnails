@@ -20,7 +20,26 @@ using namespace cocos2d;
 
 namespace Shaders {
 
+CCSize clampBlurPointSize(CCSize size) {
+    float const sf = std::max(1.f, CCDirector::sharedDirector()->getContentScaleFactor());
+    GLint maxTex = 2048;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+#if defined(GEODE_IS_MOBILE)
+    int const maxAllowedPx = std::max(256, std::min<int>(maxTex, 2048));
+#else
+    int const maxAllowedPx = std::max(256, std::min<int>(maxTex, 4096));
+#endif
+    float const maxPts = std::max(32.f, std::floor(static_cast<float>(maxAllowedPx) / sf));
+    if (size.width > maxPts || size.height > maxPts) {
+        float const down = maxPts / std::max(size.width, size.height);
+        size.width = std::max(4.f, std::round(size.width * down));
+        size.height = std::max(4.f, std::round(size.height * down));
+    }
+    return size;
+}
+
 void applyBlurPass(CCSprite* input, CCRenderTexture* output, CCGLProgram* program, CCSize const& size, float radius) {
+    if (!input || !output || !program) return;
     input->setShaderProgram(program);
     input->setPosition(size * 0.5f);
 
@@ -53,8 +72,9 @@ float intensityToBlurRadius(float intensity) {
 // optionally stretched to the blur size and centered.
 CCSprite* makeBlurPassSprite(CCRenderTexture* from, CCSize const& blurSize,
                              ccTexParams& params, bool stretch, bool center) {
+    if (!from || !from->getSprite() || !from->getSprite()->getTexture()) return nullptr;
     auto sprite = CCSprite::createWithTexture(from->getSprite()->getTexture());
-    if (!sprite) return nullptr;
+    if (!sprite || !sprite->getTexture()) return nullptr;
     if (stretch) {
         float texW = std::max(1.0f, sprite->getContentSize().width);
         float texH = std::max(1.0f, sprite->getContentSize().height);
@@ -87,6 +107,10 @@ CCSprite* createBlurredSprite(CCTexture2D* texture, CCSize const& targetSize, fl
         downFactor = kMaxBlurDim / std::max(blurSize.width, blurSize.height);
         blurSize.width  = std::max(4.f, std::round(blurSize.width  * downFactor));
         blurSize.height = std::max(4.f, std::round(blurSize.height * downFactor));
+    }
+    blurSize = clampBlurPointSize(blurSize);
+    if (blurSize.width < targetSize.width || blurSize.height < targetSize.height) {
+        downFactor = std::min(downFactor, std::min(blurSize.width / targetSize.width, blurSize.height / targetSize.height));
     }
 
     float scaleX = blurSize.width / texture->getContentSize().width;
@@ -125,20 +149,24 @@ CCSprite* createBlurredSprite(CCTexture2D* texture, CCSize const& targetSize, fl
     applyBlurPass(srcSprite, rtA, blurH, blurSize, radius);
 
     auto midSprite = makeBlurPassSprite(rtA, blurSize, params, false, true);
+    if (!midSprite) return srcSprite;
 
     applyBlurPass(midSprite, rtB, blurV, blurSize, radius);
 
     if (!useDirectRadius && intensity >= 4.0f) {
         auto mid2 = makeBlurPassSprite(rtB, blurSize, params, false, true);
+        if (!mid2) return makeBlurPassSprite(rtB, blurSize, params, false, false);
 
         applyBlurPass(mid2, rtA, blurH, blurSize, radius * 0.8f);
 
         auto mid3 = makeBlurPassSprite(rtA, blurSize, params, false, true);
+        if (!mid3) return makeBlurPassSprite(rtB, blurSize, params, false, false);
 
         applyBlurPass(mid3, rtB, blurV, blurSize, radius * 0.8f);
     }
 
-    return makeBlurPassSprite(rtB, blurSize, params, false, false);
+    auto result = makeBlurPassSprite(rtB, blurSize, params, false, false);
+    return result ? result : srcSprite;
 }
 
 CCSprite* createPopupBlurredSprite(CCTexture2D* texture, CCSize const& targetSize, float intensity) {
@@ -233,11 +261,16 @@ CCSprite* createPopupPaimonBlurredSprite(CCTexture2D* texture, CCSize const& tar
 
     auto baseSize = base->getContentSize();
 
+    CCSize const rtSize = clampBlurPointSize({
+        std::round(targetSize.width),
+        std::round(targetSize.height)
+    });
+
     // one bilinear pass to restore the exact target size.
     auto rt = CCRenderTexture::create(
-        static_cast<int>(std::round(targetSize.width)),
-        static_cast<int>(std::round(targetSize.height)));
-    if (!rt) {
+        static_cast<int>(rtSize.width),
+        static_cast<int>(rtSize.height));
+    if (!rt || !rt->getSprite() || !rt->getSprite()->getTexture()) {
         return base;
     }
 
@@ -246,12 +279,12 @@ CCSprite* createPopupPaimonBlurredSprite(CCTexture2D* texture, CCSize const& tar
 
     // base is already upright; only the readback sprite flips below.
     base->setAnchorPoint({0.5f, 0.5f});
-    base->setPosition(targetSize * 0.5f);
+    base->setPosition(rtSize * 0.5f);
     {
         float bw = std::max(1.0f, baseSize.width);
         float bh = std::max(1.0f, baseSize.height);
-        base->setScaleX(targetSize.width / bw);
-        base->setScaleY(targetSize.height / bh);
+        base->setScaleX(rtSize.width / bw);
+        base->setScaleY(rtSize.height / bh);
     }
 
     rt->beginWithClear(0.f, 0.f, 0.f, 0.f);
@@ -259,12 +292,16 @@ CCSprite* createPopupPaimonBlurredSprite(CCTexture2D* texture, CCSize const& tar
     rt->end();
 
     auto finalSprite = CCSprite::createWithTexture(rt->getSprite()->getTexture());
-    if (!finalSprite) {
+    if (!finalSprite || !finalSprite->getTexture()) {
         return base;
     }
     finalSprite->setAnchorPoint({0.5f, 0.5f});
     finalSprite->setFlipY(true);  // rt textures come back y-inverted.
     finalSprite->setContentSize(targetSize);
+    if (rtSize.width > 0.f && rtSize.height > 0.f) {
+        finalSprite->setScaleX(targetSize.width / rtSize.width);
+        finalSprite->setScaleY(targetSize.height / rtSize.height);
+    }
     finalSprite->getTexture()->setTexParameters(&params);
     return finalSprite;
 }
@@ -304,6 +341,7 @@ CCSprite* createPaimonBlurSprite(CCTexture2D* texture, CCSize const& targetSize,
         blurSize.width  = std::round(blurSize.width);
         blurSize.height = std::round(blurSize.height);
     }
+    blurSize = clampBlurPointSize(blurSize);
 
     float scaleX = blurSize.width / texture->getContentSize().width;
     float scaleY = blurSize.height / texture->getContentSize().height;
@@ -344,7 +382,7 @@ CCSprite* createPaimonBlurSprite(CCTexture2D* texture, CCSize const& targetSize,
             static_cast<int>(nextSize.width),
             static_cast<int>(nextSize.height)
         );
-        if (!rt) break;
+        if (!rt || !rt->getSprite() || !rt->getSprite()->getTexture()) break;
 
         currentSprite->setShaderProgram(blurDown);
         blurDown->use();
@@ -375,10 +413,14 @@ CCSprite* createPaimonBlurSprite(CCTexture2D* texture, CCSize const& targetSize,
         currentSprite->visit();
         rt->end();
 
-        rt->getSprite()->getTexture()->setTexParameters(&linearParams);
+        auto* rtTex = rt->getSprite() ? rt->getSprite()->getTexture() : nullptr;
+        if (!rtTex) break;
+        rtTex->setTexParameters(&linearParams);
+        auto* nextSpr = CCSprite::createWithTexture(rtTex);
+        if (!nextSpr) break;
         mips.push_back({rt, nextSize});
 
-        currentSprite = CCSprite::createWithTexture(rt->getSprite()->getTexture());
+        currentSprite = nextSpr;
         currentSprite->setAnchorPoint({0.5f, 0.5f});
         currentSize = nextSize;
     }
@@ -392,7 +434,7 @@ CCSprite* createPaimonBlurSprite(CCTexture2D* texture, CCSize const& targetSize,
             static_cast<int>(upSize.width),
             static_cast<int>(upSize.height)
         );
-        if (!rt) break;
+        if (!rt || !rt->getSprite() || !rt->getSprite()->getTexture()) break;
 
         currentSprite->setShaderProgram(blurUp);
         blurUp->use();
@@ -412,15 +454,21 @@ CCSprite* createPaimonBlurSprite(CCTexture2D* texture, CCSize const& targetSize,
         currentSprite->visit();
         rt->end();
 
-        rt->getSprite()->getTexture()->setTexParameters(&linearParams);
+        auto* upTex = rt->getSprite() ? rt->getSprite()->getTexture() : nullptr;
+        if (!upTex) break;
+        upTex->setTexParameters(&linearParams);
 
-        currentSprite = CCSprite::createWithTexture(rt->getSprite()->getTexture());
+        auto* upSpr = CCSprite::createWithTexture(upTex);
+        if (!upSpr) break;
+        currentSprite = upSpr;
         currentSprite->setAnchorPoint({0.5f, 0.5f});
         currentSize = upSize;
     }
 
     auto finalSprite = currentSprite;
-    finalSprite->getTexture()->setTexParameters(&linearParams);
+    if (finalSprite && finalSprite->getTexture()) {
+        finalSprite->getTexture()->setTexParameters(&linearParams);
+    }
     return finalSprite;
 }
 
@@ -699,31 +747,34 @@ CCSprite* ProgressiveBlurJob::capSourceTexture(CCTexture2D* texture, CCSize cons
 
     auto srcSprite = CCSprite::createWithTexture(texture);
     if (!srcSprite) return nullptr;
-    float sx = targetSize.width / texW;
-    float sy = targetSize.height / texH;
+    CCSize const cappedSize = clampBlurPointSize(targetSize);
+    float sx = cappedSize.width / texW;
+    float sy = cappedSize.height / texH;
     srcSprite->setScale(std::max(sx, sy));
     srcSprite->setAnchorPoint({0.5f, 0.5f});
-    srcSprite->setPosition(targetSize * 0.5f);
+    srcSprite->setPosition(cappedSize * 0.5f);
     srcSprite->setFlipY(true);
 
     ccTexParams linearParams{GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE};
     texture->setTexParameters(&linearParams);
 
     auto rt = CCRenderTexture::create(
-        static_cast<int>(targetSize.width),
-        static_cast<int>(targetSize.height));
-    if (!rt) return srcSprite;
+        static_cast<int>(cappedSize.width),
+        static_cast<int>(cappedSize.height));
+    if (!rt || !rt->getSprite() || !rt->getSprite()->getTexture()) return srcSprite;
 
     rt->beginWithClear(0.f, 0.f, 0.f, 0.f);
     srcSprite->visit();
     rt->end();
 
-    rt->getSprite()->getTexture()->setTexParameters(&linearParams);
+    auto* rtTex = rt->getSprite()->getTexture();
+    rtTex->setTexParameters(&linearParams);
 
-    auto capped = CCSprite::createWithTexture(rt->getSprite()->getTexture());
+    auto capped = CCSprite::createWithTexture(rtTex);
+    if (!capped) return srcSprite;
     capped->setFlipY(true);
     capped->setAnchorPoint({0.5f, 0.5f});
-    capped->setPosition(targetSize * 0.5f);
+    capped->setPosition(cappedSize * 0.5f);
     return capped;
 }
 
@@ -865,14 +916,16 @@ void ProgressiveBlurJob::tickGaussian() {
             return;
         }
 
-        m_rtA = CCRenderTexture::create(m_targetSize.width, m_targetSize.height);
-        m_rtB = CCRenderTexture::create(m_targetSize.width, m_targetSize.height);
+        m_targetSize = clampBlurPointSize(m_targetSize);
+        m_rtA = CCRenderTexture::create(static_cast<int>(m_targetSize.width), static_cast<int>(m_targetSize.height));
+        m_rtB = CCRenderTexture::create(static_cast<int>(m_targetSize.width), static_cast<int>(m_targetSize.height));
         if (!m_rtA || !m_rtB) {
             auto fallback = capSourceTexture(m_sourceTexture, m_targetSize);
             finish(fallback);
             return;
         }
 
+        m_targetSize = clampBlurPointSize(m_targetSize);
         m_currentSprite = capSourceTexture(m_sourceTexture, m_targetSize);
         if (!m_currentSprite) {
             finish(nullptr);
@@ -1015,6 +1068,7 @@ void ProgressiveBlurJob::tickPaimonBlur() {
         m_mips.clear();
         m_mips.reserve(m_totalPasses);
 
+        m_targetSize = clampBlurPointSize(m_targetSize);
         m_currentSprite = capSourceTexture(m_sourceTexture, m_targetSize);
         if (!m_currentSprite) {
             finish(nullptr);
@@ -1043,7 +1097,7 @@ void ProgressiveBlurJob::tickPaimonBlur() {
             auto rt = CCRenderTexture::create(
                 static_cast<int>(nextSize.width),
                 static_cast<int>(nextSize.height));
-            if (!rt) break;
+            if (!rt || !rt->getSprite() || !rt->getSprite()->getTexture()) break;
 
             m_currentSprite->setShaderProgram(m_blurDown);
             m_blurDown->use();
@@ -1072,10 +1126,13 @@ void ProgressiveBlurJob::tickPaimonBlur() {
             m_currentSprite->visit();
             rt->end();
 
-            rt->getSprite()->getTexture()->setTexParameters(&linearParams);
+            auto* rtTex = rt->getSprite() ? rt->getSprite()->getTexture() : nullptr;
+            if (!rtTex) break;
+            rtTex->setTexParameters(&linearParams);
+            auto nextSprite = CCSprite::createWithTexture(rtTex);
+            if (!nextSprite) break;
             m_mips.push_back({rt, nextSize});
 
-            auto nextSprite = CCSprite::createWithTexture(rt->getSprite()->getTexture());
             nextSprite->setFlipY(true);
             nextSprite->setAnchorPoint({0.5f, 0.5f});
 
@@ -1131,9 +1188,18 @@ void ProgressiveBlurJob::tickPaimonBlur() {
             m_currentSprite->visit();
             rt->end();
 
-            rt->getSprite()->getTexture()->setTexParameters(&linearParams);
+            auto* upTex = rt->getSprite() ? rt->getSprite()->getTexture() : nullptr;
+            if (!upTex) {
+                finish(m_currentSprite.data());
+                return;
+            }
+            upTex->setTexParameters(&linearParams);
 
-            auto upSprite = CCSprite::createWithTexture(rt->getSprite()->getTexture());
+            auto upSprite = CCSprite::createWithTexture(upTex);
+            if (!upSprite) {
+                finish(m_currentSprite.data());
+                return;
+            }
             upSprite->setFlipY(true);
             upSprite->setAnchorPoint({0.5f, 0.5f});
 
@@ -1146,7 +1212,9 @@ void ProgressiveBlurJob::tickPaimonBlur() {
 
         if (m_currentPass < 0) {
             auto finalSprite = m_currentSprite.data();
-            finalSprite->getTexture()->setTexParameters(&linearParams);
+            if (finalSprite && finalSprite->getTexture()) {
+                finalSprite->getTexture()->setTexParameters(&linearParams);
+            }
             finish(finalSprite);
         }
     }

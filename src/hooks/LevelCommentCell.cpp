@@ -41,15 +41,10 @@ constexpr char const* kAvatarBgId = "paimon-level-comment-avatar-bg"_spr;
 constexpr char const* kBaseScaleKey = "paimon-lc-base-scale"_spr;
 constexpr char const* kChromeSizeKey = "paimon-lc-chrome-size"_spr;
 
-bool hasValidChildren(CCNode* node) {
-    auto* children = node ? node->m_pChildren : nullptr;
-    return children && children->data && children->data->arr && children->data->num > 0;
-}
-
 bool containsLiveNode(CCNode* root, CCNode const* target) {
     if (!root || !target) return false;
     if (root == target) return true;
-    if (!hasValidChildren(root)) return false;
+    if (!paimon::hasValidChildren(root)) return false;
     auto* children = root->getChildren();
     auto const count = children->count();
     for (unsigned int i = 0; i < count; ++i) {
@@ -112,9 +107,8 @@ CCRect boundsInSpace(CCNode* node, CCNode* space) {
 }
 
 bool tightChildrenBoundsInSpace(CCNode* container, CCNode* space, CCRect& out) {
-    if (!container || !space) return false;
+    if (!container || !space || !paimon::hasValidChildren(container)) return false;
     auto* children = container->getChildren();
-    if (!children || children->count() == 0) return false;
     bool found = false;
     for (auto* child : CCArrayExt<CCNode*>(children)) {
         if (!child || !child->isVisible()) continue;
@@ -259,8 +253,8 @@ TextArea* findCommentTextArea(CCNode* root) {
                 best = area;
             }
         }
-        if (auto* ch = n->getChildren()) {
-            for (auto* c : CCArrayExt<CCNode*>(ch)) walk(c);
+        if (paimon::hasValidChildren(n)) {
+            for (auto* c : CCArrayExt<CCNode*>(n->getChildren())) walk(c);
         }
     };
     walk(root);
@@ -287,8 +281,8 @@ SimplePlayer* findPlayerIcon(CCNode* root) {
             found = sp;
             return;
         }
-        if (auto* ch = n->getChildren()) {
-            for (auto* c : CCArrayExt<CCNode*>(ch)) walk(c);
+        if (paimon::hasValidChildren(n)) {
+            for (auto* c : CCArrayExt<CCNode*>(n->getChildren())) walk(c);
         }
     };
     walk(root);
@@ -310,7 +304,7 @@ CCMenuItemSprite* findLevelIdButton(CommentCell* cell) {
     std::function<void(CCNode*)> walk = [&](CCNode* n) {
         if (!n || found) return;
         if (auto* item = typeinfo_cast<CCMenuItemSprite*>(n)) {
-            if (auto* bs = typeinfo_cast<ButtonSprite*>(item->getNormalImage())) {
+            if (auto* bs = typeinfo_cast<ButtonSprite*>(paimon::safeNormalImage(item))) {
                 std::string text;
                 if (bs->m_label && bs->m_label->getString()) text = bs->m_label->getString();
                 else text = bs->m_caption;
@@ -320,8 +314,8 @@ CCMenuItemSprite* findLevelIdButton(CommentCell* cell) {
                 }
             }
         }
-        if (auto* ch = n->getChildren()) {
-            for (auto* c : CCArrayExt<CCNode*>(ch)) walk(c);
+        if (paimon::hasValidChildren(n)) {
+            for (auto* c : CCArrayExt<CCNode*>(n->getChildren())) walk(c);
         }
     };
     walk(cell->m_mainLayer);
@@ -345,8 +339,8 @@ CCLabelBMFont* findPercentageLabel(CommentCell* cell, CCNode* textNode) {
                 return;
             }
         }
-        if (auto* ch = n->getChildren()) {
-            for (auto* c : CCArrayExt<CCNode*>(ch)) walk(c);
+        if (paimon::hasValidChildren(n)) {
+            for (auto* c : CCArrayExt<CCNode*>(n->getChildren())) walk(c);
         }
     };
     walk(cell->m_mainLayer);
@@ -375,8 +369,8 @@ CCLabelBMFont* findDateLabel(CommentCell* cell, CCNode* textNode) {
                 }
             }
         }
-        if (auto* ch = n->getChildren()) {
-            for (auto* c : CCArrayExt<CCNode*>(ch)) walk(c);
+        if (paimon::hasValidChildren(n)) {
+            for (auto* c : CCArrayExt<CCNode*>(n->getChildren())) walk(c);
         }
     };
     walk(cell->m_mainLayer);
@@ -459,8 +453,8 @@ void applyAdaptiveToAllSmallDarkLabels(
             }
             return;
         }
-        if (auto* children = node->getChildren()) {
-            for (auto* child : CCArrayExt<CCNode*>(children)) walk(child);
+        if (paimon::hasValidChildren(node)) {
+            for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) walk(child);
         }
     };
     walk(cell->m_mainLayer);
@@ -565,9 +559,10 @@ void layoutRightHeaderCluster(
             if (auto* item = typeinfo_cast<CCMenuItem*>(n)) {
                 if (item->getParent() && item->isVisible()) {
                     auto* sprItem = typeinfo_cast<CCMenuItemSprite*>(item);
+                    auto* normalImg = paimon::safeNormalImage(sprItem);
                     bool const isLabelItem = sprItem &&
-                        (typeinfo_cast<CCLabelBMFont*>(sprItem->getNormalImage()) != nullptr ||
-                         typeinfo_cast<ButtonSprite*>(sprItem->getNormalImage()) != nullptr);
+                        (typeinfo_cast<CCLabelBMFont*>(normalImg) != nullptr ||
+                         typeinfo_cast<ButtonSprite*>(normalImg) != nullptr);
                     if (!isLabelItem) {
                         CCRect b = visualBoundsInSpace(item, cell);
                         bool const nearRow = std::abs(b.getMidY() - likeY) <= 18.f;
@@ -579,7 +574,7 @@ void layoutRightHeaderCluster(
                 }
                 return;
             }
-            if (hasValidChildren(n)) {
+            if (paimon::hasValidChildren(n)) {
                 auto* ch = n->getChildren();
                 auto const count = ch->count();
                 for (unsigned int i = 0; i < count; ++i) {
@@ -1022,7 +1017,12 @@ class $modify(PaimonLevelCommentCell, CommentCell) {
     $override
     void updateLabelValues() {
         CommentCell::updateLabelValues();
-        if (!m_comment || m_comment->m_commentDeleted || paimon::levelcomments::isProfileComment(this)) return;
+        if (!m_comment || m_comment->m_commentDeleted || paimon::levelcomments::isProfileComment(this)) {
+            if (auto* chrome = this->getChildByID("paimon-level-comment-chrome"_spr)) {
+                chrome->removeFromParent();
+            }
+            return;
+        }
         paimon::levelcomments::applyLayout(this);
     }
 #endif

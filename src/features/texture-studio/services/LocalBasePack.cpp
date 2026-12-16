@@ -114,10 +114,10 @@ void LocalBasePack::rebuildIndexLocked() {
                                std::string const& prefix) {
         std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec) || ec) return;
-        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
             auto const& entry = *paimonDirIt;
-            if (ec) break;
-            if (!entry.is_regular_file()) continue;
+            std::error_code fileEc;
+            if (!entry.is_regular_file(fileEc) || fileEc) continue;
             auto const& p = entry.path();
             auto ext = lowerExt(p);
             std::string name = paimon::paths::toUtf8(p.filename());
@@ -140,7 +140,8 @@ void LocalBasePack::rebuildIndexLocked() {
     }
     sweepLooseFiles(GdResourcesLocator::resourcesDir(), "");
 #if defined(GEODE_IS_MOBILE)
-    if (!std::filesystem::is_directory(GdResourcesLocator::resourcesDir())) {
+    std::error_code dirEc;
+    if (!std::filesystem::is_directory(GdResourcesLocator::resourcesDir(), dirEc) || dirEc) {
         // Also expose core vanilla fonts from the APK when no filesystem dir exists.
         for (auto const* fontName : {"bigFont-uhd.fnt", "bigFont-hd.fnt", "bigFont.fnt",
                                      "goldFont-uhd.fnt", "goldFont-hd.fnt", "goldFont.fnt",

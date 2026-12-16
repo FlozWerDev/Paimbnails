@@ -8,6 +8,7 @@
 #include "../ui/UnregisteredProfilePopup.hpp"
 #include "../../../framework/HookConventions.hpp"
 #include "../../../utils/PaimonButtonHighlighter.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <Geode/Geode.hpp>
@@ -40,7 +41,12 @@ class $modify(PaimonInfoSuiteCommentTools, CommentCell) {
 
     void loadFromComment(GJComment* comment) {
         CommentCell::loadFromComment(comment);
-        if (!comment || comment->m_commentDeleted) return;
+        if (!comment || comment->m_commentDeleted) {
+            if (auto* stale = this->getChildByID(kDateBadgeID)) {
+                stale->removeFromParent();
+            }
+            return;
+        }
         if (unregProfilesEnabled() && comment->m_accountID <= 0 && comment->m_userID > 0) {
             routeUnregisteredProfile(this);
         }
@@ -74,12 +80,13 @@ class $modify(PaimonInfoSuiteCommentTools, CommentCell) {
     void routeUnregisteredProfile(CCNode* node) {
         if (!node) return;
         if (auto* button = typeinfo_cast<CCMenuItemSprite*>(node)) {
-            auto* label = typeinfo_cast<CCLabelBMFont*>(button->getNormalImage());
+            auto* label = typeinfo_cast<CCLabelBMFont*>(paimon::safeNormalImage(button));
             char const* str = label ? label->getString() : nullptr;
             if (str && m_comment && std::string_view(str) == m_comment->m_userName) {
                 button->setTarget(this, menu_selector(PaimonInfoSuiteCommentTools::onUnregisteredProfile));
             }
         }
+        if (!paimon::hasValidChildren(node)) return;
         for (auto* child : node->getChildrenExt<CCNode*>()) routeUnregisteredProfile(child);
     }
 

@@ -130,11 +130,13 @@ TimelinePanel::~TimelinePanel() {
 }
 
 void TimelinePanel::cleanup() {
+    if (s_instance == this) s_instance = nullptr;
     if (this->isRunning()) this->onExit();
     CCLayer::cleanup();
 }
 
 void TimelinePanel::onExit() {
+    if (s_instance == this) s_instance = nullptr;
     this->unscheduleAllSelectors();
     if (auto* dir = CCDirector::get()) {
         if (auto* td = dir->getTouchDispatcher()) {

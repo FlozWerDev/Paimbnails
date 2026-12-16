@@ -5,6 +5,7 @@
 
 #include "../GradientCache.hpp"
 #include "../GradientUtils.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 
 using namespace geode::prelude;
 using namespace paimon::icon_gradients;
@@ -13,7 +14,8 @@ class $modify(GradientCommentCell, CommentCell) {
     void loadFromComment(GJComment* comment) {
         CommentCell::loadFromComment(comment);
 
-        if (!moduleEnabled() || m_accountComment || !comment || !m_mainLayer) return;
+        if (paimon::isRuntimeShuttingDown() || !moduleEnabled() || m_accountComment || !comment ||
+            comment->m_commentDeleted || !m_mainLayer) return;
         auto* am = GJAccountManager::get();
         if (!am || comment->m_accountID != am->m_accountID) return;
 

@@ -3,6 +3,7 @@
 #include "../services/TransitionManager.hpp"
 #include "../services/TransitionEvaluation.hpp"
 #include "../services/TransitionMedia.hpp"
+#include <chrono>
 
 // native scene lifecycle, private render surfaces, no reparenting of gd nodes.
 class CustomTransitionScene : public cocos2d::CCTransitionScene {
@@ -21,6 +22,7 @@ private:
     bool capture(cocos2d::CCScene* scene, geode::Ref<cocos2d::CCRenderTexture>& surface,
         cocos2d::CCLayerRGBA*& container);
     void applyFrame();
+    void recoverFromWatchdog();
     void complete();
     cocos2d::CCSprite* objectSprite(int commandIndex);
     std::vector<TransitionCommand> m_commands;
@@ -36,6 +38,7 @@ private:
     cocos2d::CCLayerRGBA* m_to = nullptr;
     cocos2d::CCSprite* m_stingerSprite = nullptr;
     std::shared_ptr<paimon::transitions::TransitionMedia> m_stinger;
+    std::chrono::steady_clock::time_point m_startedAt{};
     float m_elapsed = 0.f, m_cutPoint = .5f, m_sceneCut = -1.f;
     bool m_finished = false, m_captured = false;
 };

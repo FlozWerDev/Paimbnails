@@ -252,12 +252,17 @@ bool AmbientAnalyzer::ensureGridTarget() {
 
 bool AmbientAnalyzer::ensureCopyTarget(int w, int h) {
     if (w <= 0 || h <= 0) return false;
+    GLint maxTex = 2048;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+    if (maxTex > 0 && (w > maxTex || h > maxTex)) return false;
     if (m_copyTex && m_copyW == w && m_copyH == h) return true;
     if (m_copyFbo) {
         glDeleteFramebuffers(1, &m_copyFbo);
         m_copyFbo = 0;
     }
     if (m_copyTex) glDeleteTextures(1, &m_copyTex);
+    m_copyTex = 0;
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
     glGenTextures(1, &m_copyTex);
     if (!m_copyTex) return false;
     bindUnit0(m_copyTex);
@@ -271,6 +276,13 @@ bool AmbientAnalyzer::ensureCopyTarget(int w, int h) {
 #else
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 #endif
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteTextures(1, &m_copyTex);
+        m_copyTex = 0;
+        m_copyW = 0;
+        m_copyH = 0;
+        return false;
+    }
     m_copyW = w;
     m_copyH = h;
     return true;

@@ -56,12 +56,12 @@ void AutoPreviewStore::ensureScanned() {
         std::unordered_set<int32_t> present;
         auto d = dir();
         std::error_code ec;
-        if (std::filesystem::exists(d, ec)) {
+        if (std::filesystem::exists(d, ec) && !ec) {
             for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd;
-                 paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+                 !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
                 auto const& entry = *paimonDirIt;
-                if (ec) break;
-                if (!entry.is_regular_file()) continue;
+                std::error_code fileEc;
+                if (!entry.is_regular_file(fileEc) || fileEc) continue;
                 if (entry.path().extension() != ".rgb") continue;
                 auto stem = paimon::paths::toUtf8(entry.path().stem());
                 if (auto res = geode::utils::numFromString<int32_t>(stem); res.isOk()) {
@@ -244,11 +244,11 @@ void AutoPreviewStore::clearAll() {
     }
     std::error_code ec;
     auto d = dir();
-    if (std::filesystem::exists(d, ec)) {
-        for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+    if (std::filesystem::exists(d, ec) && !ec) {
+        for (std::filesystem::directory_iterator paimonDirIt(d, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
             auto const& entry = *paimonDirIt;
-            if (ec) break;
-            if (entry.is_regular_file() && entry.path().extension() == ".rgb") {
+            std::error_code fileEc;
+            if (entry.is_regular_file(fileEc) && !fileEc && entry.path().extension() == ".rgb") {
                 std::error_code rmEc;
                 std::filesystem::remove(entry.path(), rmEc);
             }

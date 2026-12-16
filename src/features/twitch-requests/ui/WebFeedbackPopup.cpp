@@ -8,6 +8,7 @@
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/ThreadTracker.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/UnicodeLabel.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -346,7 +347,7 @@ void WebFeedbackPopup::send(std::string decision) {
     auto rgba = m_rgba;
     int srcW = m_width, srcH = m_height;
     LevelRequest request = m_request;
-    geode::WeakRef<WebFeedbackPopup> weak = this;
+    paimon::SafeNodeHandle<WebFeedbackPopup> weak(this);
     paimon::ThreadTracker::get().spawn([marks = std::move(marks), rgba, srcW, srcH,
         request, decision = std::move(decision), percent, note = std::move(note),
         reason = std::move(reason), weak]() mutable {
@@ -390,7 +391,7 @@ void WebFeedbackPopup::send(std::string decision) {
             note = std::move(note), reason = std::move(reason), image = std::move(image), encoded]() mutable {
             if (paimon::isRuntimeShuttingDown()) return;
             auto popup = weak.lock();
-            if (!popup) return;
+            if (!popup || !popup->getParent()) return;
             if (!encoded) {
                 popup->setSending(false);
                 PaimonNotify::show(tx("No se pudo preparar la captura", "Could not prepare screenshot"), NotificationIcon::Error);
@@ -400,6 +401,7 @@ void WebFeedbackPopup::send(std::string decision) {
                 std::move(note), std::move(reason), std::move(image),
                 [weak, request, decision, percent](bool success, std::string error) {
                     auto popup = weak.lock();
+                    if (popup && !popup->getParent()) popup = nullptr;
                     if (!success) {
                         if (popup) popup->setSending(false);
                         PaimonNotify::show(error.c_str(), NotificationIcon::Error);

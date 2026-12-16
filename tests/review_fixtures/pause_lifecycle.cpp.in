@@ -8,17 +8,25 @@
 #define $override
 #define schedule_selector(method) 1
 struct CCObject { virtual ~CCObject() = default; };
+struct ActionManager {
+    int resumedTargets = 0;
+    void resumeTarget(void*) { ++resumedTargets; }
+};
 struct CCNode : CCObject {
     inline static unsigned nextID = 0;
     unsigned m_uID = ++nextID;
     CCNode* parent = nullptr;
     std::vector<CCNode*> children;
     bool running = true, visible = true;
+    unsigned runningActions = 0;
+    ActionManager actionMgr;
     CCNode* getParent() { return parent; }
     auto getChildren() { return children; }
     bool isRunning() { return running; }
     bool isVisible() { return visible; }
     void setVisible(bool value) { visible = value; }
+    unsigned numberOfRunningActions() const { return runningActions; }
+    ActionManager* getActionManager() { return &actionMgr; }
     void addChild(CCNode* node) { children.push_back(node); node->parent = this; }
     virtual void onExit() {}
     void removeFromParentAndCleanup(bool) {
@@ -29,7 +37,8 @@ struct CCNode : CCObject {
     }
 };
 struct CCScene : CCNode {};
-namespace cocos2d { using CCScene = ::CCScene; }
+struct CCTransitionScene : CCScene {};
+namespace cocos2d { using CCScene = ::CCScene; using CCTransitionScene = ::CCTransitionScene; }
 @@source|src/utils/SceneIdentity.hpp@@
 struct CCDirector {
     CCScene* scene = nullptr;
@@ -38,6 +47,8 @@ struct CCDirector {
     CCScene* getRunningScene() { return scene; }
     CCScene* getNextScene() { return next; }
 };
+namespace cocos2d { using CCDirector = ::CCDirector; }
+namespace geode::cast { template<class T, class U> T typeinfo_cast(U* value) { return dynamic_cast<T>(value); } }
 template<class T> struct Ref {
     T* ptr;
     Ref(T* value = nullptr) : ptr(value) {}
@@ -57,31 +68,55 @@ struct PlayLayer : CCNode {
     inline static PlayLayer* current = nullptr;
     bool m_isPaused = true;
     bool rejectResume = false;
+    int nativeQuits = 0;
     static PlayLayer* get() { return current; }
-    virtual void resume() { if (!rejectResume) m_isPaused = false; }
+    void pauseGame() { m_isPaused = true; running = false; }
+    virtual void resume() { if (!rejectResume) { m_isPaused = false; running = true; } }
     void resumeAndRestart(bool) { resume(); }
     void startGame() { resume(); }
+    void onQuit() { ++nativeQuits; }
 };
 struct PauseLayer : CCNode {
     bool touch = true, keypad = true, keyboard = true, closing = false;
     bool scheduled = false;
+    int scheduledOnce = 0;
     bool leaveAttached = false;
     bool forcePriorityRegistered = true;
     void incrementForcePrio() { forcePriorityRegistered = true; }
     void decrementForcePrio() { forcePriorityRegistered = false; }
     int nativeResumes = 0;
+    int nativeOnEdits = 0;
+    bool scheduleActionOnEdit = true;
     void setTouchEnabled(bool value) { touch = value; }
     void setKeypadEnabled(bool value) { keypad = value; }
     void setKeyboardEnabled(bool value) { keyboard = value; }
     void schedule(int, float = 0.f) { scheduled = true; }
+    void scheduleOnce(int, float = 0.f) { ++scheduledOnce; }
     void unschedule(int) { scheduled = false; }
     void onResume(CCObject*) {
         ++nativeResumes;
         PlayLayer::get()->resume();
         if (!leaveAttached && !PlayLayer::get()->m_isPaused) removeFromParentAndCleanup(true);
     }
-    void goEdit() { ++nativeEdits; }
+    int nativeQuits = 0;
+    void onQuit(CCObject*) {
+        ++nativeQuits;
+        removeFromParentAndCleanup(true);
+        PlayLayer::get()->onQuit();
+    }
+    void onEdit(CCObject*) {
+        ++nativeOnEdits;
+        if (scheduleActionOnEdit) ++runningActions;
+    }
+    void goEdit() {
+        ++nativeEdits;
+        if (rejectGoEdit) return;
+        if (nextSceneOnGoEdit) CCDirector::get()->next = nextSceneOnGoEdit;
+        removeFromParentAndCleanup(true);
+    }
     int nativeEdits = 0;
+    bool rejectGoEdit = false;
+    CCScene* nextSceneOnGoEdit = nullptr;
 };
 struct PaimonLoadingOverlay {};
 struct FramebufferCapture {
@@ -94,10 +129,24 @@ struct PauseZoomManager {
     void onResume() { ++resets; }
 };
 namespace paimon {
+template<class T> struct SafeNodeHandle {
+    T* ptr = nullptr;
+    SafeNodeHandle() = default;
+    SafeNodeHandle(T* value) : ptr(value) {}
+    SafeNodeHandle& operator=(T* value) { ptr = value; return *this; }
+    Ref<T> lock() const { return ptr; }
+};
 PauseLayer* active = nullptr;
 bool shutdown = false;
 bool captureInProgress = false;
+bool pauseZoomHidden = false;
 void setCaptureInProgress(bool value) { captureInProgress = value; }
+void setPauseZoomHidden(bool value) { pauseZoomHidden = value; }
+bool isPauseZoomHidden() { return pauseZoomHidden; }
+inline bool isDirectChildOf(CCNode* parent, CCNode const* candidate) {
+    return parent && candidate && std::find(parent->children.begin(), parent->children.end(), candidate) != parent->children.end();
+}
+@@function|src/utils/SafeNodeHandle.hpp|inline PlayLayer* getLivePlayLayer()@@
 void setPauseLayerClosing(PauseLayer* layer, bool value) { layer->closing = value; }
 void setActivePauseLayer(PauseLayer* layer) { active = layer; }
 PauseLayer* getActivePauseLayer() { return active; }
@@ -133,6 +182,9 @@ struct PaimonPauseLayer : PauseLayer {
     template<class Base>
     @@function|src/hooks/PauseLayer.cpp|void forwardPauseAction(@@
     @@function|src/hooks/PauseLayer.cpp|void onResume(CCObject* sender)@@
+    @@function|src/hooks/PauseLayer.cpp|void onQuit(CCObject* sender)@@
+    @@function|src/hooks/PauseLayer.cpp|void onEdit(CCObject* sender)@@
+    @@function|src/hooks/PauseLayer.cpp|void editFallback(float)@@
     @@function|src/hooks/PauseLayer.cpp|void goEdit()@@
 };
 namespace paimon {
@@ -241,6 +293,124 @@ int main() {
     CCDirector::get()->next = nullptr;
     current.synchronizePauseState(0.f);
     assert(!current.getParent());
+
+    // onEdit disables input, shields against synchronizePauseState, and lets goEdit run even if m_isPaused flips.
+    {
+        CCScene editorScene;
+        CCScene editNext;
+        PaimonCapturePlayLayer editPlay;
+        PlayLayer::current = &editPlay;
+        editorScene.addChild(&editPlay);
+        CCDirector::get()->scene = &editorScene;
+        CCDirector::get()->next = nullptr;
+
+        PaimonPauseLayer pauseEdit;
+        pauseEdit.nextSceneOnGoEdit = &editNext;
+        attach(pauseEdit, editPlay, editorScene);
+        pauseEdit.onEdit(nullptr);
+        assert(pauseEdit.nativeOnEdits == 1);
+        assert(pauseEdit.fields.m_editPending);
+        assert(!pauseEdit.touch && !pauseEdit.keyboard && !pauseEdit.keypad);
+        assert(pauseEdit.actionMgr.resumedTargets == 1 && pauseEdit.scheduledOnce == 1);
+
+        editPlay.m_isPaused = false;
+        pauseEdit.synchronizePauseState(0.f);
+        assert(pauseEdit.getParent() && !pauseEdit.fields.m_closing);
+
+        pauseEdit.goEdit();
+        assert(pauseEdit.nativeEdits == 1);
+        assert(!pauseEdit.getParent() && !pauseEdit.fields.m_editPending);
+    }
+
+    // editFallback completes the editor transition if GD's scheduled action was lost.
+    {
+        CCScene editorScene;
+        CCScene editNext;
+        PaimonCapturePlayLayer editPlay;
+        PlayLayer::current = &editPlay;
+        editorScene.addChild(&editPlay);
+        CCDirector::get()->scene = &editorScene;
+        CCDirector::get()->next = nullptr;
+
+        PaimonPauseLayer pauseFallback;
+        pauseFallback.nextSceneOnGoEdit = &editNext;
+        attach(pauseFallback, editPlay, editorScene);
+        pauseFallback.onEdit(nullptr);
+        pauseFallback.editFallback(0.f);
+        assert(pauseFallback.nativeEdits == 1);
+        assert(!pauseFallback.getParent());
+    }
+
+    // synchronizePauseState does not prematurely remove PauseLayer during a CCTransitionScene.
+    {
+        CCTransitionScene transitionScene;
+        CCDirector::get()->scene = &transitionScene;
+        CCDirector::get()->next = nullptr;
+        PaimonPauseLayer pauseInTrans;
+        pauseInTrans.fields.m_playLayer = paimon::NodeIdentity<PlayLayer>(&play);
+        transitionScene.addChild(&pauseInTrans);
+        pauseInTrans.onPauseEnter();
+        pauseInTrans.synchronizePauseState(0.f);
+        assert(pauseInTrans.getParent() && !pauseInTrans.fields.m_closing);
+    }
+
+    // Real GD pause state: PlayLayer::pauseGame calls PlayLayer::onExit(), clearing
+    // m_bRunning (running = false) while PlayLayer remains attached and paused.
+    {
+        CCScene pauseScene;
+        CCScene editNext;
+        PaimonCapturePlayLayer pausedPlay;
+        PlayLayer::current = &pausedPlay;
+        pauseScene.addChild(&pausedPlay);
+        CCDirector::get()->scene = &pauseScene;
+        CCDirector::get()->next = nullptr;
+        pausedPlay.pauseGame();
+        assert(!pausedPlay.isRunning() && pausedPlay.m_isPaused);
+        assert(paimon::getLivePlayLayer() == &pausedPlay);
+
+        PaimonPauseLayer pauseMenu;
+        attach(pauseMenu, pausedPlay, pauseScene);
+        pauseMenu.synchronizePauseState(0.f);
+        assert(pauseMenu.getParent() && pauseMenu.isVisible() && !pauseMenu.fields.m_closing);
+
+        pauseMenu.onQuit(nullptr);
+        assert(pauseMenu.nativeQuits == 1);
+        assert(pausedPlay.nativeQuits == 1);
+        assert(!pauseMenu.getParent());
+
+        PaimonPauseLayer pauseEditMenu;
+        pauseEditMenu.nextSceneOnGoEdit = &editNext;
+        attach(pauseEditMenu, pausedPlay, pauseScene);
+        pauseEditMenu.onEdit(nullptr);
+        assert(pauseEditMenu.fields.m_editPending);
+        pauseEditMenu.goEdit();
+        assert(pauseEditMenu.nativeEdits == 1);
+        assert(!pauseEditMenu.getParent());
+        CCDirector::get()->next = nullptr;
+
+        PaimonPauseLayer pauseResumeMenu;
+        attach(pauseResumeMenu, pausedPlay, pauseScene);
+        pauseResumeMenu.onResume(nullptr);
+        assert(pausedPlay.isRunning() && !pausedPlay.m_isPaused);
+        assert(!pauseResumeMenu.getParent());
+    }
+
+    // Detached/zombie PlayLayer (removed from scene) and unpaused non-running PlayLayer are rejected.
+    {
+        CCScene checkScene;
+        PaimonCapturePlayLayer ghostPlay;
+        PlayLayer::current = &ghostPlay;
+        CCDirector::get()->scene = &checkScene;
+        CCDirector::get()->next = nullptr;
+        ghostPlay.m_isPaused = true;
+        ghostPlay.running = true;
+        assert(paimon::getLivePlayLayer() == nullptr);
+
+        checkScene.addChild(&ghostPlay);
+        ghostPlay.m_isPaused = false;
+        ghostPlay.running = false;
+        assert(paimon::getLivePlayLayer() == nullptr);
+    }
 
     std::cout << "Pause lifecycle regression checks passed.\n";
 }

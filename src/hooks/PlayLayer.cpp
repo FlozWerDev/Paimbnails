@@ -253,7 +253,7 @@ namespace {
                 this->onResume();
                 return;
             }
-            auto* playLayer = PlayLayer::get();
+            auto* playLayer = paimon::getLivePlayLayer();
             if (!playLayer || !playLayer->m_isPaused) {
                 this->onResume();
                 return;
@@ -308,7 +308,7 @@ namespace {
         void onScroll(float y, float x) {
             if (!m_isPaused) return;
 
-            auto* playLayer = PlayLayer::get();
+            auto* playLayer = paimon::getLivePlayLayer();
             auto* pauseLayer = getPauseLayer();
             if (!playLayer || !pauseLayer) return;
 
@@ -361,7 +361,7 @@ namespace {
             if (hasBlockingPopup()) return;
             zoomAtMouse(kPauseZoomStep);
             if (pauseZoomAutoHideMenu()) {
-                if (auto* playLayer = PlayLayer::get(); playLayer && playLayer->getScale() > 1.01f) {
+                if (auto* playLayer = paimon::getLivePlayLayer(); playLayer && playLayer->getScale() > 1.01f) {
                     hidePauseMenu();
                 }
             }
@@ -372,7 +372,7 @@ namespace {
             if (hasBlockingPopup()) return;
             zoomAtMouse(-kPauseZoomStep);
             if (pauseZoomAutoShowMenu()) {
-                if (auto* playLayer = PlayLayer::get(); playLayer && playLayer->getScale() <= 1.01f) {
+                if (auto* playLayer = paimon::getLivePlayLayer(); playLayer && playLayer->getScale() <= 1.01f) {
                     restorePauseMenuVisible();
                 }
             }
@@ -380,21 +380,21 @@ namespace {
 
         void reset() {
             if (!m_isPaused || hasBlockingPopup()) return;
-            if (auto* playLayer = PlayLayer::get()) {
+            if (auto* playLayer = paimon::getLivePlayLayer()) {
                 resetPlayLayerZoom(playLayer);
             }
             restorePauseMenuVisible();
         }
 
         bool isPausedAndZoomable() {
-            auto* pl = PlayLayer::get();
+            auto* pl = paimon::getLivePlayLayer();
             if (!pl || !pl->m_isPaused || !getPauseLayer()) return false;
             return !hasBlockingPopup();
         }
 
         void pinchZoomAt(float scaleRatio, CCPoint focusPoint) {
             if (!isPausedAndZoomable()) return;
-            auto* playLayer = PlayLayer::get();
+            auto* playLayer = paimon::getLivePlayLayer();
             if (!playLayer) return;
             auto contentSize = playLayer->getContentSize();
             if (contentSize.width <= 0.f || contentSize.height <= 0.f) return;
@@ -422,7 +422,7 @@ namespace {
 
         void panByDelta(CCPoint deltaPoints) {
             if (!isPausedAndZoomable()) return;
-            auto* playLayer = PlayLayer::get();
+            auto* playLayer = paimon::getLivePlayLayer();
             if (!playLayer || playLayer->getScale() <= 1.01f) return;
             playLayer->setPosition(playLayer->getPosition() + deltaPoints);
             clampPlayLayerZoomPosition(playLayer);
@@ -442,7 +442,7 @@ namespace {
         bool m_settingsValid = false;
 
         PauseLayer* getPauseLayer() {
-            auto* playLayer = PlayLayer::get();
+            auto* playLayer = paimon::getLivePlayLayer();
             if (!playLayer || !playLayer->m_isPaused) return nullptr;
             return paimon::findOpenPauseLayerInScene();
         }
@@ -504,7 +504,7 @@ namespace {
         }
 
         void zoomAtMouse(float delta) {
-            auto* playLayer = PlayLayer::get();
+            auto* playLayer = paimon::getLivePlayLayer();
             if (!playLayer || !playLayer->m_isPaused || !getPauseLayer()) return;
 
             auto contentSize = playLayer->getContentSize();
@@ -760,6 +760,8 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
         bool m_performanceApplied = false;
         bool m_previousPerformanceMode = false;
         bool m_previousAddGlow = false;
+        bool m_notifiedGameplay = false;
+        bool m_quitting = false;
     };
 
     $override
@@ -782,13 +784,20 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
             }
 
             AudioContextCoordinator::get().notifyGameplayStarted(level);
+            m_fields->m_notifiedGameplay = true;
             paimon::menumusic::SpotifyService::get().onEnterLevel();
         }
 
         s_hideP1ForCapture = false;
         s_hideP2ForCapture = false;
         if (!PlayLayer::init(level, dontCreateObjects)) {
-            if (!offscreenRender) this->restorePerformanceMode();
+            if (!offscreenRender) {
+                this->restorePerformanceMode();
+                if (m_fields->m_notifiedGameplay) {
+                    m_fields->m_notifiedGameplay = false;
+                    AudioContextCoordinator::get().notifyGameplayExited();
+                }
+            }
             return false;
         }
         if (offscreenRender) return true;
@@ -1020,6 +1029,7 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
 
     $override
     void onQuit() {
+        m_fields->m_quitting = true;
         cancelKeybindCaptureFlow();
         bool const skipExitTransition = m_fields->m_performanceApplied;
         this->restorePerformanceMode();
@@ -1047,16 +1057,28 @@ class $modify(PaimonCapturePlayLayer, PlayLayer) {
         if (skipExitTransition) {
             PlayLayer::onQuit();
         } else {
-            paimon::transitions::beginLevelExitTransition(this);
+            paimon::transitions::LevelExitTransitionScope exitScope(this);
             PlayLayer::onQuit();
-            paimon::transitions::endLevelExitTransition();
         }
     }
 
     $override
     void onExit() {
-        cancelKeybindCaptureFlow();
-        this->restorePerformanceMode();
+        auto* director = CCDirector::get();
+        bool const isPauseExit = this->m_isPaused && !m_fields->m_quitting
+            && PlayLayer::get() == this
+            && this->getParent()
+            && director
+            && director->getRunningScene() == this->getParent()
+            && !director->getNextScene();
+        if (!isPauseExit) {
+            cancelKeybindCaptureFlow();
+            this->restorePerformanceMode();
+            if (m_fields->m_notifiedGameplay) {
+                m_fields->m_notifiedGameplay = false;
+                AudioContextCoordinator::get().notifyGameplayExited();
+            }
+        }
         PlayLayer::onExit();
     }
 
@@ -1247,7 +1269,7 @@ public:
         return true;
     }
     void update(float dt) override {
-        if (!PlayLayer::get()) return;
+        if (!paimon::getLivePlayLayer()) return;
         if (paimon::gameplayperf::isOptionActive(
                 paimon::gameplayperf::kModVisualsModuleId)) return;
         PauseZoomManager::get().update(dt);
@@ -1334,7 +1356,7 @@ namespace paimon::pausezoom {
 
 namespace paimon::capture {
     void triggerCaptureFromGesture() {
-        auto* pl = PlayLayer::get();
+        auto* pl = paimon::getLivePlayLayer();
         if (!pl) {
             CaptureMenuPopup::toggle();
             return;

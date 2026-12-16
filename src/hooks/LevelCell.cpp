@@ -1455,8 +1455,9 @@ this->addChild(ps, bg->getZOrder() + 1);
                     menuItem->setEnabled(true);
 
                     if (!isDaily) {
-                        auto makeInvisible = [areaHeight]() {
+                        auto makeInvisible = [areaHeight]() -> CCSprite* {
                             auto s = CCSprite::create();
+                            if (!s) return nullptr;
                             s->setContentSize({kAreaWidth, areaHeight});
                             s->setAnchorPoint({0.5f, 0.5f});
                             return s;
@@ -1466,9 +1467,9 @@ this->addChild(ps, bg->getZOrder() + 1);
                         if (auto img = menuItem->getSelectedImage()) img->setVisible(false);
                         if (auto img = menuItem->getDisabledImage()) img->setVisible(false);
 
-                        menuItem->setNormalImage(makeInvisible());
-                        menuItem->setSelectedImage(makeInvisible());
-                        menuItem->setDisabledImage(makeInvisible());
+                        if (auto* n = makeInvisible()) menuItem->setNormalImage(n);
+                        if (auto* s = makeInvisible()) menuItem->setSelectedImage(s);
+                        if (auto* d = makeInvisible()) menuItem->setDisabledImage(d);
 
                         CCPoint centerLocal;
                         if (fields->m_clippingNode) {

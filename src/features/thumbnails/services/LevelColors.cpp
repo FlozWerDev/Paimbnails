@@ -8,6 +8,7 @@
 #include "../../../core/QualityConfig.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
+#include "../../../utils/stb_image.h"
 #include <Geode/Geode.hpp>
 #include <sstream>
 #include <filesystem>
@@ -230,11 +231,24 @@ void processCachedImage(std::filesystem::path const& filepath, int32_t levelID) 
     }
 
     std::streamoff const size = file.tellg();
-    if (size <= 0 || size > 64ll * 1024 * 1024) return;
+#if defined(GEODE_IS_MOBILE)
+    constexpr std::streamoff kMaxColorCacheBytes = 16ll * 1024 * 1024;
+#else
+    constexpr std::streamoff kMaxColorCacheBytes = 64ll * 1024 * 1024;
+#endif
+    if (size <= 0 || size > kMaxColorCacheBytes) return;
     file.seekg(0, std::ios::beg);
 
     std::vector<uint8_t> data(static_cast<size_t>(size));
     if (!file.read(reinterpret_cast<char*>(data.data()), size)) return;
+
+    int infoW = 0, infoH = 0, infoComp = 0;
+    if (stbi_info_from_memory(data.data(), static_cast<int>(data.size()), &infoW, &infoH, &infoComp)) {
+        if (infoW <= 0 || infoH <= 0 || infoW > 8192 || infoH > 8192 ||
+            static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) > 16ull * 1024 * 1024) {
+            return;
+        }
+    }
     
     auto image = new cocos2d::CCImage();
     if (!image->initWithImageData(const_cast<uint8_t*>(data.data()), data.size())) {
@@ -262,10 +276,11 @@ void LevelColors::extractColorsFromCache() {
         std::error_code existsEc;
         if (!std::filesystem::exists(cacheDir, existsEc) || existsEc) return;
 
-        for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ecCache), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ecCache)) {
+        for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ecCache), paimonDirEnd; !ecCache && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ecCache)) {
             auto const& entry = *paimonDirIt;
             if (processed >= kMaxProcessPerRun) return;
-            if (ecCache || !entry.is_regular_file()) continue;
+            std::error_code fileEc;
+            if (!entry.is_regular_file(fileEc) || fileEc) continue;
 
             auto filepath = entry.path();
             auto ext = geode::utils::string::toLower(paimon::paths::toUtf8(filepath.extension()));

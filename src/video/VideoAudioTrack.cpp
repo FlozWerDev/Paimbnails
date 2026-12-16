@@ -24,6 +24,8 @@ float musicVolume() {
 }
 
 FMOD::ChannelGroup* videoAudioGroup(FMOD::System* system) {
+    static std::mutex s_groupMutex;
+    std::lock_guard lock(s_groupMutex);
     static FMOD::System* groupSystem = nullptr;
     static FMOD::ChannelGroup* group = nullptr;
     if (!system) return nullptr;

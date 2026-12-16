@@ -337,6 +337,10 @@ void GradientAnimationManager::refreshPrograms() {
     }
 }
 
+void GradientAnimationManager::onGLContextReload() {
+    m_programs.clear();
+}
+
 void GradientAnimationManager::shutdown() {
     m_stopped = true;
     m_programs.clear();

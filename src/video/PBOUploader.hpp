@@ -72,6 +72,7 @@ private:
     bool isSlotReady(int idx);
     bool checkAndClearFence(int idx);
     void deleteAllFences();
+    bool canCallGL() const;
     // shared init preamble: drop previous state, pin the owner thread,
     // validate the upload entry points and drain a bounded number of stale errors.
     bool beginInit();
@@ -101,6 +102,7 @@ private:
 
     // owner thread; shutdown refuses gl calls from another thread.
     std::thread::id m_ownerThread{};
+    uint64_t m_glEpoch = 0;
 };
 
 }

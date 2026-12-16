@@ -59,6 +59,7 @@ void showBlocked(std::string const& name) {
 // duo-player button; wrapper gives simpleplayer size.
 CCMenuItemSpriteExtra* makeCollabButton(std::function<void()> onClick) {
     auto* wrap = CCNode::create();
+    if (!wrap) return nullptr;
     CCSize const sz{38.f, 34.f};
     wrap->setContentSize(sz);
     wrap->setAnchorPoint({0.5f, 0.5f});

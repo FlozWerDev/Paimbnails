@@ -3,6 +3,7 @@
 #include "../../utils/WebHelper.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
 #include "../onboarding/WelcomeFlow.hpp"
+#include "../creator-alerts/services/CreatorAlertService.hpp"
 #include "../user-status/services/UserStatusService.hpp"
 #include "CollabInviteBanner.hpp"
 #include "CollabManager.hpp"
@@ -28,7 +29,8 @@ bool presenceEnabled() {
     auto* mod = Mod::get();
     if (!mod) return true;
     return mod->getSettingValue<bool>("user-status-enabled") ||
-           mod->getSettingValue<bool>("collab-invites");
+           mod->getSettingValue<bool>("collab-invites") ||
+           mod->getSettingValue<bool>("creator-alerts-enabled");
 }
 
 std::string baseUrl() {
@@ -130,6 +132,7 @@ void CollabPresence::registerSelf() {
                     if (!token.empty()) m_token = std::move(token);
                 }
                 paimon::status::UserStatusService::get().onPresenceRegistered();
+                paimon::creatoralerts::CreatorAlertService::get().onPresenceRegistered();
                 poll();
             } else if (res.code() == 409) {
                 // previous presence slot expires after 45s on server after a fast restart.
@@ -190,6 +193,8 @@ void CollabPresence::poll() {
                             msg["room"].asString().unwrapOr(""),
                             msg["fromName"].asString().unwrapOr("")
                         );
+                    } else if (t == "creator_alert") {
+                        paimon::creatoralerts::CreatorAlertService::get().onIncomingAlert(msg);
                     } else if (t == "error" && msg["code"].asString().unwrapOr("") == "not_registered") {
                         needsReregister = true;
                     }

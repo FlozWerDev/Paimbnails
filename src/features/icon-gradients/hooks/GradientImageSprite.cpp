@@ -83,3 +83,18 @@ void paimon::icon_gradients::setGradientImage(CCSprite* sprite, std::shared_ptr<
         glUniform1i(glGetUniformLocation(id, "u_image"), 1);
     }
 }
+
+void paimon::icon_gradients::clearGradientImageStates() {
+    auto& states = imageStates();
+    if (states.empty()) return;
+    std::vector<CCSprite*> sprites;
+    sprites.reserve(states.size());
+    for (auto const& [spr, _] : states) {
+        if (spr) sprites.push_back(spr);
+    }
+    for (auto* spr : sprites) {
+        if (states.find(spr) != states.end()) {
+            spr->setUserObject(imageStateKey, nullptr);
+        }
+    }
+}

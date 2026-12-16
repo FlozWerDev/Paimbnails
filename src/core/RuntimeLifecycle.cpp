@@ -53,6 +53,7 @@
 #include "../features/icon-maker/services/IconShare.hpp"
 #include "../features/collab-editor/CollabManager.hpp"
 #include "../features/user-status/services/UserStatusService.hpp"
+#include "../features/creator-alerts/services/CreatorAlertService.hpp"
 #include "RuntimeLifecycle.hpp"
 #include "../platform/PaimSettings.hpp"
 #include "QualityConfig.hpp"
@@ -185,6 +186,11 @@ $on_game(Exiting) {
     auto const exitStart = std::chrono::steady_clock::now();
 
     // Send best-effort /api/presence/leave before shutdown gates reject outgoing requests.
+    if (paimon::creatoralerts::CreatorAlertService::isInitialized()) {
+        safeShutdownStep("creator-alerts-shutdown", []() {
+            paimon::creatoralerts::CreatorAlertService::get().shutdown();
+        });
+    }
     if (paimon::status::UserStatusService::isInitialized()) {
         safeShutdownStep("user-status-shutdown", []() {
             paimon::status::UserStatusService::get().shutdown();

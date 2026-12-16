@@ -562,13 +562,15 @@ void AnimatedGIFSprite::pruneDiskCache() {
     std::vector<CacheEntry> entries;
     size_t totalBytes = 0;
 
-    for (auto const& entry : std::filesystem::directory_iterator(cacheDir, ec)) {
-        if (ec || !entry.is_regular_file()) continue;
+    for (std::filesystem::directory_iterator it(cacheDir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto const& entry = *it;
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc) continue;
         if (geode::utils::string::toLower(paimon::paths::toUtf8(entry.path().extension())) != ".bin") continue;
-        size_t bytes = static_cast<size_t>(entry.file_size(ec));
-        if (ec) continue;
-        auto mtime = std::filesystem::last_write_time(entry.path(), ec);
-        if (ec) continue;
+        size_t bytes = static_cast<size_t>(entry.file_size(fileEc));
+        if (fileEc) continue;
+        auto mtime = std::filesystem::last_write_time(entry.path(), fileEc);
+        if (fileEc) continue;
         entries.push_back({entry.path(), mtime, bytes});
         totalBytes += bytes;
     }
@@ -736,7 +738,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
             if (task.isData) {
                 if (!GIFDecoder::isGIF(task.data.data(), task.data.size())) {
                     if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
-                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                        Loader::get()->queueInMainThread([cb = std::move(task.callback)]() {
                             if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
                             if (cb) cb(nullptr);
                         });
@@ -747,7 +749,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                 auto gifResult = decode(task.data.data(), task.data.size());
                 if (gifResult.frames.empty()) {
                     if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
-                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                        Loader::get()->queueInMainThread([cb = std::move(task.callback)]() {
                             if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
                             if (cb) cb(nullptr);
                         });
@@ -769,7 +771,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                                                   pendingFrames = std::move(pendingFrames),
                                                   canvasW = static_cast<int>(gifResult.width),
                                                   canvasH = static_cast<int>(gifResult.height),
-                                                  cb = task.callback]() mutable {
+                                                  cb = std::move(task.callback)]() mutable {
                     if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                         return;
                     }
@@ -812,7 +814,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
             } else {
                 DiskCacheEntry cachedEntry;
                 if (loadFromDiskCache(task.path, cachedEntry)) {
-                    Loader::get()->queueInMainThread([path = task.path, cachedEntry = std::move(cachedEntry), cb = task.callback]() mutable {
+                    Loader::get()->queueInMainThread([path = task.path, cachedEntry = std::move(cachedEntry), cb = std::move(task.callback)]() mutable {
                         if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                             return;
                         }
@@ -861,7 +863,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                 auto data = readGifFile(task.path);
                 if (data.empty()) {
                     if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
-                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                        Loader::get()->queueInMainThread([cb = std::move(task.callback)]() {
                             if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
                             if (cb) cb(nullptr);
                         });
@@ -871,7 +873,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
 
                 if (!GIFDecoder::isGIF(data.data(), data.size())) {
                     if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
-                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                        Loader::get()->queueInMainThread([cb = std::move(task.callback)]() {
                             if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
                             if (cb) cb(nullptr);
                         });
@@ -882,7 +884,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                 auto gifResult = decode(data.data(), data.size());
                 if (gifResult.frames.empty()) {
                     if (!s_shutdownMode.load(std::memory_order_acquire) && !paimon::isRuntimeShuttingDown()) {
-                        Loader::get()->queueInMainThread([cb = task.callback]() {
+                        Loader::get()->queueInMainThread([cb = std::move(task.callback)]() {
                             if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) return;
                             if (cb) cb(nullptr);
                         });
@@ -916,7 +918,7 @@ void AnimatedGIFSprite::workerLoop(std::shared_ptr<WorkerState> state,
                 Loader::get()->queueInMainThread([path = task.path, pendingFrames = std::move(pendingFrames),
                                                   canvasW = static_cast<int>(gifResult.width),
                                                   canvasH = static_cast<int>(gifResult.height),
-                                                  cb = task.callback]() mutable {
+                                                  cb = std::move(task.callback)]() mutable {
                     if (s_shutdownMode.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
                         return;
                     }

@@ -9,6 +9,7 @@
 #include "../services/GradientImage.hpp"
 #include "../../../utils/FileDialog.hpp"
 #include "../../../utils/LocalAssetStore.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../smooth-scroll/services/SmoothScrollController.hpp"
@@ -21,66 +22,114 @@
 using namespace geode::prelude;
 using namespace paimon::icon_gradients;
 
-static GradientLayer* layer = nullptr;
+static paimon::SafeNodeHandle<GradientLayer>& activeGradientLayer() {
+    static auto* s_active = new paimon::SafeNodeHandle<GradientLayer>();
+    return *s_active;
+}
+
+static bool isLiveGradientLayer(GradientLayer* g) {
+    return g && g->isRunning() && g->getParent();
+}
 
 $on_mod(Loaded) {
 
     listenForSettingChanges<bool>(kSettingEnabled, [](bool) {
-        if (layer) layer->updateGarage();
+        if (auto layerRef = activeGradientLayer().lock(); isLiveGradientLayer(layerRef.data())) {
+            layerRef->updateGarage();
+        }
     });
 
     listenForSettingChanges<float>(kSettingPointScale, [](float value) {
-        if (layer) layer->updatePointScale(value);
+        if (auto layerRef = activeGradientLayer().lock(); isLiveGradientLayer(layerRef.data())) {
+            layerRef->updatePointScale(value);
+        }
     });
 
     listenForSettingChanges<bool>(kSettingDisable2P, [](bool value) {
-        if (!layer) return;
+        auto layerRef = activeGradientLayer().lock();
+        if (!isLiveGradientLayer(layerRef.data())) return;
 
-        if (value) layer->updatePlayer(false);
+        if (value) layerRef->updatePlayer(false);
 
-        layer->updatePlayerToggle();
-        layer->updateGarage();
+        layerRef->updatePlayerToggle();
+        layerRef->updateGarage();
     });
 
     listenForSettingChanges<bool>(kSettingSeparate2P, [](bool value) {
-        if (!layer) return;
+        auto layerRef = activeGradientLayer().lock();
+        if (!isLiveGradientLayer(layerRef.data())) return;
 
-        if (!value) layer->updatePlayer(false);
+        if (!value) layerRef->updatePlayer(false);
 
-        layer->updatePlayerToggle();
-        layer->updateGarage();
+        layerRef->updatePlayerToggle();
+        layerRef->updateGarage();
     });
 
     listenForSettingChanges<bool>(kSettingIncreaseTolerance, [](bool) {
-        if (!layer) return;
+        auto layerRef = activeGradientLayer().lock();
+        if (!isLiveGradientLayer(layerRef.data())) return;
 
-        layer->updatePlayer(false); layer->updatePlayerToggle();
-        layer->updateGarage();
+        layerRef->updatePlayer(false); layerRef->updatePlayerToggle();
+        layerRef->updateGarage();
     });
 
     MouseMoveEvent().listen([](int32_t, int32_t) {
-        if (layer) layer->updateHover();
+        if (auto layerRef = activeGradientLayer().lock(); isLiveGradientLayer(layerRef.data())) {
+            layerRef->updateHover();
+        }
     }).leak();
 }
 
 GradientLayer::~GradientLayer() {
-    updateGarage(); layer = nullptr;
+    updateGarage();
+    if (activeGradientLayer().get() == this) {
+        activeGradientLayer().reset();
+    }
+    m_pointsLayer.reset();
 }
 
-void GradientLayer::updateHover() { m_pointsLayer->updateHover(getMousePos()); }
+void GradientLayer::onExit() {
+    if (activeGradientLayer().get() == this) {
+        activeGradientLayer().reset();
+    }
+    PaimonPopup::onExit();
+}
 
-void GradientLayer::updatePointOpacity(int value) { m_pointsLayer->updatePointOpacity(value); }
+void GradientLayer::cleanup() {
+    if (activeGradientLayer().get() == this) {
+        activeGradientLayer().reset();
+    }
+    m_pointsLayer.reset();
+    PaimonPopup::cleanup();
+}
 
-void GradientLayer::updatePointScale(float value) { m_pointsLayer->updatePointScale(value); }
+void GradientLayer::updateHover() {
+    if (!isLiveGradientLayer(this)) return;
+    if (auto points = m_pointsLayer.lock(); points && points->isRunning() && points->getParent()) {
+        points->updateHover(getMousePos());
+    }
+}
+
+void GradientLayer::updatePointOpacity(int value) {
+    if (auto points = m_pointsLayer.lock()) points->updatePointOpacity(value);
+}
+
+void GradientLayer::updatePointScale(float value) {
+    if (auto points = m_pointsLayer.lock()) points->updatePointScale(value);
+}
 
 void GradientLayer::updateGarage() {
-    if (m_garage) m_garage->updateGradient();
+    if (auto garage = m_garage.lock(); garage && garage->getParent()) {
+        garage->updateGradient();
+    }
 }
 
 void GradientLayer::updatePlayer(bool secondPlayer) {
     m_isSecondPlayer = secondPlayer;
 
-    m_pointsLayer->setPlayerFrame(m_selectedButton->getType());
+    if (auto* pl = m_pointsLayer.get()) {
+        pl->setPlayerFrame(m_selectedButton->getType());
+    }
 
     // refresh every icon for the active player.
     for (IconButton* button : m_buttons) {
@@ -95,7 +144,10 @@ void GradientLayer::updatePlayer(bool secondPlayer) {
 }
 
 void GradientLayer::updateWhiteToggle() {
-    SimplePlayer* icon = m_pointsLayer->getIcon(); GJRobotSprite* otherSprite = nullptr;
+    auto* pl = m_pointsLayer.get();
+    SimplePlayer* icon = pl ? pl->getIcon() : nullptr;
+    if (!icon) return;
+    GJRobotSprite* otherSprite = nullptr;
 
     IconType iconType = m_selectedButton->getType();
 
@@ -137,7 +189,10 @@ void GradientLayer::updateColorToggles() {
     if (glowStuck || whiteStuck) {
         onColorToggle(m_mainColorToggle);
 
-        Loader::get()->queueInMainThread([self = Ref(this)] { self->m_pointsLayer->selectFirst(); });
+        Loader::get()->queueInMainThread([self = Ref(this)] {
+            if (!self || !self->getParent()) return;
+            if (auto points = self->m_pointsLayer.lock()) points->selectFirst();
+        });
     }
 }
 
@@ -154,6 +209,7 @@ void GradientLayer::updateGlowToggle() {
 
 void GradientLayer::updatePlayerToggle() {
     Loader::get()->queueInMainThread([self = Ref(this)] {
+        if (!self || !self->getParent() || !self->m_playerToggle) return;
         bool const separate = GradientCache::is2PSeparate();
         self->m_playerToggle->setVisible(separate); self->m_playerToggle->toggle(false);
         if (self->m_playerCaption) self->m_playerCaption->setVisible(separate);
@@ -195,7 +251,7 @@ GradientLayer* GradientLayer::create() {
     }
 
     ret->autorelease();
-    layer = ret;
+    activeGradientLayer().reset(ret);
     return ret;
 }
 
@@ -207,10 +263,11 @@ void GradientLayer::paintButton(IconButton* button, bool force, bool transition,
 
 void GradientLayer::updateGradient(bool force, bool all, bool transition, bool light) {
     m_currentConfig = GradientUtils::getSavedConfig(m_selectedButton->getType(), m_currentColor, m_isSecondPlayer);
+    auto* pl = m_pointsLayer.get();
 
     // drag ticks only refresh the preview and active toggle to keep the editor responsive.
     if (light) {
-        m_pointsLayer->updateGradient(m_currentConfig, m_currentColor, force);
+        if (pl) pl->updateGradient(m_currentConfig, m_currentColor, force);
 
         switch (m_currentColor) {
             case ColorType::Main: m_mainColorToggle->applyGradient(m_currentConfig, force, transition); break;
@@ -238,18 +295,19 @@ void GradientLayer::updateGradient(bool force, bool all, bool transition, bool l
         };
 
         for (auto const& [toggle, cfg] : previews) {
-            m_pointsLayer->updateGradient(*cfg, toggle->getColorType(), force);
+            if (pl) pl->updateGradient(*cfg, toggle->getColorType(), force);
             toggle->applyGradient(*cfg, force, transition);
         }
     } else {
-        m_pointsLayer->updateGradient(m_currentConfig, m_currentColor, force);
+        if (pl) pl->updateGradient(m_currentConfig, m_currentColor, force);
     }
 
     for (IconButton* button : m_buttons) paintButton(button, force, transition, all);
 }
 
 void GradientLayer::updateCountLabel() {
-    m_countLabel->setString(fmt::format("{} / 24", m_pointsLayer->getPointCount()).c_str());
+    int const count = m_pointsLayer ? m_pointsLayer.get()->getPointCount() : 0;
+    m_countLabel->setString(fmt::format("{} / 24", count).c_str());
     m_countLabel->setOpacity(170);
 }
 
@@ -275,7 +333,9 @@ void GradientLayer::updateUI() {
     if (m_gInput) m_gInput->setEnabled(hasPoints);
     if (m_bInput) m_bInput->setEnabled(hasPoints);
 
-    m_pointsLayer->setPointsHidden(m_pointsHidden, 0.f);
+    if (auto* pl = m_pointsLayer.get()) {
+        pl->setPointsHidden(m_pointsHidden, 0.f);
+    }
 
     updateCountLabel();
     updateWhiteToggle();
@@ -296,17 +356,22 @@ void GradientLayer::refresh() {
 }
 
 void GradientLayer::onAddPoint(CCObject*) {
-    if (m_pointsLayer->getPointCount() >= 24) return;
+    auto* pl = m_pointsLayer.get();
+    if (!pl || pl->getPointCount() >= 24) return;
 
-    m_pointsLayer->addPoint();
-    m_pointsLayer->selectLast();
-    m_pointsLayer->getSelectedPoint()->flash();
+    pl->addPoint();
+    pl->selectLast();
+    if (auto* sel = pl->getSelectedPoint()) {
+        sel->flash();
+    }
 
     unhidePoints();
 
     ccColor3B color = GradientUtils::getPlayerColor(m_currentColor, m_isSecondPlayer);
 
-    m_pointsLayer->getSelectedPoint()->setColor(color);
+    if (auto* sel = pl->getSelectedPoint()) {
+        sel->setColor(color);
+    }
     m_picker->setColor(color);
     m_colorSelector->setColor(color, 0.15f);
 
@@ -314,10 +379,12 @@ void GradientLayer::onAddPoint(CCObject*) {
 }
 
 void GradientLayer::onRemovePoint(CCObject*) {
-    m_pointsLayer->removeSelected();
-    m_pointsLayer->selectLast();
+    auto* pl = m_pointsLayer.get();
+    if (!pl) return;
+    pl->removeSelected();
+    pl->selectLast();
 
-    if (m_pointsLayer->getPointCount() <= 0) unhidePoints();
+    if (pl->getPointCount() <= 0) unhidePoints();
 
     refresh();
 }
@@ -329,8 +396,10 @@ void GradientLayer::onAnimations(CCObject*) {
 }
 
 void GradientLayer::onCopy(CCObject*) {
+    auto* pl = m_pointsLayer.get();
+    if (!pl) return;
     // snapshot the live points plus the current shape.
-    auto points = m_pointsLayer->getPoints();
+    auto points = pl->getPoints();
     GradientCache::setCopiedConfig({std::move(points), m_currentConfig.isLinear});
 
     updateUI();
@@ -348,7 +417,9 @@ void GradientLayer::load(GradientConfig config) {
 }
 
 void GradientLayer::onSave(CCObject*) {
-    m_currentConfig.points = m_pointsLayer->getPoints();
+    auto* pl = m_pointsLayer.get();
+    if (!pl) return;
+    m_currentConfig.points = pl->getPoints();
 
     if (GradientUtils::isGradientSaved(m_currentConfig)) {
         return Notification::create("Gradient is already saved", NotificationIcon::Error, 0.1f)->show();
@@ -368,7 +439,9 @@ void GradientLayer::load(IconType type, ColorType colorType, bool force, bool al
 
     m_currentConfig = GradientUtils::getSavedConfig(type, colorType, m_isSecondPlayer);
 
-    m_pointsLayer->loadPoints(m_currentConfig, previousConfig != m_currentConfig && transition);
+    if (auto* pl = m_pointsLayer.get()) {
+        pl->loadPoints(m_currentConfig, previousConfig != m_currentConfig && transition);
+    }
 
     for (IconButton* button : m_buttons)
         if (type == button->getType()) { button->setSelected(true); break; }
@@ -383,7 +456,9 @@ void GradientLayer::load(IconType type, ColorType colorType, bool force, bool al
 }
 
 void GradientLayer::save() {
-    auto points = m_pointsLayer->getPoints();
+    auto* pl = m_pointsLayer.get();
+    if (!pl) return;
+    auto points = pl->getPoints();
     m_currentConfig.points = std::move(points);
     save(m_currentConfig, m_currentColor);
 }
@@ -404,7 +479,9 @@ void GradientLayer::onIconButton(CCObject* sender) {
     if (button == m_selectedButton) return;
 
     IconType type = button->getType();
-    m_pointsLayer->setPlayerFrame(type);
+    if (auto* pl = m_pointsLayer.get()) {
+        pl->setPlayerFrame(type);
+    }
     m_dotToggle->toggle(button->isLocked());
     button->setSelected(true);
 
@@ -432,6 +509,7 @@ void GradientLayer::onTypeToggle(CCObject* sender) {
     m_currentConfig.isLinear = isLinear;
 
     Loader::get()->queueInMainThread([self = Ref(this)] {
+        if (!self || !self->getParent() || !self->m_linearToggle || !self->m_radialToggle) return;
         bool linear = self->m_currentConfig.isLinear;
         self->m_linearToggle->toggle(linear);
         self->m_radialToggle->toggle(!linear);
@@ -442,19 +520,21 @@ void GradientLayer::onTypeToggle(CCObject* sender) {
 }
 
 void GradientLayer::onImage(CCObject*) {
-    if (!m_pointsLayer->getSelectedPoint()) m_pointsLayer->selectLast();
-    if (!m_pointsLayer->getSelectedPoint()) onAddPoint(nullptr);
-    auto selected = m_pointsLayer->getSelectedPoint();
+    auto* pl = m_pointsLayer.get();
+    if (!pl) return;
+    if (!pl->getSelectedPoint()) pl->selectLast();
+    if (!pl->getSelectedPoint()) onAddPoint(nullptr);
+    auto selected = pl->getSelectedPoint();
     if (!selected) return;
-    WeakRef<GradientLayer> self = this;
-    WeakRef<ColorNode> point = selected;
+    paimon::SafeNodeHandle<GradientLayer> self(this);
+    paimon::SafeNodeHandle<ColorNode> point(selected);
     auto type = m_selectedButton->getType();
     auto color = m_currentColor;
     auto secondPlayer = m_isSecondPlayer;
     pt::pickImage([self, point, type, color, secondPlayer](Result<std::optional<std::filesystem::path>> result) {
         auto popup = self.lock();
         auto node = point.lock();
-        if (!popup || !node || node->getParent() != popup->m_pointsLayer) return;
+        if (!popup || !popup->getParent() || !node || node->getParent() != popup->m_pointsLayer.get()) return;
         if (popup->m_selectedButton->getType() != type || popup->m_currentColor != color ||
             popup->m_isSecondPlayer != secondPlayer) return;
         if (result.isErr()) {
@@ -484,7 +564,8 @@ void GradientLayer::onImage(CCObject*) {
 }
 
 void GradientLayer::onPointColor(CCObject*) {
-    auto point = m_pointsLayer->getSelectedPoint();
+    auto* pl = m_pointsLayer.get();
+    auto point = pl ? pl->getSelectedPoint() : nullptr;
     if (!point) return;
     point->setImagePath("");
     save();
@@ -507,7 +588,10 @@ void GradientLayer::onLockToggle(CCObject*) {
 
         load(m_selectedButton->getType(), m_currentColor, true, true, true);
 
-        Loader::get()->queueInMainThread([self = Ref(this), locked] { self->m_dotToggle->toggle(locked); });
+        Loader::get()->queueInMainThread([self = Ref(this), locked] {
+            if (!self || !self->getParent() || !self->m_dotToggle) return;
+            self->m_dotToggle->toggle(locked);
+        });
     }
 }
 
@@ -539,7 +623,9 @@ void GradientLayer::onPlayerToggle(PlayerToggle* toggle) { updatePlayer(toggle->
 void GradientLayer::onHideToggle(CCObject*) {
     bool hidden = !m_hideToggle->isToggled();
     m_pointsHidden = hidden;
-    m_pointsLayer->setPointsHidden(hidden, 0.15f);
+    if (auto* pl = m_pointsLayer.get()) {
+        pl->setPointsHidden(hidden, 0.15f);
+    }
 }
 
 void GradientLayer::onRGBInputChanged() {
@@ -568,8 +654,10 @@ void GradientLayer::colorValueChanged(ccColor3B color) {
         m_colorSelector->getMainSprite()->setColor(color);
     }
 
-    if (ColorNode* point = m_pointsLayer->getSelectedPoint()) {
-        point->setColor(color);
+    if (auto* pl = m_pointsLayer.get()) {
+        if (ColorNode* point = pl->getSelectedPoint()) {
+            point->setColor(color);
+        }
     }
 
     save();
@@ -628,7 +716,10 @@ void GradientLayer::keyDown(enumKeyCodes key, double timestamp) {
     }
 
     if (key == enumKeyCodes::KEY_L) {
-        Loader::get()->queueInMainThread([self = Ref(this)] { self->m_dotToggle->toggle(!self->m_dotToggle->isToggled()); });
+        Loader::get()->queueInMainThread([self = Ref(this)] {
+            if (!self || !self->getParent() || !self->m_dotToggle) return;
+            self->m_dotToggle->toggle(!self->m_dotToggle->isToggled());
+        });
 
         return onLockToggle(nullptr);
     }
@@ -644,7 +735,9 @@ void GradientLayer::keyDown(enumKeyCodes key, double timestamp) {
         default: return;
     }
 
-    m_pointsLayer->moveSelected(move);
+    if (auto* pl = m_pointsLayer.get()) {
+        pl->moveSelected(move);
+    }
 
     return FLAlertLayer::keyDown(key, timestamp);
 }
@@ -706,10 +799,11 @@ bool GradientLayer::init() {
         m_isSecondPlayer = sdiSaved<bool>("2pselected", false) && GradientCache::is2PSeparate();
     }
 
-    CCScene* scene = CCDirector::get()->getRunningScene();
+    auto* director = CCDirector::get();
+    CCScene* scene = director ? director->getRunningScene() : nullptr;
 
-    if (GJGarageLayer* garage = scene->getChildByType<GJGarageLayer>(0)) {
-        m_garage = static_cast<GradientGarageLayer*>(garage);
+    if (GJGarageLayer* garage = paimon::safeGetChildByType<GJGarageLayer>(scene, 0)) {
+        m_garage.reset(static_cast<GradientGarageLayer*>(garage));
     }
 
     setTitle("Icon Gradients", "goldFont.fnt", 0.66f, 18.f);
@@ -800,13 +894,17 @@ bool GradientLayer::init() {
 
     m_selectedButton = m_buttons.front();
 
-    m_pointsLayer = PointsLayer::create(previewSize, this, previewSize / 2.f);
-    m_pointsLayer->setPosition(previewOrigin);
-    m_pointsLayer->setID("gradient-points-layer"_spr);
-    m_mainLayer->addChild(m_pointsLayer, 100);
+    auto* pointsLayer = PointsLayer::create(previewSize, this, previewSize / 2.f);
+    pointsLayer->setPosition(previewOrigin);
+    pointsLayer->setID("gradient-points-layer"_spr);
+    m_mainLayer->addChild(pointsLayer, 100);
+    m_pointsLayer.reset(pointsLayer);
 
     Loader::get()->queueInMainThread([self = Ref(this)] {
-        if (CCTouchHandler* handler = CCTouchDispatcher::get()->findHandler(self->m_pointsLayer)) {
+        if (!self || !self->getParent()) return;
+        auto points = self->m_pointsLayer.lock();
+        if (!points) return;
+        if (CCTouchHandler* handler = CCTouchDispatcher::get()->findHandler(points.data())) {
             CCTouchDispatcher::get()->setPriority(-1000, handler->getDelegate());
         }
     });
@@ -1008,12 +1106,16 @@ bool GradientLayer::init() {
 
     if (last != IconType::Cube) {
         Loader::get()->queueInMainThread([self = Ref(this), last] {
+            if (!self || !self->getParent()) return;
             for (IconButton* button : self->m_buttons)
                 if (button->getType() == last) { self->onIconButton(button); }
         });
     }
 
-    Loader::get()->queueInMainThread([self = Ref(this)] { self->m_pointsLayer->selectLast(); });
+    Loader::get()->queueInMainThread([self = Ref(this)] {
+        if (!self || !self->getParent()) return;
+        if (auto points = self->m_pointsLayer.lock()) points->selectLast();
+    });
 
     updateGlowToggle();
 
@@ -1022,7 +1124,10 @@ bool GradientLayer::init() {
     runAction(CCSequence::create(
         CCDelayTime::create(0.1f),
         CallFuncExt::create([this, dispatcher] {
-            if (CCTouchHandler* handler = dispatcher->findHandler(m_pointsLayer))
+            if (!getParent()) return;
+            auto points = m_pointsLayer.lock();
+            if (!points) return;
+            if (CCTouchHandler* handler = dispatcher->findHandler(points.data()))
                 dispatcher->setPriority(-1001, handler->getDelegate());
         }),
         nullptr

@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../ui/PaimonPopup.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/ui/Popup.hpp>
 
@@ -13,7 +14,7 @@ class ColorSelectLayer : public PaimonPopup {
 
 private:
 
-    GradientLayer* m_layer = nullptr;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_layer;
 
     bool init() override;
 

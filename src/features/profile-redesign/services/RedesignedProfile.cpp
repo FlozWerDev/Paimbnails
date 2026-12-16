@@ -575,6 +575,7 @@ static std::unordered_set<std::string> const& relocatableIDs(bool /*ownProfile*/
         "paimon-user-status-dot"_spr,
         "profile-reviews-btn"_spr, "rate-profile-btn"_spr,
         "paimon-thumb-count-btn"_spr, "profile-music-pause-button"_spr,
+        "creator-notify-button"_spr,
         "copy-icons-button"_spr, "2p-toggler"_spr,
     };
     return ids;
@@ -1008,7 +1009,7 @@ void buildInPlace(CCLayer* layer, CCNode* buttonMenu, GJUserScore* score,
     auto* socialsRail = makeRail(socialCenter, {socialArea.width, socialArea.height}, "rd-socials-rail"_spr);
     removeGeneratedChildren(socialsRail);
     // Place socials-button at the top of the right rail (ColumnLayout is axis-reversed).
-    for (auto const* id : {"socials-button", "friend-button", "notifications-button", "settings-button", "follow-button"}) {
+    for (auto const* id : {"socials-button", "flozwer.paimbnails2/creator-notify-button", "friend-button", "notifications-button", "settings-button", "follow-button"}) {
         relocate(socialsRail, id);
     }
     hideInlineSocialButtons(layer);

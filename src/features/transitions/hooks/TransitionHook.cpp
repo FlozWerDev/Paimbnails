@@ -8,6 +8,7 @@
 #include "../services/NativeSceneNavigation.hpp"
 #include "../ui/CustomTransitionScene.hpp"
 #include "../ui/DynamicTransitionScene.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 using namespace geode::prelude;
 
@@ -61,7 +62,7 @@ static bool canIntercept() {
 
 // detect playlayer destinations so levelentryconfig can override the global preset.
 static bool destContainsPlayLayer(CCScene* scene) {
-    return scene && scene->getChildByType<PlayLayer>(0);
+    return paimon::safeGetChildByType<PlayLayer>(scene, 0) != nullptr;
 }
 
 static TransitionConfig selectConfig(CCScene* destScene) {
@@ -114,16 +115,23 @@ class $modify(PaimonDirector, CCDirector) {
         (void)self.setHookPriorityPre("cocos2d::CCDirector::popScene", geode::Priority::VeryEarly);
     }
 
+    bool replaceSceneOrFallback(CCScene* target, CCScene* original, char const* label) {
+        if (CCDirector::replaceScene(target)) return true;
+        if (target == original || m_pNextScene) return false;
+        log::warn("[TransitionHook] {} transition was rejected; falling back to native scene", label);
+        return CCDirector::replaceScene(original);
+    }
+
     bool replaceScene(CCScene* scene) {
         if (!scene) return CCDirector::replaceScene(scene);
 
         // first menulayer pass marks the game ready.
         if (!s_gameReady) {
-            bool foundMenu = scene->getChildByType<MenuLayer>(0) != nullptr;
+            bool foundMenu = paimon::safeGetChildByType<MenuLayer>(scene, 0) != nullptr;
             if (!foundMenu) {
                 if (auto* trans = typeinfo_cast<CCTransitionScene*>(scene)) {
                     foundMenu = trans->m_pInScene &&
-                        trans->m_pInScene->getChildByType<MenuLayer>(0) != nullptr;
+                        paimon::safeGetChildByType<MenuLayer>(trans->m_pInScene, 0) != nullptr;
                 }
             }
             if (foundMenu) s_gameReady = true;
@@ -156,7 +164,7 @@ class $modify(PaimonDirector, CCDirector) {
         {
             ApplyingGuard guard;
             if (auto* dynamic = paimon::transitions::dynamic::createTransition(realDest, false, !nativeTrans))
-                return CCDirector::replaceScene(dynamic);
+                return replaceSceneOrFallback(dynamic, scene, "dynamic");
         }
         if (!nativeTrans) return CCDirector::replaceScene(scene);
         if (destContainsPlayLayer(realDest) &&
@@ -165,7 +173,7 @@ class $modify(PaimonDirector, CCDirector) {
             ApplyingGuard guard;
             if (auto* levelTransition =
                     paimon::transitions::createLevelEntryTransition(realDest)) {
-                return CCDirector::replaceScene(levelTransition);
+                return replaceSceneOrFallback(levelTransition, scene, "level entry");
             }
             log::warn("[TransitionHook] Level entry transition could not be created; using configured fallback");
         }
@@ -177,7 +185,7 @@ class $modify(PaimonDirector, CCDirector) {
             ApplyingGuard guard;
             if (auto* levelTransition =
                     paimon::transitions::createLevelExitTransition(realDest)) {
-                return CCDirector::replaceScene(levelTransition);
+                return replaceSceneOrFallback(levelTransition, scene, "level exit");
             }
             log::warn("[TransitionHook] Level exit transition could not be created; using configured fallback");
         }
@@ -189,7 +197,14 @@ class $modify(PaimonDirector, CCDirector) {
         auto cfg = selectConfig(realDest);
         ApplyingGuard guard;
         auto* ourTrans = createTransitionSafe(realDest, cfg);
-        return CCDirector::replaceScene(ourTrans ? ourTrans : realDest);
+        return replaceSceneOrFallback(ourTrans ? ourTrans : realDest, scene, "configured");
+    }
+
+    bool pushSceneOrFallback(CCScene* target, CCScene* original, char const* label) {
+        if (CCDirector::pushScene(target)) return true;
+        if (target == original || m_pNextScene) return false;
+        log::warn("[TransitionHook] {} push transition was rejected; falling back to native scene", label);
+        return CCDirector::pushScene(original);
     }
 
     bool pushScene(CCScene* scene) {
@@ -219,7 +234,7 @@ class $modify(PaimonDirector, CCDirector) {
         {
             ApplyingGuard guard;
             if (auto* dynamic = paimon::transitions::dynamic::createTransition(realDest, false, !nativeTrans))
-                return CCDirector::pushScene(dynamic);
+                return pushSceneOrFallback(dynamic, scene, "dynamic");
         }
         if (!nativeTrans) return CCDirector::pushScene(scene);
         if (destContainsPlayLayer(realDest) &&
@@ -228,17 +243,18 @@ class $modify(PaimonDirector, CCDirector) {
             ApplyingGuard guard;
             if (auto* levelTransition =
                     paimon::transitions::createLevelEntryTransition(realDest)) {
-                return CCDirector::pushScene(levelTransition);
+                return pushSceneOrFallback(levelTransition, scene, "level entry");
             }
         }
 
-        if (!destContainsPlayLayer(realDest) &&
-            destContainsPlayLayer(m_pRunningScene) &&
+        bool leavingLevel = paimon::transitions::isLevelExitTransitionPending() ||
+            destContainsPlayLayer(m_pRunningScene);
+        if (!destContainsPlayLayer(realDest) && leavingLevel &&
             paimon::transitions::shouldUseLevelExitTransition()) {
             ApplyingGuard guard;
             if (auto* levelTransition =
                     paimon::transitions::createLevelExitTransition(realDest)) {
-                return CCDirector::pushScene(levelTransition);
+                return pushSceneOrFallback(levelTransition, scene, "level exit");
             }
         }
 
@@ -247,7 +263,7 @@ class $modify(PaimonDirector, CCDirector) {
         auto cfg = selectConfig(realDest);
         ApplyingGuard guard;
         auto* ourTrans = createTransitionSafe(realDest, cfg, true);
-        return CCDirector::pushScene(ourTrans ? ourTrans : realDest);
+        return pushSceneOrFallback(ourTrans ? ourTrans : realDest, scene, "configured");
     }
 
     bool popSceneWithTransition(float duration, PopTransition type) {
@@ -261,7 +277,7 @@ class $modify(PaimonDirector, CCDirector) {
         }
 
         auto* destScene = typeinfo_cast<CCScene*>(stack->objectAtIndex(stack->count() - 2));
-        if (!destScene) {
+        if (!destScene || !m_pRunningScene || destScene == m_pRunningScene) {
             return CCDirector::popSceneWithTransition(duration, type);
         }
         if (paimon::transitions::requiresNativeSceneNavigation(m_pRunningScene, destScene)) {
@@ -274,7 +290,8 @@ class $modify(PaimonDirector, CCDirector) {
         Ref<CCScene> safeFrom = fromScene;
         Ref<CCScene> safeDest = destScene;
 
-        bool useLevelExit = destContainsPlayLayer(fromScene) &&
+        ApplyingGuard guard;
+        bool useLevelExit = (paimon::transitions::isLevelExitTransitionPending() || destContainsPlayLayer(fromScene)) &&
             !destContainsPlayLayer(destScene) &&
             paimon::transitions::shouldUseLevelExitTransition();
         auto* dynamic = useLevelExit ? nullptr :
@@ -285,16 +302,18 @@ class $modify(PaimonDirector, CCDirector) {
 
         auto cfg = selectConfig(destScene);
 
-        ApplyingGuard guard;
         // build while the outgoing scene is still the source; native init
         // retains both scenes before pop edits the stack.
         CCScene* ourTrans = dynamic ? dynamic : useLevelExit
             ? static_cast<CCScene*>(paimon::transitions::createLevelExitTransition(destScene))
             : createTransitionSafe(destScene, cfg);
+        if (!ourTrans) {
+            return CCDirector::popSceneWithTransition(duration, type);
+        }
         Ref<CCScene> safeTransition = ourTrans;
         CCDirector::popScene();
 
-        return CCDirector::replaceScene(ourTrans ? ourTrans : destScene);
+        return replaceSceneOrFallback(ourTrans, destScene, "pop");
     }
 
     void popScene() {
@@ -303,20 +322,24 @@ class $modify(PaimonDirector, CCDirector) {
             return;
         }
         auto* destination = typeinfo_cast<CCScene*>(m_pobScenesStack->objectAtIndex(m_pobScenesStack->count() - 2));
+        if (!m_pRunningScene || !destination || destination == m_pRunningScene) {
+            CCDirector::popScene();
+            return;
+        }
         if (paimon::transitions::requiresNativeSceneNavigation(m_pRunningScene, destination)) {
             paimon::transitions::dynamic::clearHistory();
             CCDirector::popScene();
             return;
         }
+        ApplyingGuard guard;
         auto* transition = paimon::transitions::dynamic::createTransition(destination, true, true);
         if (!transition) {
             CCDirector::popScene();
             return;
         }
         Ref<CCScene> safeTransition = transition;
-        ApplyingGuard guard;
         CCDirector::popScene();
-        CCDirector::replaceScene(transition);
+        replaceSceneOrFallback(transition, destination, "instant pop");
     }
 
 };
@@ -335,9 +358,7 @@ class $modify(PaimonTransitionGameManager, GameManager) {
     }
 
     void returnToLastScene(GJGameLevel* level) {
-        auto* playLayer = PlayLayer::get();
-        paimon::transitions::beginLevelExitTransition(playLayer);
+        paimon::transitions::LevelExitTransitionScope exitScope(PlayLayer::get());
         GameManager::returnToLastScene(level);
-        paimon::transitions::endLevelExitTransition();
     }
 };

@@ -2,6 +2,7 @@
 #include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/cocos/shaders/CCGLProgram.h>
+#include <cstdint>
 #include <string>
 
 // u_time only advances while hovered or after a tap, so idle pictures cost nothing.
@@ -26,7 +27,8 @@ protected:
     bool initEffect(cocos2d::CCTexture2D* tex, std::string const& shaderId, float intensity);
     bool pointerInside() const;
 
-    cocos2d::CCGLProgram* m_program = nullptr;
+    geode::Ref<cocos2d::CCGLProgram> m_program;
+    uint64_t m_glEpoch = 0;
     paimon::SafeNodeHandle<cocos2d::CCNode> m_hitNode;
     std::string m_shaderId;
     float m_intensity = 1.f;

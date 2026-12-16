@@ -280,7 +280,7 @@ std::vector<std::uint8_t> backgroundMask(
         std::uint64_t g = 0;
         std::uint64_t b = 0;
     };
-    std::array<Bin, 4096> bins{};
+    std::vector<Bin> bins(4096);
     std::uint32_t borderSamples = 0;
 
     auto addBorder = [&](int x, int y) {
@@ -972,7 +972,7 @@ std::vector<std::int16_t> paletteLookup(std::vector<Color> const& palette) {
     // these bin centers never change between palettes, resolutions or frames:
     // cache the expensive cube roots once, across render passes.
     static auto const queries = [] {
-        std::array<OkLab, 32768> result{};
+        std::vector<OkLab> result(32768);
         for (int key = 0; key < 32768; ++key) result[static_cast<std::size_t>(key)] = rgbToOkLab({
             static_cast<std::uint8_t>(((key >> 10) & 31) << 3 | 4),
             static_cast<std::uint8_t>(((key >> 5) & 31) << 3 | 4),

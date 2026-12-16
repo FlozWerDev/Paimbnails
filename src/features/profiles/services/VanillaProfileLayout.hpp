@@ -507,6 +507,7 @@ inline void normalizeVanillaSocialsMenu(cocos2d::CCNode* mainLayer, cocos2d::CCS
         }
     };
 
+    moveToRightMenu("creator-notify-button"_spr);
     moveToRightMenu("copy-icons-button"_spr);
     moveToRightMenu("profile-music-pause-button"_spr);
 

@@ -3,6 +3,7 @@
 #include "../../core/modules/ModuleRegistry.hpp"
 #include "../../utils/ActivePauseLayer.hpp"
 #include "../../utils/MainThreadDelay.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/LevelInfoLayer.hpp>
 #include <Geode/binding/PauseLayer.hpp>
@@ -83,7 +84,7 @@ void toggleDockAnywhere() {
     if (!scene) return;
 
     // the level screen keeps its vanilla look: no dock there, not even on key.
-    if (!paimon::findOpenPauseLayerInScene() && scene->getChildByType<LevelInfoLayer>(0)) return;
+    if (!paimon::findOpenPauseLayerInScene() && paimon::safeGetChildByType<LevelInfoLayer>(scene, 0)) return;
 
     if (auto* dock = findDockIn(scene)) {
         bool const wasOpen = dockPanelOpen(dock);

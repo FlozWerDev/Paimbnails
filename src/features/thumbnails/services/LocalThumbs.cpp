@@ -45,6 +45,17 @@ bool readRgbHeader(std::ifstream& in, RGBHeader& head, size_t& rgbBytes) {
 LocalThumbs::LocalThumbs() = default;
 
 void LocalThumbs::initCache() {
+    struct InitGuard {
+        LocalThumbs* self;
+        ~InitGuard() {
+            {
+                std::lock_guard<std::mutex> lock(self->m_initMutex);
+                self->m_cacheInitialized.store(true, std::memory_order_release);
+            }
+            self->m_initCv.notify_all();
+        }
+    } guard{this};
+
     log::info("[LocalThumbs] initCache: scanning local thumbnails");
 
     std::unordered_set<int32_t> available;
@@ -66,10 +77,11 @@ void LocalThumbs::initCache() {
         std::error_code ec;
         if (!std::filesystem::exists(baseDir, ec)) return;
         for (std::filesystem::directory_iterator paimonDirIt(baseDir, ec), paimonDirEnd;
-             paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+             !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
             if (m_shuttingDown.load(std::memory_order_relaxed)) return;
             auto const& entry = *paimonDirIt;
-            if (ec || !entry.is_regular_file()) continue;
+            std::error_code fileEc;
+            if (!entry.is_regular_file(fileEc) || fileEc) continue;
 
             auto ext = geode::utils::string::toLower(
                 paimon::paths::toUtf8(entry.path().extension()));

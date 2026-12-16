@@ -8,6 +8,7 @@
 #include "../../../utils/LocalAssetStore.hpp"
 #include "../../../utils/BoundedFileRead.hpp"
 #include "../../../utils/JsonHelper.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include <Geode/utils/file.hpp>
 #include <Geode/loader/Log.hpp>
@@ -703,7 +704,7 @@ bool TransitionManager::isCustomActive() const {
 
 bool TransitionManager::isCustomActiveFor(CCScene* dest) const {
     if (!m_enabled || m_customSafeModeTripped) return false;
-    if (dest && m_hasLevelEntryConfig && dest->getChildByType<PlayLayer>(0))
+    if (dest && m_hasLevelEntryConfig && paimon::safeGetChildByType<PlayLayer>(dest, 0))
         return m_levelEntryConfig.type == TransitionType::Custom;
     return m_globalConfig.type == TransitionType::Custom;
 }

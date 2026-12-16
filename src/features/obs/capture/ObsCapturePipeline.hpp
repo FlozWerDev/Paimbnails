@@ -29,8 +29,10 @@ using FrameReadyCallback = std::function<void(CapturedFrame&&)>;
 // (with automatic direct glReadPixels fallback on GLES2 / restricted drivers).
 class ObsCapturePipeline {
 public:
-    ObsCapturePipeline() = default;
+    ObsCapturePipeline();
     ~ObsCapturePipeline();
+
+    static void onGLContextReloadAll(bool deleteHandles);
 
     ObsCapturePipeline(ObsCapturePipeline const&) = delete;
     ObsCapturePipeline& operator=(ObsCapturePipeline const&) = delete;
@@ -115,6 +117,7 @@ private:
         GLuint depthStencil = 0;
         int w = 0;
         int h = 0;
+        bool copyOnly = false;
     };
 
     struct CachedImageAsset {
@@ -136,7 +139,7 @@ private:
 
     void probeGlCaps();
     bool ensurePrograms();
-    bool ensureTarget(GlTarget& t, int w, int h, bool withDepthStencil);
+    bool ensureTarget(GlTarget& t, int w, int h, bool withDepthStencil, bool copyOnly = false);
     void dropTarget(GlTarget& t, bool deleteHandles);
     bool ensurePboRing(int w, int h);
     void dropPboRing(bool deleteHandles);

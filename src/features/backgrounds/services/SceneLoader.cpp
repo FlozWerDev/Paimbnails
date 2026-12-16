@@ -571,12 +571,20 @@ void halveRgba(std::vector<uint8_t>& pixels, int& width, int& height) {
     pixels.resize(static_cast<size_t>(width) * height * 4);
 }
 
+#if defined(GEODE_IS_MOBILE)
+constexpr int kMaxSceneImageDim = 4096;
+constexpr uint64_t kMaxSceneImagePixels = 16ull * 1024 * 1024;
+#else
+constexpr int kMaxSceneImageDim = 16384;
+constexpr uint64_t kMaxSceneImagePixels = 64ull * 1024 * 1024;
+#endif
+
 // read the header first so a forged size is rejected before stb allocates for it
 bool encodedSizeAllowed(uint8_t const* data, size_t size) {
     if (size == 0 || size > static_cast<size_t>(std::numeric_limits<int>::max())) return false;
     int w = 0, h = 0, comp = 0;
     if (!stbi_info_from_memory(data, static_cast<int>(size), &w, &h, &comp)) return false;
-    return w >= 1 && h >= 1 && w <= 16384 && h <= 16384 && uint64_t(w) * h <= 64ull * 1024 * 1024;
+    return w >= 1 && h >= 1 && w <= kMaxSceneImageDim && h <= kMaxSceneImageDim && uint64_t(w) * h <= kMaxSceneImagePixels;
 }
 
 bool decodeEncoded(SceneTexture& texture) {
@@ -586,8 +594,8 @@ bool decodeEncoded(SceneTexture& texture) {
     auto* pixels = stbi_load_from_memory(texture.pixels.data(),
         static_cast<int>(texture.pixels.size()), &width, &height, &components, 4);
     if (!pixels) return false;
-    if (width < 1 || height < 1 || width > 16384 || height > 16384 ||
-        uint64_t(width) * height > 64ull * 1024 * 1024) {
+    if (width < 1 || height < 1 || width > kMaxSceneImageDim || height > kMaxSceneImageDim ||
+        uint64_t(width) * height > kMaxSceneImagePixels) {
         stbi_image_free(pixels);
         return false;
     }
@@ -622,7 +630,7 @@ std::optional<SceneTexture> loadTexture(ScenePackage const& package, std::string
     int w = 0, h = 0, comp = 0;
     auto* pixels = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &comp, 4);
     if (!pixels) return std::nullopt;
-    if (w < 1 || h < 1 || w > 16384 || h > 16384 || uint64_t(w) * h > 64ull * 1024 * 1024) {
+    if (w < 1 || h < 1 || w > kMaxSceneImageDim || h > kMaxSceneImageDim || uint64_t(w) * h > kMaxSceneImagePixels) {
         stbi_image_free(pixels);
         return std::nullopt;
     }
@@ -831,46 +839,57 @@ bool decodeSceneTextures(ScenePackage const& package, SceneData const& data,
     if (jobs.empty()) return true;
 
     unsigned const hardware = std::max(1u, std::thread::hardware_concurrency());
-    unsigned const workers = std::min<unsigned>({4u, std::max(1u, hardware - 1), static_cast<unsigned>(jobs.size())});
+#if defined(GEODE_IS_MOBILE)
+    unsigned const maxWorkers = 2u;
+#else
+    unsigned const maxWorkers = 4u;
+#endif
+    unsigned const workers = std::min<unsigned>({maxWorkers, std::max(1u, hardware - 1), static_cast<unsigned>(jobs.size())});
     std::atomic<size_t> next{0};
     std::atomic<bool> stop{false};
     std::mutex outMutex;
 
     auto work = [&] {
-        for (;;) {
-            size_t const index = next.fetch_add(1, std::memory_order_relaxed);
-            if (index >= jobs.size() || stop.load(std::memory_order_relaxed)) return;
-            if (cancelled && cancelled()) {
-                stop.store(true);
-                return;
-            }
-            auto const& job = jobs[index];
-            bool const editsPixels = !job.source.masks.empty() || job.source.premultiply;
-            SceneTextureRequest request;
-            request.targetWidth = job.targetW;
-            request.targetHeight = job.targetH;
-            // masks and premultiplication rewrite texels: keep those uncompressed.
-            request.keepCompressed = caps.keepCompressed && !editsPixels;
-            request.maxDimension = caps.maxDimension;
-            auto texture = loadTexture(package, job.source.path, request);
-            if (!texture) continue;
-            if (texture->video) {
-                texture->videoFile = extractVideo(package, job.source.path, texture->pixels, caps.videoCacheDir);
-                texture->pixels = {};
-                if (texture->videoFile.empty()) continue;
-            } else {
-                shrinkToTarget(*texture, job.targetW, job.targetH, caps.maxDimension);
-                for (auto const& maskPath : job.source.masks) {
-                    SceneTextureRequest maskRequest;
-                    maskRequest.targetWidth = texture->visibleWidth;
-                    maskRequest.targetHeight = texture->visibleHeight;
-                    maskRequest.maxDimension = caps.maxDimension;
-                    if (auto mask = loadTexture(package, maskPath, maskRequest)) applyOpacityMask(*texture, *mask);
+        try {
+            for (;;) {
+                size_t const index = next.fetch_add(1, std::memory_order_relaxed);
+                if (index >= jobs.size() || stop.load(std::memory_order_relaxed)) return;
+                if (cancelled && cancelled()) {
+                    stop.store(true);
+                    return;
                 }
-                if (job.source.premultiply) premultiplyAlpha(*texture);
+                auto const& job = jobs[index];
+                bool const editsPixels = !job.source.masks.empty() || job.source.premultiply;
+                SceneTextureRequest request;
+                request.targetWidth = job.targetW;
+                request.targetHeight = job.targetH;
+                // masks and premultiplication rewrite texels: keep those uncompressed.
+                request.keepCompressed = caps.keepCompressed && !editsPixels;
+                request.maxDimension = caps.maxDimension;
+                auto texture = loadTexture(package, job.source.path, request);
+                if (!texture) continue;
+                if (texture->video) {
+                    texture->videoFile = extractVideo(package, job.source.path, texture->pixels, caps.videoCacheDir);
+                    texture->pixels = {};
+                    if (texture->videoFile.empty()) continue;
+                } else {
+                    shrinkToTarget(*texture, job.targetW, job.targetH, caps.maxDimension);
+                    for (auto const& maskPath : job.source.masks) {
+                        SceneTextureRequest maskRequest;
+                        maskRequest.targetWidth = texture->visibleWidth;
+                        maskRequest.targetHeight = texture->visibleHeight;
+                        maskRequest.maxDimension = caps.maxDimension;
+                        if (auto mask = loadTexture(package, maskPath, maskRequest)) applyOpacityMask(*texture, *mask);
+                    }
+                    if (job.source.premultiply) premultiplyAlpha(*texture);
+                }
+                std::lock_guard lock(outMutex);
+                out.emplace_back(job.key, std::move(*texture));
             }
-            std::lock_guard lock(outMutex);
-            out.emplace_back(job.key, std::move(*texture));
+        } catch (std::exception const& e) {
+            geode::log::warn("[SceneLoader] worker exception: {}", e.what());
+        } catch (...) {
+            geode::log::warn("[SceneLoader] unknown worker exception");
         }
     };
 

@@ -12,6 +12,7 @@
 #include "../../../../utils/Localization.hpp"
 #include "../../../../utils/PaimonNotification.hpp"
 #include "../../../../utils/ThreadTracker.hpp"
+#include "../../../../utils/SafeNodeHandle.hpp"
 #include "../../../../core/RuntimeLifecycle.hpp"
 
 #include <Geode/ui/TextInput.hpp>
@@ -274,10 +275,10 @@ void ModPublishPopup::rebuildSlots() {
 
 void ModPublishPopup::pickImage(int slot) {
     if (m_submitting) return;
-    WeakRef<ModPublishPopup> self = this;
+    paimon::SafeNodeHandle<ModPublishPopup> self(this);
     pt::pickImage([self, slot](Result<std::optional<std::filesystem::path>> res) {
         auto popup = self.lock();
-        if (!popup || res.isErr() || !res.unwrap().has_value()) return;
+        if (!popup || !popup->getParent() || res.isErr() || !res.unwrap().has_value()) return;
         auto path = *res.unwrap();
         bool const es = popup->m_es;
         if (!paimon::ThreadTracker::get().spawn(

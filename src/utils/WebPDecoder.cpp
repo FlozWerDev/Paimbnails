@@ -12,8 +12,15 @@
 
 namespace {
 
+#if defined(GEODE_IS_MOBILE)
+constexpr int kDefaultAnimatedFrameCap = 60;
+constexpr std::uint64_t kMaxTotalDecodedPixels = 16ull * 1024 * 1024;
+constexpr std::size_t kMaxTotalAnimatedBytes = 64ull * 1024 * 1024;
+#else
 constexpr int kDefaultAnimatedFrameCap = 120;
 constexpr std::uint64_t kMaxTotalDecodedPixels = 64ull * 1024 * 1024;
+constexpr std::size_t kMaxTotalAnimatedBytes = 256ull * 1024 * 1024;
+#endif
 
 } // namespace
 
@@ -116,8 +123,10 @@ WebPDecoder::WebPData WebPDecoder::decode(
     result.frames.reserve(std::min<std::size_t>(info.frame_count, static_cast<std::size_t>(limit)));
 
     int prevTimestamp = 0;
+    std::size_t totalDecodedBytes = 0;
     while (WebPAnimDecoderHasMoreFrames(decoder) &&
            static_cast<int>(result.frames.size()) < limit) {
+        if (totalDecodedBytes + canvasBytes > kMaxTotalAnimatedBytes) break;
         std::uint8_t* rgbaBuf = nullptr;
         int timestamp = 0;
         if (!WebPAnimDecoderGetNext(decoder, &rgbaBuf, &timestamp) || !rgbaBuf) break;
@@ -127,6 +136,7 @@ WebPDecoder::WebPData WebPDecoder::decode(
         frame.delayMs = delayMs;
         frame.pixels.resize(canvasBytes);
         std::memcpy(frame.pixels.data(), rgbaBuf, canvasBytes);
+        totalDecodedBytes += canvasBytes;
         result.frames.push_back(std::move(frame));
     }
 

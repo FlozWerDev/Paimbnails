@@ -8,8 +8,10 @@
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/CursorIcoDecoder.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../ui/PaimonUI.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
+#include <Geode/ui/NineSlice.hpp>
 #include <Geode/utils/web.hpp>
 #include <algorithm>
 
@@ -24,8 +26,44 @@ using paimon::loc::tx;
 
 constexpr float kPopupWidth  = 420.f;
 constexpr float kPopupHeight = 285.f;
-constexpr float kCellSize    = 44.f;
+constexpr float kCellSize    = 46.f;
 constexpr float kCellGap     = 6.f;
+
+class ViewportClippedMenu : public CCMenu {
+public:
+    static ViewportClippedMenu* create(CCNode* viewportNode) {
+        auto* ret = new ViewportClippedMenu();
+        if (ret && ret->init()) {
+            ret->m_viewport = viewportNode;
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        if (!touch || !m_viewport) return CCMenu::ccTouchBegan(touch, event);
+        for (auto* n = m_viewport; n; n = n->getParent()) {
+            if (!n->isVisible()) return false;
+        }
+        auto const sz = m_viewport->getContentSize();
+        auto const bl = m_viewport->convertToWorldSpace({0.f, 0.f});
+        auto const tr = m_viewport->convertToWorldSpace({sz.width, sz.height});
+        float const minX = std::min(bl.x, tr.x);
+        float const maxX = std::max(bl.x, tr.x);
+        float const minY = std::min(bl.y, tr.y);
+        float const maxY = std::max(bl.y, tr.y);
+        auto const pt = touch->getLocation();
+        if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) {
+            return false;
+        }
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+private:
+    CCNode* m_viewport = nullptr;
+};
 
 constexpr std::array<CursorState, CURSOR_STATE_COUNT> kStates = {
     CursorState::Idle, CursorState::Move, CursorState::Hover,
@@ -182,9 +220,17 @@ void CursorShopDetailPopup::buildBody() {
     m_previewBox->setPosition({sideX - 44.f, content.height - 150.f});
     m_mainLayer->addChild(m_previewBox, 5);
 
-    auto* previewBg = paimon::ui::makeInset({88.f, 88.f});
+    auto* previewBg = paimon::ui::makeInset({88.f, 88.f}, 75, {190, 200, 215});
     previewBg->setPosition({0.f, 0.f});
     m_previewBox->addChild(previewBg, 0);
+
+    auto* previewBorder = NineSlice::create("GJ_square07.png");
+    previewBorder->setScaleMultiplier(0.45f);
+    previewBorder->setAnchorPoint({0.f, 0.f});
+    previewBorder->setContentSize({88.f, 88.f});
+    previewBorder->setPosition({0.f, 0.f});
+    previewBorder->setOpacity(140);
+    m_previewBox->addChild(previewBorder, 2);
 
     // large thumb lives on its own node so switching cursors clears it, not the backdrop.
     m_previewSlot = CCNode::create();
@@ -197,12 +243,12 @@ void CursorShopDetailPopup::buildBody() {
     m_previewName->setPosition({sideX, content.height - 168.f});
     m_mainLayer->addChild(m_previewName, 5);
 
-    auto* animateSprite = ButtonSprite::create(tx("Animar", "Animate"), "goldFont.fnt", "GJ_button_03.png", 0.7f);
-    animateSprite->setScale(0.4f);
-    m_animateButton = CCMenuItemSpriteExtra::create(
-        animateSprite, this, menu_selector(CursorShopDetailPopup::onAnimate));
+    m_animateButton = paimon::ui::makeButton(
+        tx("Animar", "Animate"), [this] { onAnimate(nullptr); },
+        paimon::ui::Btn::Pink, 64.f, 0.42f, "goldFont.fnt");
     m_animateButton->setPosition({sideX + 56.f, content.height - 106.f});
     m_animateButton->setVisible(false);
+    m_animateButton->setEnabled(false);
     m_sideMenu->addChild(m_animateButton);
 
     auto* stateTitle = CCLabelBMFont::create(tx("Asignar a", "Assign to"), "chatFont.fnt");
@@ -212,18 +258,14 @@ void CursorShopDetailPopup::buildBody() {
     m_mainLayer->addChild(stateTitle, 5);
 
     float stateRowY = content.height - 202.f;
-    if (auto* prevSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_02_001.png")) {
-        prevSpr->setScale(0.4f);
-        auto* prevBtn = CCMenuItemSpriteExtra::create(
-            prevSpr, this, menu_selector(CursorShopDetailPopup::onStatePrev));
+    if (auto* prevBtn = paimon::ui::makeFrameButton("GJ_arrow_02_001.png", 0.4f,
+            [this] { onStatePrev(nullptr); })) {
         prevBtn->setPosition({sideX - 52.f, stateRowY});
         m_sideMenu->addChild(prevBtn);
     }
-    if (auto* nextSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_02_001.png")) {
-        nextSpr->setScale(0.4f);
-        nextSpr->setFlipX(true);
-        auto* nextBtn = CCMenuItemSpriteExtra::create(
-            nextSpr, this, menu_selector(CursorShopDetailPopup::onStateNext));
+    if (auto* nextBtn = paimon::ui::makeFrameButton("GJ_arrow_02_001.png", 0.4f,
+            [this] { onStateNext(nullptr); })) {
+        if (auto* img = typeinfo_cast<CCSprite*>(nextBtn->getNormalImage())) img->setFlipX(true);
         nextBtn->setPosition({sideX + 52.f, stateRowY});
         m_sideMenu->addChild(nextBtn);
     }
@@ -233,38 +275,33 @@ void CursorShopDetailPopup::buildBody() {
     m_stateLabel->setPosition({sideX, stateRowY});
     m_mainLayer->addChild(m_stateLabel, 5);
 
-    auto* useSpr = ButtonSprite::create(tx("Instalar y usar", "Install & use"), "goldFont.fnt", "GJ_button_01.png", 0.7f);
-    useSpr->setScale(0.55f);
-    auto* useBtn = CCMenuItemSpriteExtra::create(
-        useSpr, this, menu_selector(CursorShopDetailPopup::onInstallAssign));
+    auto* useBtn = paimon::ui::makeButton(
+        tx("Instalar y usar", "Install & use"), [this] { onInstallAssign(nullptr); },
+        paimon::ui::Btn::Green, 118.f, 0.54f, "goldFont.fnt");
     useBtn->setPosition({sideX, stateRowY - 26.f});
     m_sideMenu->addChild(useBtn);
 
-    auto* saveSpr = ButtonSprite::create(tx("Solo guardar", "Save only"), "goldFont.fnt", "GJ_button_04.png", 0.7f);
-    saveSpr->setScale(0.5f);
-    auto* saveBtn = CCMenuItemSpriteExtra::create(
-        saveSpr, this, menu_selector(CursorShopDetailPopup::onInstallOne));
+    auto* saveBtn = paimon::ui::makeButton(
+        tx("Solo guardar", "Save only"), [this] { onInstallOne(nullptr); },
+        paimon::ui::Btn::Gray, 108.f, 0.50f, "goldFont.fnt");
     saveBtn->setPosition({sideX, stateRowY - 50.f});
     m_sideMenu->addChild(saveBtn);
 
     if (m_detail.cursors.size() > 1) {
-        auto* allSpr = ButtonSprite::create(
-            fmt::format(fmt::runtime(tx("Instalar set ({})", "Install set ({})")), m_detail.cursors.size()).c_str(),
-            "goldFont.fnt", "GJ_button_01.png", 0.7f);
-        allSpr->setScale(0.55f);
-        auto* allBtn = CCMenuItemSpriteExtra::create(
-            allSpr, this, menu_selector(CursorShopDetailPopup::onInstallAll));
+        auto allCaption = fmt::format(
+            fmt::runtime(tx("Instalar set ({})", "Install set ({})")), m_detail.cursors.size());
+        auto* allBtn = paimon::ui::makeButton(
+            allCaption.c_str(), [this] { onInstallAll(nullptr); },
+            paimon::ui::Btn::Green, 128.f, 0.54f, "goldFont.fnt");
         allBtn->setPosition({80.f, 26.f});
         m_sideMenu->addChild(allBtn);
     }
 
     // link to the source page: content belongs to the shop and its author.
     if (!m_detail.sourceUrl.empty()) {
-        auto* srcSpr = ButtonSprite::create(
-            tx("Ver original", "View source"), "goldFont.fnt", "GJ_button_04.png", 0.7f);
-        srcSpr->setScale(0.5f);
-        auto* srcBtn = CCMenuItemSpriteExtra::create(
-            srcSpr, this, menu_selector(CursorShopDetailPopup::onViewSource));
+        auto* srcBtn = paimon::ui::makeButton(
+            tx("Ver original", "View source"), [this] { onViewSource(nullptr); },
+            paimon::ui::Btn::Gray, 98.f, 0.50f, "goldFont.fnt");
         srcBtn->setPosition({content.width - 68.f, 26.f});
         m_sideMenu->addChild(srcBtn);
     }
@@ -306,31 +343,50 @@ void CursorShopDetailPopup::rebuildGrid() {
         cell->setAnchorPoint({0.5f, 0.5f});
         holder->addChild(cell);
 
-        auto color = cursor.hasSuggested ? stateColor(cursor.suggested) : ccc3(50, 50, 50);
-        GLubyte alpha = cursor.hasSuggested ? 150 : 100;
-        auto* bg = paimon::SpriteHelper::createColorPanel(kCellSize, kCellSize, color, alpha);
+        auto color = cursor.hasSuggested ? stateColor(cursor.suggested) : ccColor3B{255, 255, 255};
+        GLubyte alpha = cursor.hasSuggested ? 225 : 95;
+        auto* bg = NineSlice::create("GJ_square05.png");
+        bg->setScaleMultiplier(0.35f);
+        bg->setAnchorPoint({0.f, 0.f});
+        bg->setContentSize({kCellSize, kCellSize});
         bg->setPosition({0.f, 0.f});
         cell->addChild(bg, 0);
 
-        mountThumb(cell, cursor.previewUrl, kCellSize - 12.f, kCellSize - 12.f);
+        auto* border = NineSlice::create("GJ_square07.png");
+        border->setScaleMultiplier(0.35f);
+        border->setAnchorPoint({0.f, 0.f});
+        border->setContentSize({kCellSize, kCellSize});
+        border->setPosition({0.f, 0.f});
+        border->setColor(color);
+        border->setOpacity(alpha);
+        cell->addChild(border, 4);
+
+        auto* innerBg = paimon::ui::makeInset({kCellSize - 8.f, kCellSize - 8.f}, 75, {190, 200, 215});
+        innerBg->setPosition({4.f, 4.f});
+        cell->addChild(innerBg, 1);
+
+        auto* thumbHolder = CCNode::create();
+        thumbHolder->setContentSize({kCellSize, kCellSize});
+        thumbHolder->setPosition({0.f, 0.f});
+        cell->addChild(thumbHolder, 2);
+        mountThumb(thumbHolder, cursor.previewUrl, kCellSize - 14.f, kCellSize - 14.f);
 
         if (cursor.animated) {
             auto* badge = CCLabelBMFont::create("ANI", "bigFont.fnt");
             badge->setScale(0.18f);
             badge->setColor({255, 100, 100});
             badge->setAnchorPoint({0.f, 0.f});
-            badge->setPosition({3.f, 3.f});
+            badge->setPosition({4.f, 4.f});
             cell->addChild(badge, 4);
         }
 
-        auto* cellMenu = CCMenu::create();
+        auto* cellMenu = ViewportClippedMenu::create(m_grid);
         cellMenu->setPosition({0.f, 0.f});
         cellMenu->setContentSize({kCellSize, kCellSize});
         cell->addChild(cellMenu, 5);
 
-        auto* hit = CCSprite::create();
+        auto* hit = CCNode::create();
         hit->setContentSize({kCellSize, kCellSize});
-        hit->setOpacity(0);
         auto* btn = CCMenuItemSpriteExtra::create(
             hit, this, menu_selector(CursorShopDetailPopup::onCursorCell));
         btn->setContentSize({kCellSize, kCellSize});

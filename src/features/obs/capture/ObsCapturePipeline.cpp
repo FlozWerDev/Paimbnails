@@ -26,6 +26,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <mutex>
+#include <unordered_set>
 
 #ifndef GL_FRAMEBUFFER_BINDING
 #define GL_FRAMEBUFFER_BINDING 0x8CA6
@@ -517,10 +519,45 @@ std::string formatHudTemplate(std::string tpl, ObsTelemetry const& tel) {
     return tpl;
 }
 
+std::mutex& pipelineLiveMutex() {
+    static std::mutex mtx;
+    return mtx;
+}
+
+std::unordered_set<ObsCapturePipeline*>& pipelineLiveSet() {
+    static auto* set = new std::unordered_set<ObsCapturePipeline*>();
+    return *set;
+}
+
 } // namespace
 
+ObsCapturePipeline::ObsCapturePipeline() {
+    std::lock_guard<std::mutex> lock(pipelineLiveMutex());
+    pipelineLiveSet().insert(this);
+}
+
 ObsCapturePipeline::~ObsCapturePipeline() {
+    {
+        std::lock_guard<std::mutex> lock(pipelineLiveMutex());
+        pipelineLiveSet().erase(this);
+    }
     releaseGL(false);
+}
+
+void ObsCapturePipeline::onGLContextReloadAll(bool deleteHandles) {
+    std::vector<ObsCapturePipeline*> live;
+    {
+        std::lock_guard<std::mutex> lock(pipelineLiveMutex());
+        live.reserve(pipelineLiveSet().size());
+        for (auto* p : pipelineLiveSet()) {
+            if (p) live.push_back(p);
+        }
+    }
+    for (auto* p : live) {
+        p->releaseGL(deleteHandles);
+        p->m_contextToken = nullptr;
+        p->m_broken = false;
+    }
 }
 
 void ObsCapturePipeline::configure(ObsConfig const& cfg) {
@@ -644,9 +681,13 @@ bool ObsCapturePipeline::ensurePrograms() {
     return m_vbo != 0 && m_dynamicVbo != 0;
 }
 
-bool ObsCapturePipeline::ensureTarget(GlTarget& t, int w, int h, bool withDepthStencil) {
+bool ObsCapturePipeline::ensureTarget(GlTarget& t, int w, int h, bool withDepthStencil, bool copyOnly) {
     if (w <= 0 || h <= 0) return false;
-    if (t.fbo && t.tex && t.w == w && t.h == h && (!withDepthStencil || t.depthStencil)) {
+    if (m_caps.maxTextureSize > 0 && (w > m_caps.maxTextureSize || h > m_caps.maxTextureSize)) {
+        return false;
+    }
+    if (t.tex && t.w == w && t.h == h && t.copyOnly == copyOnly &&
+        (copyOnly || (t.fbo && (!withDepthStencil || t.depthStencil)))) {
         return true;
     }
     dropTarget(t, true);
@@ -655,12 +696,25 @@ bool ObsCapturePipeline::ensureTarget(GlTarget& t, int w, int h, bool withDepthS
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
 
     glGenTextures(1, &t.tex);
+    if (!t.tex) return false;
     glBindTexture(GL_TEXTURE_2D, t.tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+#if defined(GEODE_IS_ANDROID)
+    GLenum const texFmt = (copyOnly && m_caps.isGles && m_caps.majorVersion < 3) ? GL_RGB : GL_RGBA;
+#else
+    GLenum const texFmt = GL_RGBA;
+#endif
+    glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(texFmt), w, h, 0, texFmt, GL_UNSIGNED_BYTE, nullptr);
+
+    if (copyOnly) {
+        t.w = w;
+        t.h = h;
+        t.copyOnly = true;
+        return true;
+    }
 
     glGenFramebuffers(1, &t.fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
@@ -671,7 +725,12 @@ bool ObsCapturePipeline::ensureTarget(GlTarget& t, int w, int h, bool withDepthS
         glBindRenderbuffer(GL_RENDERBUFFER, t.depthStencil);
         if (m_caps.hasPackedDepthStencil) {
             glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t.depthStencil);
+            if (!m_caps.isGles || m_caps.majorVersion >= 3) {
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t.depthStencil);
+            } else {
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depthStencil);
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t.depthStencil);
+            }
         } else {
             glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w, h);
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depthStencil);
@@ -688,6 +747,7 @@ bool ObsCapturePipeline::ensureTarget(GlTarget& t, int w, int h, bool withDepthS
     }
     t.w = w;
     t.h = h;
+    t.copyOnly = false;
     return true;
 }
 
@@ -820,7 +880,7 @@ bool ObsCapturePipeline::acquireSceneTexture(
     }
 
     if (!needCleanRender) {
-        if (!ensureTarget(m_sceneTarget, vpW, vpH, false)) return false;
+        if (!ensureTarget(m_sceneTarget, vpW, vpH, false, true)) return false;
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(defaultFbo));
         glBindTexture(GL_TEXTURE_2D, m_sceneTarget.tex);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vpX, vpY, vpW, vpH);
@@ -832,10 +892,10 @@ bool ObsCapturePipeline::acquireSceneTexture(
     if (!ensureTarget(m_sceneTarget, vpW, vpH, true)) return false;
 
     bool preservedDisplay = false;
-    if (ensureTarget(m_displayHold, vpW, vpH, false)) {
+    if (ensureTarget(m_displayHold, vpW, vpH, false, true)) {
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(defaultFbo));
         glBindTexture(GL_TEXTURE_2D, m_displayHold.tex);
-        while (glGetError() != GL_NO_ERROR) {}
+        for (int errIter = 0; errIter < 16 && glGetError() != GL_NO_ERROR; ++errIter) {}
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vpX, vpY, vpW, vpH);
         preservedDisplay = (glGetError() == GL_NO_ERROR);
     }
@@ -964,8 +1024,12 @@ GLuint ObsCapturePipeline::resolveTextHudTexture(
     if (!lbl) return entry.glTex;
     lbl->setScale(0.55f);
     auto sz = lbl->getScaledContentSize();
-    int rw = std::clamp(static_cast<int>(std::ceil(sz.width)) + 18, 64, 1280);
-    int rh = std::clamp(static_cast<int>(std::ceil(sz.height)) + 12, 32, 256);
+    float const sf = std::max(1.f, CCDirector::sharedDirector()->getContentScaleFactor());
+    int const maxTex = std::max(512, m_caps.maxTextureSize);
+    int const maxPtsW = std::max(64, static_cast<int>(std::floor(maxTex / sf)));
+    int const maxPtsH = std::max(32, static_cast<int>(std::floor(maxTex / sf)));
+    int rw = std::clamp(static_cast<int>(std::ceil(sz.width)) + 18, 64, std::min(1280, maxPtsW));
+    int rh = std::clamp(static_cast<int>(std::ceil(sz.height)) + 12, 32, std::min(256, maxPtsH));
 
     if (!entry.rt || entry.w < rw || entry.h < rh) {
         entry.rt = CCRenderTexture::create(rw, rh);

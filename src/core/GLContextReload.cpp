@@ -39,7 +39,9 @@
 #include "../features/icon-maker/services/IconThumbs.hpp"
 #include "../features/icon-maker/ui/IconMakerUI.hpp"
 #include "../features/icon-maker/ui/IconEditorLayer.hpp"
+#include "../features/icon-gradients/services/GradientAnimationManager.hpp"
 #include "../features/icon-gradients/services/GradientImage.hpp"
+#include "../features/obs/capture/ObsCapturePipeline.hpp"
 #include "../features/texture-studio/services/LiveSlotRuntime.hpp"
 #include "../features/liquid-glass/services/GlassNode.hpp"
 #include "../features/dynamic-ambient/services/AmbientNode.hpp"
@@ -67,7 +69,13 @@ std::atomic<bool>& lastReloadAliveFlag() {
     return flag;
 }
 
+std::atomic<uint64_t>& contextEpochCounter() {
+    static std::atomic<uint64_t> epoch{1};
+    return epoch;
+}
+
 void resetModGLState(bool oldContextStillAlive) {
+    contextEpochCounter().fetch_add(1, std::memory_order_acq_rel);
     struct ContextCleanupFlag {
         bool active;
         explicit ContextCleanupFlag(bool alive) : active(!alive) {
@@ -125,7 +133,9 @@ void resetModGLState(bool oldContextStillAlive) {
     paimon::icon_maker::IconThumbs::get().onGLContextReload();
     paimon::icon_maker::ui::resetCheckerTexture();
     paimon::icon_maker::IconEditorLayer::onGLContextReloadAll();
-    paimon::icon_gradients::shutdownGradientImageCache();
+    paimon::icon_gradients::onGLContextReload();
+    paimon::icon_gradients::GradientAnimationManager::get().onGLContextReload();
+    paimon::obs::ObsCapturePipeline::onGLContextReloadAll(oldContextStillAlive);
     paimon::buttonskin::ButtonSkinRuntime::get().onGLContextReload();
 
     paimon::ThumbnailBackgroundChangedEvent::setLastTexture(nullptr);
@@ -159,14 +169,36 @@ bool lastContextReloadKeptContext() {
     return lastReloadAliveFlag().load(std::memory_order_acquire);
 }
 
+uint64_t contextEpoch() {
+    return contextEpochCounter().load(std::memory_order_acquire);
+}
+
 #if defined(GEODE_IS_ANDROID)
 void syncAndroidContext() {
     static void const* s_lastEglContext = nullptr;
-    if (void const* cur = static_cast<void const*>(eglGetCurrentContext())) {
-        if (s_lastEglContext && s_lastEglContext != cur) {
-            onContextLost();
+    static GLuint s_sentinelTex = 0;
+    EGLContext curCtx = eglGetCurrentContext();
+    if (curCtx == EGL_NO_CONTEXT) return;
+    void const* cur = static_cast<void const*>(curCtx);
+    bool const pointerChanged = (s_lastEglContext != nullptr && s_lastEglContext != cur);
+    bool const sentinelDead = (s_sentinelTex != 0 && glIsTexture(s_sentinelTex) == GL_FALSE);
+    if (pointerChanged || sentinelDead) {
+        s_sentinelTex = 0;
+        onContextLost();
+    }
+    s_lastEglContext = cur;
+    if (s_sentinelTex == 0) {
+        glGenTextures(1, &s_sentinelTex);
+        if (s_sentinelTex != 0) {
+            GLint prevTex = 0;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+            glBindTexture(GL_TEXTURE_2D, s_sentinelTex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            static constexpr uint8_t kPixel[4] = {0, 0, 0, 0};
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, kPixel);
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
         }
-        s_lastEglContext = cur;
     }
 }
 #endif
@@ -185,6 +217,7 @@ class $modify(PaimonGLReloadHook, GameManager) {
 #if defined(GEODE_IS_ANDROID)
 class $modify(PaimonAndroidForegroundReloadHook, AppDelegate) {
     void applicationWillEnterForeground() {
+        paimon::glreload::syncAndroidContext();
         AppDelegate::applicationWillEnterForeground();
         paimon::glreload::syncAndroidContext();
     }

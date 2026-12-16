@@ -2,8 +2,12 @@
 #include "SnowAtlas.hpp"
 #include "SnowContourCache.hpp"
 
+#include "../../core/GLContextReload.hpp"
 #include "../../core/RuntimeLifecycle.hpp"
 #include "../../core/Settings.hpp"
+#if defined(GEODE_IS_ANDROID)
+#include <EGL/egl.h>
+#endif
 #include "../../utils/AtomicFileWrite.hpp"
 #include "../../utils/FilesystemPath.hpp"
 #include "../gameplay-performance/GameplayPerformance.hpp"
@@ -349,8 +353,12 @@ void SnowManager::shutdown() {
     m_pendingStrokes.clear();
     m_glVerts.clear();
     m_sim.reset();
-    SnowContourCache::get().onGLContextReload(true);
-    SnowAtlas::get().invalidate(true);
+    bool canDeleteGL = !paimon::isRuntimeShuttingDown() && !paimon::glreload::isCleaningLostContext();
+#if defined(GEODE_IS_ANDROID)
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) canDeleteGL = false;
+#endif
+    SnowContourCache::get().onGLContextReload(canDeleteGL);
+    SnowAtlas::get().invalidate(canDeleteGL);
 }
 
 void SnowManager::loadConfig() {

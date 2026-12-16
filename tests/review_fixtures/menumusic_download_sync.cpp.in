@@ -10,10 +10,12 @@
 #include <charconv>
 #include <chrono>
 #include <deque>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
 namespace geode::prelude { using namespace geode; }
+namespace geode::log { template<class... A> void info(A const&...) {} }
 namespace paimon {
 inline bool testShuttingDown = false, testAllowWorker = true;
 inline bool isRuntimeShuttingDown() { return testShuttingDown; }
@@ -104,6 +106,10 @@ public:
     CCDictionary* m_syncedSongDictionary = nullptr;
     std::atomic<std::uint64_t> m_downloadSyncGeneration{0};
     bool m_downloadSyncPending = false;
+    mutable std::mutex m_downloadedPresenceMutex;
+    std::unordered_set<int> m_knownSongIds;
+    std::unordered_set<int> m_downloadedPresence;
+    bool m_downloadedPresenceReady = false;
     bool playWaiting = false, playFinished = false;
     int saves = 0, notifications = 0, comparisons = 0;
     static bool isAudioExtension(std::filesystem::path const& path) { return path.extension() == ".mp3"; }
@@ -120,11 +126,18 @@ public:
     void restartDownloadedSongSync();
     std::size_t syncDownloadedSongs(bool);
     std::size_t mergeDownloadedSongs(std::vector<MusicTrack>, bool = false);
-    void publishDownloadedPresence(std::unordered_set<int>, std::vector<MusicTrack> const&) {}
+    void publishDownloadedPresence(std::unordered_set<int> knownIds, std::vector<MusicTrack> const& downloaded);
+    std::optional<bool> cachedDownloadedPresence(int songID) const;
+    void invalidateDownloadedSongs();
+    void forgetDownloadedPresence(int songID);
 };
 @@function|src/features/menu-music/services/MenuMusicLibrary.cpp|std::vector<MusicTrack> downloadedSongCandidates(@@
 @@function|src/features/menu-music/services/MenuMusicLibrary.cpp|void filterMissingDownloadedSongs(@@
 @@function|src/features/menu-music/services/MenuMusicLibrary.cpp|std::unordered_set<int> songIdsFromTracks(@@
+@@function|src/features/menu-music/services/MenuMusicLibrary.cpp|void MenuMusicLibrary::publishDownloadedPresence(@@
+@@function|src/features/menu-music/services/MenuMusicLibrary.cpp|std::optional<bool> MenuMusicLibrary::cachedDownloadedPresence(@@
+@@function|src/features/menu-music/services/MenuMusicLibrary.cpp|void MenuMusicLibrary::invalidateDownloadedSongs(@@
+@@function|src/features/menu-music/services/MenuMusicLibrary.cpp|void MenuMusicLibrary::forgetDownloadedPresence(@@
 @@function|src/features/menu-music/services/MenuMusicLibrary.cpp|void MenuMusicLibrary::syncDownloadedSongsAsync()@@
 @@function|src/features/menu-music/services/MenuMusicLibrary.cpp|void MenuMusicLibrary::restartDownloadedSongSync()@@
 @@function|src/features/menu-music/services/MenuMusicLibrary.cpp|void MenuMusicLibrary::captureDownloadedSongBatch(@@
@@ -269,5 +282,57 @@ int main() {
     assert(library.mergeDownloadedSongs(candidates) == 10000);
     assert(library.m_tracks.size() == 10002 && library.comparisons <= 10000);
     assert(library.mergeDownloadedSongs(std::move(candidates)) == 0);
+
+    // Presence cache: known undownloaded song must not stay cached as false after invalidation or forget.
+    auto const song1494020 = root / "1494020.mp3";
+    auto const song1494021 = root / "1494021.mp3";
+    std::filesystem::remove(song1494020);
+    { std::ofstream file(song1494021); file << "audio"; }
+    SongInfoObject storm{1494020, "Storm", "snakez"}, other{1494021, "Other", "Artist"};
+    manager->known.assign({{"1494020", &storm}, {"1494021", &other}});
+    manager->paths[1494020] = song1494020.string();
+    manager->paths[1494021] = song1494021.string();
+
+    MenuMusicLibrary presence;
+    presence.syncDownloadedSongsAsync();
+    captureAll(manager);
+    runJob(workers);
+    runJob(mainJobs);
+    assert(presence.cachedDownloadedPresence(1494021) == std::optional<bool>(true));
+    assert(presence.cachedDownloadedPresence(1494020) == std::optional<bool>(false));
+
+    presence.forgetDownloadedPresence(1494020);
+    assert(!presence.cachedDownloadedPresence(1494020).has_value());
+    assert(presence.cachedDownloadedPresence(1494021) == std::optional<bool>(true));
+
+    presence.invalidateDownloadedSongs();
+    presence.syncDownloadedSongsAsync();
+    captureAll(manager);
+    runJob(workers);
+    runJob(mainJobs);
+    assert(presence.cachedDownloadedPresence(1494020) == std::optional<bool>(false));
+    assert(presence.cachedDownloadedPresence(1494021) == std::optional<bool>(true));
+
+    presence.invalidateDownloadedSongs();
+    assert(!presence.cachedDownloadedPresence(1494020).has_value());
+    assert(!presence.cachedDownloadedPresence(1494021).has_value());
+
+    // Starting a sync before 1494020.mp3 exists, downloading it, and invalidating
+    // must discard the stale worker result and publish true after the restarted sync.
+    presence.syncDownloadedSongsAsync();
+    captureAll(manager);
+    { std::ofstream file(song1494020); file << "downloaded storm"; }
+    presence.invalidateDownloadedSongs();
+    assert(!presence.cachedDownloadedPresence(1494020).has_value());
+    runJob(workers);
+    runJob(mainJobs);
+    assert(!presence.cachedDownloadedPresence(1494020).has_value());
+    captureAll(manager);
+    runJob(workers);
+    runJob(mainJobs);
+    assert(presence.cachedDownloadedPresence(1494020) == std::optional<bool>(true));
+
+    std::filesystem::remove(song1494020);
+    std::filesystem::remove(song1494021);
     std::filesystem::remove(audio); std::filesystem::remove(root);
 }

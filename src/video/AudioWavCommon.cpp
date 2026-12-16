@@ -26,7 +26,17 @@ std::recursive_mutex& audioExtractorMutex() {
 }
 
 std::filesystem::path getAudioCacheDir() {
-    auto dir = std::filesystem::temp_directory_path() / "paimbnails_audio_cache";
+    std::filesystem::path base;
+    if (auto* mod = geode::Mod::get()) {
+        base = paimon::paths::toStdPath(mod->getSaveDir()) / "cache";
+    } else {
+        std::error_code tmpEc;
+        base = std::filesystem::temp_directory_path(tmpEc);
+        if (tmpEc || base.empty()) {
+            base = std::filesystem::path(".");
+        }
+    }
+    auto dir = base / "paimbnails_audio_cache";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir;
@@ -109,22 +119,23 @@ void pruneAudioCache() {
         std::filesystem::file_time_type mtime = std::filesystem::file_time_type::min();
     };
     std::vector<Entry> entries;
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (ec) break;
-        if (!entry.is_regular_file(ec) || ec) continue;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto const& entry = *it;
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc) continue;
         const auto& path = entry.path();
         if (!isManagedWav(path)) continue;
         Entry e;
         e.path = path;
-        e.size = entry.file_size(ec);
-        if (ec) {
+        e.size = entry.file_size(fileEc);
+        if (fileEc) {
             e.size = 0;
-            ec.clear();
+            fileEc.clear();
         }
-        e.mtime = std::filesystem::last_write_time(path, ec);
-        if (ec) {
+        e.mtime = std::filesystem::last_write_time(path, fileEc);
+        if (fileEc) {
             e.mtime = std::filesystem::file_time_type::min();
-            ec.clear();
+            fileEc.clear();
         }
         entries.push_back(std::move(e));
     }

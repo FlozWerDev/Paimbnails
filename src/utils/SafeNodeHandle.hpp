@@ -101,14 +101,43 @@ public:
     }
 };
 
-// Pure pointer-identity check against parent->getChildren(); never dereferences candidate.
+inline bool hasValidChildren(cocos2d::CCNode const* node) {
+    auto* children = node ? node->m_pChildren : nullptr;
+    return children && children->data && children->data->arr && children->data->num > 0;
+}
+
+template <class T>
+inline T* safeGetChildByType(cocos2d::CCNode* node, int index = 0) {
+    if (!hasValidChildren(node)) return nullptr;
+    auto* data = node->m_pChildren->data;
+    auto const count = static_cast<unsigned int>(data->num);
+    int indexCounter = 0;
+    if (index < 0) {
+        int const target = -index - 1;
+        for (unsigned int i = count; i-- > 0;) {
+            if (auto* obj = geode::cast::typeinfo_cast<T*>(data->arr[i])) {
+                if (indexCounter == target) return obj;
+                ++indexCounter;
+            }
+        }
+    } else {
+        for (unsigned int i = 0; i < count; ++i) {
+            if (auto* obj = geode::cast::typeinfo_cast<T*>(data->arr[i])) {
+                if (indexCounter == index) return obj;
+                ++indexCounter;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// Pure pointer-identity check against parent->m_pChildren->data; never dereferences candidate.
 inline bool isDirectChildOf(cocos2d::CCNode* parent, cocos2d::CCNode const* candidate) {
-    if (!parent || !candidate) return false;
-    auto* children = parent->getChildren();
-    if (!children) return false;
-    auto const count = children->count();
+    if (!hasValidChildren(parent) || !candidate) return false;
+    auto* data = parent->m_pChildren->data;
+    auto const count = static_cast<unsigned int>(data->num);
     for (unsigned int i = 0; i < count; ++i) {
-        if (children->objectAtIndex(i) == static_cast<cocos2d::CCObject const*>(candidate)) {
+        if (data->arr[i] == static_cast<cocos2d::CCObject const*>(candidate)) {
             return true;
         }
     }
@@ -124,7 +153,10 @@ inline PlayLayer* getLivePlayLayer() {
     auto* director = cocos2d::CCDirector::get();
     auto* scene = director ? director->getRunningScene() : nullptr;
     if (!scene || geode::cast::typeinfo_cast<cocos2d::CCTransitionScene*>(scene)) return nullptr;
-    return (isDirectChildOf(scene, pl) && pl->isRunning()) ? pl : nullptr;
+    if (!isDirectChildOf(scene, pl)) return nullptr;
+    // PlayLayer::pauseGame() calls PlayLayer::onExit(), clearing m_bRunning
+    // while keeping PlayLayer attached to the running scene with m_isPaused == true.
+    return (pl->isRunning() || pl->m_isPaused) ? pl : nullptr;
 }
 
 // CCMenuItemSprite stores m_pNormalImage/m_pSelectedImage/m_pDisabledImage as raw pointers.

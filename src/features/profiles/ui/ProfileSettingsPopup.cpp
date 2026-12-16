@@ -25,7 +25,7 @@ ProfileSettingsPopup* ProfileSettingsPopup::create(int accountID) {
 }
 
 bool ProfileSettingsPopup::init(int accountID) {
-    if (!PaimonPopup::init(340.f, 180.f)) return false;
+    if (!PaimonPopup::init(370.f, 185.f)) return false;
 
     m_accountID = accountID;
 
@@ -43,11 +43,12 @@ bool ProfileSettingsPopup::init(int accountID) {
     optionsInset->setPosition({14.f, 12.f});
     m_mainLayer->addChild(optionsInset, -1);
 
-    float colSpacing = 70.f;
-    float rowSpacing = 45.f;
-    float topRowY = cy + 8.f;
-    float botRowY = cy - rowSpacing + 8.f;
-    float labelOffsetY = -24.f;
+    float colSpacing = 74.f;
+    float rowSpacing = 48.f;
+    float topRowY = cy + 10.f;
+    float botRowY = cy - rowSpacing + 10.f;
+    float labelOffsetY = -23.f;
+    float topOffset = 37.f;
 
     {
         auto spr = paimon::SpriteHelper::safeCreateWithFrameName("GJ_musicOnBtn_001.png");
@@ -57,13 +58,13 @@ bool ProfileSettingsPopup::init(int accountID) {
         if (maxDim > 0) spr->setScale(32.f / maxDim);
 
         auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ProfileSettingsPopup::onConfigureMusic));
-        btn->setPosition({cx - colSpacing, topRowY});
+        btn->setPosition({cx - topOffset * 3.f, topRowY});
         btn->setID("music-button"_spr);
         menu->addChild(btn);
 
         auto label = CCLabelBMFont::create(Localization::get().getString("profilesettings.music_label").c_str(), "bigFont.fnt");
-        label->setScale(0.30f);
-        label->setPosition({cx - colSpacing, topRowY + labelOffsetY});
+        label->setScale(0.28f);
+        label->setPosition({cx - topOffset * 3.f, topRowY + labelOffsetY});
         m_mainLayer->addChild(label);
     }
 
@@ -75,13 +76,13 @@ bool ProfileSettingsPopup::init(int accountID) {
         if (maxDim > 0) spr->setScale(32.f / maxDim);
 
         auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ProfileSettingsPopup::onConfigureBadge));
-        btn->setPosition({cx, topRowY});
+        btn->setPosition({cx - topOffset, topRowY});
         btn->setID("badge-button"_spr);
         menu->addChild(btn);
 
         auto label = CCLabelBMFont::create(Localization::get().getString("profilesettings.badge_label").c_str(), "bigFont.fnt");
-        label->setScale(0.30f);
-        label->setPosition({cx, topRowY + labelOffsetY});
+        label->setScale(0.28f);
+        label->setPosition({cx - topOffset, topRowY + labelOffsetY});
         m_mainLayer->addChild(label);
     }
 
@@ -93,13 +94,32 @@ bool ProfileSettingsPopup::init(int accountID) {
         if (maxDim > 0) spr->setScale(32.f / maxDim);
 
         auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ProfileSettingsPopup::onAddProfileImg));
-        btn->setPosition({cx + colSpacing, topRowY});
+        btn->setPosition({cx + topOffset, topRowY});
         btn->setID("image-button"_spr);
         menu->addChild(btn);
 
         auto label = CCLabelBMFont::create(Localization::get().getString("profilesettings.image_label").c_str(), "bigFont.fnt");
-        label->setScale(0.30f);
-        label->setPosition({cx + colSpacing, topRowY + labelOffsetY});
+        label->setScale(0.28f);
+        label->setPosition({cx + topOffset, topRowY + labelOffsetY});
+        m_mainLayer->addChild(label);
+    }
+
+    {
+        auto spr = paimon::SpriteHelper::safeCreate("paim_dock_bell.png"_spr);
+        if (!spr) spr = paimon::SpriteHelper::safeCreateWithFrameName("accountBtn_requests_001.png");
+        if (!spr) spr = CCSprite::create();
+        float maxDim = std::max(spr->getContentWidth(), spr->getContentHeight());
+        if (maxDim > 0) spr->setScale(30.f / maxDim);
+
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ProfileSettingsPopup::onConfigureSocials));
+        btn->setPosition({cx + topOffset * 3.f, topRowY});
+        btn->setID("socials-alerts-button"_spr);
+        menu->addChild(btn);
+
+        bool es = Localization::get().getLanguage() == Localization::Language::SPANISH;
+        auto label = CCLabelBMFont::create(es ? "Redes" : "Socials", "bigFont.fnt");
+        label->setScale(0.28f);
+        label->setPosition({cx + topOffset * 3.f, topRowY + labelOffsetY});
         m_mainLayer->addChild(label);
     }
 
@@ -226,6 +246,12 @@ void ProfileSettingsPopup::onConfigureStatus(CCObject*) {
     if (auto* popup = paimon::status::UserStatusPopup::createSelf()) {
         popup->show();
     }
+}
+
+void ProfileSettingsPopup::onConfigureSocials(CCObject*) {
+    auto cb = m_onSocialsCallback;
+    this->onClose(nullptr);
+    if (cb) cb();
 }
 
 void ProfileSettingsPopup::applyGlobalIconColor() {

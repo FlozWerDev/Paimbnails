@@ -378,12 +378,16 @@ void GradientAnimationPopup::refreshControls() {
     auto& manager = GradientAnimationManager::get();
     auto const& config = manager.config();
 
-    m_enabledToggle->toggle(manager.isEnabled());
-    m_reverseToggle->toggle(config.reverse);
-    m_speedSlider->setValue(speedToSlider(config.speed));
-    m_speedSlider->updateBar();
-    m_intensitySlider->setValue(config.intensity);
-    m_intensitySlider->updateBar();
+    if (m_enabledToggle) m_enabledToggle->toggle(manager.isEnabled());
+    if (m_reverseToggle) m_reverseToggle->toggle(config.reverse);
+    if (m_speedSlider) {
+        m_speedSlider->setValue(speedToSlider(config.speed));
+        m_speedSlider->updateBar();
+    }
+    if (m_intensitySlider) {
+        m_intensitySlider->setValue(config.intensity);
+        m_intensitySlider->updateBar();
+    }
 
     refreshPresetSelection();
     refreshLabels();
@@ -392,17 +396,23 @@ void GradientAnimationPopup::refreshControls() {
 void GradientAnimationPopup::refreshPresetSelection() {
     auto selected = GradientAnimationManager::get().config().type;
     for (auto const& [type, card] : m_presetCards) {
+        if (!card) continue;
         bool active = type == selected;
         card->setScale(active ? 1.06f : 1.f);
-        if (auto bg = typeinfo_cast<CCScale9Sprite*>(card->getChildren()->objectAtIndex(0))) {
-            bg->setColor(active ? paimon::ui::palette::gold : paimon::ui::palette::ink);
-            bg->setOpacity(active ? 120 : 90);
+        auto* children = card->getChildren();
+        if (children && children->count() > 0) {
+            if (auto bg = typeinfo_cast<CCScale9Sprite*>(children->objectAtIndex(0))) {
+                bg->setColor(active ? paimon::ui::palette::gold : paimon::ui::palette::ink);
+                bg->setOpacity(active ? 120 : 90);
+            }
         }
     }
 
-    m_typeLabel->setString(GradientAnimationManager::nameFor(selected));
-    m_descriptionLabel->setString(GradientAnimationManager::descriptionFor(selected));
-    m_descriptionLabel->limitLabelWidth(196.f, 0.42f, 0.26f);
+    if (m_typeLabel) m_typeLabel->setString(GradientAnimationManager::nameFor(selected));
+    if (m_descriptionLabel) {
+        m_descriptionLabel->setString(GradientAnimationManager::descriptionFor(selected));
+        m_descriptionLabel->limitLabelWidth(196.f, 0.42f, 0.26f);
+    }
 }
 
 void GradientAnimationPopup::refreshLabels() {

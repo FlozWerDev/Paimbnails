@@ -921,9 +921,27 @@ bool ObsEncoderSession::start(SessionStartRequest const& req, ObsConfig const& c
     m_audioConsumer = audio.createConsumer();
     audio.start(m_cfg.audio);
 
-    m_videoThread = std::thread([this, cfgCopy = m_cfg]() { videoWorkerLoop(cfgCopy); });
+    m_videoThread = std::thread([this, cfgCopy = m_cfg]() {
+        try {
+            videoWorkerLoop(cfgCopy);
+        } catch (std::exception const& e) {
+            setLastError(std::string("Video encoder thread exception: ") + e.what());
+            m_running.store(false, std::memory_order_release);
+        } catch (...) {
+            setLastError("Video encoder thread unknown exception");
+            m_running.store(false, std::memory_order_release);
+        }
+    });
     auto consumer = m_audioConsumer;
-    m_audioThread = std::thread([this, consumer, cfgCopy = m_cfg]() { audioWorkerLoop(consumer.get(), cfgCopy); });
+    m_audioThread = std::thread([this, consumer, cfgCopy = m_cfg]() {
+        try {
+            audioWorkerLoop(consumer.get(), cfgCopy);
+        } catch (std::exception const& e) {
+            setLastError(std::string("Audio encoder thread exception: ") + e.what());
+        } catch (...) {
+            setLastError("Audio encoder thread unknown exception");
+        }
+    });
     return true;
 }
 

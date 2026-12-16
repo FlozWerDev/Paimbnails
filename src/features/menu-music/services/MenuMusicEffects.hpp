@@ -87,7 +87,8 @@ public:
     void applySpatialPreset(SpatialPreset preset);
 
     void activateForCurrentTrack();
-    void onMusicStarted(std::string_view path);
+    void onMusicStarted(std::string_view path, int channel = 0);
+    void onMusicStopped();
     void update();
     void tick(float dt);
     void setAuditionBypassed(bool bypassed);

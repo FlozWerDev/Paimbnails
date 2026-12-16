@@ -60,14 +60,14 @@ def contracts():
     assert 'gameTint' not in shader and 'vChroma' not in shader
     assert 'vec3 originalRgb = tex.rgb * v_fragmentColor.rgb;' in shader
     assert 'u_strength * clamp(paintWeight, 0.0, 1.0)' in shader
-    assert 'tintedSum / max(paintWeight' in shader
+    assert 'tintSum / max(paintWeight' in shader
     assert 'vDim' not in shader and 'blendRole(' not in shader
     # masks hold coverage fractions (uploaded RGBA8888, nibble-expanded from
     # the packed analyzer texels), so the shader never divides by alpha.
     assert 'm / max(tex.a' not in shader
     assert 'kCCTexture2DPixelFormat_RGBA8888' in runtime
     assert 'kCCTexture2DPixelFormat_RGBA4444' not in runtime
-    assert 'maskSizeMatches' in runtime and 'live-mask-r4' in (
+    assert 'maskSizeMatches' in runtime and 'live-mask-r7' in (
         FEATURE / 'services/LiveMaskCache.cpp').read_text()
     assert 'floor(m.a * 15.0 + 0.5)' in shader
     shader_order = re.findall(r'return u_tone(\w+);', shader)
@@ -92,7 +92,8 @@ def contracts():
     assert 'add("GJ_gradientBG", false, SourceKind::Background)' in runtime
     assert 'SourceKind::MenuBackground && m_inGameplay' in runtime
     assert 'gm->m_playLayer || gm->m_levelEditorLayer' in runtime
-    assert 'ClusterClassifier::classifyUiWithRatios(' in analyzer
+    assert 'LiveMaskAnalyzer::buildMask(' in analyzer
+    assert 'LiveSpriteCatalog::shouldTintFrame(' in runtime
     renderer = (FEATURE / 'engine/SpritePreviewRenderer.cpp').read_text()
     assert 'ClusterClassifier::classifyUi(clusters, framePixels)' in renderer
     assert 'LiveSlotRuntime::get().reanalyze(m_project)' in editor
@@ -124,8 +125,10 @@ def contracts():
 
 def live_pixel(src, mask, tones, detail_color, glow_color, bright, sat, con, thresh, replace,
                detail, *, premultiplied=False, strength=1.0, glow=1.0, vertex=(1, 1, 1, 1),
-               full_paint=False):
+               full_paint=False, paint_mode=None):
     """CPU oracle for live_slot.glsl. mask = (body, detail, glow, code) nibbles 0..15."""
+    if paint_mode is None:
+        paint_mode = 1 if full_paint else 0
     def rounded(value):
         return min(max(math.floor(value + 0.5), 0), 255)
 
@@ -146,7 +149,46 @@ def live_pixel(src, mask, tones, detail_color, glow_color, bright, sat, con, thr
     if premultiplied and vertex[3] > 0:
         vert = [c / vertex[3] for c in vert]
     v_max = max(vert)
-    if full_paint:
+
+    def tint_for_lum(lum_val, color):
+        if lum_val <= bright:
+            result = [c * lum_val / bright for c in color]
+        else:
+            t = min(max((lum_val - bright) / max(255 - bright, 1), 0), 1)
+            t = t * t * (3 - 2 * t)
+            result = [c + (255 - c) * t for c in color]
+        luma = luminance(result)
+        result = [luma + (c - luma) * sat for c in result]
+        return [min(max((c - 127.5) * (1 + con) + 127.5, 0.0), 255.0) for c in result]
+
+    if paint_mode == 2:
+        v_min_p = min(vert)
+        v_chroma = v_max - v_min_p
+        is_dark_blue = vert[2] > .18 and vert[2] <= .80 and vert[0] < .25 and \
+            vert[2] > vert[1] * 1.25 and vert[2] > vert[0] * 1.8
+        is_brown = vert[0] > .25 and vert[0] < .86 and vert[0] > vert[1] * 1.25 and \
+            vert[1] > vert[2] * 1.15 and vert[2] < .40
+        is_neutral = v_chroma < .18 and v_max > .08
+        surface_tone = tones[TONES.index("Surface")]
+        if is_dark_blue:
+            shade = luminance(tex) * (.28 + .72 * v_max)
+            panel = [c * shade for c in surface_tone]
+        elif is_brown:
+            psrc = [min(max(t * v, 0), 1) * 255 for t, v in zip(tex, vert)]
+            pr601 = luminance(psrc)
+            plum = pr601 + 0.38 * (max(psrc) - pr601) * (1.0 - pr601 / 255.0)
+            panel = tint_for_lum(plum, surface_tone)
+        elif is_neutral:
+            psrc = [min(max(t * v, 0), 1) * 255 for t, v in zip(tex, vert)]
+            panel = tint_for_lum(luminance(psrc), tones[NEUTRAL])
+        else:
+            return keep
+        if premultiplied:
+            panel = [c * alpha * vertex[3] for c in panel]
+        return [rounded(o * (1 - strength) + p * strength) for o, p in zip(original, panel)] + \
+            [rounded(out_alpha)]
+
+    if paint_mode == 1:
         # background art: the art's shading times the tint brightness, in the tone.
         shade = luminance(tex) * v_max
         backdrop = [c * shade for c in tones[BACKGROUND]]
@@ -173,10 +215,20 @@ def live_pixel(src, mask, tones, detail_color, glow_color, bright, sat, con, thr
     total = body + det + glow_weight
     if total <= 0:
         return keep
-    if thresh > .5 and luminance([c * 255 for c in tex]) < thresh:
-        return keep
+    if thresh > .5:
+        tex_lum = luminance([c * 255 for c in tex])
+        dt = min(max((tex_lum - (thresh - 10.0)) / 20.0, 0.0), 1.0)
+        dark_keep = dt * dt * (3.0 - 2.0 * dt)
+        if dark_keep <= 0.0:
+            return keep
+        body *= dark_keep
+        det *= dark_keep
+        glow_weight *= dark_keep
+        total = body + det + glow_weight
     rgb = [min(max(t * v, 0), 1) * 255 for t, v in zip(tex, vert)]
-    lum = luminance(rgb)
+    r601 = luminance(rgb)
+    src_max = max(rgb)
+    lum = r601 + 0.38 * (src_max - r601) * (1.0 - r601 / 255.0)
 
     def tinted(color):
         if lum <= bright:
@@ -187,11 +239,12 @@ def live_pixel(src, mask, tones, detail_color, glow_color, bright, sat, con, thr
             result = [c + (255 - c) * t for c in color]
         luma = luminance(result)
         result = [luma + (c - luma) * sat for c in result]
-        return [rounded((c - 127.5) * (1 + con) + 127.5) for c in result]
+        return [min(max((c - 127.5) * (1 + con) + 127.5, 0.0), 255.0) for c in result]
 
     parts = [(tones[int(code)], body), (detail_color, det), (glow_color, glow_weight)]
-    painted = [sum(tinted(color)[ch] * w for color, w in parts if w > 0) / max(total, 1 / 255) / 255
-               for ch in range(3)]
+    blended_tone = [sum(color[ch] * w for color, w in parts if w > 0) / max(total, 1 / 255)
+                    for ch in range(3)]
+    painted = [c / 255.0 for c in tinted(blended_tone)]
     if premultiplied:
         painted = [c * alpha * vertex[3] for c in painted]
     coverage = strength * min(total, 1)
@@ -241,7 +294,17 @@ def reference_cases():
                       False, False, vertex=(.3, .3, .3, 1)) != [60, 60, 60, 255]
     # Premultiplied texels keep their coverage.
     assert pixel((25, 25, 25, 64), (15, 0, 0, 0), premultiplied=True)[3] == 64
-    print('PASS: 14 live tint reference cases (CPU oracle; no GPU compilation).')
+    # Panel mode (SourceKind::Panel): dark-blue GD panels (square02b) paint to Surface,
+    # inner darker boxes stay darker, brown panels paint to Surface, black stays black,
+    # and bright custom swatches keep their original color.
+    outer_blue = pixel((255, 255, 255, 255), (0, 0, 0, 0), paint_mode=2, vertex=(0, 56/255, 141/255, 1))
+    inner_blue = pixel((255, 255, 255, 255), (0, 0, 0, 0), paint_mode=2, vertex=(0, 39/255, 98/255, 1))
+    assert outer_blue[0] > outer_blue[2] and inner_blue[0] < outer_blue[0], (outer_blue, inner_blue)
+    brown_panel = pixel((255, 255, 255, 255), (0, 0, 0, 0), paint_mode=2, vertex=(191/255, 114/255, 62/255, 1))
+    assert brown_panel[0] > brown_panel[2], brown_panel
+    assert pixel((255, 255, 255, 255), (0, 0, 0, 0), paint_mode=2, vertex=(0, 0, 0, 1)) == [0, 0, 0, 255]
+    assert pixel((255, 255, 255, 255), (0, 0, 0, 0), paint_mode=2, vertex=(0, 1, 0, 1)) == [0, 255, 0, 255]
+    print('PASS: 18 live tint reference cases (CPU oracle; no GPU compilation).')
 
 
 def performance_contracts():
@@ -266,11 +329,13 @@ def performance_contracts():
     assert 'source.requested && !source.analyzed' in runtime
     assert 'trimUnusedMasks(' in runtime
     assert 'm_maskBytes' in header and 'kMaskCacheBudget' in runtime
-    # Analysis: disk cache before decoding, distinct colors, frames on a worker pool.
+    # Analysis: disk cache before decoding, perceptual single-pass buildMask on a worker pool,
+    # and never synchronous analysis inside prepareDraw().
+    assert 'buildLiveMask(' not in draw
+    assert 'm_lastHitTex' in runtime and 'm_lastMissTex' in runtime
     build = runtime.split('MaskResult buildLiveMask(', 1)[1].split('\n}', 1)[0]
     assert build.index('live_mask_cache::load(') < build.index('ImageBuffer::loadFromFile(')
-    assert 'live_mask_cache::store(' in build and 'LiveMaskAnalyzer::analyzeAll(' in build
-    assert 'ColorClustering::computeWeighted(' in analyzer
+    assert 'live_mask_cache::store(' in build and 'LiveMaskAnalyzer::buildMask(' in build
     assert 'std::thread' in analyzer and 'overlaps(' in analyzer
     shader = (ROOT / 'resources/shaders/live_slot.glsl').read_text()
     assert shader.count('rec601(src)') == 1
@@ -351,7 +416,9 @@ def gpu_pixels():
     for name, value in (("u_brightness", 160.0), ("u_saturation", 1.0), ("u_contrast", 0.0),
                         ("u_darkThreshold", 0.0), ("u_glowReplace", 0.0), ("u_applyDetail", 1.0),
                         ("u_strength", 1.0), ("u_glowStrength", 1.0), ("u_premultiplied", 0.0),
-                        ("u_maskScaleX", 1.0), ("u_maskScaleY", 1.0), ("u_fullPaint", 0.0)):
+                        ("u_maskScaleX", 1.0), ("u_maskScaleY", 1.0),
+                        ("u_maskOffsetX", 0.0), ("u_maskOffsetY", 0.0),
+                        ("u_fullPaint", 0.0)):
         uniform1f(location(program, name.encode()), value)
 
     arrays = []

@@ -99,6 +99,9 @@
 #include "../features/achievements/ui/ProfileAchievementStat.hpp"
 #include "../features/user-status/services/UserStatusService.hpp"
 #include "../features/user-status/ui/UserStatusPopup.hpp"
+#include "../features/creator-alerts/services/CreatorAlertService.hpp"
+#include "../features/creator-alerts/ui/CreatorNotifyPopup.hpp"
+#include "../features/creator-alerts/ui/CreatorSocialsConfigPopup.hpp"
 #include <Geode/ui/BasedButtonSprite.hpp>
 #include "../core/modules/ModuleRegistry.hpp"
 
@@ -180,6 +183,10 @@ class $modify(PaimonProfilePage, ProfilePage) {
         Ref<CCMenuItemSpriteExtra> m_addModBtn = nullptr;
         Ref<CCMenuItemSpriteExtra> m_banBtn = nullptr;
         Ref<CCMenuItemSpriteExtra> m_musicPauseBtn = nullptr;
+        Ref<CCMenuItemSpriteExtra> m_creatorNotifyBtn = nullptr;
+        std::string m_profileUsername;
+        std::string m_gdTwitchURL;
+        std::string m_gdYoutubeURL;
         Ref<CCClippingNode> m_profileImgClip = nullptr;
         Ref<CCNode> m_profileImgBorder = nullptr;
         bool m_isApprovedMod = false;
@@ -1817,9 +1824,11 @@ class $modify(PaimonProfilePage, ProfilePage) {
             "profile-music-button"_spr,
             "add-profileimg-button"_spr,
             "profile-music-pause-button"_spr,
+            "creator-notify-button"_spr,
             "copy-icons-button"_spr,
         });
         m_fields->m_musicPauseBtn = nullptr;
+        m_fields->m_creatorNotifyBtn = nullptr;
     }
 
     CCPoint getPopupCenter() {
@@ -2028,6 +2037,24 @@ class $modify(PaimonProfilePage, ProfilePage) {
             pauseBtn->setVisible(false);
             socialsMenu->addChild(pauseBtn);
             m_fields->m_musicPauseBtn = pauseBtn;
+        }
+
+        if (score && this->m_accountID > 0) {
+            m_fields->m_profileUsername = std::string(score->m_userName);
+            m_fields->m_gdTwitchURL = std::string(score->m_twitchURL);
+            m_fields->m_gdYoutubeURL = std::string(score->m_youtubeURL);
+
+            auto* notifySpr = buildCreatorNotifyIcon(false, false, true);
+            if (notifySpr) {
+                scaleToFit(notifySpr, 24.f);
+                auto notifyBtn = CCMenuItemSpriteExtra::create(
+                    notifySpr, this, menu_selector(PaimonProfilePage::onCreatorNotify)
+                );
+                notifyBtn->setID("creator-notify-button"_spr);
+                socialsMenu->addChild(notifyBtn);
+                m_fields->m_creatorNotifyBtn = notifyBtn;
+                refreshCreatorNotifyButtonState(false);
+            }
         }
 
         if (paimon::iconcopy::enabled()) {
@@ -2957,6 +2984,98 @@ class $modify(PaimonProfilePage, ProfilePage) {
     }
 
 
+    CCNode* buildCreatorNotifyIcon(bool subscribed, bool anyLive, bool hasSocials) {
+        auto* icon = paimon::SpriteHelper::safeCreate("paim_dock_bell.png"_spr);
+        if (!icon) icon = paimon::SpriteHelper::safeCreateWithFrameName("accountBtn_requests_001.png");
+        if (!icon) return nullptr;
+
+        CircleBaseColor color = CircleBaseColor::Cyan;
+        if (subscribed) color = CircleBaseColor::Green;
+        else if (!this->m_ownProfile && !hasSocials) color = CircleBaseColor::Gray;
+
+        auto* circle = CircleButtonSprite::create(icon, color, CircleBaseSize::Medium);
+        if (!circle) return icon;
+        circle->setTopRelativeScale(0.75f);
+
+        if (anyLive) {
+            if (auto* dot = geode::NineSlice::create("square02b_001.png")) {
+                dot->setScaleMultiplier(0.2f);
+                dot->setContentSize({10.f, 10.f});
+                dot->setColor({235, 50, 58});
+                dot->setPosition({circle->getContentWidth() - 6.f, circle->getContentHeight() - 6.f});
+                circle->addChild(dot, 5);
+            }
+        }
+        return circle;
+    }
+
+    void applyCreatorNotifyData(paimon::creatoralerts::CreatorProfileData const& data) {
+        auto* btn = m_fields->m_creatorNotifyBtn.data();
+        if (!btn || !btn->getParent()) return;
+        bool const subscribed = data.hasMySubscription && data.mySubscription.anyEnabled();
+        bool const anyLive = data.anyLive();
+        bool const hasSocials = data.hasAnySocial();
+        if (auto* spr = buildCreatorNotifyIcon(subscribed, anyLive, hasSocials)) {
+            scaleToFit(spr, 24.f);
+            float const baseScale = btn->m_baseScale;
+            btn->setNormalImage(spr);
+            btn->updateSprite();
+            btn->setScale(baseScale);
+            btn->m_baseScale = baseScale;
+        }
+    }
+
+    void refreshCreatorNotifyButtonState(bool forceRefresh) {
+        int const targetId = this->m_accountID;
+        if (targetId <= 0) return;
+
+        if (!forceRefresh) {
+            if (auto cached = paimon::creatoralerts::CreatorAlertService::get().peekCachedProfile(targetId)) {
+                applyCreatorNotifyData(*cached);
+                return;
+            }
+        }
+
+        Ref<PaimonProfilePage> self = this;
+        paimon::creatoralerts::CreatorAlertService::get().fetchProfile(
+            targetId,
+            forceRefresh,
+            [self, targetId](bool ok, paimon::creatoralerts::CreatorProfileData data, std::string const&) {
+                if (!ok || paimon::isRuntimeShuttingDown()) return;
+                if (!self || !self->getParent() || !self->m_mainLayer) return;
+                if (self->m_accountID != targetId) return;
+                self->applyCreatorNotifyData(data);
+            }
+        );
+    }
+
+    void onCreatorNotify(CCObject*) {
+        if (this->m_accountID <= 0) return;
+        WeakRef<PaimonProfilePage> self = this;
+        auto onSaved = [self]() {
+            if (auto page = self.lock()) {
+                page->refreshCreatorNotifyButtonState(true);
+            }
+        };
+        if (this->m_ownProfile) {
+            if (auto* popup = paimon::creatoralerts::CreatorSocialsConfigPopup::create(
+                    this->m_accountID,
+                    m_fields->m_profileUsername,
+                    m_fields->m_gdTwitchURL,
+                    m_fields->m_gdYoutubeURL,
+                    std::move(onSaved))) {
+                popup->show();
+            }
+        } else {
+            if (auto* popup = paimon::creatoralerts::CreatorNotifyPopup::create(
+                    this->m_accountID,
+                    m_fields->m_profileUsername,
+                    std::move(onSaved))) {
+                popup->show();
+            }
+        }
+    }
+
     void onOpenProfileSettings(CCObject*) {        if (!this->m_ownProfile) return;
 
         auto popup = ProfileSettingsPopup::create(this->m_accountID);
@@ -2988,6 +3107,11 @@ class $modify(PaimonProfilePage, ProfilePage) {
             // the studio reads the card itself: a failed profile read can no longer
             // reset every other profile setting on save.
             if (self.lock()) paimon::commentcards::CommentCardStudioPopup::open();
+        });
+        popup->setOnSocialsCallback([self]() {
+            if (auto page = self.lock()) {
+                page->onCreatorNotify(nullptr);
+            }
         });
         popup->setOnGlobalIconCallback([self](bool link, paimon::globalicon::LinkOptions options) {
             auto page = self.lock();

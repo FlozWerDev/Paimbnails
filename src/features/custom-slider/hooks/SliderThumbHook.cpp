@@ -93,19 +93,21 @@ public:
         if (m_fields->m_normalNode) m_fields->m_normalNode->stopAllActions();
         if (m_fields->m_selectedNode) m_fields->m_selectedNode->stopAllActions();
 
-        auto makeBase = [&](bool selected) {
+        auto makeBase = [&](bool selected) -> std::pair<CCSprite*, CCSprite*> {
             auto* base = CCSprite::create();
-            base->setContentSize(thumbSize);
             auto* node = CCSprite::create();
+            if (!base || !node) return {nullptr, nullptr};
+            base->setContentSize(thumbSize);
             node->setScale(0.9f);
             base->addChild(node);
             node->setPosition(thumbSize / 2.f);
             mgr.addIconToNode(node, selected);
             setCascadeOpacityDeep(base);
-            return std::pair(base, node);
+            return {base, node};
         };
         auto [normalBase, normalNode] = makeBase(false);
         auto [selectedBase, selectedNode] = makeBase(true);
+        if (!normalBase || !selectedBase) return;
 
         thumb->setNormalImage(normalBase);
         thumb->setSelectedImage(selectedBase);

@@ -2,6 +2,7 @@
 
 #include <Geode/Geode.hpp>
 #include "../services/DynamicTransitionMotion.hpp"
+#include <chrono>
 #include <vector>
 
 namespace paimon::transitions::dynamic {
@@ -57,12 +58,14 @@ private:
     Rect m_origin;
     Visual* m_visual = nullptr;
     cocos2d::CCSize m_size;
+    std::chrono::steady_clock::time_point m_startedAt{};
     float m_elapsed = 0.f;
     bool m_backwards = false;
     bool m_morphButton = false;
     bool m_finished = false;
     bool m_firstStep = true;
     void abandonVisual();
+    void recoverFromWatchdog();
     void complete();
 };
 

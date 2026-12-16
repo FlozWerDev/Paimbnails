@@ -33,7 +33,11 @@ static char const* g_vertexShader = R"(
 // dual Kawase upsample filter pass: 8-tap weighted cross kernel (4x center, 1x diagonals, 2x cardinal axes) normalized by 12.
 static char const* g_fragmentShaderDualKawase = R"(
     #ifdef GL_ES
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
     precision highp float;
+    #else
+    precision mediump float;
+    #endif
     #endif
 
     varying vec4 v_fragmentColor;

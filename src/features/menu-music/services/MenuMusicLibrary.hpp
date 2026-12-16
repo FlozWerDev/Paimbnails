@@ -56,10 +56,8 @@ void load();                     // idempotent.
     std::size_t syncDownloadedSongs(bool force = true);
     void syncDownloadedSongsAsync();
     bool adoptDownloadedSong(int songID);
-    void invalidateDownloadedSongs() {
-        m_downloadSyncGeneration.fetch_add(1, std::memory_order_relaxed);
-        m_syncedSongCount.store(static_cast<std::size_t>(-1), std::memory_order_relaxed);
-    }
+    void invalidateDownloadedSongs();
+    void forgetDownloadedPresence(int songID);
     std::optional<bool> cachedDownloadedPresence(int songID) const;
     bool isSyncingDownloadedSongs() const { return m_downloadSyncPending; }
 

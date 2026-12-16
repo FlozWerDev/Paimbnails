@@ -120,14 +120,27 @@ CCSprite* loadThumbnailSprite(std::filesystem::path const& thumbPath, bool pixel
     auto bytesRes = utils::file::readBinary(paimon::paths::toSdkPath(thumbPath));
     if (bytesRes.isErr()) return nullptr;
     auto const& bytes = bytesRes.unwrap();
-    if (bytes.empty()) return nullptr;
+    if (bytes.empty() || bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max())) return nullptr;
+
+    int infoW = 0, infoH = 0, infoCh = 0;
+    if (!stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &infoW, &infoH, &infoCh)) {
+        return nullptr;
+    }
+#if defined(GEODE_IS_MOBILE)
+    constexpr int kMaxThumbDim = 2048;
+#else
+    constexpr int kMaxThumbDim = 4096;
+#endif
+    if (infoW <= 0 || infoH <= 0 || infoW > kMaxThumbDim || infoH > kMaxThumbDim) {
+        return nullptr;
+    }
 
     int w = 0;
     int h = 0;
     int ch = 0;
     auto* pixels = stbi_load_from_memory(
         bytes.data(), static_cast<int>(bytes.size()), &w, &h, &ch, 4);
-    if (!pixels || w <= 0 || h <= 0) {
+    if (!pixels || w <= 0 || h <= 0 || w > kMaxThumbDim || h > kMaxThumbDim) {
         if (pixels) stbi_image_free(pixels);
         return nullptr;
     }

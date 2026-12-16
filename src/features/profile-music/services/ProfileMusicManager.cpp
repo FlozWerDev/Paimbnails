@@ -107,9 +107,10 @@ void pruneProfileMusicCache() {
     uintmax_t totalBytes = 0;
     auto now = std::filesystem::file_time_type::clock::now();
 
-    for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
         auto const& entry = *paimonDirIt;
-        if (ec || !entry.is_regular_file() || (entry.path().extension() != ".wav" && entry.path().extension() != ".mp3")) {
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc || (entry.path().extension() != ".wav" && entry.path().extension() != ".mp3")) {
             continue;
         }
 
@@ -1517,10 +1518,11 @@ void ProfileMusicManager::clearCache() {
     std::error_code ec;
     auto cacheDir = getCacheDir();
 
-    if (std::filesystem::exists(cacheDir, ec)) {
-        for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
-            auto& entry = *paimonDirIt;
-            std::filesystem::remove(entry.path(), ec);
+    if (std::filesystem::exists(cacheDir, ec) && !ec) {
+        for (std::filesystem::directory_iterator paimonDirIt(cacheDir, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+            auto const& entry = *paimonDirIt;
+            std::error_code rmEc;
+            std::filesystem::remove(entry.path(), rmEc);
         }
     }
 

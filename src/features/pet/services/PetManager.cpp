@@ -507,10 +507,10 @@ std::vector<std::string> PetManager::getGalleryImages() const {
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec) || ec) return result;
 
-    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
         auto const& entry = *paimonDirIt;
-        if (ec) break;
-        if (!entry.is_regular_file()) continue;
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc) continue;
         auto ext = paimon::paths::toUtf8(entry.path().extension());
         ext = geode::utils::string::toLower(ext);
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".bmp" || ext == ".webp"
@@ -714,10 +714,10 @@ std::vector<std::string> PetManager::getAudioLibraryFiles() const {
     auto dir = audioDir();
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec) || ec) return out;
-    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+    for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
         auto const& entry = *paimonDirIt;
-        if (ec) break;
-        if (!entry.is_regular_file()) continue;
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc) continue;
         auto ext = geode::utils::string::toLower(paimon::paths::toUtf8(entry.path().extension()));
         if (ext == ".mp3" || ext == ".ogg" || ext == ".wav" || ext == ".flac"
             || ext == ".oga" || ext == ".m4a" || ext == ".opus") {

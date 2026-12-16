@@ -14,12 +14,12 @@ namespace paimon::texture_studio::live_mask_cache {
 
 namespace {
 
-// bump when the analyzer, catalog or texel layout changes meaning.
-constexpr std::uint32_t kFormatVersion = 2;
-constexpr char kEngineRevision[] = "live-mask-r4";
+// Bump when the analyzer, catalog or texel layout changes meaning.
+constexpr std::uint32_t kFormatVersion = 3;
+constexpr char kEngineRevision[] = "live-mask-r7";
 constexpr char kExtension[] = ".lmc";
-constexpr std::size_t kHeaderBytes = 28;
-// masks never exceed the runtime's 4096 texture limit.
+constexpr std::size_t kHeaderBytes = 52;
+// Masks never exceed the runtime's 4096 texture limit.
 constexpr std::uint32_t kMaxSide = 4096;
 constexpr std::size_t kMaxFiles = 160;
 constexpr std::uintmax_t kMaxBytes = 160ull * 1024 * 1024;
@@ -57,9 +57,22 @@ void put32(std::vector<std::uint8_t>& out, std::uint32_t v) {
     for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
+void putFloat(std::vector<std::uint8_t>& out, float f) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(bits));
+    put32(out, bits);
+}
+
 std::uint32_t get32(std::uint8_t const* p) {
     return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
         (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
+}
+
+float getFloat(std::uint8_t const* p) {
+    std::uint32_t bits = get32(p);
+    float f = 0.f;
+    std::memcpy(&f, &bits, sizeof(f));
+    return f;
 }
 
 template <class Visit>
@@ -99,7 +112,7 @@ void prune(std::filesystem::path const& dir) {
 }
 
 bool decode(std::vector<std::uint8_t> const& bytes, std::uint64_t content,
-            std::vector<std::uint16_t>& texels, int& width, int& height, bool& corrupt) {
+            LiveMaskOutput& out, bool& corrupt) {
     corrupt = true;
     if (bytes.size() < kHeaderBytes || std::memcmp(bytes.data(), "PLMC", 4) != 0) return false;
     if (get32(bytes.data() + 4) != kFormatVersion) return false;
@@ -107,29 +120,53 @@ bool decode(std::vector<std::uint8_t> const& bytes, std::uint64_t content,
         (static_cast<std::uint64_t>(get32(bytes.data() + 12)) << 32);
     std::uint32_t w = get32(bytes.data() + 16);
     std::uint32_t h = get32(bytes.data() + 20);
-    std::uint32_t runs = get32(bytes.data() + 24);
+    std::uint32_t aw = get32(bytes.data() + 24);
+    std::uint32_t ah = get32(bytes.data() + 28);
+    float sx = getFloat(bytes.data() + 32);
+    float sy = getFloat(bytes.data() + 36);
+    float ox = getFloat(bytes.data() + 40);
+    float oy = getFloat(bytes.data() + 44);
+    std::uint32_t runs = get32(bytes.data() + 48);
+
     if (w == 0 || h == 0 || w > kMaxSide || h > kMaxSide) return false;
-    if (bytes.size() != kHeaderBytes + static_cast<std::size_t>(runs) * 4) return false;
+    if (aw == 0 || ah == 0 || aw > kMaxSide || ah > kMaxSide) return false;
+    if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(ox) || !std::isfinite(oy)) return false;
+    if (bytes.size() != kHeaderBytes + static_cast<std::size_t>(runs) * 6) return false;
+
     std::size_t total = static_cast<std::size_t>(w) * h;
     auto const* runData = bytes.data() + kHeaderBytes;
     std::size_t covered = 0;
     for (std::uint32_t i = 0; i < runs; ++i) {
-        auto const* p = runData + static_cast<std::size_t>(i) * 4;
-        covered += static_cast<std::size_t>(p[2] | (p[3] << 8)) + 1;
+        auto const* p = runData + static_cast<std::size_t>(i) * 6;
+        covered += static_cast<std::size_t>(p[4] | (p[5] << 8)) + 1;
     }
     if (covered != total) return false;
     corrupt = false;
-    // a valid file for other options or source files: a plain miss.
+    // Valid file for other options or source files: a plain miss.
     if (stored != content) return false;
-    texels.clear();
-    texels.reserve(total);
+
+    out.rgba.resize(total * 4);
+    std::size_t cursor = 0;
     for (std::uint32_t i = 0; i < runs; ++i) {
-        auto const* p = runData + static_cast<std::size_t>(i) * 4;
-        auto value = static_cast<std::uint16_t>(p[0] | (p[1] << 8));
-        texels.insert(texels.end(), static_cast<std::size_t>(p[2] | (p[3] << 8)) + 1, value);
+        auto const* p = runData + static_cast<std::size_t>(i) * 6;
+        std::size_t count = static_cast<std::size_t>(p[4] | (p[5] << 8)) + 1;
+        for (std::size_t k = 0; k < count; ++k) {
+            auto* dst = out.rgba.data() + (cursor + k) * 4;
+            dst[0] = p[0];
+            dst[1] = p[1];
+            dst[2] = p[2];
+            dst[3] = p[3];
+        }
+        cursor += count;
     }
-    width = static_cast<int>(w);
-    height = static_cast<int>(h);
+    out.width = static_cast<int>(w);
+    out.height = static_cast<int>(h);
+    out.atlasWidth = static_cast<int>(aw);
+    out.atlasHeight = static_cast<int>(ah);
+    out.scaleX = sx;
+    out.scaleY = sy;
+    out.offsetX = ox;
+    out.offsetY = oy;
     return true;
 }
 
@@ -151,8 +188,8 @@ Key makeKey(std::string const& png, std::string const& plist,
     return {hex, fnv1a(content)};
 }
 
-bool load(std::filesystem::path const& dir, Key const& key,
-          std::vector<std::uint16_t>& texels, int& width, int& height) {
+bool load(std::filesystem::path const& dir, Key const& key, LiveMaskOutput& out) {
+    out = {};
     if (dir.empty() || !key.valid()) return false;
     auto path = dir / (key.file + kExtension);
     try {
@@ -162,7 +199,7 @@ bool load(std::filesystem::path const& dir, Key const& key,
             if (!in) return false;
             auto size = static_cast<std::streamoff>(in.tellg());
             if (size < static_cast<std::streamoff>(kHeaderBytes) ||
-                size > static_cast<std::streamoff>(kHeaderBytes + 4ull * kMaxSide * kMaxSide)) {
+                size > static_cast<std::streamoff>(kHeaderBytes + 6ull * kMaxSide * kMaxSide)) {
                 in.close();
                 std::error_code ec;
                 std::filesystem::remove(path, ec);
@@ -173,55 +210,71 @@ bool load(std::filesystem::path const& dir, Key const& key,
             if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) return false;
         }
         bool corrupt = false;
-        if (!decode(bytes, key.content, texels, width, height, corrupt)) {
+        if (!decode(bytes, key.content, out, corrupt)) {
             if (corrupt) {
                 std::error_code ec;
                 std::filesystem::remove(path, ec);
             }
-            texels.clear();
+            out = {};
             return false;
         }
-        // touch the entry so pruning keeps recently used masks.
+        // Touch the entry so pruning keeps recently used masks.
         std::error_code ec;
         std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ec);
         return true;
     } catch (...) {
-        texels.clear();
+        out = {};
         std::error_code ec;
         std::filesystem::remove(path, ec);
         return false;
     }
 }
 
-void store(std::filesystem::path const& dir, Key const& key,
-           std::vector<std::uint16_t> const& texels, int width, int height) {
-    if (dir.empty() || !key.valid() || width <= 0 || height <= 0) return;
-    if (width > static_cast<int>(kMaxSide) || height > static_cast<int>(kMaxSide)) return;
-    if (texels.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) return;
+void store(std::filesystem::path const& dir, Key const& key, LiveMaskOutput const& out) {
+    if (dir.empty() || !key.valid() || out.width <= 0 || out.height <= 0) return;
+    if (out.width > static_cast<int>(kMaxSide) || out.height > static_cast<int>(kMaxSide)) return;
+    if (out.atlasWidth <= 0 || out.atlasHeight <= 0 ||
+        out.atlasWidth > static_cast<int>(kMaxSide) || out.atlasHeight > static_cast<int>(kMaxSide)) return;
+    std::size_t const texelCount = static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height);
+    if (out.rgba.size() != texelCount * 4) return;
     try {
-        // run-length texels: transparent gaps and flat fills collapse to a few runs.
         std::vector<std::uint8_t> bytes;
-        bytes.reserve(kHeaderBytes + texels.size() / 8);
+        bytes.reserve(kHeaderBytes + texelCount / 6);
         bytes.insert(bytes.end(), {'P', 'L', 'M', 'C'});
         put32(bytes, kFormatVersion);
         put32(bytes, static_cast<std::uint32_t>(key.content));
         put32(bytes, static_cast<std::uint32_t>(key.content >> 32));
-        put32(bytes, static_cast<std::uint32_t>(width));
-        put32(bytes, static_cast<std::uint32_t>(height));
+        put32(bytes, static_cast<std::uint32_t>(out.width));
+        put32(bytes, static_cast<std::uint32_t>(out.height));
+        put32(bytes, static_cast<std::uint32_t>(out.atlasWidth));
+        put32(bytes, static_cast<std::uint32_t>(out.atlasHeight));
+        putFloat(bytes, out.scaleX);
+        putFloat(bytes, out.scaleY);
+        putFloat(bytes, out.offsetX);
+        putFloat(bytes, out.offsetY);
         put32(bytes, 0);
+
         std::uint32_t runs = 0;
-        for (std::size_t i = 0; i < texels.size();) {
-            std::uint16_t value = texels[i];
+        auto const* px = out.rgba.data();
+        for (std::size_t i = 0; i < texelCount;) {
+            auto const* base = px + i * 4;
             std::size_t count = 1;
-            while (i + count < texels.size() && texels[i + count] == value && count < 65536) ++count;
-            bytes.push_back(static_cast<std::uint8_t>(value));
-            bytes.push_back(static_cast<std::uint8_t>(value >> 8));
+            while (i + count < texelCount && count < 65536) {
+                auto const* cur = px + (i + count) * 4;
+                if (cur[0] != base[0] || cur[1] != base[1] ||
+                    cur[2] != base[2] || cur[3] != base[3]) break;
+                ++count;
+            }
+            bytes.push_back(base[0]);
+            bytes.push_back(base[1]);
+            bytes.push_back(base[2]);
+            bytes.push_back(base[3]);
             bytes.push_back(static_cast<std::uint8_t>((count - 1) & 0xFF));
             bytes.push_back(static_cast<std::uint8_t>((count - 1) >> 8));
             ++runs;
             i += count;
         }
-        for (int b = 0; b < 4; ++b) bytes[24 + b] = static_cast<std::uint8_t>(runs >> (8 * b));
+        for (int b = 0; b < 4; ++b) bytes[48 + b] = static_cast<std::uint8_t>(runs >> (8 * b));
 
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
@@ -229,7 +282,7 @@ void store(std::filesystem::path const& dir, Key const& key,
                 std::span<std::uint8_t const>(bytes.data(), bytes.size()))) return;
         prune(dir);
     } catch (...) {
-        // the mask in memory is still valid; only the cache entry is lost.
+        // The mask in memory is still valid; only the cache entry is lost.
     }
 }
 

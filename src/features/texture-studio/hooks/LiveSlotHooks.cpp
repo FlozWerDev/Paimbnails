@@ -12,7 +12,9 @@ using paimon::texture_studio::LiveSlotRuntime;
 
 class $modify(PaimonLiveSlotSprite, CCSprite) {
     void draw() {
-        auto* shader = LiveSlotRuntime::get().prepareDraw(getTexture(), getShaderProgram());
+        auto& runtime = LiveSlotRuntime::get();
+        if (!runtime.enabled()) return CCSprite::draw();
+        auto* shader = runtime.prepareDraw(getTexture(), getShaderProgram());
         if (!shader) return CCSprite::draw();
         Ref<CCGLProgram> previous = getShaderProgram();
         setShaderProgram(shader);
@@ -23,7 +25,9 @@ class $modify(PaimonLiveSlotSprite, CCSprite) {
 
 class $modify(PaimonLiveSlotBatch, CCSpriteBatchNode) {
     void draw() {
-        auto* shader = LiveSlotRuntime::get().prepareDraw(getTexture(), getShaderProgram());
+        auto& runtime = LiveSlotRuntime::get();
+        if (!runtime.enabled()) return CCSpriteBatchNode::draw();
+        auto* shader = runtime.prepareDraw(getTexture(), getShaderProgram());
         if (!shader) return CCSpriteBatchNode::draw();
         Ref<CCGLProgram> previous = getShaderProgram();
         setShaderProgram(shader);

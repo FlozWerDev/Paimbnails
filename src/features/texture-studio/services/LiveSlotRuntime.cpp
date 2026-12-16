@@ -5,6 +5,7 @@
 #include "../data/ImageBuffer.hpp"
 #include "../data/PlistParser.hpp"
 #include "../engine/LiveMaskAnalyzer.hpp"
+#include "../engine/LiveSpriteCatalog.hpp"
 #include "../persist/SlotPaths.hpp"
 #include "../persist/SlotStore.hpp"
 #include "../../colorful-icons/services/IconColorMath.hpp"
@@ -31,18 +32,15 @@ constexpr std::size_t kMaskCacheBudget = 32 * 1024 * 1024;
 constexpr std::size_t kMaskCacheBudget = 64 * 1024 * 1024;
 #endif
 constexpr unsigned int kKeepRecentMaskFrames = 120;
-// uploaded role masks are rgba8888 (nibbles expanded): rgba4444 banded badly
-// on soft mask edges. analysis/cache texels stay packed uint16.
-constexpr std::size_t kMaskBytesPerTexel = 4;
 
-// a mask built from one content scale must serve the same texture at another
+// A mask built from one content scale must serve the same texture at another
 // scale (hd/uhd): the shader already samples it through u_maskScale, so only
-// the aspect has to match, not the exact pixel size.
-bool maskSizeMatches(float texW, float texH, int maskW, int maskH) {
-    if (texW <= 0.f || texH <= 0.f || maskW <= 0 || maskH <= 0) return false;
+// the aspect ratio of the source atlas has to match.
+bool maskSizeMatches(float texW, float texH, int refW, int refH) {
+    if (texW <= 0.f || texH <= 0.f || refW <= 0 || refH <= 0) return false;
     auto tw = static_cast<long long>(std::llround(texW));
     auto th = static_cast<long long>(std::llround(texH));
-    return tw * maskH == th * maskW;
+    return tw * refH == th * refW;
 }
 
 struct MaskInput {
@@ -56,14 +54,13 @@ struct MaskInput {
 };
 
 struct MaskResult {
-    std::vector<std::uint16_t> texels;
-    int width = 0, height = 0;
+    LiveMaskOutput mask;
     std::string error;
     bool cached = false;
 };
 
 unsigned analysisThreads() {
-    // leave one core to the game; small machines analyze on the worker only.
+    // Leave one core to the game; small machines analyze on the worker only.
     unsigned hw = std::thread::hardware_concurrency();
     return hw > 2 ? std::min(hw - 1, 8u) : 1u;
 }
@@ -73,7 +70,7 @@ MaskResult buildLiveMask(MaskInput const& input, std::function<bool()> const& ca
     MaskResult result;
     auto key = live_mask_cache::makeKey(input.png, input.plist, input.options,
         input.forceTint, static_cast<int>(input.scope));
-    if (live_mask_cache::load(input.cacheDir, key, result.texels, result.width, result.height)) {
+    if (live_mask_cache::load(input.cacheDir, key, result.mask)) {
         result.cached = true;
         return result;
     }
@@ -83,40 +80,35 @@ MaskResult buildLiveMask(MaskInput const& input, std::function<bool()> const& ca
     bool wholeImage = false;
     if (!input.plist.empty()) {
         auto parsed = PlistParser::parseFile(input.plist);
-        if (!parsed) return {{}, 0, 0, parsed.unwrapErr()};
+        if (!parsed) return {{}, parsed.unwrapErr(), false};
         for (auto const& frame : parsed.unwrap().frames) {
-            if (!UiSpriteCatalog::shouldTint(
-                    UiSpriteCatalog::classify(frame.name, input.base), input.scope)) continue;
-            // rotated frames are analyzed in their transposed atlas slot.
+            if (!LiveSpriteCatalog::shouldTintFrame(frame.name, input.base)) continue;
+            // Rotated frames are analyzed in their transposed atlas slot.
             rects.push_back(frame.rotated
                 ? LiveFrameRect{frame.rectX, frame.rectY, frame.rectH, frame.rectW}
                 : LiveFrameRect{frame.rectX, frame.rectY, frame.rectW, frame.rectH});
         }
     } else {
-        wholeImage = input.forceTint || UiSpriteCatalog::shouldTint(
-            UiSpriteCatalog::classify(input.base, ""), input.scope);
+        wholeImage = input.forceTint || LiveSpriteCatalog::shouldTintFrame(input.base, "");
     }
     if ((rects.empty() && !wholeImage) || cancelled()) return {};
 
     auto loaded = ImageBuffer::loadFromFile(input.png);
-    if (!loaded) return {{}, 0, 0, loaded.unwrapErr()};
+    if (!loaded) return {{}, loaded.unwrapErr(), false};
     auto atlas = std::move(loaded).unwrap();
     if (cancelled()) return {};
     if (atlas.width() > input.maxDimension || atlas.height() > input.maxDimension) {
-        return {{}, 0, 0, fmt::format("UI atlas exceeds device limit ({})", input.maxDimension)};
+        return {{}, fmt::format("UI atlas exceeds device limit ({})", input.maxDimension), false};
     }
     if (wholeImage) rects.push_back({0, 0, atlas.width(), atlas.height()});
 
     progress.done = 0;
     progress.total = static_cast<int>(rects.size());
-    result.texels.assign(atlas.pixelCount(), 0);
-    if (!LiveMaskAnalyzer::analyzeAll(atlas.data(), atlas.width(), atlas.height(), std::move(rects),
-            input.options, result.texels.data(), input.threads, cancelled, &progress.done, &progress.total)) {
+    if (!LiveMaskAnalyzer::buildMask(atlas.data(), atlas.width(), atlas.height(), std::move(rects),
+            input.options, input.threads, cancelled, result.mask, &progress.done, &progress.total)) {
         return {};
     }
-    result.width = atlas.width();
-    result.height = atlas.height();
-    if (!cancelled()) live_mask_cache::store(input.cacheDir, key, result.texels, result.width, result.height);
+    if (!cancelled()) live_mask_cache::store(input.cacheDir, key, result.mask);
     return result;
 }
 
@@ -146,17 +138,16 @@ std::string normalizedPath(std::string path) {
     return path;
 }
 
-}
+}  // namespace
 
 LiveSlotRuntime& LiveSlotRuntime::get() {
-    // leaked on purpose: cocos can outlive static destruction; gl frees before reload.
+    // Leaked on purpose: cocos can outlive static destruction; GL frees before reload.
     static auto* runtime = new LiveSlotRuntime;
     return *runtime;
 }
 
 void LiveSlotRuntime::normalize(TextureProject& p) {
     p.liveRendering = true;
-    // matches the editor slider; values past ~500 only darken everything.
     p.brightness = std::clamp(p.brightness, 20, 500);
     p.maskSoftness = finiteClamp(p.maskSoftness, 0.f, 1.f, .35f);
     p.clusterPrecision = std::clamp(p.clusterPrecision, 2, 10);
@@ -167,8 +158,6 @@ void LiveSlotRuntime::normalize(TextureProject& p) {
     p.tintStrength = finiteClamp(p.tintStrength, 0.f, 1.f, 1.f);
     p.glowStrength = finiteClamp(p.glowStrength, 0.f, 1.f, 1.f);
     p.toneSpread = finiteClamp(p.toneSpread, 0.f, 1.f, .6f);
-    // live engine contract: every button and menu-ui sprite is painted from
-    // the palette. Vanilla color families pick shades of it (LiveTones).
     p.tintScope = TintScope::ButtonsAndMenuUi;
     p.sheets.clear();
     p.representativeFrame.clear();
@@ -234,6 +223,7 @@ geode::Result<> LiveSlotRuntime::preview(TextureProject p) {
     m_project = std::move(p);
     m_tones = tonesFor(m_project);
     m_uniformsDirty = true;
+    for (auto& entry : m_layerColorCache) entry.valid = false;
     m_enabled = true;
     m_error.clear();
     bool wasEmpty = m_sources.empty();
@@ -290,7 +280,7 @@ void LiveSlotRuntime::releaseSources() {
     m_lastMaskTrimFrame = 0;
     m_textureRefreshQueued = false;
     m_maskBuildQueued = false;
-    // a cancelled worker owns no cocos objects. its completion releases the
+    // A cancelled worker owns no cocos objects. Its completion releases the
     // worker slot before starting any newer generation, including GL reloads.
 }
 
@@ -309,7 +299,6 @@ void LiveSlotRuntime::checkResourceSources() {
             });
     if (packCount == m_sourceTexturePackCount && contentScale == m_sourceContentScale && samePaths) return;
 
-    // replacing a pack can change its paths while the pack count stays constant.
     releaseSources();
     m_sourceTexturePackCount = packCount;
     m_sourceContentScale = contentScale;
@@ -333,47 +322,35 @@ void LiveSlotRuntime::collectSources() {
         source.forceTint = forceTint;
         auto index = m_sources.size();
         m_sourcesByPath.emplace(normalizedPath(source.png), index);
+        auto slash = base.find_last_of('/');
+        std::string shortBase = slash == std::string::npos ? base : base.substr(slash + 1);
         for (auto const& suffix : {".png", "-hd.png", "-uhd.png"}) {
             m_sourcesByName.emplace(normalizedPath(base + suffix), index);
+            if (shortBase != base) {
+                m_sourcesByName.try_emplace(normalizedPath(shortBase + suffix), index);
+            }
         }
         m_sources.push_back(std::move(source));
     };
-    for (auto const* base : {
-        "GJ_GameSheet03",
-        "GJ_GameSheet04",
-        "GJ_GameSheetEditor",
-        "GJ_LaunchSheet",
-        "GJ_LaunchSheet2",
-        "GJ_ShopSheet",
-        "GauntletSheet",
-        "TowerSheet",
-        "SecretSheet",
-        "WorldSheet",
-        "TreasureRoomSheet",
-        "DungeonSheet"
-    }) add(base, true);
+
+    for (auto const* base : LiveSpriteCatalog::uiSheetBases()) {
+        add(base, true);
+    }
     if (auto sheets = GdResourcesLocator::detectVanillaSheets()) {
         for (auto const& sheet : sheets.unwrap()) {
-            if (!UiSpriteCatalog::isGameplaySheet(sheet.baseName)) add(sheet.baseName, true);
+            if (!LiveSpriteCatalog::isSkippedSheet(sheet.baseName)) {
+                add(sheet.baseName, true);
+            }
         }
     }
-    // neutral skins and chrome only: the semantic GJ_button_01/02/05/06 keep
-    // their action colors, meter fills keep their metric color, and the
-    // GJ_square popup variants keep their identity (all classify as Other).
-    for (auto const* name : {
-        "GJ_button_03", "GJ_button_04",
-        "GJ_button_07", "GJ_button_08", "GJ_button_09",
-        "GJ_button_10", "GJ_button_11", "GJ_button_12",
-        "GJ_button_13", "GJ_button_14", "GJ_button_15",
-        "slidergroove", "slidergroove2", "slidergroove_02",
-        "sliderthumb", "sliderthumbsel",
-        "loadingCircle", "smallDot",
-        "edit_barBG_001",
-        "square02_001", "square02b_001", "square02b_002",
-        "square02c_001", "square02d_001", "square04_001"
-    }) add(name, false);
+    for (auto const* name : LiveSpriteCatalog::standaloneBases()) {
+        add(name, false);
+    }
+    for (auto const* name : LiveSpriteCatalog::panelBases()) {
+        add(name, false, SourceKind::Panel);
+    }
     add("GJ_gradientBG", false, SourceKind::Background);
-    // main menu art is shared with levels: painted only outside gameplay.
+    // Main menu art is shared with levels: painted only outside gameplay.
     for (int i = 1; i <= 59; ++i) {
         add(fmt::format("game_bg_{:02}_001", i), false, SourceKind::MenuBackground);
     }
@@ -386,6 +363,8 @@ void LiveSlotRuntime::collectSources() {
 
 void LiveSlotRuntime::refreshTextures() {
     m_textures.clear();
+    m_lastHitTex = nullptr;
+    m_lastMissTex = {};
     auto* cache = CCTextureCache::sharedTextureCache();
     if (!cache) return;
     for (std::size_t i = 0; i < m_sources.size(); ++i) {
@@ -393,7 +372,6 @@ void LiveSlotRuntime::refreshTextures() {
         std::erase_if(source.textures, [](auto const& texture) {
             return texture->retainCount() == 1;
         });
-        // keep instances still displayed after removal from the texture cache.
         for (auto const& texture : source.textures) m_textures[texture.data()] = i;
     }
     if (cache->m_pTextures) {
@@ -420,28 +398,40 @@ void LiveSlotRuntime::requestTextureRefresh() {
 
 void LiveSlotRuntime::onTextureLoaded(char const* path, CCTexture2D* texture, bool skipSuffix) {
     if (!path || !texture || m_sources.empty() || m_textures.contains(texture)) return;
-    std::string_view filename(path);
-    auto slash = filename.find_last_of("/\\");
-    if (slash != std::string_view::npos) filename.remove_prefix(slash + 1);
-    auto named = m_sourcesByName.find(normalizedPath(std::string(filename)));
-    if (named == m_sourcesByName.end()) return;
-    auto index = named->second;
     auto key = normalizedPath(path);
-    auto direct = m_sourcesByPath.find(key);
-    if (direct == m_sourcesByPath.end() || direct->second != index) {
+    std::size_t index = std::numeric_limits<std::size_t>::max();
+    if (auto direct = m_sourcesByPath.find(key); direct != m_sourcesByPath.end()) {
+        index = direct->second;
+    } else {
         auto* files = CCFileUtils::sharedFileUtils();
         auto resolved = normalizedPath(files->fullPathForFilename(path, skipSuffix));
         auto preferred = normalizedPath(files->fullPathForFilename(path, false));
-        auto sourcePath = normalizedPath(m_sources[index].png);
-        if (resolved != sourcePath && preferred != sourcePath && key != sourcePath) return;
+        if (auto it = m_sourcesByPath.find(resolved); it != m_sourcesByPath.end()) {
+            index = it->second;
+        } else if (auto itPref = m_sourcesByPath.find(preferred); itPref != m_sourcesByPath.end()) {
+            index = itPref->second;
+        } else {
+            std::string_view filename(path);
+            auto slash = filename.find_last_of("/\\");
+            if (slash != std::string_view::npos) filename.remove_prefix(slash + 1);
+            auto named = m_sourcesByName.find(normalizedPath(std::string(filename)));
+            if (named == m_sourcesByName.end()) return;
+            auto candidate = named->second;
+            auto sourcePath = normalizedPath(m_sources[candidate].png);
+            if (resolved != sourcePath && preferred != sourcePath && key != sourcePath) return;
+            index = candidate;
+        }
     }
+    if (index >= m_sources.size()) return;
     auto& source = m_sources[index];
     auto size = texture->getContentSizeInPixels();
-    if (source.mask && !maskSizeMatches(size.width, size.height, source.width, source.height)) return;
+    int const refW = source.atlasWidth > 0 ? source.atlasWidth : source.width;
+    int const refH = source.atlasHeight > 0 ? source.atlasHeight : source.height;
+    if (source.mask && !maskSizeMatches(size.width, size.height, refW, refH)) return;
     source.textures.emplace_back(texture);
     m_textures.emplace(texture, index);
+    m_lastMissTex = {};
     if (source.requested && !source.analyzed) requestMaskBuild();
-    // register before a mask exists. drawing this texture requests its analysis.
 }
 
 void LiveSlotRuntime::prepareMasks() {
@@ -454,10 +444,14 @@ void LiveSlotRuntime::prepareMasks() {
     for (auto& source : m_sources) {
         source.mask = nullptr;
         source.maskBytes = 0;
+        source.atlasWidth = 0;
+        source.atlasHeight = 0;
+        source.maskScaleX = 1.f;
+        source.maskScaleY = 1.f;
+        source.maskOffsetX = 0.f;
+        source.maskOffsetY = 0.f;
         source.analyzed = false;
-        // prebuild in the background from activation on: waiting for the first
-        // draw made every screen flash vanilla colors before painting.
-        source.requested = true;
+        source.requested = (source.kind == SourceKind::Masked);
     }
     requestMaskBuild();
 }
@@ -472,8 +466,6 @@ void LiveSlotRuntime::requestMaskBuild() {
     m_maskBuildQueued = true;
     auto generation = m_generation;
     auto ticket = generation->load();
-    // defer thread creation from draw(), and separate consecutive uploads by
-    // scheduler ticks. There is at most one decoded result awaiting upload.
     paimon::scheduleMainThreadDelay(.001f, [generation, ticket] {
         if (generation->load() != ticket) return;
         auto& runtime = get();
@@ -484,11 +476,11 @@ void LiveSlotRuntime::requestMaskBuild() {
 
 void LiveSlotRuntime::startNextMask() {
     if (m_workerRunning || !m_enabled || paimon::isRuntimeShuttingDown()) return;
-    // smallest texture first: buttons and panels paint while big atlases analyze.
+    // Smallest texture first: standalone buttons/panels finish first so UI paints quickly.
     auto next = m_sources.end();
     double nextArea = 0.0;
     for (auto it = m_sources.begin(); it != m_sources.end(); ++it) {
-        if (!it->requested || it->analyzed || it->textures.empty()) continue;
+        if (it->kind != SourceKind::Masked || !it->requested || it->analyzed || it->textures.empty()) continue;
         auto* texture = it->textures.front().data();
         double area = static_cast<double>(texture->getPixelsWide()) * texture->getPixelsHigh();
         if (next == m_sources.end() || area < nextArea) {
@@ -525,8 +517,7 @@ void LiveSlotRuntime::startNextMask() {
             try { result = buildLiveMask(input, cancelled, *progress); }
             catch (std::exception const& error) { result = {}; result.error = error.what(); }
             catch (...) { result = {}; result.error = "Texture analysis failed"; }
-            // the decoded atlas and all scratch planes die on the worker. only
-            // the packed 16-bit mask crosses to the UI thread.
+            // Worker already built ready-to-upload RGBA8888 texels; zero CPU expansion on main thread.
             Loader::get()->queueInMainThread([generation, ticket, index, result = std::move(result)] {
                 auto& runtime = get();
                 runtime.m_workerRunning = false;
@@ -534,29 +525,28 @@ void LiveSlotRuntime::startNextMask() {
                 if (generation->load() == ticket && index < runtime.m_sources.size()) {
                     auto& source = runtime.m_sources[index];
                     source.analyzed = true;
-                    if (!result.texels.empty() && result.width > 0 && result.height > 0) {
-                        auto bytes = result.texels.size() * kMaskBytesPerTexel;
+                    auto const& m = result.mask;
+                    if (!m.rgba.empty() && m.width > 0 && m.height > 0) {
+                        auto bytes = m.rgba.size();
                         auto frame = CCDirector::get()->getTotalFrames();
                         runtime.trimUnusedMasks(frame, bytes);
-                        // expand packed nibbles to rgba8888: same values, no banding.
-                        std::vector<std::uint8_t> rgbaBytes(result.texels.size() * 4);
-                        for (std::size_t i = 0; i < result.texels.size(); ++i) {
-                            auto word = result.texels[i];
-                            rgbaBytes[i * 4 + 0] = static_cast<std::uint8_t>(((word >> 12) & 0xF) * 17);
-                            rgbaBytes[i * 4 + 1] = static_cast<std::uint8_t>(((word >> 8) & 0xF) * 17);
-                            rgbaBytes[i * 4 + 2] = static_cast<std::uint8_t>(((word >> 4) & 0xF) * 17);
-                            rgbaBytes[i * 4 + 3] = static_cast<std::uint8_t>((word & 0xF) * 17);
-                        }
                         auto* mask = new CCTexture2D();
-                        if (mask->initWithData(rgbaBytes.data(), kCCTexture2DPixelFormat_RGBA8888,
-                                static_cast<unsigned int>(result.width), static_cast<unsigned int>(result.height),
-                                CCSize(static_cast<float>(result.width), static_cast<float>(result.height)))) {
+                        if (mask->initWithData(m.rgba.data(), kCCTexture2DPixelFormat_RGBA8888,
+                                static_cast<unsigned int>(m.width), static_cast<unsigned int>(m.height),
+                                CCSize(static_cast<float>(m.width), static_cast<float>(m.height)))) {
                             mask->autorelease();
+                            // GL_NEAREST preserves discrete tone codes stored in alpha.
                             ccTexParams params{GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE};
                             mask->setTexParameters(&params);
                             source.mask = mask;
-                            source.width = result.width;
-                            source.height = result.height;
+                            source.width = m.width;
+                            source.height = m.height;
+                            source.atlasWidth = m.atlasWidth;
+                            source.atlasHeight = m.atlasHeight;
+                            source.maskScaleX = m.scaleX;
+                            source.maskScaleY = m.scaleY;
+                            source.maskOffsetX = m.offsetX;
+                            source.maskOffsetY = m.offsetY;
                             source.maskBytes = bytes;
                             runtime.m_maskBytes += bytes;
                             if (result.cached) ++runtime.m_cacheHits;
@@ -570,8 +560,6 @@ void LiveSlotRuntime::startNextMask() {
                         log::warn("[LiveSlot] {}: {}", source.base, result.error);
                     }
                 }
-                // also resumes a newer generation after cancellation. never
-                // overlap workers when sliders are changed rapidly.
                 runtime.requestMaskBuild();
                 if (!runtime.m_pending) {
                     runtime.m_analyzing.clear();
@@ -592,8 +580,6 @@ void LiveSlotRuntime::startNextMask() {
 }
 
 void LiveSlotRuntime::trimUnusedMasks(unsigned int frame, std::size_t incomingBytes) {
-    // soft budget: keep visible/recent masks to avoid flicker or rebuild loops.
-    // full-resolution role masks preserve boundaries and palette accuracy.
     while (m_maskBytes + incomingBytes > kMaskCacheBudget) {
         auto oldest = m_sources.end();
         for (auto it = m_sources.begin(); it != m_sources.end(); ++it) {
@@ -624,8 +610,9 @@ void LiveSlotRuntime::requestMaskTrim(unsigned int frame) {
 }
 
 void LiveSlotRuntime::unbindMasks() {
-    // cocos forgets deleted textures only for unit 0. Reset unit 1 before a
-    // mask dies, or a reused GL name would skip its next bind and stay unpainted.
+    // Reset MRU texture pointers alongside texture unit 1 so stale pointers never match.
+    m_lastHitTex = nullptr;
+    m_lastMissTex = {};
     if (!m_shader) return;
     ccGLBindTexture2DN(1, 0);
     glActiveTexture(GL_TEXTURE0);
@@ -638,7 +625,7 @@ void LiveSlotRuntime::cacheShaderState() {
         "u_toneSurface", "u_toneNeutral", "u_toneBackground",
         "u_detailColor", "u_glowColor", "u_brightness", "u_saturation", "u_contrast",
         "u_darkThreshold", "u_glowReplace", "u_applyDetail", "u_strength", "u_glowStrength",
-        "u_premultiplied", "u_maskScaleX", "u_maskScaleY", "u_fullPaint"
+        "u_premultiplied", "u_maskScaleX", "u_maskScaleY", "u_maskOffsetX", "u_maskOffsetY", "u_fullPaint"
     };
     static_assert(names.size() == static_cast<std::size_t>(Uniform::Count));
     for (std::size_t i = 0; i < names.size(); ++i) {
@@ -654,7 +641,7 @@ void LiveSlotRuntime::cacheShaderState() {
     m_uniformsDirty = true;
 }
 
-void LiveSlotRuntime::updateUniforms(CCTexture2D* texture, Source const& source, bool fullPaint) {
+void LiveSlotRuntime::updateUniforms(CCTexture2D* texture, Source const& source, int paintMode) {
     auto* shader = m_shader.data();
     auto location = [&](Uniform uniform) { return m_uniformLocations[static_cast<std::size_t>(uniform)]; };
     auto scalar = [&](Uniform uniform, float value) {
@@ -685,32 +672,41 @@ void LiveSlotRuntime::updateUniforms(CCTexture2D* texture, Source const& source,
         scalar(Uniform::ApplyDetail, m_project.colorDetail.r != 255 || m_project.colorDetail.g != 255 ||
             m_project.colorDetail.b != 255 ? 1.f : 0.f);
         scalar(Uniform::Strength, m_project.tintStrength);
-        scalar(Uniform::GlowStrength, m_project.glowStrength);
+        // Keep pure-white outer rims crisp unless custom glow color or Replace mode is selected.
+        bool const customGlow = m_project.colorGlow.r != 255 || m_project.colorGlow.g != 255 ||
+            m_project.colorGlow.b != 255 || m_project.alternativeGlowOverlay;
+        scalar(Uniform::GlowStrength, customGlow ? m_project.glowStrength : 0.f);
     }
     bool premultiplied = texture->hasPremultipliedAlpha();
     if (m_uniformsDirty || premultiplied != m_premultiplied) {
         scalar(Uniform::Premultiplied, premultiplied ? 1.f : 0.f);
         m_premultiplied = premultiplied;
     }
-    if (m_uniformsDirty || fullPaint != m_fullPaint) {
-        scalar(Uniform::FullPaint, fullPaint ? 1.f : 0.f);
-        m_fullPaint = fullPaint;
+    if (m_uniformsDirty || paintMode != m_paintMode) {
+        scalar(Uniform::FullPaint, static_cast<float>(paintMode));
+        m_paintMode = paintMode;
     }
-    // only masked draws read the mask scale, but a reset must still write it:
-    // gl starts the uniform at 0 while the cache holds 1. a full-paint draw
-    // first (gradient background) would otherwise leave it at 0 for good and
-    // every masked sprite would sample texel (0, 0) and stay vanilla.
     float maskScaleX = m_maskScaleX;
     float maskScaleY = m_maskScaleY;
-    if (!fullPaint && source.width > 0 && source.height > 0) {
-        maskScaleX = static_cast<float>(texture->getPixelsWide()) / source.width;
-        maskScaleY = static_cast<float>(texture->getPixelsHigh()) / source.height;
+    float maskOffsetX = m_maskOffsetX;
+    float maskOffsetY = m_maskOffsetY;
+    if (paintMode == 0 && source.width > 0 && source.height > 0) {
+        maskScaleX = source.maskScaleX;
+        maskScaleY = source.maskScaleY;
+        maskOffsetX = source.maskOffsetX;
+        maskOffsetY = source.maskOffsetY;
     }
     if (m_uniformsDirty || maskScaleX != m_maskScaleX || maskScaleY != m_maskScaleY) {
         scalar(Uniform::MaskScaleX, maskScaleX);
         scalar(Uniform::MaskScaleY, maskScaleY);
         m_maskScaleX = maskScaleX;
         m_maskScaleY = maskScaleY;
+    }
+    if (m_uniformsDirty || maskOffsetX != m_maskOffsetX || maskOffsetY != m_maskOffsetY) {
+        scalar(Uniform::MaskOffsetX, maskOffsetX);
+        scalar(Uniform::MaskOffsetY, maskOffsetY);
+        m_maskOffsetX = maskOffsetX;
+        m_maskOffsetY = maskOffsetY;
     }
     m_uniformsDirty = false;
 }
@@ -724,7 +720,7 @@ void LiveSlotRuntime::beginFrame(unsigned int frame) {
         textureCache->m_pTextures->count() != m_cachedTextureCount) {
         requestTextureRefresh();
     }
-    // level art (backgrounds, grounds, effect layers) keeps its colors in play.
+    // Level art (backgrounds, grounds, effect layers) keeps its colors in play.
     auto* gm = GameManager::get();
     m_inGameplay = gm && (gm->m_playLayer || gm->m_levelEditorLayer);
 }
@@ -733,80 +729,45 @@ CCGLProgram* LiveSlotRuntime::prepareDraw(CCTexture2D* texture, CCGLProgram* ori
     if (!m_enabled || !texture || m_project.tintStrength <= 0.f || paimon::isRuntimeShuttingDown()) return nullptr;
     auto frame = CCDirector::get()->getTotalFrames();
     beginFrame(frame);
-    auto it = m_textures.find(texture);
-    if (it == m_textures.end()) return nullptr;
+    if (texture == m_lastMissTex[0] || texture == m_lastMissTex[1]) return nullptr;
+    std::size_t sourceIndex = 0;
+    if (texture == m_lastHitTex) {
+        sourceIndex = m_lastHitIndex;
+    } else {
+        auto it = m_textures.find(texture);
+        if (it == m_textures.end()) {
+            m_lastMissTex[m_nextMissSlot] = texture;
+            m_nextMissSlot ^= 1;
+            return nullptr;
+        }
+        sourceIndex = it->second;
+        m_lastHitTex = texture;
+        m_lastHitIndex = sourceIndex;
+    }
     if (original != m_spriteShaders[0].data() && original != m_spriteShaders[1].data() &&
         original != m_spriteShaders[2].data()) return nullptr;
-    auto& source = m_sources[it->second];
+    auto& source = m_sources[sourceIndex];
     source.lastUsedFrame = frame;
-    bool const fullPaint = source.kind != SourceKind::Masked;
-    if (fullPaint) {
+    int const paintMode = (source.kind == SourceKind::Masked)
+        ? 0
+        : (source.kind == SourceKind::Panel ? 2 : 1);
+    if (paintMode == 1) {
         if (!m_project.livePaintBackgrounds) return nullptr;
         if (source.kind == SourceKind::MenuBackground && m_inGameplay) return nullptr;
+    } else if (paintMode == 2) {
+        if (!m_project.livePaintLists || m_inGameplay) return nullptr;
     } else {
         if (!source.mask) {
-            // Standalone chrome is small: build its mask right now so the very
-            // first frame already paints instead of flashing vanilla colors
-            // while the worker catches up. Sheets stay on the async path
-            // (prebuilt in the background since activation).
-            auto const texSize = texture->getContentSizeInPixels();
-            if (source.plist.empty() && !source.analyzed &&
-                texSize.width * texSize.height <= 1024.f * 1024.f) {
-                source.analyzed = true;
-                source.requested = false;
-                LiveMaskOptions options;
-                options.softness = m_project.maskSoftness;
-                options.clusterPrecision = m_project.clusterPrecision;
-                options.edgeCleanup = m_project.edgeCleanup;
-                MaskInput input{source.png, source.plist, source.base, source.forceTint, options,
-                                m_project.tintScope, m_maxTextureDimension, m_cacheDir, analysisThreads()};
-                Progress progress;
-                auto result = buildLiveMask(input,
-                    [] { return paimon::isRuntimeShuttingDown(); }, progress);
-                if (!result.texels.empty() && result.width > 0 && result.height > 0) {
-                    auto bytes = result.texels.size() * kMaskBytesPerTexel;
-                    trimUnusedMasks(frame, bytes);
-                    std::vector<std::uint8_t> rgbaBytes(result.texels.size() * 4);
-                    for (std::size_t i = 0; i < result.texels.size(); ++i) {
-                        auto word = result.texels[i];
-                        rgbaBytes[i * 4 + 0] = static_cast<std::uint8_t>(((word >> 12) & 0xF) * 17);
-                        rgbaBytes[i * 4 + 1] = static_cast<std::uint8_t>(((word >> 8) & 0xF) * 17);
-                        rgbaBytes[i * 4 + 2] = static_cast<std::uint8_t>(((word >> 4) & 0xF) * 17);
-                        rgbaBytes[i * 4 + 3] = static_cast<std::uint8_t>((word & 0xF) * 17);
-                    }
-                    auto* mask = new CCTexture2D();
-                    if (mask->initWithData(rgbaBytes.data(), kCCTexture2DPixelFormat_RGBA8888,
-                            static_cast<unsigned int>(result.width), static_cast<unsigned int>(result.height),
-                            CCSize(static_cast<float>(result.width), static_cast<float>(result.height)))) {
-                        mask->autorelease();
-                        ccTexParams params{GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE};
-                        mask->setTexParameters(&params);
-                        source.mask = mask;
-                        source.width = result.width;
-                        source.height = result.height;
-                        source.maskBytes = bytes;
-                        m_maskBytes += bytes;
-                        if (result.cached) ++m_cacheHits;
-                    } else {
-                        mask->release();
-                        ++m_failures;
-                    }
-                }
-                if (!result.error.empty()) {
-                    ++m_failures;
-                    log::warn("[LiveSlot] {}: {}", source.base, result.error);
-                }
+            if (!source.analyzed) {
+                source.requested = true;
+                requestMaskBuild();
             }
-            if (!source.mask) {
-                if (!source.analyzed) {
-                    source.requested = true;
-                    requestMaskBuild();
-                }
-                return nullptr;
-            }
+            return nullptr;
         }
         auto size = texture->getContentSizeInPixels();
-        if (!maskSizeMatches(size.width, size.height, source.width, source.height)) return nullptr;
+        int const refW = source.atlasWidth > 0 ? source.atlasWidth : source.width;
+        int const refH = source.atlasHeight > 0 ? source.atlasHeight : source.height;
+        if (!maskSizeMatches(size.width, size.height, refW, refH)) return nullptr;
     }
     if (!m_loggedTintApplied) {
         m_loggedTintApplied = true;
@@ -815,8 +776,8 @@ CCGLProgram* LiveSlotRuntime::prepareDraw(CCTexture2D* texture, CCGLProgram* ori
     auto* shader = m_shader.data();
     if (!shader) return nullptr;
     shader->use();
-    updateUniforms(texture, source, fullPaint);
-    if (!fullPaint) {
+    updateUniforms(texture, source, paintMode);
+    if (paintMode == 0) {
         ccGLBindTexture2DN(1, source.mask->getName());
         glActiveTexture(GL_TEXTURE0);
     }
@@ -833,16 +794,56 @@ bool LiveSlotRuntime::remapLayerColors(ccColor4F* colors, int count) {
     auto toByte = [](float v) {
         return static_cast<GLubyte>(std::clamp(static_cast<int>(std::lround(v * 255.f)), 0, 255));
     };
+    auto lookupOrCompute = [&](ccColor3B source, ccColor3B& outPainted) -> bool {
+        for (auto const& entry : m_layerColorCache) {
+            if (entry.valid && entry.source.r == source.r && entry.source.g == source.g &&
+                entry.source.b == source.b) {
+                outPainted = entry.painted;
+                return entry.isSurface;
+            }
+        }
+        auto hsv = paimon::icons::math::toHSV(source);
+        bool const isSurface = liveToneFamily(hsv.h, hsv.s, hsv.v) == LiveTone::Surface;
+        ccColor3B painted = isSurface
+            ? liveTintColor(source, surface, m_project.brightness, m_project.saturation, m_project.contrast)
+            : source;
+        auto& slot = m_layerColorCache[m_nextLayerCacheSlot];
+        slot = {source, painted, isSurface, true};
+        m_nextLayerCacheSlot = (m_nextLayerCacheSlot + 1) % m_layerColorCache.size();
+        outPainted = painted;
+        return isSurface;
+    };
+
+    bool uniform = true;
+    for (int i = 1; i < count; ++i) {
+        if (std::fabs(colors[i].r - colors[0].r) > 1e-5f ||
+            std::fabs(colors[i].g - colors[0].g) > 1e-5f ||
+            std::fabs(colors[i].b - colors[0].b) > 1e-5f) {
+            uniform = false;
+            break;
+        }
+    }
+    if (uniform) {
+        ccColor3B source{toByte(colors[0].r), toByte(colors[0].g), toByte(colors[0].b)};
+        ccColor3B painted{};
+        if (!lookupOrCompute(source, painted)) return false;
+        float const rr = (source.r + (painted.r - source.r) * strength) / 255.f;
+        float const gg = (source.g + (painted.g - source.g) * strength) / 255.f;
+        float const bb = (source.b + (painted.b - source.b) * strength) / 255.f;
+        for (int i = 0; i < count; ++i) {
+            colors[i].r = rr;
+            colors[i].g = gg;
+            colors[i].b = bb;
+        }
+        return true;
+    }
+
     bool changed = false;
     for (int i = 0; i < count; ++i) {
         auto& c = colors[i];
         ccColor3B source{toByte(c.r), toByte(c.g), toByte(c.b)};
-        auto hsv = paimon::icons::math::toHSV(source);
-        // only gd's brown/orange fills (list backgrounds, cells): other
-        // colored layers are overlays or color previews with meaning.
-        if (liveToneFamily(hsv.h, hsv.s, hsv.v) != LiveTone::Surface) continue;
-        auto painted = liveTintColor(source, surface, m_project.brightness,
-            m_project.saturation, m_project.contrast);
+        ccColor3B painted{};
+        if (!lookupOrCompute(source, painted)) continue;
         c.r = (source.r + (painted.r - source.r) * strength) / 255.f;
         c.g = (source.g + (painted.g - source.g) * strength) / 255.f;
         c.b = (source.b + (painted.b - source.b) * strength) / 255.f;
@@ -864,6 +865,7 @@ void LiveSlotRuntime::onGLContextReload() {
     m_uniformLocations = {};
     m_uniformsDirty = true;
     m_loggedTintApplied = false;
+    for (auto& entry : m_layerColorCache) entry.valid = false;
     if (wasEnabled) {
         paimon::scheduleMainThreadDelay(0.05f, [] {
             if (paimon::isRuntimeShuttingDown()) return;
@@ -903,4 +905,4 @@ std::uintmax_t LiveSlotRuntime::diskCacheBytes() const {
     return live_mask_cache::sizeOnDisk(m_cacheDir.empty() ? SlotPaths::rootDir() / "live-cache" : m_cacheDir);
 }
 
-}
+}  // namespace paimon::texture_studio

@@ -492,8 +492,11 @@ void ObsStudioPopup::open(Tab initialTab, bool bypassIfHubAcknowledged) {
 
 void ObsStudioPopup::toggle(Tab initialTab) {
     if (s_instance) {
-        s_instance->onClose(nullptr);
-        return;
+        if (s_instance->getParent()) {
+            s_instance->onClose(nullptr);
+            return;
+        }
+        s_instance = nullptr;
     }
     ObsStudioPopup::open(initialTab);
 }
@@ -619,6 +622,7 @@ void ObsStudioPopup::onStreamKeyChanged(std::string const& text) {
 }
 
 void ObsStudioPopup::switchTab(Tab tab) {
+    if (!this->getParent() || !m_mainLayer) return;
     if (m_tab == tab) return;
     syncTextInputsToConfig();
     for (auto* inp : m_tabInputs) {
@@ -649,7 +653,7 @@ void ObsStudioPopup::switchTab(Tab tab) {
 }
 
 void ObsStudioPopup::rebuildToolbar() {
-    if (!m_toolbarHost) return;
+    if (!this->getParent() || !m_mainLayer || !m_toolbarHost) return;
     m_toolbarHost->removeAllChildrenWithCleanup(true);
     auto* menu = paimon::ui::makeZeroMenu("obs-toolbar"_spr);
     m_toolbarHost->addChild(menu);
@@ -682,7 +686,7 @@ void ObsStudioPopup::rebuildToolbar() {
 }
 
 void ObsStudioPopup::rebuildFooter() {
-    if (!m_footerHost) return;
+    if (!this->getParent() || !m_mainLayer || !m_footerHost) return;
     m_footerHost->removeAllChildrenWithCleanup(true);
 
     auto* menu = paimon::ui::makeZeroMenu("obs-footer-menu"_spr);
@@ -745,7 +749,7 @@ void ObsStudioPopup::rebuildFooter() {
 }
 
 void ObsStudioPopup::rebuildTabBody(bool preserveScroll) {
-    if (!m_bodyHost) return;
+    if (!this->getParent() || !m_mainLayer || !m_bodyHost) return;
     syncTextInputsToConfig();
 
     float prevOffsetY = 0.f;
@@ -2519,6 +2523,21 @@ void ObsStudioPopup::update(float dt) {
         m_meterAccum = 0.f;
         updateLiveMetersAndSummary();
     }
+}
+
+ObsStudioPopup::~ObsStudioPopup() {
+    if (s_instance == this) s_instance = nullptr;
+}
+
+void ObsStudioPopup::onExit() {
+    this->unscheduleUpdate();
+    if (s_instance == this) s_instance = nullptr;
+    PaimonPopup::onExit();
+}
+
+void ObsStudioPopup::cleanup() {
+    if (s_instance == this) s_instance = nullptr;
+    PaimonPopup::cleanup();
 }
 
 void ObsStudioPopup::onClose(CCObject* sender) {

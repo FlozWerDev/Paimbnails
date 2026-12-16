@@ -2564,15 +2564,17 @@ void PaimonKernel::loadDiskState() {
     auto dir = modsDirectory();
     std::error_code ec;
 
-    for (auto const& it : std::filesystem::directory_iterator(dir, ec)) {
-        if (!it.is_regular_file() || it.path().extension() != ".pmod") continue;
-        auto bytes = paimon::file::readBytes(it.path(), AstLimits::kMaxSourceBytes);
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto const& entry = *it;
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc || entry.path().extension() != ".pmod") continue;
+        auto bytes = paimon::file::readBytes(entry.path(), AstLimits::kMaxSourceBytes);
         if (bytes.empty()) continue;
         std::string text(reinterpret_cast<char const*>(bytes.data()), bytes.size());
         auto parsed = parsePmodJson(text);
         if (!parsed.ok) continue;
         installFromDocument(std::move(parsed.doc), false, "", false,
-            paimon::paths::toUtf8(it.path().filename()));
+            paimon::paths::toUtf8(entry.path().filename()));
     }
 
     auto statePath = dir / "state.json";

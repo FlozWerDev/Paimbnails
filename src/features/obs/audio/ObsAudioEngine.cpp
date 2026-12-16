@@ -386,7 +386,7 @@ void ObsAudioEngine::androidMicLoop() {
     using FnGetFmt = int32_t (*)(AAudioStream*);
     using FnRead = int32_t (*)(AAudioStream*, void*, int32_t, int64_t);
 
-    void* lib = dlopen("libaaudio.so", RTLD_NOW | RTLD_LOCAL);
+    static void* const lib = dlopen("libaaudio.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         log::info("[ObsAudio] libaaudio.so not present on this Android device (mic disabled)");
         return;
@@ -409,13 +409,11 @@ void ObsAudioEngine::androidMicLoop() {
     auto pRead = reinterpret_cast<FnRead>(dlsym(lib, "AAudioStream_read"));
 
     if (!pCreateBuilder || !pDeleteBuilder || !pSetDir || !pOpen || !pStart || !pStop || !pClose || !pRead) {
-        dlclose(lib);
         return;
     }
 
     AAudioStreamBuilder* builder = nullptr;
     if (pCreateBuilder(&builder) != 0 || !builder) {
-        dlclose(lib);
         return;
     }
 
@@ -440,19 +438,23 @@ void ObsAudioEngine::androidMicLoop() {
 
     if (rc != 0 || !stream) {
         log::warn("[ObsAudio] AAudio mic open failed (code {}, RECORD_AUDIO permission may be missing)", rc);
-        dlclose(lib);
         return;
     }
 
     if (pStart(stream) != 0) {
         pClose(stream);
-        dlclose(lib);
         return;
     }
 
-    int32_t const rate = pGetRate ? pGetRate(stream) : kTargetSampleRate;
-    int32_t const ch = std::max<int32_t>(1, pGetChan ? pGetChan(stream) : 1);
+    int32_t const rate = std::clamp<int32_t>(pGetRate ? pGetRate(stream) : kTargetSampleRate, 8000, 192000);
+    int32_t const ch = std::clamp<int32_t>(pGetChan ? pGetChan(stream) : 1, 1, 8);
     int32_t const fmt = pGetFmt ? pGetFmt(stream) : kFmtI16;
+    if (fmt != kFmtFloat && fmt != kFmtI16) {
+        log::warn("[ObsAudio] Unsupported AAudio mic format {} (expected I16 or FLOAT)", fmt);
+        pStop(stream);
+        pClose(stream);
+        return;
+    }
 
     constexpr int32_t kChunk = 512;
     std::vector<float> fBuf(static_cast<size_t>(kChunk) * static_cast<size_t>(ch));
@@ -474,6 +476,7 @@ void ObsAudioEngine::androidMicLoop() {
             continue;
         }
         if (got == 0) continue;
+        got = std::min(got, kChunk);
 
         float peak = 0.f;
         for (int32_t i = 0; i < got; ++i) {
@@ -505,7 +508,6 @@ void ObsAudioEngine::androidMicLoop() {
 
     pStop(stream);
     pClose(stream);
-    dlclose(lib);
 #endif
 }
 

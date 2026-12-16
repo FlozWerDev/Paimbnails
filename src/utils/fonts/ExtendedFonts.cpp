@@ -60,10 +60,12 @@ std::filesystem::path cacheDir() {
 
 void removeStaleFiles(std::filesystem::path const& dir, std::string const& prefix, std::string const& keep) {
     std::error_code ec;
-    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto const& entry = *it;
         auto const name = paimon::paths::toUtf8(entry.path().filename());
         if (name.rfind(prefix, 0) == 0 && name.rfind(keep, 0) != 0) {
-            std::filesystem::remove(entry.path(), ec);
+            std::error_code rmEc;
+            std::filesystem::remove(entry.path(), rmEc);
         }
     }
 }

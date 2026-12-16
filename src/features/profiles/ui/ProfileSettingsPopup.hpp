@@ -10,6 +10,7 @@ protected:
     geode::CopyableFunction<void()> m_onImageCallback;
     geode::CopyableFunction<void()> m_onBadgeCallback;
     geode::CopyableFunction<void()> m_onCommentBgCallback;
+    geode::CopyableFunction<void()> m_onSocialsCallback;
     geode::CopyableFunction<void(bool link, paimon::globalicon::LinkOptions options)> m_onGlobalIconCallback;
 
     geode::Ref<SimplePlayer> m_globalIconSprite;
@@ -24,6 +25,7 @@ protected:
     void onConfigureBadge(cocos2d::CCObject*);
     void onConfigureCommentBg(cocos2d::CCObject*);
     void onConfigureStatus(cocos2d::CCObject*);
+    void onConfigureSocials(cocos2d::CCObject*);
     void onToggleGlobalIcon(cocos2d::CCObject*);
     void applyGlobalIconColor();
     void onInfo(cocos2d::CCObject*);
@@ -35,6 +37,7 @@ public:
     void setOnImageCallback(geode::CopyableFunction<void()> cb) { m_onImageCallback = std::move(cb); }
     void setOnBadgeCallback(geode::CopyableFunction<void()> cb) { m_onBadgeCallback = std::move(cb); }
     void setOnCommentBgCallback(geode::CopyableFunction<void()> cb) { m_onCommentBgCallback = std::move(cb); }
+    void setOnSocialsCallback(geode::CopyableFunction<void()> cb) { m_onSocialsCallback = std::move(cb); }
     void setOnGlobalIconCallback(geode::CopyableFunction<void(bool link, paimon::globalicon::LinkOptions options)> cb) {
         m_onGlobalIconCallback = std::move(cb);
     }

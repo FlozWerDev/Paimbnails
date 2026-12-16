@@ -7,6 +7,7 @@
 #include "../ui/GradientLayer.hpp"
 #include "../../garage-hub/GarageButtonHub.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 
 #include <utility>
@@ -42,7 +43,8 @@ void paintEach(std::vector<SimplePlayer*> const& dolls, Gradient const& gradient
 
 // dolls hidden inside a preview (opacity-gated) must not be painted.
 bool dollShown(SimplePlayer* doll) {
-    CCSprite* spr = doll->getChildByType<CCSprite>(0);
+    if (!doll) return false;
+    CCSprite* spr = paimon::safeGetChildByType<CCSprite>(doll, 0);
     return spr && spr->getOpacity() > 120;
 }
 
@@ -70,13 +72,18 @@ std::vector<SimplePlayer*> GradientGarageLayer::getPageIcons() {
 
     if (!paimon::modules::isEnabled("paimbnails.paimonicons.global")) return dolls;
 
+    if (!m_iconSelection || !m_iconSelection->m_pages || !m_iconSelection->m_pages->data ||
+        !m_iconSelection->m_pages->data->arr || m_iconSelection->m_pages->data->num == 0) {
+        return dolls;
+    }
+
     CCNode* page = static_cast<CCNode*>(m_iconSelection->m_pages->firstObject());
-    CCMenu* menu = page ? page->getChildByType<CCMenu>(0) : nullptr;
-    if (!menu) return dolls;
+    CCMenu* menu = paimon::safeGetChildByType<CCMenu>(page, 0);
+    if (!menu || !paimon::hasValidChildren(menu)) return dolls;
 
     for (CCNode* node : menu->getChildrenExt()) {
-        GJItemIcon* item = node->getChildByType<GJItemIcon>(0);
-        SimplePlayer* doll = item ? item->getChildByType<SimplePlayer>(0) : nullptr;
+        GJItemIcon* item = paimon::safeGetChildByType<GJItemIcon>(node, 0);
+        SimplePlayer* doll = paimon::safeGetChildByType<SimplePlayer>(item, 0);
         if (doll) dolls.push_back(doll);
     }
 
@@ -235,13 +242,19 @@ void GradientGarageLayer::setupPage(int p0, IconType p1) {
     GJGarageLayer::setupPage(p0, p1);
 
     Loader::get()->queueInMainThread([self = Ref(this)] {
+        if (!self->m_iconSelection || !self->m_iconSelection->m_pages ||
+            !self->m_iconSelection->m_pages->data || !self->m_iconSelection->m_pages->data->arr ||
+            self->m_iconSelection->m_pages->data->num == 0) {
+            self->updateGradient();
+            return;
+        }
         CCNode* page = static_cast<CCNode*>(self->m_iconSelection->m_pages->firstObject());
-        CCMenu* menu = page ? page->getChildByType<CCMenu>(0) : nullptr;
+        CCMenu* menu = paimon::safeGetChildByType<CCMenu>(page, 0);
 
-        if (menu) {
+        if (menu && paimon::hasValidChildren(menu)) {
             for (CCNode* node : menu->getChildrenExt()) {
-                GJItemIcon* item = node->getChildByType<GJItemIcon>(0);
-                SimplePlayer* doll = item ? item->getChildByType<SimplePlayer>(0) : nullptr;
+                GJItemIcon* item = paimon::safeGetChildByType<GJItemIcon>(node, 0);
+                SimplePlayer* doll = paimon::safeGetChildByType<SimplePlayer>(item, 0);
                 if (!doll) continue;
                 self->m_fields->m_pageIcon = doll;
                 break;

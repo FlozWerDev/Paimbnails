@@ -1,4 +1,5 @@
 #include "DynamicTransitionScene.hpp"
+#include "../services/LevelEntryEffects.hpp"
 #include <Geode/cocos/kazmath/include/kazmath/GL/matrix.h>
 #include <array>
 
@@ -351,6 +352,15 @@ DynamicTransitionScene* DynamicTransitionScene::create(CCScene* destination,
 void DynamicTransitionScene::onEnter() {
     CCTransitionScene::onEnter();
     m_size = CCDirector::get()->getWinSize();
+    m_startedAt = std::chrono::steady_clock::now();
+    this->resumeSchedulerAndActions();
+    paimon::transitions::armTransitionWatchdog(
+        this,
+        m_fDuration,
+        [weak = WeakRef<DynamicTransitionScene>(this)] {
+            if (auto s = weak.lock()) s->recoverFromWatchdog();
+        }
+    );
     // the destination is captured on the next frame so the two captures never share one hitch.
     auto from = Visual::capture(m_pOutScene, m_size, m_config.quality);
     m_visual = from ? Visual::create(from, nullptr, m_size, m_config, m_origin,
@@ -372,6 +382,17 @@ void DynamicTransitionScene::update(float dt) {
     if (m_finished || !m_visual) return;
     if (!CCDirector::get()->getWinSize().equals(m_size)) {
         abandonVisual();
+        complete();
+        return;
+    }
+    float const wallElapsed = std::chrono::duration<float>(
+        std::chrono::steady_clock::now() - m_startedAt
+    ).count();
+    if (!std::isfinite(m_fDuration) || m_fDuration <= 0.f || wallElapsed >= m_fDuration + 0.25f) {
+        m_elapsed = m_fDuration;
+        if (m_visual->hasDestination()) {
+            m_visual->setProgress(1.f);
+        }
         complete();
         return;
     }
@@ -397,6 +418,17 @@ void DynamicTransitionScene::abandonVisual() {
     m_visual = nullptr;
 }
 
+void DynamicTransitionScene::recoverFromWatchdog() {
+    log::warn("[DynamicTransition] Watchdog recovered a stuck transition");
+    abandonVisual();
+    CCTouchDispatcher::get()->setDispatchEvents(true);
+    complete();
+    auto* director = CCDirector::get();
+    if (director && director->getRunningScene() == this && !director->getNextScene() && m_pInScene) {
+        director->replaceScene(m_pInScene);
+    }
+}
+
 void DynamicTransitionScene::complete() {
     if (m_finished) return;
     m_finished = true;
@@ -405,8 +437,10 @@ void DynamicTransitionScene::complete() {
 }
 
 void DynamicTransitionScene::onExit() {
+    paimon::transitions::disarmTransitionWatchdog(this);
     unscheduleAllSelectors();
     CCTransitionScene::onExit();
+    CCTouchDispatcher::get()->setDispatchEvents(true);
 }
 
 }

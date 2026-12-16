@@ -9,6 +9,7 @@
 #include "CaptureUIConstants.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonButtonHighlighter.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/CCMenuItemToggler.hpp>
@@ -99,7 +100,7 @@ CaptureLayerEditorPopup* CaptureLayerEditorPopup::create(CapturePreviewPopup* pr
 }
 
 void CaptureLayerEditorPopup::restoreAllLayers() {
-    if (PlayLayer::get()) {
+    if (paimon::getLivePlayLayer()) {
         paimon::capture::restoreVisibility(s_originalVisibilities);
     }
     s_originalVisibilities.clear();
@@ -240,7 +241,7 @@ void CaptureLayerEditorPopup::onExit() {
 }
 
 void CaptureLayerEditorPopup::populateLayers() {
-    auto* pl = PlayLayer::get();
+    auto* pl = paimon::getLivePlayLayer();
     if (!pl) return;
 
     auto* scene = CCDirector::get()->getRunningScene();

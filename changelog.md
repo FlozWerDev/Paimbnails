@@ -1,3 +1,45 @@
+# <cy>v1.3.3</c>
+
+![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.3</c> para <cg>Geode 6.1.0</c> y <cg>Geometry Dash 2.2091</c> en <cg>Windows</c> y <cg>Android 32/64</c>. Incorpora <cl>Alertas de Creadores</c> (Twitch, Kick, TikTok y YouTube), un nuevo analizador de mascaras <cl>Live Mask v2</c> para el Texture Studio, rediseno de los popups de <cl>For You</c>, <cl>Cursor</c> y <cl>Mascota</c>, y mejoras de estabilidad en Android, video y OpenGL.
+
+---
+
+## ![](frame:GJ_playBtn2_001.png?height=18) <cy>Alertas de Creadores</c>
+
+- <cl>Notificaciones sociales</c>: avisos en la esquina superior derecha cuando un creador que sigues sale en directo o sube contenido en <cg>Twitch</c>, <cg>Kick</c>, <cg>TikTok</c> o <cg>YouTube</c>.
+- <cl>Suscripciones y configuracion</c>: nuevos popups `CreatorSubscriptionsPopup`, `CreatorSocialsConfigPopup` y `CreatorNotifyPopup`, con iconos por plataforma (nuevo `paim_kickIcon_001.png`).
+- <cl>Ajustes nuevos</c>: activar o desactivar alertas, mostrarlas en el menu de pausa y en el editor, silenciarlas con <cr>No molestar</c>, duracion (2-15 s), sonido (<cg>none, soft, coin, crystal</c>) y comprobacion de creadores en directo al iniciar.
+
+---
+
+## ![](frame:GJ_paintBtn_001.png?height=18) <cy>Texture Studio: Live Mask v2</c>
+
+- <cl>Analizador de mascaras en una pasada</c>: `LiveMaskAnalyzer` genera ahora mascaras RGBA8888 de 8 bits (cuerpo, detalle, brillo y tono) listas para subir a la GPU, con soporte de sub-rectangulos y reduccion 2x.
+- <cl>Catalogo de sprites en vivo</c>: nuevo `LiveSpriteCatalog`, mejoras en `LiveMaskCache`, `LiveSlotRuntime`, `LiveTones` y en el shader `live_slot.glsl`.
+- <cl>Fondos animados</c>: ajustes en los shaders `checker_bg`, `crystal_bg`, `grid_bg` y `topo_bg`.
+
+---
+
+## ![](frame:GJ_optionsBtn_001.png?height=18) <cy>Rediseno de popups y personalizacion</c>
+
+- <cl>For You</c>: `ForYouPreferencesPopup` y `TagPreferencesPopup` reescritos con una interfaz mas clara.
+- <cl>Cursor y Mascota</c>: renovados `CursorConfigPopup`, `CursorShopTab`, `CursorShopDetailPopup` y `PetConfigPopup`.
+- <cl>Gradientes de iconos</c>: mejoras en `GradientLayer` y en el resto del modulo de gradientes.
+- <cl>Transiciones</c>: mejoras en `LevelEntryEffects` y `TransitionHook`.
+- <cl>Perfiles, pausa y logros</c>: ajustes en `ProfilePage`, `PauseLayer`, `ProfileSettingsPopup`, `AchievementsPopup` e insignias.
+
+---
+
+## ![](frame:GJ_plainBtn_001.png?height=18) <cy>Android, video y estabilidad</c>
+
+- <cl>Android</c>: acceso JNI mas seguro en `DeviceStatus` (bateria y red del Quick Control), con comprobacion de excepciones y referencias debiles.
+- <cl>Video y OBS</c>: mejoras en `VideoPlayer`, `PBOUploader`, `VideoAudioTrack`, `ObsCapturePipeline`, `ObsCapabilities` y `StreamOverlayServer`.
+- <cl>OpenGL y audio</c>: correcciones en `GLContextReload`, `RuntimeLifecycle`, `AudioContextCoordinator`, `BlurDiskCache`, `PaiblurNode` y `Shaders`.
+- <cl>Musica del menu y fondos</c>: mejoras en `MenuMusicEffects`, `MenuMusicMenuLayerHook`, `SceneLoader` y `LayerBackgroundManager`.
+- <cl>Colaboracion y Separate Dual</c>: ajustes en `CollabPresence`, `CollabEditorHooks`, `SeparateDualGarageLayer` y `SeparateDualCharacterColorPage`.
+
+---
+
 # <cy>v1.3.2</c>
 
 ![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.2</c> para <cg>Geode 6.1.0</c> y <cg>Geometry Dash 2.2091</c> en <cg>Windows</c> y <cg>Android 32/64</c>. Incorpora <cl>Paimon OBS Studio</c>, <cl>Quick Control (Status Dock)</c>, <cl>Estado y Presencia de Usuario</c>, el nuevo motor <cl>PaiDraw 2.0</c>, rediseno completo con UI 100% nativa de GD para <cl>Paimon Shop</c> y <cl>Comunidad</c>, nueva galeria artistica de <cl>Logros</c>, <cl>Compat Mods</c> y mejoras de estabilidad OpenGL.

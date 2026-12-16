@@ -437,6 +437,25 @@ int TasteProfile::pinnedTagVote(std::string const& tag) const {
     return it != m_pinnedTags.end() ? it->second : 0;
 }
 
+std::pair<int, int> TasteProfile::pinnedTagCounts() const {
+    std::lock_guard lock(m_mutex);
+    int loved = 0;
+    int avoided = 0;
+    for (auto const& [_, vote] : m_pinnedTags) {
+        if (vote > 0) ++loved;
+        else if (vote < 0) ++avoided;
+    }
+    return {loved, avoided};
+}
+
+void TasteProfile::clearPinnedTags() {
+    std::lock_guard lock(m_mutex);
+    if (m_pinnedTags.empty()) return;
+    m_pinnedTags.clear();
+    m_dirty = true;
+    m_snapshotStale = true;
+}
+
 void TasteProfile::applySeedLocked(
     TasteSnapshot& snapshot,
     float& qualityWeight,

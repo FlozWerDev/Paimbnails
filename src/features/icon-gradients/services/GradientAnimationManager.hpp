@@ -141,6 +141,7 @@ public:
 
     void track(cocos2d::CCGLProgram* program);
     void refreshPrograms();
+    void onGLContextReload();
     void shutdown();
 
     static char const* nameFor(GradientAnimationType type);

@@ -12,8 +12,11 @@
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
+#include "../../../ui/PaimonUI.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
+#include <Geode/ui/NineSlice.hpp>
 #include <Geode/ui/PopupManager.hpp>
+#include <algorithm>
 #include <cmath>
 
 using namespace geode::prelude;
@@ -22,6 +25,64 @@ using namespace cocos2d;
 namespace {
 namespace kit = paimon::configkit;
 using paimon::loc::tx;
+
+class ViewportClippedMenu : public CCMenu {
+public:
+    static ViewportClippedMenu* create(CCNode* viewportNode) {
+        auto* ret = new ViewportClippedMenu();
+        if (ret && ret->init()) {
+            ret->m_viewport = viewportNode;
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        if (!touch || !m_viewport) return CCMenu::ccTouchBegan(touch, event);
+        for (auto* n = m_viewport; n; n = n->getParent()) {
+            if (!n->isVisible()) return false;
+        }
+        auto const sz = m_viewport->getContentSize();
+        auto const bl = m_viewport->convertToWorldSpace({0.f, 0.f});
+        auto const tr = m_viewport->convertToWorldSpace({sz.width, sz.height});
+        float const minX = std::min(bl.x, tr.x);
+        float const maxX = std::max(bl.x, tr.x);
+        float const minY = std::min(bl.y, tr.y);
+        float const maxY = std::max(bl.y, tr.y);
+        auto const pt = touch->getLocation();
+        if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) {
+            return false;
+        }
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+private:
+    CCNode* m_viewport = nullptr;
+};
+
+std::string buildStatesInfo() {
+    return tx(
+        "<cy>Estados del cursor</c> - asigna una imagen distinta a cada uno:\n\n"
+        "<cg>Normal</c>: en reposo (la flecha por defecto).\n"
+        "<cb>Mover</c>: mientras mueves el raton.\n"
+        "<co>Boton</c>: encima de un boton clickeable.\n"
+        "<cp>Click</c>: manteniendo el click izquierdo.\n"
+        "<cl>Texto</c>: sobre un campo de texto.\n"
+        "<cr>Bloqueado</c>: sobre un boton desactivado.\n\n"
+        "Toca un estado y luego toca una imagen de abajo para asignarla.\n"
+        "Todo estado sin imagen usa la de <cg>Normal</c>.",
+        "<cy>Cursor states</c> - assign a different image to each:\n\n"
+        "<cg>Normal</c>: idle (the default arrow).\n"
+        "<cb>Move</c>: while moving the mouse.\n"
+        "<co>Button</c>: over a clickable button.\n"
+        "<cp>Click</c>: while holding left click.\n"
+        "<cl>Text</c>: over a text input field.\n"
+        "<cr>Disabled</c>: over a disabled button.\n\n"
+        "Tap a state, then tap an image below to assign it.\n"
+        "Any state without an image uses <cg>Normal</c>.");
+}
 }
 
 
@@ -40,8 +101,9 @@ CursorConfigPopup* CursorConfigPopup::create() {
 bool CursorConfigPopup::init() {
     if (!PaimonPopup::init(480.f, 310.f)) return false;
 
-    this->setTitle(tx("Cursor Personalizado", "Custom Cursor"));
+    this->setTitle(tx("Cursor Personalizado", "Custom Cursor"), "goldFont.fnt", 0.68f, 18.f);
     this->setMouseEnabled(true);
+    this->addInfoButton(tx("Estados del Cursor", "Cursor States"), buildStatesInfo());
 
     auto content = m_mainLayer->getContentSize();
 
@@ -153,16 +215,8 @@ void CursorConfigPopup::updateSmoothScroll(float dt) {
 void CursorConfigPopup::createTabButtons() {
     auto content = m_mainLayer->getContentSize();
 
-    auto menu = CCMenu::create();
-    menu->setID("cursor-tab-buttons-menu"_spr);
-    menu->setContentSize({content.width, 30.f});
-    menu->setLayout(
-        RowLayout::create()
-            ->setGap(7.f)
-            ->setAxisAlignment(AxisAlignment::Center)
-    );
-    m_mainLayer->addChildAtPosition(menu, Anchor::Top, {0.f, -38.f});
-    menu->setZOrder(10);
+    auto* menu = paimon::ui::makeZeroMenu("cursor-tab-buttons-menu"_spr);
+    m_mainLayer->addChild(menu, 10);
 
     std::pair<char const*, std::string> const tabs[] = {
         {tx("Galeria", "Gallery"), "cursor-gallery-tab-btn"_spr},
@@ -173,18 +227,27 @@ void CursorConfigPopup::createTabButtons() {
         {"Click", "cursor-click-tab-btn"_spr},
         {tx("Avanzado", "Advanced"), "cursor-advanced-tab-btn"_spr},
     };
+    std::vector<CCMenuItem*> tabItems;
     int tag = 0;
     for (auto const& [label, id] : tabs) {
-        auto spr = ButtonSprite::create(label, "bigFont.fnt", "GJ_button_04.png", 0.9f);
-        spr->setScale(0.5f);
-        auto tab = CCMenuItemSpriteExtra::create(spr, this, menu_selector(CursorConfigPopup::onTabSwitch));
+        auto* tab = paimon::ui::makeButton(
+            label, [this] {}, paimon::ui::Btn::Gray, 0.f, 0.54f, "goldFont.fnt");
+        tab->setTarget(this, menu_selector(CursorConfigPopup::onTabSwitch));
         tab->setTag(tag++);
         tab->setID(id);
         menu->addChild(tab);
         m_tabs.push_back(tab);
+        tabItems.push_back(tab);
     }
 
-    menu->updateLayout();
+    paimon::ui::matchButtonLabels(m_tabs);
+    paimon::ui::layoutButtonRow(
+        tabItems, 14.f, content.width - 14.f, content.height - 41.f, 4.f, paimon::ui::RowAlign::Center);
+
+    auto* divider = paimon::ui::makeDivider(content.width - 32.f, paimon::ui::palette::gold, 110);
+    divider->setPosition({content.width / 2.f, content.height - 55.f});
+    m_mainLayer->addChild(divider, 6);
+
     onTabSwitch(m_tabs.front());
 }
 
@@ -192,7 +255,11 @@ void CursorConfigPopup::onTabSwitch(CCObject* sender) {
     auto btn = typeinfo_cast<CCMenuItemSpriteExtra*>(sender);
     if (!btn) return;
     if (btn->getTag() < 0 || btn->getTag() >= 7) return;
+    int const prevTab = m_currentTab;
     m_currentTab = btn->getTag();
+    if (prevTab == 1 && m_currentTab != 1 && m_shopTab) {
+        m_shopTab->onHidden();
+    }
     buildTabIfNeeded(m_currentTab);
 
     m_galleryTab->setVisible(m_currentTab == 0);
@@ -214,12 +281,12 @@ void CursorConfigPopup::onTabSwitch(CCObject* sender) {
     }
 
     for (auto* tab : m_tabs) {
-        auto spr = typeinfo_cast<ButtonSprite*>(tab->getNormalImage());
-        if (!spr) continue;
-        bool active = tab->getTag() == m_currentTab;
-        spr->updateBGImage(active ? "GJ_button_01.png" : "GJ_button_04.png");
-        spr->setColor({255, 255, 255});
-        spr->setOpacity(active ? 255 : 200);
+        bool const active = tab->getTag() == m_currentTab;
+        float const baseScale = tab->m_baseScale;
+        paimon::ui::setButtonSkin(tab, active ? paimon::ui::Btn::Green : paimon::ui::Btn::Gray);
+        tab->updateSprite();
+        tab->setScale(baseScale);
+        tab->m_baseScale = baseScale;
     }
 }
 
@@ -247,66 +314,71 @@ std::string CursorConfigPopup::currentPack() const {
     return m_packList[m_currentPackIdx];
 }
 
-static std::string buildStatesInfo() {
-    return tx(
-        "<cy>Estados del cursor</c> - asigna una imagen distinta a cada uno:\n\n"
-        "<cg>Normal</c>: en reposo (la flecha por defecto).\n"
-        "<cb>Mover</c>: mientras mueves el raton.\n"
-        "<co>Boton</c>: encima de un boton clickeable.\n"
-        "<cp>Click</c>: manteniendo el click izquierdo.\n"
-        "<cl>Texto</c>: sobre un campo de texto.\n"
-        "<cr>Bloqueado</c>: sobre un boton desactivado.\n\n"
-        "Toca un estado y luego toca una imagen de abajo para asignarla.\n"
-        "Todo estado sin imagen usa la de <cg>Normal</c>.",
-        "<cy>Cursor states</c> - assign a different image to each:\n\n"
-        "<cg>Normal</c>: idle (the default arrow).\n"
-        "<cb>Move</c>: while moving the mouse.\n"
-        "<co>Button</c>: over a clickable button.\n"
-        "<cp>Click</c>: while holding left click.\n"
-        "<cl>Text</c>: over a text input field.\n"
-        "<cr>Disabled</c>: over a disabled button.\n\n"
-        "Tap a state, then tap an image below to assign it.\n"
-        "Any state without an image uses <cg>Normal</c>.");
-}
-
 void CursorConfigPopup::buildGalleryTab() {
     auto content = m_mainLayer->getContentSize();
     float cx = content.width / 2.f;
 
-    auto menu = CCMenu::create();
-    menu->setID("cursor-gallery-fixed-menu"_spr);
-    menu->setPosition({0, 0});
+    auto menu = paimon::ui::makeZeroMenu("cursor-gallery-fixed-menu"_spr);
     m_galleryTab->addChild(menu, 10);
 
-    auto stepLbl = CCLabelBMFont::create(tx("1. Toca un estado   2. Toca una imagen para asignarla", "1. Tap a state   2. Tap an image to assign it"), "chatFont.fnt");
-    stepLbl->setScale(0.48f);
-    stepLbl->setColor(kit::kDescColor);
-    stepLbl->setPosition({cx, content.height - 44.f});
-    m_galleryTab->addChild(stepLbl);
+    // State slot bar: x=14..466, y=196..250 (h=54)
+    auto* slotBarBg = paimon::ui::makeInset({452.f, 54.f}, 85);
+    slotBarBg->setPosition({14.f, 196.f});
+    m_galleryTab->addChild(slotBarBg, 0);
 
-    float slotSize = 30.f;
-    float colStep  = 58.f;
-    float slotRowY = content.height - 72.f;
+    auto* slotBarBorder = NineSlice::create("GJ_square07.png");
+    slotBarBorder->setScaleMultiplier(0.5f);
+    slotBarBorder->setAnchorPoint({0.f, 0.f});
+    slotBarBorder->setContentSize({452.f, 54.f});
+    slotBarBorder->setPosition({14.f, 196.f});
+    slotBarBorder->setOpacity(130);
+    m_galleryTab->addChild(slotBarBorder, 2);
+
+    auto stepLbl = CCLabelBMFont::create(
+        tx("1. Toca un estado   2. Toca un cursor abajo para asignarlo",
+           "1. Tap a state   2. Tap a cursor below to assign it"),
+        "chatFont.fnt");
+    stepLbl->setScale(0.42f);
+    stepLbl->setColor(paimon::ui::palette::gold);
+    stepLbl->setPosition({cx, 243.f});
+    m_galleryTab->addChild(stepLbl, 3);
+
+    constexpr float slotSize = 28.f;
+    constexpr float colStep  = 68.f;
+    constexpr float slotRowY = 220.f;
 
     for (int i = 0; i < kSlotCount; ++i) {
         CursorState state = kSlotStates[i];
         float slotX = cx + (static_cast<float>(i) - 2.5f) * colStep;
         float slotY = slotRowY;
 
-        auto bg = paimon::ui::makeInset({slotSize, slotSize}, 120, ccc3(80, 80, 80));
+        auto* slotPanel = NineSlice::create("GJ_square05.png");
+        slotPanel->setScaleMultiplier(0.35f);
+        slotPanel->setAnchorPoint({0.f, 0.f});
+        slotPanel->setContentSize({slotSize, slotSize});
+        slotPanel->setPosition({slotX - slotSize / 2.f, slotY - slotSize / 2.f});
+        m_galleryTab->addChild(slotPanel, 1);
+
+        auto* slotInner = paimon::ui::makeInset({22.f, 22.f}, 75, {180, 190, 205});
+        slotInner->setPosition({slotX - 11.f, slotY - 11.f});
+        m_galleryTab->addChild(slotInner, 2);
+
+        auto* bg = NineSlice::create("GJ_square07.png");
+        bg->setScaleMultiplier(0.35f);
+        bg->setAnchorPoint({0.f, 0.f});
+        bg->setContentSize({slotSize, slotSize});
         bg->setPosition({slotX - slotSize / 2.f, slotY - slotSize / 2.f});
-        m_galleryTab->addChild(bg);
+        m_galleryTab->addChild(bg, 6);
         m_slots[i].bg = bg;
 
         auto label = CCLabelBMFont::create(slotDisplayName(state), "bigFont.fnt");
         label->setScale(0.18f);
-        label->setPosition({slotX, slotY - slotSize / 2.f - 5.f});
-        m_galleryTab->addChild(label);
+        label->setPosition({slotX, 201.f});
+        m_galleryTab->addChild(label, 3);
         m_slots[i].label = label;
 
-        auto area = CCSprite::create();
+        auto* area = CCNode::create();
         area->setContentSize({slotSize, slotSize});
-        area->setOpacity(0);
         auto btn = CCMenuItemSpriteExtra::create(area, this, menu_selector(CursorConfigPopup::onActivateSlot));
         btn->setContentSize({slotSize, slotSize});
         btn->setPosition({slotX, slotY});
@@ -314,80 +386,96 @@ void CursorConfigPopup::buildGalleryTab() {
         menu->addChild(btn);
     }
 
-    if (auto* iBtn = PaimonInfo::createInfoBtn(tx("Estados del Cursor", "Cursor States"), buildStatesInfo(), this, 0.5f)) {
-        iBtn->setPosition({content.width - 24.f, content.height - 30.f});
-        menu->addChild(iBtn);
-    }
+    // Pack selector ribbon: x=14..466, y=168..192 (h=24)
+    constexpr float packY = 180.f;
+    auto* packBg = paimon::ui::makeInset({452.f, 24.f}, 75);
+    packBg->setPosition({14.f, 168.f});
+    m_galleryTab->addChild(packBg, 0);
 
-    float packY = slotRowY - slotSize / 2.f - 22.f;
-
-    auto prevSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_02_001.png");
-    if (prevSpr) {
-        prevSpr->setScale(0.5f);
-        auto prevBtn = CCMenuItemSpriteExtra::create(prevSpr, this, menu_selector(CursorConfigPopup::onPackPrev));
-        prevBtn->setPosition({cx - 120.f, packY});
+    if (auto* prevBtn = paimon::ui::makeFrameButton("GJ_arrow_02_001.png", 0.44f,
+            [this] { onPackPrev(nullptr); })) {
+        prevBtn->setPosition({cx - 125.f, packY});
         menu->addChild(prevBtn);
     }
-    auto nextSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_02_001.png");
-    if (nextSpr) {
-        nextSpr->setScale(0.5f);
-        nextSpr->setFlipX(true);
-        auto nextBtn = CCMenuItemSpriteExtra::create(nextSpr, this, menu_selector(CursorConfigPopup::onPackNext));
-        nextBtn->setPosition({cx + 120.f, packY});
+    if (auto* nextBtn = paimon::ui::makeFrameButton("GJ_arrow_02_001.png", 0.44f,
+            [this] { onPackNext(nullptr); })) {
+        if (auto* img = typeinfo_cast<CCSprite*>(nextBtn->getNormalImage())) img->setFlipX(true);
+        nextBtn->setPosition({cx + 125.f, packY});
         menu->addChild(nextBtn);
     }
 
-    m_packLabel = CCLabelBMFont::create(tx("Imagenes sueltas", "Loose images"), "bigFont.fnt");
-    m_packLabel->setScale(0.4f);
+    m_packLabel = CCLabelBMFont::create(tx("Imagenes sueltas", "Loose images"), "goldFont.fnt");
+    m_packLabel->limitLabelWidth(210.f, 0.48f, 0.15f);
     m_packLabel->setPosition({cx, packY});
-    m_galleryTab->addChild(m_packLabel);
+    m_galleryTab->addChild(m_packLabel, 3);
 
-    auto trashSpr = CCSprite::createWithSpriteFrameName("GJ_trashBtn_001.png");
-    if (trashSpr) {
-        trashSpr->setScale(0.45f);
-        auto trashBtn = CCMenuItemSpriteExtra::create(trashSpr, this, menu_selector(CursorConfigPopup::onDeletePack));
-        trashBtn->setPosition({cx + 155.f, packY});
+    if (auto* trashBtn = paimon::ui::makeFrameButton("GJ_trashBtn_001.png", 0.42f,
+            [this] { onDeletePack(nullptr); })) {
+        trashBtn->setPosition({446.f, packY});
         menu->addChild(trashBtn);
     }
 
-    float scrollW = content.width - 30.f;
-    float scrollTop = packY - 18.f;
-    float scrollBottom = 46.f;
-    float scrollH = scrollTop - scrollBottom;
+    // Thumbnail gallery well: x=14..466, y=42..164 (h=122)
+    auto* wellBg = paimon::ui::makeInset({452.f, 122.f}, 105);
+    wellBg->setPosition({14.f, 42.f});
+    m_galleryTab->addChild(wellBg, 0);
 
-    m_thumbScroll = ScrollLayer::create({scrollW, scrollH});
+    auto* wellBorder = NineSlice::create("GJ_square07.png");
+    wellBorder->setScaleMultiplier(0.5f);
+    wellBorder->setAnchorPoint({0.f, 0.f});
+    wellBorder->setContentSize({452.f, 122.f});
+    wellBorder->setPosition({14.f, 42.f});
+    wellBorder->setOpacity(140);
+    m_galleryTab->addChild(wellBorder, 4);
+
+    m_thumbScroll = ScrollLayer::create({432.f, 114.f});
     if (m_thumbScroll) m_thumbScroll->setAnchorPoint({0.f, 0.f});
-    m_thumbScroll->setPosition({(content.width - scrollW) / 2.f, scrollBottom});
-    m_galleryTab->addChild(m_thumbScroll, 1);
-    // cells live in geode's contentlayer.
+    m_thumbScroll->setPosition({18.f, 46.f});
+    m_galleryTab->addChild(m_thumbScroll, 2);
+
+    if (auto* sb = geode::Scrollbar::create(m_thumbScroll)) {
+        sb->setPosition({458.f, 103.f});
+        m_galleryTab->addChild(sb, 5);
+    }
 
     m_emptyGalleryLabel = CCLabelBMFont::create(
         tx("Aun no hay cursores aqui.\nUsa + Añadir para importar imagenes, cursores .cur/.ani o un pack .zip.",
            "No cursors here yet.\nUse + Add to import images, .cur/.ani cursors, or a .zip pack."),
-        "bigFont.fnt"
+        "chatFont.fnt"
     );
     if (m_emptyGalleryLabel) {
-        m_emptyGalleryLabel->setScale(0.28f);
-        m_emptyGalleryLabel->setOpacity(170);
+        m_emptyGalleryLabel->setScale(0.50f);
+        m_emptyGalleryLabel->setColor(paimon::ui::palette::muted);
         m_emptyGalleryLabel->setAlignment(kCCTextAlignmentCenter);
-        m_emptyGalleryLabel->setPosition({cx, scrollBottom + scrollH / 2.f});
-        m_galleryTab->addChild(m_emptyGalleryLabel, 2);
+        m_emptyGalleryLabel->setPosition({cx, 103.f});
+        m_galleryTab->addChild(m_emptyGalleryLabel, 3);
     }
 
-    auto addSpr = ButtonSprite::create(tx("+ Añadir", "+ Add"), "goldFont.fnt", "GJ_button_01.png", 0.7f);
-    addSpr->setScale(0.5f);
-    auto addBtn = CCMenuItemSpriteExtra::create(addSpr, this, menu_selector(CursorConfigPopup::onAddImage));
-    addBtn->setPosition({cx - 55.f, 22.f});
+    auto* addBtn = paimon::ui::makeButton(
+        tx("+ Añadir", "+ Add"), [this] { onAddImage(nullptr); },
+        paimon::ui::Btn::Green, 110.f, 0.58f, "goldFont.fnt");
+    auto* delAllBtn = paimon::ui::makeButton(
+        tx("Borrar todo", "Delete all"), [this] { onDeleteAllImages(nullptr); },
+        paimon::ui::Btn::Red, 110.f, 0.58f, "goldFont.fnt");
+    paimon::ui::matchButtonLabels({addBtn, delAllBtn});
+    paimon::ui::layoutButtonRow(
+        {addBtn, delAllBtn}, 16.f, content.width - 16.f, 21.f, 12.f, paimon::ui::RowAlign::Center);
     menu->addChild(addBtn);
-
-    auto delAllSpr = ButtonSprite::create(tx("Borrar todo", "Delete all"), "goldFont.fnt", "GJ_button_06.png", 0.7f);
-    delAllSpr->setScale(0.5f);
-    auto delAllBtn = CCMenuItemSpriteExtra::create(delAllSpr, this, menu_selector(CursorConfigPopup::onDeleteAllImages));
-    delAllBtn->setPosition({cx + 55.f, 22.f});
     menu->addChild(delAllBtn);
 
     refreshPackList();
     refreshGallery();
+}
+
+void CursorConfigPopup::queueRefreshGallery() {
+    WeakRef<CursorConfigPopup> self = this;
+    Loader::get()->queueInMainThread([self] {
+        auto popup = self.lock();
+        if (!popup || !popup->getParent()) return;
+        auto* p = static_cast<CursorConfigPopup*>(popup.data());
+        p->refreshGallery();
+        p->refreshTransitionPreviewSprites();
+    });
 }
 
 void CursorConfigPopup::buildShopTab() {
@@ -440,17 +528,15 @@ void CursorConfigPopup::refreshGallery() {
         } else {
             m_packLabel->setString(fmt::format("{} ({})", pack, images.size()).c_str());
         }
-        float maxW = 200.f;
-        float w = m_packLabel->getContentSize().width * 0.4f;
-        m_packLabel->setScale(w > maxW ? 0.4f * maxW / w : 0.4f);
+        m_packLabel->limitLabelWidth(210.f, 0.48f, 0.15f);
     }
 
     if (m_emptyGalleryLabel) m_emptyGalleryLabel->setVisible(images.empty());
 
     float scrollW = m_thumbScroll->getContentSize().width;
     float scrollViewH = m_thumbScroll->getContentSize().height;
-    float cellSize = 46.f;
-    float padding = 7.f;
+    constexpr float cellSize = 52.f;
+    constexpr float padding = 6.f;
     int cols = std::max(1, static_cast<int>((scrollW - padding) / (cellSize + padding)));
     int rows = (static_cast<int>(images.size()) + cols - 1) / cols;
 
@@ -491,64 +577,81 @@ void CursorConfigPopup::refreshGallery() {
                 }
             }
         }
-        ccColor3B bgColor = ccc3(50, 50, 50);
-        GLubyte bgOpacity = 100;
-        if (assignedCount > 1)      { bgColor = ccc3(255, 200, 0); bgOpacity = 190; }
-        else if (assignedCount == 1){ bgColor = singleColor; bgOpacity = 190; }
+        bool const isAssigned = assignedCount > 0;
+        ccColor3B borderColor = ccc3(255, 255, 255);
+        GLubyte borderOpacity = 90;
+        if (assignedCount > 1)      { borderColor = ccc3(255, 210, 75); borderOpacity = 235; }
+        else if (assignedCount == 1){ borderColor = singleColor; borderOpacity = 235; }
 
-        auto bg = paimon::ui::makeInset({cellSize, cellSize}, bgOpacity, bgColor);
+        auto* bg = NineSlice::create("GJ_square05.png");
+        bg->setScaleMultiplier(0.35f);
+        bg->setAnchorPoint({0.f, 0.f});
+        bg->setContentSize({cellSize, cellSize});
         bg->setPosition({0.f, 0.f});
         cell->addChild(bg, 0);
+
+        auto* border = NineSlice::create("GJ_square07.png");
+        border->setScaleMultiplier(0.35f);
+        border->setAnchorPoint({0.f, 0.f});
+        border->setContentSize({cellSize, cellSize});
+        border->setPosition({0.f, 0.f});
+        border->setColor(borderColor);
+        border->setOpacity(borderOpacity);
+        cell->addChild(border, 4);
+
+        auto* thumbWell = paimon::ui::makeInset({cellSize - 10.f, 32.f}, 75, {180, 190, 205});
+        thumbWell->setPosition({5.f, 4.f});
+        cell->addChild(thumbWell, 1);
 
         auto tex = cm.loadGalleryThumb(images[i]);
         if (tex) {
             if (auto thumbSpr = CCSprite::createWithTexture(tex)) {
                 float maxDim = std::max(thumbSpr->getContentSize().width,
                                         thumbSpr->getContentSize().height);
-                if (maxDim > 0) thumbSpr->setScale((cellSize - 6.f) / maxDim);
-                thumbSpr->setPosition({cellSize / 2.f, cellSize / 2.f});
-                cell->addChild(thumbSpr, 1);
+                if (maxDim > 0) thumbSpr->setScale(28.f / maxDim);
+                thumbSpr->setPosition({cellSize / 2.f, 20.f});
+                cell->addChild(thumbSpr, 2);
 
                 auto imgPath = cm.galleryDir() / paimon::assets::pathFromUtf8(images[i]);
                 if (ImageLoadHelper::isAnimatedImage(imgPath)) {
                     if (auto* gifLabel = CCLabelBMFont::create("GIF", "bigFont.fnt")) {
-                        gifLabel->setScale(0.22f);
-                        gifLabel->setOpacity(220);
-                        gifLabel->setColor({255, 100, 100});
-                        gifLabel->setPosition({cellSize - 8.f, 5.f});
-                        cell->addChild(gifLabel, 2);
+                        gifLabel->setScale(0.18f);
+                        gifLabel->setColor({255, 190, 95});
+                        gifLabel->setPosition({12.f, cellSize - 7.f});
+                        cell->addChild(gifLabel, 3);
                     }
                 }
             }
             tex->release();
         }
+        if (isAssigned) {
+            if (auto* check = paimon::SpriteHelper::safeCreateWithFrameName("GJ_checkOn_001.png")) {
+                check->setScale(0.24f);
+                check->setPosition({9.f, 9.f});
+                cell->addChild(check, 5);
+            }
+        }
 
-        auto cellMenu = CCMenu::create();
+        auto* cellMenu = ViewportClippedMenu::create(m_thumbScroll);
         cellMenu->setPosition({0.f, 0.f});
         cellMenu->setContentSize({cellSize, cellSize});
-        cell->addChild(cellMenu, 5);
+        cell->addChild(cellMenu, 6);
 
-        auto selectArea = CCSprite::create();
-        selectArea->setContentSize({cellSize, cellSize});
-        selectArea->setOpacity(0);
-        auto selectBtn = CCMenuItemSpriteExtra::create(selectArea, this, menu_selector(CursorConfigPopup::onSelectImage));
-        selectBtn->setContentSize({cellSize, cellSize});
-        selectBtn->setPosition({cellSize / 2.f, cellSize / 2.f});
-        selectBtn->setUserObject(CCString::create(images[i]));
-        cellMenu->addChild(selectBtn, 0);
-
-        if (auto xSpr = CCSprite::createWithSpriteFrameName("GJ_deleteIcon_001.png")) {
-            xSpr->setScale(0.32f);
-            auto xHit = CCSprite::create();
-            xHit->setContentSize({18.f, 18.f});
-            xHit->setOpacity(0);
-            xHit->addChild(xSpr);
-            xSpr->setPosition({9.f, 9.f});
-            auto xBtn = CCMenuItemSpriteExtra::create(xHit, this, menu_selector(CursorConfigPopup::onDeleteImage));
-            xBtn->setPosition({cellSize - 7.f, cellSize - 7.f});
-            xBtn->setUserObject(CCString::create(images[i]));
+        // Top 14pt strip is reserved for the X delete button; select sits strictly below.
+        if (auto* xBtn = paimon::ui::makeFrameButton("GJ_deleteIcon_001.png", 0.36f,
+                [this, fname = images[i]] { deleteGalleryImage(fname); })) {
+            xBtn->setPosition({cellSize - 8.f, cellSize - 7.f});
             cellMenu->addChild(xBtn, 10);
         }
+
+        constexpr float kSelectH = cellSize - 14.f;
+        auto* selectArea = CCNode::create();
+        selectArea->setContentSize({cellSize, kSelectH});
+        auto selectBtn = CCMenuItemSpriteExtra::create(selectArea, this, menu_selector(CursorConfigPopup::onSelectImage));
+        selectBtn->setContentSize({cellSize, kSelectH});
+        selectBtn->setPosition({cellSize / 2.f, kSelectH / 2.f});
+        selectBtn->setUserObject(CCString::create(images[i]));
+        cellMenu->addChild(selectBtn, 0);
     }
 
     grid->updateLayout();
@@ -563,9 +666,9 @@ void CursorConfigPopup::updateSlotPreviews() {
     auto& cm = CursorManager::get();
     auto content = m_mainLayer->getContentSize();
     float cx = content.width / 2.f;
-    float colStep  = 58.f;
-    float slotRowY = content.height - 72.f;
-    float maxThumb = 24.f;
+    constexpr float colStep  = 68.f;
+    constexpr float slotRowY = 220.f;
+    constexpr float maxThumb = 20.f;
 
     auto stateColor = [](CursorState state) -> ccColor3B {
         switch (state) {
@@ -611,10 +714,10 @@ void CursorConfigPopup::updateSlotPreviews() {
         if (slot.bg) {
             if (state == m_activeSlot) {
                 slot.bg->setColor(stateColor(state));
-                slot.bg->setOpacity(180);
+                slot.bg->setOpacity(240);
             } else {
-                slot.bg->setColor(ccc3(80, 80, 80));
-                slot.bg->setOpacity(120);
+                slot.bg->setColor(ccc3(255, 255, 255));
+                slot.bg->setOpacity(90);
             }
         }
     }
@@ -702,17 +805,11 @@ void CursorConfigPopup::onSelectImage(CCObject* sender) {
             NotificationIcon::Success
         );
     }
-    refreshGallery();
-    refreshTransitionPreviewSprites();
+    queueRefreshGallery();
 }
 
-void CursorConfigPopup::onDeleteImage(CCObject* sender) {
-    auto btn = typeinfo_cast<CCMenuItemSpriteExtra*>(sender);
-    if (!btn) return;
-    auto nameObj = typeinfo_cast<CCString*>(btn->getUserObject());
-    if (!nameObj) return;
-
-    std::string filename = nameObj->getCString();
+void CursorConfigPopup::deleteGalleryImage(std::string const& filename) {
+    if (filename.empty()) return;
 
     WeakRef<CursorConfigPopup> self = this;
     PopupManager::get().quickPopup(
@@ -730,6 +827,15 @@ void CursorConfigPopup::onDeleteImage(CCObject* sender) {
             p->refreshTransitionPreviewSprites();
         }
     ).showInstant();
+}
+
+void CursorConfigPopup::onDeleteImage(CCObject* sender) {
+    auto btn = typeinfo_cast<CCMenuItemSpriteExtra*>(sender);
+    if (!btn) return;
+    auto nameObj = typeinfo_cast<CCString*>(btn->getUserObject());
+    if (!nameObj) return;
+
+    deleteGalleryImage(nameObj->getCString());
 }
 
 void CursorConfigPopup::onDeleteAllImages(CCObject*) {
@@ -818,7 +924,7 @@ void CursorConfigPopup::onAddImage(CCObject*) {
 void CursorConfigPopup::buildSettingsTab() {
     auto content = m_mainLayer->getContentSize();
     float scrollW = content.width - 24.f;
-    float scrollH = content.height - 58.f;
+    float scrollH = content.height - 68.f;
     float innerW = kit::cardInnerWidth(scrollW);
 
     auto& cfg = CursorManager::get().config();
@@ -885,7 +991,7 @@ void CursorConfigPopup::buildSettingsTab() {
             tx("Abrir", "Open"),
             [this] {
                 for (auto* tab : m_tabs) {
-                    if (tab->getTag() == 2) { onTabSwitch(tab); break; }
+                    if (tab->getTag() == 3) { onTabSwitch(tab); break; }
                 }
             }),
     });
@@ -898,7 +1004,7 @@ void CursorConfigPopup::buildSettingsTab() {
 
     m_scrollLayer = kit::makeScrollStack({scrollW, scrollH},
         {hero, lookCard, trailCard, footer});
-    m_scrollLayer->setPosition({12.f, 8.f});
+    m_scrollLayer->setPosition({12.f, 9.f});
     m_settingsTab->addChild(m_scrollLayer, 5);
 
     auto scrollArrow = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
@@ -923,7 +1029,7 @@ void CursorConfigPopup::buildSettingsTab() {
 void CursorConfigPopup::buildAdvancedTab() {
     auto content = m_mainLayer->getContentSize();
     float scrollW = content.width - 24.f;
-    float scrollH = content.height - 58.f;
+    float scrollH = content.height - 68.f;
     float innerW = kit::cardInnerWidth(scrollW);
 
     auto& cfg = CursorManager::get().config();
@@ -1029,7 +1135,7 @@ void CursorConfigPopup::buildAdvancedTab() {
 
     m_advancedScroll = kit::makeScrollStack({scrollW, scrollH},
         {statesCard, moveCard, footer});
-    m_advancedScroll->setPosition({12.f, 8.f});
+    m_advancedScroll->setPosition({12.f, 9.f});
     m_advancedTab->addChild(m_advancedScroll, 5);
 }
 
@@ -1038,9 +1144,9 @@ void CursorConfigPopup::buildTrailTab() {
     namespace fx = paimon::cursorfx;
     auto content = m_mainLayer->getContentSize();
 
-    constexpr float kPreviewH = 84.f;
+    constexpr float kPreviewH = 80.f;
     float areaW = content.width - 24.f;
-    float top   = content.height - 52.f;
+    float top   = content.height - 58.f;
 
     m_previewSize = CCSizeMake(areaW, kPreviewH);
     auto* frame = CCScale9Sprite::create("square02_001.png");
@@ -1113,7 +1219,7 @@ void CursorConfigPopup::rebuildTrailControls() {
 
     auto content = m_mainLayer->getContentSize();
     float scrollW = content.width - 24.f;
-    float scrollH = content.height - 148.f;
+    float scrollH = content.height - 150.f;
     float innerW = kit::cardInnerWidth(scrollW);
 
     auto& cfg = CursorManager::get().config();
@@ -1336,9 +1442,9 @@ void CursorConfigPopup::updateTrailPreview(float dt) {
 
 void CursorConfigPopup::buildTransitionTab() {
     auto content = m_mainLayer->getContentSize();
-    constexpr float kPreviewH = 84.f;
+    constexpr float kPreviewH = 80.f;
     float areaW = content.width - 24.f;
-    float top = content.height - 52.f;
+    float top = content.height - 58.f;
 
     m_transitionPreviewSize = CCSizeMake(areaW, kPreviewH);
     auto* frame = CCScale9Sprite::create("square02_001.png");
@@ -1413,7 +1519,7 @@ void CursorConfigPopup::rebuildTransitionControls() {
 
     auto content = m_mainLayer->getContentSize();
     float scrollW = content.width - 24.f;
-    float scrollH = content.height - 148.f;
+    float scrollH = content.height - 150.f;
     float innerW = kit::cardInnerWidth(scrollW);
     auto& cfg = CursorManager::get().config();
     auto& transition = cfg.transition;
@@ -1644,9 +1750,9 @@ void CursorConfigPopup::updateTransitionPresetLabel() {
 void CursorConfigPopup::buildClickTab() {
     namespace fx = paimon::cursorfx;
     auto content = m_mainLayer->getContentSize();
-    constexpr float kPreviewH = 84.f;
+    constexpr float kPreviewH = 80.f;
     float areaW = content.width - 24.f;
-    float top = content.height - 52.f;
+    float top = content.height - 58.f;
 
     m_clickPreviewSize = CCSizeMake(areaW, kPreviewH);
     auto* frame = CCScale9Sprite::create("square02_001.png");
@@ -1720,7 +1826,7 @@ void CursorConfigPopup::rebuildClickControls() {
 
     auto content = m_mainLayer->getContentSize();
     float scrollW = content.width - 24.f;
-    float scrollH = content.height - 148.f;
+    float scrollH = content.height - 150.f;
     float innerW = kit::cardInnerWidth(scrollW);
 
     auto& cfg = CursorManager::get().config();

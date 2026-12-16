@@ -125,6 +125,8 @@ public:
     // +1 love, -1 avoid, 0 clear.
     void setPinnedTag(std::string const& tag, int vote);
     int pinnedTagVote(std::string const& tag) const;
+    std::pair<int, int> pinnedTagCounts() const; // {loved, avoided}
+    void clearPinnedTags();
 
     void seedPreferences(int difficulty, float platformerRatio, int length,
                          bool starRated, bool featured, bool epic, int demonDifficulty,

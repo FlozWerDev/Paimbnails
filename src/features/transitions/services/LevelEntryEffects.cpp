@@ -1,6 +1,7 @@
 #include "LevelEntryEffects.hpp"
 #include "../../gameplay-performance/GameplayPerformance.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/utils/cocos.hpp>
 
@@ -8,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <initializer_list>
 #include <unordered_set>
 #include <utility>
@@ -21,7 +23,7 @@ using LevelEntryEffectsConfig = paimon::transitions::LevelEntryEffectsConfig;
 using LevelEntryStyle = paimon::transitions::LevelEntryStyle;
 using LevelExitMode = paimon::transitions::LevelExitMode;
 
-std::atomic<bool> s_levelExitPending{false};
+std::atomic<int> s_levelExitDepth{0};
 // Heap-leaked so Ref<PlayLayer> never runs PlayLayer::~PlayLayer during atexit.
 Ref<PlayLayer>& s_levelExitPlayLayer = *new Ref<PlayLayer>();
 
@@ -46,23 +48,26 @@ public:
         return instance;
     }
 
-    void arm(CCScene* transition, float duration) {
+    void arm(CCScene* transition, float duration, std::function<void()> onTimeout) {
         if (!transition) return;
 
         m_transition = transition;
+        m_onTimeout = std::move(onTimeout);
+        m_recoveryAttempts = 0;
+        float const safeDuration = (std::isfinite(duration) && duration > 0.f) ? duration : 0.5f;
         // normal completion happens at duration. the extra second tolerates a
         // slow scene construction frame without making a real lock noticeable.
-        auto timeout = std::max(1.5f, duration + 1.f);
+        auto timeout = std::max(1.5f, safeDuration + 1.f);
         m_deadline = std::chrono::steady_clock::now() +
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<float>(timeout)
             );
 
-        if (m_ticking) return;
         auto* director = CCDirector::get();
         auto* scheduler = director ? director->getScheduler() : nullptr;
         if (!scheduler) {
             m_transition = nullptr;
+            m_onTimeout = nullptr;
             return;
         }
 
@@ -70,12 +75,15 @@ public:
         scheduler->scheduleSelector(
             schedule_selector(LevelTransitionWatchdog::check), this, 0.f, false
         );
+        scheduler->resumeTarget(this);
     }
 
     void disarm(CCScene* transition) {
         if (transition && m_transition.data() != transition) return;
 
         m_transition = nullptr;
+        m_onTimeout = nullptr;
+        m_recoveryAttempts = 0;
         if (!m_ticking) return;
         m_ticking = false;
 
@@ -92,7 +100,9 @@ public:
 
 private:
     Ref<CCScene> m_transition;
+    std::function<void()> m_onTimeout;
     std::chrono::steady_clock::time_point m_deadline{};
+    int m_recoveryAttempts = 0;
     bool m_ticking = false;
 };
 
@@ -287,7 +297,17 @@ public:
         CCScene::onEnter();
         auto* touchDispatcher = CCTouchDispatcher::get();
         touchDispatcher->setDispatchEvents(false);
-        LevelTransitionWatchdog::get()->arm(this, m_fDuration);
+        auto* director = CCDirector::get();
+        m_bIsSendCleanupToScene = director ? director->isSendCleanupToScene() : true;
+        m_startedAt = std::chrono::steady_clock::now();
+        this->resumeSchedulerAndActions();
+        paimon::transitions::armTransitionWatchdog(
+            this,
+            m_fDuration,
+            [weak = WeakRef<LevelEffectsTransitionScene>(this)] {
+                if (auto s = weak.lock()) s->recoverFromWatchdog();
+            }
+        );
 
         if (m_pOutScene) m_pOutScene->onExitTransitionDidStart();
         if (!m_pInScene) {
@@ -299,13 +319,16 @@ public:
             m_pInScene->resumeSchedulerAndActions();
             setRunningRecursive(m_pInScene, true);
             m_fakedIncomingRunning = true;
-            m_playLayer = m_pInScene->getChildByType<PlayLayer>(0);
+            m_playLayer = paimon::safeGetChildByType<PlayLayer>(m_pInScene, 0);
         } else {
             m_pInScene->onEnter();
             m_inSceneEntered = true;
+            if (director && director->getNextScene()) {
+                return;
+            }
             m_playLayer = m_exitPlayLayer
                 ? m_exitPlayLayer.data()
-                : (m_pOutScene ? m_pOutScene->getChildByType<PlayLayer>(0) : nullptr);
+                : paimon::safeGetChildByType<PlayLayer>(m_pOutScene, 0);
         }
         if (!m_playLayer) {
             if (m_direction == TransitionDirection::Exit) {
@@ -322,8 +345,10 @@ public:
                 animatePageScene(m_pOutScene, false);
             } else {
                 animatePageScene(m_pInScene, true);
-                animateOverlayMenu(m_pOutScene->getChildByType<PauseLayer>(0));
-                animateOverlayMenu(m_pOutScene->getChildByType<EndLevelLayer>(0));
+                if (m_pOutScene) {
+                    animateOverlayMenu(paimon::safeGetChildByType<PauseLayer>(m_pOutScene, 0));
+                    animateOverlayMenu(paimon::safeGetChildByType<EndLevelLayer>(m_pOutScene, 0));
+                }
             }
         }
 
@@ -337,11 +362,12 @@ public:
 
         // entering the destination can stall a frame; that huge dt would
         // fast-forward every action, so drop it.
-        CCDirector::get()->setNextDeltaTimeZero(true);
+        if (director) director->setNextDeltaTimeZero(true);
     }
 
     void onExit() override {
-        LevelTransitionWatchdog::get()->disarm(this);
+        paimon::transitions::disarmTransitionWatchdog(this);
+        this->stopAllActions();
         m_actions.stop();
         restoreNodes();
         if (m_fakedIncomingRunning && m_pInScene) setRunningRecursive(m_pInScene, false);
@@ -362,7 +388,10 @@ public:
         if (!m_switchingToIncoming && m_inSceneEntered && m_pInScene) {
             m_pInScene->onExit();
         }
-        if (m_pOutScene) m_pOutScene->onExit();
+        if (m_pOutScene) {
+            m_pOutScene->setVisible(true);
+            m_pOutScene->onExit();
+        }
         if (m_switchingToIncoming && m_pInScene) {
             m_pInScene->onEnterTransitionDidFinish();
         }
@@ -391,22 +420,34 @@ public:
 
     void update(float) override {
         if (m_playLayer) m_playLayer->updateShaderLayer(0.f);
+        if (!m_finished) {
+            float elapsed = std::chrono::duration<float>(
+                std::chrono::steady_clock::now() - m_startedAt
+            ).count();
+            if (elapsed >= m_fDuration) finishTransition();
+        }
     }
 
 private:
     friend class LevelTransitionWatchdog;
 
     void recoverFromWatchdog() {
-        if (m_sceneSwitchRequested) return;
-
         log::warn(
-            "[LevelTransitions] Watchdog recovered a stuck {} transition",
-            m_direction == TransitionDirection::Enter ? "entry" : "exit"
+            "[LevelTransitions] Watchdog recovered a stuck {} transition (finished={}, switchRequested={})",
+            m_direction == TransitionDirection::Enter ? "entry" : "exit",
+            m_finished,
+            m_sceneSwitchRequested
         );
 
+        CCTouchDispatcher::get()->setDispatchEvents(true);
         if (!m_finished) finishTransition();
         unschedule(schedule_selector(LevelEffectsTransitionScene::switchToIncoming));
-        switchToIncoming(0.f);
+
+        auto* director = CCDirector::get();
+        if (director && director->getNextScene() != m_pInScene) {
+            m_sceneSwitchRequested = false;
+            switchToIncoming(0.f);
+        }
     }
 
     void capture(CCNode* node) {
@@ -465,34 +506,50 @@ private:
     void finishTransition() {
         if (m_finished) return;
         m_finished = true;
+        this->stopAllActions();
         m_actions.stop();
         restoreNodes();
         if (m_fakedIncomingRunning && m_pInScene) setRunningRecursive(m_pInScene, false);
 
-        m_pInScene->setVisible(true);
-        m_pInScene->setPosition({0.f, 0.f});
-        m_pInScene->setScale(1.f);
-        m_pInScene->setRotation(0.f);
-        m_pInScene->getCamera()->restore();
+        if (m_pInScene) {
+            m_pInScene->setVisible(true);
+            m_pInScene->setPosition({0.f, 0.f});
+            m_pInScene->setScale(1.f);
+            m_pInScene->setRotation(0.f);
+            if (auto* cam = m_pInScene->getCamera()) cam->restore();
+        }
 
-        m_pOutScene->setVisible(false);
-        m_pOutScene->setPosition({0.f, 0.f});
-        m_pOutScene->setScale(1.f);
-        m_pOutScene->setRotation(0.f);
-        m_pOutScene->getCamera()->restore();
+        if (m_pOutScene) {
+            m_pOutScene->setVisible(false);
+            m_pOutScene->setPosition({0.f, 0.f});
+            m_pOutScene->setScale(1.f);
+            m_pOutScene->setRotation(0.f);
+            if (auto* cam = m_pOutScene->getCamera()) cam->restore();
+        }
 
+        this->resumeSchedulerAndActions();
         schedule(schedule_selector(LevelEffectsTransitionScene::switchToIncoming), 0.f);
     }
 
     void switchToIncoming(float) {
         unschedule(schedule_selector(LevelEffectsTransitionScene::switchToIncoming));
         if (m_sceneSwitchRequested) return;
+        if (!m_pInScene) {
+            log::warn("[LevelTransitions] Missing incoming scene during transition handoff");
+            CCTouchDispatcher::get()->setDispatchEvents(true);
+            return;
+        }
         m_sceneSwitchRequested = true;
         m_switchingToIncoming = true;
         auto* director = CCDirector::get();
-        m_bIsSendCleanupToScene = director->isSendCleanupToScene();
-        director->replaceScene(m_pInScene);
-        m_pOutScene->setVisible(true);
+        m_bIsSendCleanupToScene = director ? director->isSendCleanupToScene() : true;
+        bool const ok = director && director->replaceScene(m_pInScene);
+        if (!ok && (!director || !director->getNextScene())) {
+            m_sceneSwitchRequested = false;
+            m_switchingToIncoming = false;
+            CCTouchDispatcher::get()->setDispatchEvents(true);
+            log::warn("[LevelTransitions] replaceScene rejected incoming scene; will retry");
+        }
     }
 
     void fadeNode(CCNode* node, float duration, float delay = 0.f) {
@@ -1054,6 +1111,7 @@ private:
     std::unordered_set<CCNode*> m_captured;
     ccBlendFunc m_backgroundBlend{};
     ccBlendFunc m_shaderBlend{};
+    std::chrono::steady_clock::time_point m_startedAt{};
     bool m_hasBackgroundBlend = false;
     bool m_hasShaderBlend = false;
     bool m_finished = false;
@@ -1078,10 +1136,19 @@ void LevelTransitionWatchdog::check(float) {
     }
     if (std::chrono::steady_clock::now() < m_deadline) return;
 
-    // drop the watchdog's ownership first; the local ref keeps the transition valid.
-    disarm(active.data());
-    if (auto* transition = typeinfo_cast<LevelEffectsTransitionScene*>(active.data())) {
-        transition->recoverFromWatchdog();
+    auto onTimeout = m_onTimeout;
+    bool const finalAttempt = (++m_recoveryAttempts >= 3);
+    if (finalAttempt) {
+        // drop the watchdog's ownership; the local ref keeps the transition valid.
+        disarm(active.data());
+    } else {
+        m_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    }
+
+    if (onTimeout) onTimeout();
+
+    if (finalAttempt && director->getRunningScene() == active.data() && !director->getNextScene()) {
+        CCTouchDispatcher::get()->setDispatchEvents(true);
     }
 }
 
@@ -1305,21 +1372,35 @@ CCTransitionScene* createLevelExitTransition(CCScene* destination) {
 
 void beginLevelExitTransition(PlayLayer* playLayer) {
     if (playLayer) s_levelExitPlayLayer = playLayer;
-    s_levelExitPending = true;
+    s_levelExitDepth.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void endLevelExitTransition() {
-    s_levelExitPending = false;
-    s_levelExitPlayLayer = nullptr;
+    int prev = s_levelExitDepth.load(std::memory_order_acquire);
+    while (prev > 0 && !s_levelExitDepth.compare_exchange_weak(
+        prev, prev - 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+    }
+    if (prev <= 1) {
+        s_levelExitPlayLayer = nullptr;
+    }
 }
 
 bool isLevelExitTransitionPending() {
-    return s_levelExitPending.load();
+    return s_levelExitDepth.load(std::memory_order_acquire) > 0;
+}
+
+void armTransitionWatchdog(CCScene* transition, float duration, std::function<void()> onTimeout) {
+    LevelTransitionWatchdog::get()->arm(transition, duration, std::move(onTimeout));
+}
+
+void disarmTransitionWatchdog(CCScene* transition) {
+    LevelTransitionWatchdog::get()->disarm(transition);
 }
 
 void shutdownLevelTransitionWatchdog() {
     LevelTransitionWatchdog::get()->disarm(nullptr);
-    endLevelExitTransition();
+    s_levelExitDepth.store(0, std::memory_order_release);
+    s_levelExitPlayLayer = nullptr;
 }
 
 } // namespace paimon::transitions

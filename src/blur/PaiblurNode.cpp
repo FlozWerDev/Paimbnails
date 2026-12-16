@@ -352,13 +352,20 @@ void PaiblurNode::onGLContextReloadAll(bool deleteHandles) {
         }
     }
     for (auto* node : live) node->onGLContextReload(deleteHandles);
+    sharedProgram() = BlurProgram{};
+#if defined(GEODE_IS_ANDROID)
+    resetBlitProbe();
+#endif
 }
 
 bool PaiblurNode::ensureRenderTargets(int srcW, int srcH) {
     if (srcW <= 0 || srcH <= 0) return false;
     if (m_fboA && srcW == m_lastSrcW && srcH == m_lastSrcH) {
         if (glIsFramebuffer(m_fboA) == GL_TRUE && glIsFramebuffer(m_fboB) == GL_TRUE) return true;
-        // handles died with a previous gl context; fall through and rebuild.
+        // handles died with a previous gl context; do not delete stale ids in the new context.
+        releaseRenderTargets(false);
+    } else {
+        releaseRenderTargets(true);
     }
 
     int bw = std::max(2, srcW / 2);
@@ -369,8 +376,6 @@ bool PaiblurNode::ensureRenderTargets(int srcW, int srcH) {
         bw = std::max(2, static_cast<int>(std::lround(bw * s)));
         bh = std::max(2, static_cast<int>(std::lround(bh * s)));
     }
-
-    releaseRenderTargets();
 
     GLint prevFbo = 0;
     GLint prevTex = 0;

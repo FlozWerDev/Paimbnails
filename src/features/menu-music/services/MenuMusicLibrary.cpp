@@ -367,6 +367,22 @@ std::optional<bool> MenuMusicLibrary::cachedDownloadedPresence(int songID) const
     return std::nullopt;
 }
 
+void MenuMusicLibrary::invalidateDownloadedSongs() {
+    m_downloadSyncGeneration.fetch_add(1, std::memory_order_relaxed);
+    m_syncedSongCount.store(static_cast<std::size_t>(-1), std::memory_order_relaxed);
+    std::lock_guard lock(m_downloadedPresenceMutex);
+    m_knownSongIds.clear();
+    m_downloadedPresence.clear();
+    m_downloadedPresenceReady = false;
+}
+
+void MenuMusicLibrary::forgetDownloadedPresence(int songID) {
+    if (songID <= 0) return;
+    std::lock_guard lock(m_downloadedPresenceMutex);
+    m_knownSongIds.erase(songID);
+    m_downloadedPresence.erase(songID);
+}
+
 bool MenuMusicLibrary::adoptDownloadedSong(int songID) {
     auto* manager = MusicDownloadManager::sharedState();
     if (!manager || songID <= 0) return false;
@@ -588,6 +604,8 @@ bool MenuMusicLibrary::deleteLocalAudio(const std::string& id) {
             return false;
         }
 
+        forgetDownloadedPresence(songId);
+        invalidateDownloadedSongs();
         if (auto* manager = MusicDownloadManager::sharedState()) {
             manager->deleteSong(songId);
             if (std::filesystem::is_regular_file(paimon::assets::pathFromUtf8(track->audioPath), ec) && !ec) {

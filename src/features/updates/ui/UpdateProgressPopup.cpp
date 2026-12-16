@@ -4,6 +4,7 @@
 #include "../services/UpdateChecker.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 
@@ -150,21 +151,23 @@ void UpdateProgressPopup::startDownload() {
         return;
     }
 
-    // weakref, not ref: progress runs off the main thread, where cocos2d's
-    // non-atomic release() must never run.
-    WeakRef<UpdateProgressPopup> self = this;
+    paimon::SafeNodeHandle<UpdateProgressPopup> self(this);
 
     UpdateChecker::get().downloadRelease(
         m_url,
         m_version,
         [self](uint64_t received, uint64_t total) {
-            if (auto p = self.lock()) p->onProgress(received, total);
+            if (paimon::isRuntimeShuttingDown()) return;
+            Loader::get()->queueInMainThread([self, received, total]() {
+                if (paimon::isRuntimeShuttingDown()) return;
+                if (auto p = self.lock(); p && p->getParent()) p->onProgress(received, total);
+            });
         },
         [self](bool ok, std::string msg) {
             // a sync response may land before init finishes: re-enqueue it.
             Loader::get()->queueInMainThread([self, ok, msg]() {
                 if (paimon::isRuntimeShuttingDown()) return;
-                if (auto p = self.lock()) p->onDone(ok, msg);
+                if (auto p = self.lock(); p && p->getParent()) p->onDone(ok, msg);
             });
         }
     );
@@ -245,6 +248,7 @@ void UpdateProgressPopup::onRestart(CCObject*) {
 void UpdateProgressPopup::onClose(CCObject* sender) {
     // esc/back key lands here instead of oncancel: stop the download too.
     if (!m_finished) UpdateChecker::get().cancelDownload();
+    m_finished = true;
     Popup::onClose(sender);
 }
 

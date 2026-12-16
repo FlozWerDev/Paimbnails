@@ -42,7 +42,7 @@ constexpr float kBottomTailY = 53.799988f;
 ColorSelectLayer* ColorSelectLayer::create(GradientLayer* layer) {
     auto ret = new ColorSelectLayer();
 
-    ret->m_layer = layer;
+    ret->m_layer.reset(layer);
 
     if (!ret->init()) {
         delete ret;
@@ -54,10 +54,10 @@ ColorSelectLayer* ColorSelectLayer::create(GradientLayer* layer) {
 }
 
 void ColorSelectLayer::onColor(CCObject* sender) {
-    if (m_layer) {
+    if (auto layerRef = m_layer.lock(); layerRef && layerRef->getParent()) {
         auto item = static_cast<CCMenuItemSpriteExtra*>(sender);
         auto image = static_cast<CCSprite*>(item->getNormalImage());
-        m_layer->colorSelected(image->getColor());
+        static_cast<GradientLayer*>(layerRef.data())->colorSelected(image->getColor());
     }
 
     onClose(nullptr);

@@ -9,6 +9,7 @@
 #include <vector>
 #include <memory>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -41,7 +42,30 @@ namespace ImageLoadHelper {
         if (!sprite) return false;
         sprite->setAnchorPoint({0.f, 0.f});
         sprite->setPosition({0.f, 0.f});
-        auto* target = cocos2d::CCRenderTexture::create(texture->getPixelsWide(), texture->getPixelsHigh());
+        float const sf = std::max(1.f, cocos2d::CCDirector::sharedDirector()->getContentScaleFactor());
+        GLint maxTex = 2048;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+#if defined(GEODE_IS_MOBILE)
+        int const maxAllowedPx = std::max(256, std::min<int>(maxTex, 2048));
+#else
+        int const maxAllowedPx = std::max(256, std::min<int>(maxTex, 4096));
+#endif
+        int pxW = std::max(1, static_cast<int>(texture->getPixelsWide()));
+        int pxH = std::max(1, static_cast<int>(texture->getPixelsHigh()));
+        int const maxDim = std::max(pxW, pxH);
+        if (maxDim > maxAllowedPx) {
+            float const down = static_cast<float>(maxAllowedPx) / static_cast<float>(maxDim);
+            pxW = std::max(1, static_cast<int>(std::round(pxW * down)));
+            pxH = std::max(1, static_cast<int>(std::round(pxH * down)));
+        }
+        int const ptW = std::max(1, static_cast<int>(std::round(static_cast<float>(pxW) / sf)));
+        int const ptH = std::max(1, static_cast<int>(std::round(static_cast<float>(pxH) / sf)));
+        auto const texSz = sprite->getContentSize();
+        if (texSz.width > 0.f && texSz.height > 0.f) {
+            sprite->setScaleX(static_cast<float>(ptW) / texSz.width);
+            sprite->setScaleY(static_cast<float>(ptH) / texSz.height);
+        }
+        auto* target = cocos2d::CCRenderTexture::create(ptW, ptH);
         if (!target) return false;
         target->beginWithClear(0.f, 0.f, 0.f, 0.f);
         sprite->visit();

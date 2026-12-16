@@ -1,5 +1,6 @@
 #include "HoverShaderSprite.hpp"
 #include "../../../utils/GLSLLoader.hpp"
+#include "../../../core/GLContextReload.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include <Geode/utils/cocos.hpp>
 #include <cmath>
@@ -28,6 +29,7 @@ bool HoverShaderSprite::initEffect(CCTexture2D* tex, std::string const& shaderId
     std::string file = shaderId + ".glsl";
     m_program = paimon::shaders::loadShader(key, "cell_vertex.glsl", file, nullptr, nullptr);
     if (!m_program) return false;
+    m_glEpoch = paimon::glreload::contextEpoch();
     this->setShaderProgram(m_program);
     this->scheduleUpdate();
     return true;
@@ -83,6 +85,17 @@ void HoverShaderSprite::update(float dt) {
 }
 
 void HoverShaderSprite::draw() {
+    uint64_t const epoch = paimon::glreload::contextEpoch();
+    if (m_glEpoch != epoch) {
+        m_glEpoch = epoch;
+        m_program = paimon::shaders::loadShader(
+            "paimon-" + m_shaderId, "cell_vertex.glsl", m_shaderId + ".glsl", nullptr, nullptr);
+        if (m_program) {
+            this->setShaderProgram(m_program);
+        } else if (auto* fallback = CCShaderCache::sharedShaderCache()->programForKey(kCCShader_PositionTextureColor)) {
+            this->setShaderProgram(fallback);
+        }
+    }
     if (m_program) {
         float active = std::max(m_hover, m_burst);
         m_program->use();

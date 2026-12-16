@@ -800,7 +800,7 @@ void AchievementsPopup::onActionJoinDiscord() {
             if (paimon::isRuntimeShuttingDown()) return;
             Loader::get()->queueInMainThread([selfRef, unlocked, error]() {
                 auto self = selfRef.lock();
-                if (!self) return;
+                if (!self || !self->getParent()) return;
                 if (unlocked) {
                     self->load(true);
                 } else if (!error.empty()) {
@@ -821,7 +821,7 @@ void AchievementsPopup::onActionFollowCreator() {
                 if (paimon::isRuntimeShuttingDown()) return;
                 Loader::get()->queueInMainThread([selfRef, unlocked, error]() {
                     auto self = selfRef.lock();
-                    if (!self) return;
+                    if (!self || !self->getParent()) return;
                     if (unlocked) {
                         self->load(true);
                     } else if (!error.empty()) {
@@ -849,7 +849,7 @@ void AchievementsPopup::onActionVisitUrl(std::string const& achievementId, std::
             if (paimon::isRuntimeShuttingDown()) return;
             Loader::get()->queueInMainThread([selfRef, unlocked, error]() {
                 auto self = selfRef.lock();
-                if (!self) return;
+                if (!self || !self->getParent()) return;
                 if (unlocked) {
                     self->load(true);
                 } else if (!error.empty()) {
@@ -869,7 +869,7 @@ void AchievementsPopup::onActionSyncServer() {
             if (paimon::isRuntimeShuttingDown()) return;
             Loader::get()->queueInMainThread([selfRef, ok, newlyUnlockedCount, error]() {
                 auto self = selfRef.lock();
-                if (!self) return;
+                if (!self || !self->getParent()) return;
                 if (!ok) {
                     self->setStatus(
                         error.empty() ? tx("Error al comprobar", "Check failed") : error.c_str(),

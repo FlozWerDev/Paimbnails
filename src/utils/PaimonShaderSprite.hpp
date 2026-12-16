@@ -59,6 +59,7 @@ public:
         CC_NODE_DRAW_SETUP();
 
         auto* prog = getShaderProgram();
+        if (!prog) return;
 
         if (prog != m_cachedProgram) {
             m_cachedProgram = prog;
@@ -216,6 +217,7 @@ public:
         CC_NODE_DRAW_SETUP();
 
         auto* prog = getShaderProgram();
+        if (!prog) return;
         if (prog != m_cachedProgram) {
             m_cachedProgram = prog;
             m_locIntensity = prog ? prog->getUniformLocationForName("u_intensity") : -1;

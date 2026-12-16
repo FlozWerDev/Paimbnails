@@ -117,7 +117,9 @@ void TransitionConfigPopup::rebuild() {
     float innerW = kit::cardInnerWidth(scrollW);
     WeakRef<TransitionConfigPopup> self = this;
     auto queueRebuild = [self]() {
-        Loader::get()->queueInMainThread([self]() { if (auto p = self.lock()) p->rebuild(); });
+        Loader::get()->queueInMainThread([self]() {
+            if (auto p = self.lock(); p && p->getParent()) p->rebuild();
+        });
     };
 
     auto typeRows = [&](TransitionConfig& cfg, bool isGlobal, std::vector<CCNode*>& rows) {

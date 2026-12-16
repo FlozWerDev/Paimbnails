@@ -206,11 +206,13 @@ class $modify(PaimonLevelPage, LevelPage) {
         clipper->addChild(sprite);
 
         auto darkOverlay = CCSprite::create();
-        darkOverlay->setTextureRect(CCRect(0, 0, boxSize.width, boxSize.height + 2.f)); // cover edge pixels
-        darkOverlay->setColor({0, 0, 0});
-        darkOverlay->setOpacity(0);
-        darkOverlay->setPosition(boxSize / 2);
-        clipper->addChild(darkOverlay, 2);
+        if (darkOverlay) {
+            darkOverlay->setTextureRect(CCRect(0, 0, boxSize.width, boxSize.height + 2.f)); // cover edge pixels
+            darkOverlay->setColor({0, 0, 0});
+            darkOverlay->setOpacity(0);
+            darkOverlay->setPosition(boxSize / 2);
+            clipper->addChild(darkOverlay, 2);
+        }
 
         // negative z-order (-1) keeps thumbnail and dark overlay behind vanilla level title, difficulty face, and star labels.
         clipper->setID("paimbnails-clipper"_spr);
@@ -218,7 +220,7 @@ class $modify(PaimonLevelPage, LevelPage) {
 
         constexpr float kFadeDur = 0.35f;
         sprite->runAction(CCFadeIn::create(kFadeDur));
-        darkOverlay->runAction(CCFadeTo::create(kFadeDur, 45));
+        if (darkOverlay) darkOverlay->runAction(CCFadeTo::create(kFadeDur, 45));
 
         m_fields->m_thumbClipper = clipper;
         m_fields->m_thumbSprite = sprite;

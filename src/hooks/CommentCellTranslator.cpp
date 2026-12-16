@@ -15,6 +15,7 @@
 #include "../framework/HookConventions.hpp"
 #include "LevelCommentCell.hpp"
 #include "../utils/Localization.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -324,13 +325,13 @@ private:
         auto const commentID = m_fields->commentID;
         updateButtonVisual();
 
-        WeakRef<PaimonCommentTranslatorCell> safeThis = this;
+        paimon::SafeNodeHandle<CommentCell> safeThis(static_cast<CommentCell*>(this));
         paimon::translate::TranslationService::get().translate(text, settings.target,
             [safeThis, requestId, commentID, target = settings.target](bool ok, std::string result) {
                 if (paimon::isRuntimeShuttingDown()) return;
                 auto ref = safeThis.lock();
                 auto* self = static_cast<PaimonCommentTranslatorCell*>(ref.data());
-                if (!self) return;
+                if (!self || !self->getParent()) return;
                 if (self->m_fields->request != requestId || self->m_fields->commentID != commentID) {
                     return;
                 }

@@ -227,8 +227,8 @@ void LoggerModeService::setActive(bool active) {
         m_active.store(false, std::memory_order_release);
         bool const settingDebug = paimon::settings::general::enableDebugLogs();
         if (mod) {
-            mod->setLoggingEnabled(m_prevLoggingEnabled || settingDebug);
-            mod->setLogLevel(settingDebug ? Severity::Trace : m_prevLogLevel);
+            mod->setLoggingEnabled(true);
+            mod->setLogLevel(settingDebug ? Severity::Debug : Severity::Warning);
         }
         PaimonDebug::setEnabled(m_prevDebugEnabled || settingDebug);
 
@@ -319,9 +319,9 @@ std::string LoggerModeService::formatForClipboard(LogFilter filter) const {
 }
 
 void LoggerModeService::onDebugSettingChanged(bool settingValue) {
-    m_prevLoggingEnabled = settingValue;
+    m_prevLoggingEnabled = true;
     m_prevDebugEnabled = settingValue;
-    m_prevLogLevel = settingValue ? Severity::Trace : Severity::Info;
+    m_prevLogLevel = settingValue ? Severity::Debug : Severity::Warning;
 
     if (m_active.load(std::memory_order_acquire)) {
         if (auto* mod = Mod::get()) {

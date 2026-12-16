@@ -55,6 +55,7 @@ public:
 
     void playSong(GJGameLevel* level);
     void stopSong();
+    void stopForEditor();
     void fadeOutForLevelStart();
     void forceKill();
 

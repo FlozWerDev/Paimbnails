@@ -25,7 +25,12 @@ class $modify(PaimonInfoSuiteCommentCell, CommentCell) {
 
     void loadFromComment(GJComment* comment) {
         CommentCell::loadFromComment(comment);
-        if (!commentIdsEnabled() || !comment) return;
+        if (!commentIdsEnabled() || !comment || comment->m_commentDeleted) {
+            if (auto* stale = this->getChildByID(kBadgeID)) {
+                stale->removeFromParent();
+            }
+            return;
+        }
 
         int id = comment->m_commentID;
         if (id <= 0) return;

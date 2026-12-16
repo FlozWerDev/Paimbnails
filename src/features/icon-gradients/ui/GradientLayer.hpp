@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../ui/PaimonPopup.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -39,7 +40,7 @@ private:
 
     CCLabelBMFont* m_countLabel = nullptr;
 
-    GradientGarageLayer* m_garage = nullptr;
+    paimon::SafeNodeHandle<GradientGarageLayer> m_garage;
 
     ColorPicker* m_picker = nullptr;
 
@@ -52,7 +53,7 @@ private:
 
     PlayerToggle* m_playerToggle = nullptr;
     CCLabelBMFont* m_playerCaption = nullptr;
-    PointsLayer* m_pointsLayer = nullptr;
+    paimon::SafeNodeHandle<PointsLayer> m_pointsLayer;
 
     IconButton* m_selectedButton = nullptr;
     std::vector<IconButton*> m_buttons;
@@ -68,6 +69,8 @@ private:
 
     ~GradientLayer();
     bool init() override;
+    void onExit() override;
+    void cleanup() override;
 
     void onTypeToggle(CCObject*);
     void onImage(CCObject*);

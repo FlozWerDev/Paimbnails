@@ -4,7 +4,7 @@
     "win": "2.2091",
     "android": "2.2091"
   },
-  "version": "v1.3.2",
+  "version": "v1.3.3",
   "id": "flozwer.paimbnails2",
   "name": "Paimbnails",
   "developer": "FlozWer",
@@ -1689,6 +1689,57 @@
       "name": "Share Private Level Names in Status",
       "description": "Show names of unlisted or local editor levels in your live User Status activity. Off by default for privacy.",
       "default": false
+    },
+    "creator-alerts-enabled": {
+      "type": "bool",
+      "name": "Creator Social Notifications",
+      "description": "Receive top-right notifications when creators you follow go live or upload on Twitch, Kick, TikTok, or YouTube via akiomae.",
+      "default": true
+    },
+    "creator-alerts-in-pause": {
+      "type": "bool",
+      "name": "Show Creator Alerts in Pause Menu",
+      "description": "Allow creator notifications to appear while paused inside a level (PauseLayer). Never shown during active gameplay.",
+      "default": true,
+      "enable-if": "creator-alerts-enabled"
+    },
+    "creator-alerts-in-editor": {
+      "type": "bool",
+      "name": "Show Creator Alerts in Editor",
+      "description": "Allow creator notifications while actively editing in the level editor.",
+      "default": false,
+      "enable-if": "creator-alerts-enabled"
+    },
+    "creator-alerts-respect-dnd": {
+      "type": "bool",
+      "name": "Mute Creator Alerts on DND",
+      "description": "Defer creator notifications while your User Status is set to Do Not Disturb.",
+      "default": true,
+      "enable-if": "creator-alerts-enabled"
+    },
+    "creator-alerts-duration": {
+      "type": "float",
+      "name": "Creator Alert Duration (s)",
+      "description": "How long each top-right creator notification stays visible.",
+      "default": 6.0,
+      "min": 2.0,
+      "max": 15.0,
+      "enable-if": "creator-alerts-enabled"
+    },
+    "creator-alerts-sound": {
+      "type": "string",
+      "name": "Creator Alert Sound",
+      "description": "Sound effect played when a creator notification appears.",
+      "default": "soft",
+      "one-of": ["none", "soft", "coin", "crystal"],
+      "enable-if": "creator-alerts-enabled"
+    },
+    "creator-alerts-on-launch": {
+      "type": "bool",
+      "name": "Notify Live Creators on Launch",
+      "description": "Check once on startup if any creator you follow is already live.",
+      "default": true,
+      "enable-if": "creator-alerts-enabled"
     },
     "collab-voice": {
       "type": "bool",

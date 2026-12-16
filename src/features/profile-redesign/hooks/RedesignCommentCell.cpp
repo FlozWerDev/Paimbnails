@@ -16,6 +16,7 @@ class $modify(RedesignCommentCell, CommentCell) {
 
     void loadFromComment(GJComment* comment) {
         CommentCell::loadFromComment(comment);
+        if (!comment || comment->m_commentDeleted) return;
         paimon::profile_redesign::restyleAccountCommentCell(this);
     }
 };

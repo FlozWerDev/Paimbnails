@@ -2,6 +2,7 @@
 
 #include <Geode/Geode.hpp>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,18 @@ cocos2d::CCTransitionScene* createLevelExitTransition(cocos2d::CCScene* destinat
 void beginLevelExitTransition(PlayLayer* playLayer);
 void endLevelExitTransition();
 bool isLevelExitTransitionPending();
+struct LevelExitTransitionScope {
+    explicit LevelExitTransitionScope(PlayLayer* playLayer) {
+        beginLevelExitTransition(playLayer);
+    }
+    ~LevelExitTransitionScope() {
+        endLevelExitTransition();
+    }
+    LevelExitTransitionScope(LevelExitTransitionScope const&) = delete;
+    LevelExitTransitionScope& operator=(LevelExitTransitionScope const&) = delete;
+};
+void armTransitionWatchdog(cocos2d::CCScene* transition, float duration, std::function<void()> onTimeout);
+void disarmTransitionWatchdog(cocos2d::CCScene* transition);
 void shutdownLevelTransitionWatchdog();
 
 } // namespace paimon::transitions

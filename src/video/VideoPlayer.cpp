@@ -6,7 +6,11 @@
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/cocos/misc_nodes/CCRenderTexture.h>
 #include "../utils/MainThreadDelay.hpp"
+#include "../core/GLContextReload.hpp"
 #include "../core/RuntimeLifecycle.hpp"
+#if defined(GEODE_IS_ANDROID)
+#include <EGL/egl.h>
+#endif
 #include <cfloat>   // dbl_max
 #include <cmath>
 #include <algorithm>
@@ -80,17 +84,21 @@ VideoPlayer::~VideoPlayer() {
 
     if (!isOnMainThread()) {
         geode::log::warn("[VideoPlayer] Destructor called off main thread - deferring GL cleanup");
+        uint64_t const dtorEpoch = paimon::glreload::contextEpoch();
         geode::Loader::get()->queueInMainThread([
             tex = m_texture, texY = m_texY, texCb = m_texCb, texCr = m_texCr,
-            spr = m_resolveSprite, rt = m_resolveRT, fbo = m_readbackFBO
+            spr = m_resolveSprite, rt = m_resolveRT, fbo = m_readbackFBO, dtorEpoch
         ]() {
+            bool const glSafe = !paimon::isRuntimeShuttingDown()
+                && !paimon::glreload::isCleaningLostContext()
+                && dtorEpoch == paimon::glreload::contextEpoch();
             if (tex) tex->release();
             if (texY) texY->release();
             if (texCb) texCb->release();
             if (texCr) texCr->release();
             if (spr) spr->release();
             if (rt) rt->release();
-            if (fbo) glDeleteFramebuffers(1, &fbo);
+            if (fbo && glSafe) glDeleteFramebuffers(1, &fbo);
         });
         m_texture = nullptr;
         m_texY = nullptr;
@@ -123,13 +131,21 @@ VideoPlayer::~VideoPlayer() {
         m_texture = nullptr;
     }
 
+    bool canDeleteFbo = director && director->getOpenGLView()
+        && !paimon::isRuntimeShuttingDown() && !paimon::glreload::isCleaningLostContext();
+#if defined(GEODE_IS_ANDROID)
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) canDeleteFbo = false;
+#endif
     if (director && director->getOpenGLView()) {
         if (m_texY)  { m_texY->release();  m_texY = nullptr; }
         if (m_texCb) { m_texCb->release(); m_texCb = nullptr; }
         if (m_texCr) { m_texCr->release(); m_texCr = nullptr; }
         if (m_resolveSprite) { m_resolveSprite->release(); m_resolveSprite = nullptr; }
         if (m_resolveRT) { m_resolveRT->release(); m_resolveRT = nullptr; }
-        if (m_readbackFBO) { glDeleteFramebuffers(1, &m_readbackFBO); m_readbackFBO = 0; }
+        if (m_readbackFBO) {
+            if (canDeleteFbo) glDeleteFramebuffers(1, &m_readbackFBO);
+            m_readbackFBO = 0;
+        }
     } else {
         m_texY = nullptr;
         m_texCb = nullptr;
@@ -205,19 +221,22 @@ void VideoPlayer::stopAudio(bool stopChannel) {
 void VideoPlayer::initTexture(int width, int height) {
     if (m_texture) return;
 
-    if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return;
+    GLint maxTex = 4096;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+    int const cap = std::min<int>(8192, std::max<int>(512, maxTex));
+    if (width <= 0 || height <= 0 || width > cap || height > cap) return;
 
     size_t dataSize = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
     auto* data = new (std::nothrow) uint8_t[dataSize]();
     if (!data) return;
 
-    m_texture = new (std::nothrow) cocos2d::CCTexture2D();
-    if (m_texture) {
-        m_texture->initWithData(data,
+    auto* tex = new (std::nothrow) cocos2d::CCTexture2D();
+    if (tex && tex->initWithData(data,
             cocos2d::kCCTexture2DPixelFormat_RGBA8888,
             width, height,
             cocos2d::CCSize(static_cast<float>(width),
-                            static_cast<float>(height)));
+                            static_cast<float>(height)))) {
+        m_texture = tex;
         // the player owns the texture; shared-video sprites may outlive it.
         glBindTexture(GL_TEXTURE_2D, m_texture->getName());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -225,6 +244,8 @@ void VideoPlayer::initTexture(int width, int height) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glBindTexture(GL_TEXTURE_2D, 0);
+    } else if (tex) {
+        tex->release();
     }
     delete[] data;
 }
@@ -232,18 +253,27 @@ void VideoPlayer::initTexture(int width, int height) {
 void VideoPlayer::initYUVTextures(int width, int height) {
     if (m_texY) return;
 
+    GLint maxTex = 4096;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+    int const cap = std::min<int>(8192, std::max<int>(512, maxTex));
+    if (width <= 0 || height <= 0 || width > cap || height > cap) return;
+
     int uvW = (width + 1) / 2;
     int uvH = (height + 1) / 2;
 
     auto createLuminanceTex = [](int w, int h) -> cocos2d::CCTexture2D* {
         auto* tex = new (std::nothrow) cocos2d::CCTexture2D();
         if (!tex) return nullptr;
-        auto* data = new (std::nothrow) uint8_t[w * h]();
+        auto* data = new (std::nothrow) uint8_t[static_cast<size_t>(w) * static_cast<size_t>(h)]();
         if (!data) { tex->release(); return nullptr; }
         // i8 keeps the plane in .r for the yuv shader.
-        tex->initWithData(data, cocos2d::kCCTexture2DPixelFormat_I8, w, h,
+        bool const ok = tex->initWithData(data, cocos2d::kCCTexture2DPixelFormat_I8, w, h,
                           cocos2d::CCSize(static_cast<float>(w), static_cast<float>(h)));
         delete[] data;
+        if (!ok || tex->getName() == 0) {
+            tex->release();
+            return nullptr;
+        }
         glBindTexture(GL_TEXTURE_2D, tex->getName());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -739,13 +769,38 @@ cocos2d::CCTexture2D* VideoPlayer::getResolvedRGBATexture() {
 bool VideoPlayer::ensureResolveTarget() {
     if (m_resolveRT) return true;
     m_blitShader = paimon::shaders::getYUVBlitShader();
-    if (!m_blitShader) return false;
+    if (!m_blitShader || !m_texY) return false;
 
-    int w = m_texWidth;
-    int h = m_texHeight;
+    auto const texSz = m_texY->getContentSize();
+    if (texSz.width <= 0.f || texSz.height <= 0.f) return false;
 
-    m_resolveRT = cocos2d::CCRenderTexture::create(w, h);
-    if (!m_resolveRT) return false;
+    float const sf = std::max(1.f, cocos2d::CCDirector::sharedDirector()->getContentScaleFactor());
+    GLint glMaxTex = 2048;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTex);
+#if defined(GEODE_IS_MOBILE)
+    int const maxAllowedPx = std::max(256, std::min<int>(glMaxTex, 2048));
+#else
+    int const maxAllowedPx = std::max(256, std::min<int>(glMaxTex, 4096));
+#endif
+    int pxW = std::max(1, m_texWidth);
+    int pxH = std::max(1, m_texHeight);
+    int const maxDim = std::max(pxW, pxH);
+    if (maxDim > maxAllowedPx) {
+        float const down = static_cast<float>(maxAllowedPx) / static_cast<float>(maxDim);
+        pxW = std::max(1, static_cast<int>(std::round(pxW * down)));
+        pxH = std::max(1, static_cast<int>(std::round(pxH * down)));
+    }
+    int const ptW = std::max(1, static_cast<int>(std::round(static_cast<float>(pxW) / sf)));
+    int const ptH = std::max(1, static_cast<int>(std::round(static_cast<float>(pxH) / sf)));
+
+    m_resolveRT = cocos2d::CCRenderTexture::create(ptW, ptH);
+    if (!m_resolveRT || !m_resolveRT->getSprite() || !m_resolveRT->getSprite()->getTexture()) {
+        if (m_resolveRT) {
+            m_resolveRT->release();
+            m_resolveRT = nullptr;
+        }
+        return false;
+    }
     m_resolveRT->retain();
 
     cocos2d::ccTexParams params{GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE};
@@ -759,11 +814,11 @@ bool VideoPlayer::ensureResolveTarget() {
     }
     m_resolveSprite->retain();
 
-    float sx = static_cast<float>(w) / m_texY->getContentSize().width;
-    float sy = static_cast<float>(h) / m_texY->getContentSize().height;
+    float sx = static_cast<float>(ptW) / texSz.width;
+    float sy = static_cast<float>(ptH) / texSz.height;
     m_resolveSprite->setScale(std::max(sx, sy));
     m_resolveSprite->setAnchorPoint({0.5f, 0.5f});
-    m_resolveSprite->setPosition({static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f});
+    m_resolveSprite->setPosition({static_cast<float>(ptW) * 0.5f, static_cast<float>(ptH) * 0.5f});
     m_resolveSprite->setFlipY(true);
     m_resolveSprite->setShaderProgram(m_blitShader);
 
@@ -772,7 +827,7 @@ bool VideoPlayer::ensureResolveTarget() {
     m_locY  = m_blitShader->getUniformLocationForName("u_textureY");
     m_locCS = m_blitShader->getUniformLocationForName("u_colorSpace");
 
-    m_colorSpace = (w >= 1280 || h >= 720) ? 1.0f : 0.0f;
+    m_colorSpace = (m_texWidth >= 1280 || m_texHeight >= 720) ? 1.0f : 0.0f;
 
     // sampler units stay fixed; avoid setting them every frame.
     m_blitShader->use();
@@ -803,7 +858,8 @@ bool VideoPlayer::resolveYUVToRGBA() {
     m_resolveSprite->visit();
     m_resolveRT->end();
 
-    m_resolvedRGBA = m_resolveRT->getSprite()->getTexture();
+    auto* rtSpr = m_resolveRT->getSprite();
+    m_resolvedRGBA = rtSpr ? rtSpr->getTexture() : nullptr;
     return m_resolvedRGBA != nullptr;
 }
 
@@ -829,7 +885,11 @@ void VideoPlayer::releaseGPUResolveCache() {
         m_resolveRT = nullptr;
     }
     if (m_readbackFBO) {
-        glDeleteFramebuffers(1, &m_readbackFBO);
+        bool canDeleteFbo = !paimon::isRuntimeShuttingDown() && !paimon::glreload::isCleaningLostContext();
+#if defined(GEODE_IS_ANDROID)
+        if (eglGetCurrentContext() == EGL_NO_CONTEXT) canDeleteFbo = false;
+#endif
+        if (canDeleteFbo) glDeleteFramebuffers(1, &m_readbackFBO);
         m_readbackFBO = 0;
     }
     m_resolvedRGBA = nullptr;
@@ -863,7 +923,14 @@ void VideoPlayer::invalidateGLResources() {
     if (m_texCr) { m_texCr->release(); m_texCr = nullptr; }
     if (m_resolveSprite) { m_resolveSprite->release(); m_resolveSprite = nullptr; }
     if (m_resolveRT) { m_resolveRT->release(); m_resolveRT = nullptr; }
-    if (m_readbackFBO) { glDeleteFramebuffers(1, &m_readbackFBO); m_readbackFBO = 0; }
+    if (m_readbackFBO) {
+        bool canDeleteFbo = !paimon::isRuntimeShuttingDown() && !paimon::glreload::isCleaningLostContext();
+#if defined(GEODE_IS_ANDROID)
+        if (eglGetCurrentContext() == EGL_NO_CONTEXT) canDeleteFbo = false;
+#endif
+        if (canDeleteFbo) glDeleteFramebuffers(1, &m_readbackFBO);
+        m_readbackFBO = 0;
+    }
     m_resolvedRGBA = nullptr;
     m_resolvedAtFrame = 0;
     m_locCb = m_locCr = m_locY = m_locCS = -1;

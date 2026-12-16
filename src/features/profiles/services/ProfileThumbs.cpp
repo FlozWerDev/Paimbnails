@@ -82,8 +82,10 @@ namespace {
         auto now = std::filesystem::file_time_type::clock::now();
         auto maxAge = std::chrono::hours(24 * 14);
 
-        for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
-            if (ec || !entry.is_regular_file()) continue;
+        for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            auto const& entry = *it;
+            std::error_code fileEc;
+            if (!entry.is_regular_file(fileEc) || fileEc) continue;
 
             std::error_code sizeEc;
             auto fileSize = entry.file_size(sizeEc);

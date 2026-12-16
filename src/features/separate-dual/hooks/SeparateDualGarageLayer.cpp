@@ -281,7 +281,9 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
     void buildCursorTags() {
         auto tagCursor = [](CCSprite* cursor, char const* text, ccColor3B color,
                             float anchorX, char const* id, float insetX) {
+            if (!cursor) return;
             auto tag = CCLabelBMFont::create(text, "bigFont.fnt");
+            if (!tag) return;
             tag->setScale(0.3f);
             tag->setAnchorPoint({anchorX, 1.f});
             tag->setColor(color);
@@ -291,20 +293,27 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
         };
         tagCursor(m_cursor1, "P1", {255, 255, 0}, 0.f, "c1-player-label"_spr, 2.5f);
         tagCursor(m_cursor2, "P1", {255, 255, 0}, 0.f, "c2-player-label"_spr, 2.5f);
-        tagCursor(m_fields->cursorSecond, "P2", {0, 255, 255}, 1.f, "c3-player-label"_spr,
-            m_fields->cursorSecond->getContentWidth() - 2.5f);
-        tagCursor(m_fields->cursorSecondAlt, "P2", {0, 255, 255}, 1.f, "c4-player-label"_spr,
-            m_fields->cursorSecondAlt->getContentWidth() - 2.5f);
+        if (m_fields->cursorSecond) {
+            tagCursor(m_fields->cursorSecond, "P2", {0, 255, 255}, 1.f, "c3-player-label"_spr,
+                m_fields->cursorSecond->getContentWidth() - 2.5f);
+        }
+        if (m_fields->cursorSecondAlt) {
+            tagCursor(m_fields->cursorSecondAlt, "P2", {0, 255, 255}, 1.f, "c4-player-label"_spr,
+                m_fields->cursorSecondAlt->getContentWidth() - 2.5f);
+        }
     }
 
     // moves the P1 doll left and places the P2 doll on the right.
     void buildSecondDoll() {
+        if (!m_playerObject) return;
         auto vault = DualKitVault::get();
         auto winSize = CCDirector::get()->getWinSize();
 
         m_playerObject->setPositionX(m_playerObject->getPositionX() - winSize.width / 12);
 
-        m_fields->secondDoll = SimplePlayer::create(0);
+        auto* secondDoll = SimplePlayer::create(0);
+        if (!secondDoll) return;
+        m_fields->secondDoll = secondDoll;
         m_fields->secondDoll->setID("player2-icon"_spr);
         m_fields->secondDoll->setScale(1.6f);
         m_fields->secondDoll->setPosition(m_playerObject->getPosition());
@@ -324,8 +333,10 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
 
     // labels slide outwards from the previews; the hint stays below the icon-type tabs.
     void buildSideLabels() {
+        if (!m_playerObject || !m_fields->secondDoll) return;
         auto makeSideLabel = [](char const* text, ccColor3B color, char const* id) {
             auto label = CCLabelBMFont::create(text, "bigFont.fnt");
+            if (!label) return static_cast<CCLabelBMFont*>(nullptr);
             label->setScale(0.42f);
             label->setOpacity(0);
             label->setColor(color);
@@ -336,38 +347,47 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
         auto p1Pos = m_playerObject->getPosition();
         auto p2Pos = m_fields->secondDoll->getPosition();
 
-        m_fields->player1Label = makeSideLabel("P1", {255, 255, 0}, "player1-label"_spr);
-        m_fields->player1Label->setAnchorPoint({1.f, 0.5f});
-        m_fields->player1Label->setPosition(p1Pos);
-        this->addChild(m_fields->player1Label, 102);
+        if (auto* l1 = makeSideLabel("P1", {255, 255, 0}, "player1-label"_spr)) {
+            m_fields->player1Label = l1;
+            m_fields->player1Label->setAnchorPoint({1.f, 0.5f});
+            m_fields->player1Label->setPosition(p1Pos);
+            this->addChild(m_fields->player1Label, 102);
+        }
 
-        m_fields->player2Label = makeSideLabel("P2", {0, 255, 255}, "player2-label"_spr);
-        m_fields->player2Label->setAnchorPoint({0.f, 0.5f});
-        m_fields->player2Label->setPosition(p2Pos);
-        this->addChild(m_fields->player2Label, 102);
+        if (auto* l2 = makeSideLabel("P2", {0, 255, 255}, "player2-label"_spr)) {
+            m_fields->player2Label = l2;
+            m_fields->player2Label->setAnchorPoint({0.f, 0.5f});
+            m_fields->player2Label->setPosition(p2Pos);
+            this->addChild(m_fields->player2Label, 102);
+        }
 
-        auto hint = CCLabelBMFont::create(
-            Localization::get().getString("dual.hint").c_str(), "bigFont.fnt");
-        hint->setScale(0.22f);
-        hint->setOpacity(170);
-        hint->setID("side-hint"_spr);
-        hint->setPosition({(p1Pos.x + p2Pos.x) / 2.f, p1Pos.y - 64.f});
-        this->addChild(hint, 102);
+        if (auto hint = CCLabelBMFont::create(
+                Localization::get().getString("dual.hint").c_str(), "bigFont.fnt")) {
+            hint->setScale(0.22f);
+            hint->setOpacity(170);
+            hint->setID("side-hint"_spr);
+            hint->setPosition({(p1Pos.x + p2Pos.x) / 2.f, p1Pos.y - 64.f});
+            this->addChild(hint, 102);
+        }
     }
 
     // invisible touch areas over each doll: tapping one picks the side being edited.
     void buildSideButtons() {
         auto playerMenu = CCMenu::create();
+        if (!playerMenu) return;
         playerMenu->setContentSize(CCDirector::get()->getWinSize());
         playerMenu->setPosition({0, 0});
         playerMenu->setID("player-buttons-menu"_spr);
         this->addChild(playerMenu);
 
         auto makeButton = [&](CCNode* doll, char const* id) {
+            if (!doll) return;
             auto hit = CCSprite::create("GJ_button_01.png");
+            if (!hit) return;
             hit->setOpacity(0);
             auto button = CCMenuItemSpriteExtra::create(
                 hit, this, menu_selector(PaimonSeparateDualGarage::on2PToggle));
+            if (!button) return;
             button->setPosition(doll->getPosition());
             button->setContentSize({70.f, 50.f});
             button->setID(id);
@@ -388,14 +408,18 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
 
     // info button centred in the gap between the player previews.
     void buildHelpButton() {
+        if (!m_playerObject || !m_fields->secondDoll) return;
         auto menu = CCMenu::create();
+        if (!menu) return;
         menu->setPosition({0, 0});
         menu->setID("dual-help-menu"_spr);
 
         auto icon = CCSprite::createWithSpriteFrameName("GJ_infoIcon_001.png");
+        if (!icon) return;
         icon->setScale(0.55f);
         auto button = CCMenuItemSpriteExtra::create(
             icon, this, menu_selector(PaimonSeparateDualGarage::onDualHelp));
+        if (!button) return;
         button->setID("dual-help-button"_spr);
         button->setPosition({
             (m_playerObject->getPositionX() + m_fields->secondDoll->getPositionX()) / 2.f,
@@ -406,7 +430,10 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
     }
 
     void buildSwapButton() {
-        auto swapBtn = CCMenuItemSpriteExtra::create(makeSwapSprite(), this, menu_selector(PaimonSeparateDualGarage::swapSecondKit));
+        auto* spr = makeSwapSprite();
+        if (!spr) return;
+        auto swapBtn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(PaimonSeparateDualGarage::swapSecondKit));
+        if (!swapBtn) return;
         swapBtn->setID("swap-2p-button"_spr);
         paimon::garage_hub::addButton(
             this, swapBtn, Localization::get().getString("garage-hub.swap-2p"), 40);
@@ -416,8 +443,9 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
         if (!moduleEnabled()) return GJGarageLayer::init();
         DualKitVault::get()->chooseSide(false);
 
-        auto makeCursor = [](char const* id) {
+        auto makeCursor = [](char const* id) -> CCSprite* {
             auto cursor = CCSprite::createWithSpriteFrameName("GJ_select_001.png");
+            if (!cursor) return nullptr;
             cursor->setScale(0.85f);
             cursor->setID(id);
             cursor->setVisible(false);
@@ -428,10 +456,10 @@ class $modify(PaimonSeparateDualGarage, GJGarageLayer) {
 
         if (!GJGarageLayer::init()) return false;
 
-        m_cursor1->setZOrder(101);
-        m_cursor2->setZOrder(101);
-        this->addChild(m_fields->cursorSecond, 101);
-        this->addChild(m_fields->cursorSecondAlt, 101);
+        if (m_cursor1) m_cursor1->setZOrder(101);
+        if (m_cursor2) m_cursor2->setZOrder(101);
+        if (m_fields->cursorSecond) this->addChild(m_fields->cursorSecond, 101);
+        if (m_fields->cursorSecondAlt) this->addChild(m_fields->cursorSecondAlt, 101);
 
         buildCursorTags();
         buildSecondDoll();

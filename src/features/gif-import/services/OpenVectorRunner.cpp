@@ -501,36 +501,46 @@ OpenVectorFramesResult OpenVectorRunner::vectorizeFramesToSvg(
     std::string firstError;
 
     auto workerFn = [&] {
-        while (!failed.load(std::memory_order_relaxed)) {
-            if ((cancelled && cancelled->load(std::memory_order_relaxed)) ||
-                paimon::isRuntimeShuttingDown()) {
-                std::lock_guard lock(errorMutex);
-                if (firstError.empty()) firstError = tx("Vectorizacion cancelada.", "Vectorization cancelled.");
-                failed.store(true, std::memory_order_relaxed);
-                break;
-            }
-            std::size_t const u = nextUnique.fetch_add(1, std::memory_order_relaxed);
-            if (u >= uniqueFrames.size()) break;
+        try {
+            while (!failed.load(std::memory_order_relaxed)) {
+                if ((cancelled && cancelled->load(std::memory_order_relaxed)) ||
+                    paimon::isRuntimeShuttingDown()) {
+                    std::lock_guard lock(errorMutex);
+                    if (firstError.empty()) firstError = tx("Vectorizacion cancelada.", "Vectorization cancelled.");
+                    failed.store(true, std::memory_order_relaxed);
+                    break;
+                }
+                std::size_t const u = nextUnique.fetch_add(1, std::memory_order_relaxed);
+                if (u >= uniqueFrames.size()) break;
 
-            auto res = vectorizeRgbaToSvg(
-                uniqueFrames[u]->rgba.data(),
-                source.width,
-                source.height,
-                quality,
-                cancelled);
-            if (!res) {
-                std::lock_guard lock(errorMutex);
-                if (firstError.empty()) firstError = std::move(res.error);
-                failed.store(true, std::memory_order_relaxed);
-                break;
+                auto res = vectorizeRgbaToSvg(
+                    uniqueFrames[u]->rgba.data(),
+                    source.width,
+                    source.height,
+                    quality,
+                    cancelled);
+                if (!res) {
+                    std::lock_guard lock(errorMutex);
+                    if (firstError.empty()) firstError = std::move(res.error);
+                    failed.store(true, std::memory_order_relaxed);
+                    break;
+                }
+                uniqueSvgs[u] = std::move(res.svgContent);
+                int const completed = doneSelected.fetch_add(
+                    uniqueRefCount[u], std::memory_order_relaxed) + uniqueRefCount[u];
+                if (progress) {
+                    std::lock_guard lock(progressMutex);
+                    progress(std::min(completed, totalSelected), totalSelected);
+                }
             }
-            uniqueSvgs[u] = std::move(res.svgContent);
-            int const completed = doneSelected.fetch_add(
-                uniqueRefCount[u], std::memory_order_relaxed) + uniqueRefCount[u];
-            if (progress) {
-                std::lock_guard lock(progressMutex);
-                progress(std::min(completed, totalSelected), totalSelected);
-            }
+        } catch (std::exception const& e) {
+            std::lock_guard lock(errorMutex);
+            if (firstError.empty()) firstError = e.what();
+            failed.store(true, std::memory_order_relaxed);
+        } catch (...) {
+            std::lock_guard lock(errorMutex);
+            if (firstError.empty()) firstError = tx("Error inesperado al vectorizar.", "Unexpected vectorization error.");
+            failed.store(true, std::memory_order_relaxed);
         }
     };
 

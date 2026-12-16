@@ -36,7 +36,11 @@ GIFDecoder::GIFData GIFDecoder::decode(uint8_t const* data, size_t size, int max
     }
 
     // cap the canvas to bound decoder memory.
+#if defined(GEODE_IS_MOBILE)
+    constexpr int kMaxDimension = 2048;
+#else
     constexpr int kMaxDimension = 4096;
+#endif
     if (result.width <= 0 || result.height <= 0 ||
         result.width > kMaxDimension || result.height > kMaxDimension) {
         log::error("[GIFDecoder] Dimensions out of range: {}x{} (max {}x{})",
@@ -62,19 +66,25 @@ GIFDecoder::GIFData GIFDecoder::decode(uint8_t const* data, size_t size, int max
 
     int frameCount = 0;
     size_t decodedBytes = 0;
+#if defined(GEODE_IS_MOBILE)
+    constexpr size_t kMaxDecodedBytes = 64ull * 1024ull * 1024ull;
+    constexpr int kMaxGifFrames = 120;
+#else
     constexpr size_t kMaxDecodedBytes = 256ull * 1024ull * 1024ull;
+    constexpr int kMaxGifFrames = 500;
+#endif
     int currentDelay = 100; // ms
     int transparentIndex = -1;
     bool hasTransparency = false;
     int disposalMethod = 0; // 0 none, 1 keep, 2 clear, 3 restore previous
 
-    std::vector<uint8_t> canvas(result.width * result.height * 4, 0);
+    std::vector<uint8_t> canvas(static_cast<size_t>(result.width) * static_cast<size_t>(result.height) * 4u, 0);
     std::vector<uint8_t> backupCanvas = canvas;
 
     int prevDisposal = 0;
     RawFrame prevRawFrame = {std::vector<uint8_t>(), 0, 0, 0, 0};
 
-    int const frameLimit = (maxFrames > 0) ? std::min(maxFrames, 500) : 500;
+    int const frameLimit = (maxFrames > 0) ? std::min(maxFrames, kMaxGifFrames) : kMaxGifFrames;
     while (ptr < end && frameCount < frameLimit) {
         if (*ptr == 0x21) {
             ptr++;

@@ -28,6 +28,12 @@ public:
     void prepareGameplayAudio(GJGameLevel* level);
     void abortGameplayTransition(DynSongLayer restoredLayer = DynSongLayer::None);
     void notifyGameplayStarted(GJGameLevel* level = nullptr);
+    void notifyGameplayExited();
+
+    void beginEditorTransition();
+    void notifyEditorEntered();
+    void notifyEditorExited();
+    void notifyMenuEntered();
 
     void activateProfile(int accountID);
     void activateProfile(int accountID, ProfileMusicManager::ProfileMusicConfig const& config);
@@ -47,6 +53,7 @@ public:
     void releaseProfileLikeAudio(uint32_t sessionToken);
     bool isCurrentProfileSession(uint32_t sessionToken) const;
     bool isGameplayActive() const { return m_gameplayActive; }
+    bool isEditorActive() const { return m_editorActive; }
     bool isProfileOpen() const { return m_profileOpen; }
 
     int getCurrentLevelSelectID() const { return m_levelSelectLevelID; }
@@ -64,6 +71,7 @@ private:
     int m_profileAccountID = 0;
     uint32_t m_profileSessionToken = 0;
     bool m_gameplayActive = false;
+    bool m_editorActive = false;
     MainAudioOwner m_mainAudioOwner = MainAudioOwner::Menu;
     uint32_t m_mainAudioOwnerToken = 0;
     unsigned int m_savedMenuMusicPosMs = 0;

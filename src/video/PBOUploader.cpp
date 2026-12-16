@@ -1,5 +1,7 @@
 #include "PBOUploader.hpp"
 #include "VideoDecoder.hpp"
+#include "../core/GLContextReload.hpp"
+#include "../core/RuntimeLifecycle.hpp"
 #include <Geode/loader/Log.hpp>
 #include <Geode/cocos/CCDirector.h>
 #include <Geode/cocos/platform/CCEGLViewProtocol.h>
@@ -109,12 +111,18 @@ static PFN_glDeleteSync    pglDeleteSync       = nullptr;
 static bool isGLES3Context() {
     static int cached = -1;
     if (cached < 0) {
+        if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
+            return false;
+        }
         const char* ver = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-        cached = (ver && std::strstr(ver, "OpenGL ES 3")) ? 1 : 0;
+        if (!ver) {
+            return false;
+        }
+        cached = std::strstr(ver, "OpenGL ES 3") ? 1 : 0;
         if (cached == 0) {
             geode::log::info("PBOUploader: GL context is not GLES3 ('{}') - "
                              "PBO uploads disabled, using direct texture upload",
-                             ver ? ver : "null");
+                             ver);
         }
     }
     return cached == 1;
@@ -231,9 +239,28 @@ static void loadGLSyncFunctions() {
 
 namespace paimon::video {
 
+bool PBOUploader::canCallGL() const {
+    if (std::this_thread::get_id() != m_ownerThread) return false;
+    if (paimon::isRuntimeShuttingDown() || paimon::glreload::isCleaningLostContext()) return false;
+    if (m_glEpoch == 0 || m_glEpoch != paimon::glreload::contextEpoch()) return false;
+    auto* dir = cocos2d::CCDirector::get();
+    if (!dir || !dir->getOpenGLView()) return false;
+#if defined(GEODE_IS_WINDOWS)
+    if (!wglGetCurrentContext()) return false;
+#elif defined(GEODE_IS_ANDROID)
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) return false;
+#endif
+    return true;
+}
+
 bool PBOUploader::checkAndClearFence(int idx) {
     GLsync& fence = m_slots[idx].fence;
     if (!fence) return true;
+
+    if (!canCallGL()) {
+        fence = nullptr;
+        return true;
+    }
 
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID) || defined(GEODE_IS_MACOS)
     if (!glFenceSync || !glClientWaitSync || !glDeleteSync) {
@@ -268,12 +295,15 @@ int PBOUploader::claimReadySlot() {
 }
 
 void PBOUploader::deleteAllFences() {
+    bool const glSafe = canCallGL();
     for (int i = 0; i < m_activeSlots; ++i) {
         if (m_slots[i].fence) {
+            if (glSafe) {
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID) || defined(GEODE_IS_MACOS)
-            if (glDeleteSync)
+                if (glDeleteSync)
 #endif
-                glDeleteSync(m_slots[i].fence);
+                    glDeleteSync(m_slots[i].fence);
+            }
             m_slots[i].fence = nullptr;
         }
     }
@@ -282,9 +312,15 @@ void PBOUploader::deleteAllFences() {
 bool PBOUploader::beginInit() {
     if (m_initialized) shutdown();
 
+    if (paimon::isRuntimeShuttingDown() || paimon::glreload::isCleaningLostContext()) {
+        return false;
+    }
     m_ownerThread = std::this_thread::get_id();
+    m_glEpoch = paimon::glreload::contextEpoch();
 #if defined(GEODE_IS_WINDOWS)
     if (!wglGetCurrentContext()) return false;
+#elif defined(GEODE_IS_ANDROID)
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) return false;
 #endif
     loadGLSyncFunctions();
 #if defined(GEODE_IS_WINDOWS)
@@ -319,9 +355,16 @@ bool PBOUploader::beginInit() {
 }
 
 int PBOUploader::slotCountFor(int totalBytes, int big, int mid) {
+#if defined(GEODE_IS_MOBILE)
+    (void)totalBytes;
+    (void)big;
+    (void)mid;
+    return 2;
+#else
     if (totalBytes > big) return 3;
     if (totalBytes > mid) return 5;
     return 6;
+#endif
 }
 
 bool PBOUploader::allocPBOs(GLuint* pbos, int count, int size, char const* label) {
@@ -405,16 +448,14 @@ bool PBOUploader::init(int rgbaSize) {
 void PBOUploader::shutdown() {
     if (!m_initialized) return;
 
-// gl deletion requires the owner thread and a live context.
-    bool isMainThread = std::this_thread::get_id() == m_ownerThread;
-    bool glContextAlive = cocos2d::CCDirector::get()
-        && cocos2d::CCDirector::get()->getOpenGLView();
-    if (!glContextAlive || !isMainThread) {
+// gl deletion requires the owner thread and a live context from the same GL epoch.
+    if (!canCallGL()) {
         for (int i = 0; i < kPBOCount; ++i) {
             m_slots[i] = {};
         }
         m_mappedSlotIdx = -1;
         m_activeSlots = kPBOCount;
+        m_glEpoch = 0;
         m_initialized = false;
         return;
     }

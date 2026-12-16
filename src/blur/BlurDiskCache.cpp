@@ -126,11 +126,11 @@ void BlurDiskCache::init() {
 
         std::unordered_map<std::string, IndexEntry> loaded;
         std::int64_t totalBytes = 0;
-        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
             auto const& entry = *paimonDirIt;
             if (m_shuttingDown.load(std::memory_order_acquire)) break;
-            if (ec) break;
-            if (!entry.is_regular_file()) continue;
+            std::error_code fileEc;
+            if (!entry.is_regular_file(fileEc) || fileEc) continue;
             auto path = entry.path();
             if (path.extension() == ".tmp") {
                 // stale AtomicFileWrite temp (<key>.pblur.<pid>.<stamp>.<seq>.tmp)
@@ -270,9 +270,11 @@ void BlurDiskCache::lookupAsync(std::string const& rawKey, ReadyCallback onReady
         return;
     }
 
-    pool->enqueue([this, key, onReady = std::move(onReady)]() {
+    pool->enqueue([this, key, onReady = std::move(onReady)]() mutable {
         auto fail = [&onReady] {
-            Loader::get()->queueInMainThread([onReady]() { onReady(nullptr); });
+            Loader::get()->queueInMainThread([onReady = std::move(onReady)]() {
+                if (onReady) onReady(nullptr);
+            });
         };
         if (m_shuttingDown.load(std::memory_order_acquire)) {
             fail();
@@ -324,9 +326,9 @@ void BlurDiskCache::lookupAsync(std::string const& rawKey, ReadyCallback onReady
         }
 
         auto pixelsPtr = std::make_shared<std::vector<uint8_t>>(std::move(pixels));
-        Loader::get()->queueInMainThread([this, pixelsPtr, w, h, onReady]() {
+        Loader::get()->queueInMainThread([this, pixelsPtr, w, h, onReady = std::move(onReady)]() {
             if (m_shuttingDown.load(std::memory_order_acquire) || paimon::isRuntimeShuttingDown()) {
-                onReady(nullptr);
+                if (onReady) onReady(nullptr);
                 return;
             }
             auto const uploadStart = std::chrono::steady_clock::now();
@@ -336,7 +338,7 @@ void BlurDiskCache::lookupAsync(std::string const& rawKey, ReadyCallback onReady
             if (uploadMs >= 40) {
                 log::warn("[BlurDiskCache] main-thread GPU upload {}x{} took {}ms", w, h, uploadMs);
             }
-            onReady(tex);
+            if (onReady) onReady(tex);
         });
     });
 }
@@ -473,10 +475,10 @@ void BlurDiskCache::clear() {
     auto dir = cacheDir();
     auto wipe = [dir]() {
         std::error_code ec;
-        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
+        for (std::filesystem::directory_iterator paimonDirIt(dir, ec), paimonDirEnd; !ec && paimonDirIt != paimonDirEnd; paimonDirIt.increment(ec)) {
             auto const& entry = *paimonDirIt;
-            if (ec) break;
-            if (!entry.is_regular_file()) continue;
+            std::error_code fileEc;
+            if (!entry.is_regular_file(fileEc) || fileEc) continue;
             auto const ext = entry.path().extension();
             if (ext == ".pblur" || ext == ".tmp") {
                 std::error_code rmEc;

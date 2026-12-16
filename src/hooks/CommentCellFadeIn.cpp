@@ -21,7 +21,7 @@ class $modify(PaimonCommentFadeIn, CommentCell) {
     void loadFromComment(GJComment* comment) {
         CommentCell::loadFromComment(comment);
 
-        if (!comment || paimon::isRuntimeShuttingDown()) return;
+        if (!comment || comment->m_commentDeleted || paimon::isRuntimeShuttingDown()) return;
         // a language swap animates only the text, not the whole cell
         if (this->getUserObject(paimon::translate::ui::textSwapMarker())) return;
 

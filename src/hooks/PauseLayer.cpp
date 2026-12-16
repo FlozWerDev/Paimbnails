@@ -155,7 +155,7 @@ static void showStaticImagePreview(std::vector<uint8_t> bytes, int levelID) {
                         return;
                     }
                     std::string levelMeta;
-                    if (auto* pl = PlayLayer::get()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
+                    if (auto* pl = paimon::getLivePlayLayer()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
                     ThumbnailAPI::get().uploadThumbnail(lvlID, pngData, username, [lvlID, username](bool s, std::string const& msg){
                         handleUploadResult(s, msg, lvlID, username,
                             "capture.upload_success", "capture.upload_error");
@@ -220,6 +220,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
         bool m_capturePauseWasVisible = true;
         bool m_capturePauseTouchEnabled = true;
         bool m_closing = false;
+        bool m_editPending = false;
         int m_actionDepth = 0;
         uint64_t m_captureGeneration = 0;
         paimon::NodeIdentity<PlayLayer> m_playLayer;
@@ -228,6 +229,8 @@ class $modify(PaimonPauseLayer, PauseLayer) {
 
     void onPauseEnter() {
         m_fields->m_closing = false;
+        m_fields->m_editPending = false;
+        paimon::setPauseZoomHidden(false);
         incrementForcePrio();
         paimon::setPauseLayerClosing(this, false);
         paimon::setActivePauseLayer(this);
@@ -305,7 +308,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
     }
 
     bool canUsePauseLayer() {
-        auto* play = PlayLayer::get();
+        auto* play = paimon::getLivePlayLayer();
         return !m_fields->m_closing && paimon::isPauseLayerOpen(this)
             && m_fields->m_playLayer.matches(play) && play->m_isPaused
             && paimon::findOpenPauseLayerInScene() == this;
@@ -358,6 +361,8 @@ class $modify(PaimonPauseLayer, PauseLayer) {
     void markClosing() {
         if (m_fields->m_closing) return;
         m_fields->m_closing = true;
+        m_fields->m_editPending = false;
+        unschedule(schedule_selector(PaimonPauseLayer::editFallback));
         paimon::setPauseLayerClosing(this, true);
         unschedule(schedule_selector(PaimonPauseLayer::synchronizePauseState));
         // capture cancellation restores its saved playlayer transform. do this
@@ -370,15 +375,26 @@ class $modify(PaimonPauseLayer, PauseLayer) {
         if (paimon::getActivePauseLayer() == this) {
             paimon::clearActivePauseLayer(this);
             paimon::notifyPauseClosing();
+        } else if (paimon::isPauseZoomHidden() && !paimon::findOpenPauseLayerInScene()) {
+            paimon::notifyPauseClosing();
         }
     }
 
     void synchronizePauseState(float) {
-        if (m_fields->m_closing || !getParent() || !isRunning()) return;
+        if (m_fields->m_closing || m_fields->m_editPending || !getParent() || !isRunning()) return;
         auto* director = CCDirector::get();
         if (!director || director->getNextScene()) return;
-        auto* play = PlayLayer::get();
+        if (typeinfo_cast<CCTransitionScene*>(director->getRunningScene())) return;
+        auto* play = paimon::getLivePlayLayer();
         if (m_fields->m_playLayer.matches(play) && play->m_isPaused) return;
+
+        if (auto* rawPlay = PlayLayer::get(); rawPlay && rawPlay->m_isPaused) {
+            log::warn(
+                "[PauseLayer] Removing pause menu while PlayLayer::get() is paused (livePlay={}, matched={})",
+                play != nullptr,
+                m_fields->m_playLayer.matches(play)
+            );
+        }
 
         Ref<PaimonPauseLayer> keepAlive = this;
         markClosing();
@@ -390,21 +406,36 @@ class $modify(PaimonPauseLayer, PauseLayer) {
     }
 
     bool beginPauseAction(char const* action) {
-        if (m_fields->m_closing) return false;
-        bool const canUse = canUsePauseLayer();
+        if (m_fields->m_closing || m_fields->m_editPending) return false;
+        auto* livePlay = paimon::getLivePlayLayer();
+        bool const closingBefore = m_fields->m_closing;
+        bool const openBefore = paimon::isPauseLayerOpen(this);
+        bool const playMatched = m_fields->m_playLayer.matches(livePlay);
+        bool const playPaused = livePlay && livePlay->m_isPaused;
+        bool const scenePauseMatches = paimon::findOpenPauseLayerInScene() == this;
+        bool const canUse = !closingBefore && openBefore && playMatched && playPaused && scenePauseMatches;
         markClosing();
         if (!canUse) {
-            log::warn("[PauseLayer] Ignoring {} on an inactive pause menu", action);
+            log::warn(
+                "[PauseLayer] Ignoring {} on an inactive pause menu (closing={}, open={}, livePlay={}, matched={}, paused={}, scenePauseMatches={})",
+                action,
+                closingBefore,
+                openBefore,
+                livePlay != nullptr,
+                playMatched,
+                playPaused,
+                scenePauseMatches
+            );
             removeFromParentAndCleanup(true);
         }
         return canUse;
     }
 
     void finishPauseAction() {
-        if (!getParent()) return;
+        if (m_fields->m_editPending || !getParent()) return;
         auto* director = CCDirector::get();
         if (!director || director->getNextScene()) return;
-        auto* play = PlayLayer::get();
+        auto* play = paimon::getLivePlayLayer();
         if (!m_fields->m_playLayer.matches(play) || !play->m_isPaused
             || paimon::findOpenPauseLayerInScene()) {
             removeFromParentAndCleanup(true);
@@ -420,7 +451,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
 
     void onWebRequestFeedback(CCObject*) {
         if (!canUsePauseLayer()) return;
-        auto* play = PlayLayer::get();
+        auto* play = paimon::getLivePlayLayer();
         auto request = play && play->m_level
             ? feedbackRequestForLevel(play->m_level->m_levelID) : std::nullopt;
         if (!request || m_fields->m_fileDialogOpen || m_fields->m_feedbackCaptureInProgress || m_fields->m_captureInProgress
@@ -447,7 +478,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
     }
 
     void performWebRequestCapture(float) {
-        auto* play = PlayLayer::get();
+        auto* play = paimon::getLivePlayLayer();
         auto request = play && play->m_level
             ? feedbackRequestForLevel(play->m_level->m_levelID) : std::nullopt;
         if (!m_fields->m_feedbackCaptureInProgress || !canUsePauseLayer() || !request) {
@@ -502,7 +533,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
             return;
         }
 
-        auto pl = PlayLayer::get();
+        auto pl = paimon::getLivePlayLayer();
         if (!pl) {
             log::error("[PauseLayer] PlayLayer not available");
             PaimonNotify::show(Localization::get().getString("pause.playlayer_error").c_str(), NotificationIcon::Error);
@@ -598,7 +629,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
             schedule_selector(PaimonPauseLayer::performCaptureAndRestore), this
         );
 
-        auto* pl = PlayLayer::get();
+        auto* pl = paimon::getLivePlayLayer();
         if (!pl || !pl->m_level) {
             log::error("[PauseLayer] PlayLayer or level not available for capture");
             PaimonNotify::show(Localization::get().getString("pause.capture_error").c_str(), NotificationIcon::Error);
@@ -673,7 +704,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
                                             return;
                                         }
                                         std::string levelMeta;
-                                        if (auto* pl = PlayLayer::get()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
+                                        if (auto* pl = paimon::getLivePlayLayer()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
                                         ThumbnailAPI::get().uploadThumbnail(lvlID, pngData, username, [lvlID, username](bool success, std::string const& msg) {
                                             handleUploadResult(success, msg, lvlID, username,
                                                 "capture.upload_success", "capture.upload_error");
@@ -760,7 +791,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
 
                     PaimonNotify::show(Localization::get().getString("pause.video_uploading").c_str(), NotificationIcon::Loading);
                     std::string levelMeta;
-                    if (auto* pl = PlayLayer::get()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
+                    if (auto* pl = paimon::getLivePlayLayer()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
                     ThumbnailAPI::get().uploadVideo(levelID, mp4Data, username, [levelID, username](bool ok, std::string const& msg) {
                         handleUploadResult(ok, msg, levelID, username,
                             "pause.video_success", "pause.video_upload_error");
@@ -841,7 +872,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
 
                             PaimonNotify::show(Localization::get().getString("pause.gif_uploading").c_str(), NotificationIcon::Loading);
                             std::string levelMeta;
-                            if (auto* pl = PlayLayer::get()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
+                            if (auto* pl = paimon::getLivePlayLayer()) levelMeta = paimon::collectLevelMetadata(pl->m_level);
                             ThumbnailAPI::get().uploadGIF(lvlID, gifData, username, [lvlID, username](bool ok, std::string const& msg){
                                 handleUploadResult(ok, msg, lvlID, username,
                                     "pause.gif_uploaded", "pause.gif_upload_error");
@@ -884,7 +915,7 @@ class $modify(PaimonPauseLayer, PauseLayer) {
             return;
         }
 
-        auto pl = PlayLayer::get();
+        auto pl = paimon::getLivePlayLayer();
         if (!pl || !pl->m_level) {
             log::error("[PauseLayer] PlayLayer or level not available");
             return;
@@ -966,31 +997,67 @@ class $modify(PaimonPauseLayer, PauseLayer) {
 
     void tryQuit(CCObject* sender) {
         Ref<PaimonPauseLayer> keepAlive = this;
-        if (!canUsePauseLayer()) return;
+        if (m_fields->m_editPending || !canUsePauseLayer()) return;
         stopPauseWork(true);
         PauseLayer::tryQuit(sender);
     }
 
     void onTryEdit(CCObject* sender) {
         Ref<PaimonPauseLayer> keepAlive = this;
-        if (!canUsePauseLayer()) return;
+        if (m_fields->m_editPending || !canUsePauseLayer()) return;
         stopPauseWork(true);
         PauseLayer::onTryEdit(sender);
     }
 
     void onEdit(CCObject* sender) {
         Ref<PaimonPauseLayer> keepAlive = this;
-        if (!canUsePauseLayer()) return;
+        if (m_fields->m_editPending || !canUsePauseLayer()) return;
         stopPauseWork(true);
-        // onEdit schedules goEdit as an action; do not treat it as a synchronous close.
+        unsigned const actionsBefore = this->numberOfRunningActions();
+        // onEdit schedules goEdit as an action; keep pause open but non-interactive
+        // until goEdit runs (or editFallback fires if the action is dropped).
         PauseLayer::onEdit(sender);
+        auto* director = CCDirector::get();
+        if (this->getParent() && !m_fields->m_closing &&
+            (!director || !director->getNextScene()) &&
+            this->numberOfRunningActions() > actionsBefore) {
+            m_fields->m_editPending = true;
+            setTouchEnabled(false);
+            setKeypadEnabled(false);
+            setKeyboardEnabled(false);
+            if (auto* am = this->getActionManager()) {
+                am->resumeTarget(this);
+            }
+            scheduleOnce(schedule_selector(PaimonPauseLayer::editFallback), 0.35f);
+        }
+    }
+
+    void editFallback(float) {
+        if (!m_fields->m_editPending || m_fields->m_closing || !getParent()) return;
+        auto* director = CCDirector::get();
+        if (!director || director->getNextScene()) return;
+        log::warn("[PauseLayer] Deferred goEdit did not fire in time; forcing editor transition");
+        this->goEdit();
     }
 
     void goEdit() {
         Ref<PaimonPauseLayer> keepAlive = this;
-        if (!canUsePauseLayer()) return;
+        bool const wasPending = m_fields->m_editPending;
+        auto* director = CCDirector::get();
+        if (!wasPending) {
+            if (!canUsePauseLayer()) return;
+        } else if (m_fields->m_closing || !getParent() || !isRunning() ||
+                   (director && director->getNextScene())) {
+            return;
+        }
+        m_fields->m_editPending = false;
+        unschedule(schedule_selector(PaimonPauseLayer::editFallback));
         markClosing();
         PauseLayer::goEdit();
+        if (this->getParent() && director && !director->getNextScene()) {
+            log::warn("[PauseLayer] goEdit did not start a scene transition; restoring pause menu");
+            finishPauseAction();
+        }
     }
 };
 

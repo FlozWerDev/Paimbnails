@@ -55,10 +55,6 @@ public:
         m_alive.reset();
     }
 
-    void reset(std::nullptr_t) {
-        reset();
-    }
-
     void reset(T* node) {
         static_assert(std::is_base_of_v<cocos2d::CCNode, T>,
             "SafeNodeHandle requires a CCNode-derived type");
@@ -79,11 +75,6 @@ public:
         sentinel->release();
         m_ptr = node;
         m_alive = sentinel->alive;
-    }
-
-    SafeNodeHandle& operator=(std::nullptr_t) {
-        reset();
-        return *this;
     }
 
     SafeNodeHandle& operator=(T* node) {

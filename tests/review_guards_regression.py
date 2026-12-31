@@ -183,7 +183,7 @@ CHECKS = {
     "custom song widget detached hierarchy safety": (
         "src/hooks/CustomSongWidgetLifecycle.hpp",
         [
-            "if (!widget->isRunning()) return true;",
+            "if (!const_cast<CustomSongWidget*>(widget)->isRunning()) return true;",
             "paimon::isNodeInSubtree(running, widget, 24)",
         ],
     ),

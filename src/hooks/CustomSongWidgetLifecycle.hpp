@@ -53,7 +53,7 @@ public:
     static bool isDetachedCellWidget(CustomSongWidget const* widget) {
         if (!widget || !widget->m_isInCell) return false;
         if (paimon::isRuntimeShuttingDown()) return true;
-        if (!widget->isRunning()) return true;
+        if (!const_cast<CustomSongWidget*>(widget)->isRunning()) return true;
         auto* director = cocos2d::CCDirector::get();
         auto* running = director ? director->getRunningScene() : nullptr;
         if (!running) return true;
@@ -61,7 +61,7 @@ public:
     }
 
     static bool isLiveInScene(CustomSongWidget const* widget) {
-        if (!widget || paimon::isRuntimeShuttingDown() || !widget->isRunning()) return false;
+        if (!widget || paimon::isRuntimeShuttingDown() || !const_cast<CustomSongWidget*>(widget)->isRunning()) return false;
         auto* director = cocos2d::CCDirector::get();
         auto* running = director ? director->getRunningScene() : nullptr;
         return running && paimon::isNodeInSubtree(running, widget, 24);

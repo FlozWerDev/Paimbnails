@@ -30,6 +30,7 @@
 #include "../core/RuntimeLifecycle.hpp"
 
 #include <cocos2d.h>
+#include <Geode/cocos/platform/android/jni/JniHelper.h>
 #include <jni.h>
 
 #include <array>

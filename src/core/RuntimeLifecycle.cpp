@@ -9,6 +9,7 @@
 #include "../features/icon-gradients/services/GradientImage.hpp"
 #include "../features/icon-gradients/services/GradientAnimationManager.hpp"
 #include "../features/twitch-requests/services/StreamOverlayServer.hpp"
+#include "../features/twitch-chat/TwitchChatService.hpp"
 #include "../features/editor-mcp/EditorMcpServer.hpp"
 #include "../features/twitch-requests/services/TwitchLevelBriefCache.hpp"
 #include "../features/profile-music/services/ProfileMusicManager.hpp"
@@ -68,7 +69,9 @@
 #include "../features/transitions/services/LevelEntryEffects.hpp"
 #include "../features/transitions/services/TransitionMedia.hpp"
 #include "../features/transitions/services/DynamicTransitionManager.hpp"
+#include "../features/frame-interp/services/FrameGenRenderer.hpp"
 #include "../features/frame-interp/services/FrameInterpolator.hpp"
+#include "../features/engine-optimizer/EngineOptimizer.hpp"
 #include "../features/separate-dual/SeparateDualHelper.hpp"
 #include "../features/editor-physics/services/PhysicsWorkspace.hpp"
 #include "../features/paimon-mods/kernel/PaimonKernel.hpp"
@@ -282,6 +285,9 @@ $on_game(Exiting) {
         if (paimon::twitch::StreamOverlayServer::isInitialized()) {
             paimon::twitch::StreamOverlayServer::get().requestStop();
         }
+        if (paimon::twitch_chat::TwitchChatService::isInitialized()) {
+            paimon::twitch_chat::TwitchChatService::get().shutdown();
+        }
         if (paimon::editormcp::EditorMcpServer::isInitialized()) {
             paimon::editormcp::EditorMcpServer::get().requestStop();
         }
@@ -479,6 +485,8 @@ $on_game(Exiting) {
     });
     safeShutdownStep("frame-interp-reset", []() {
         paimon::frameinterp::FrameInterpolator::get().reset();
+        paimon::frameinterp::FrameGenRenderer::get().shutdown();
+        paimon::engineopt::EngineOptimizer::get().shutdown();
     });
     safeShutdownStep("separate-dual-clear", []() {
         auto* vault = paimon::separate_dual::DualKitVault::get();

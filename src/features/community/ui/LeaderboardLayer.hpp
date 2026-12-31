@@ -9,6 +9,7 @@ class PaimonLoadingOverlay;
 #include <fmod.hpp>
 
 #include "../../foryou/services/RecommendationEngine.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <cstdint>
 
 class LeaderboardLayer : public cocos2d::CCLayer, public LevelManagerDelegate {
@@ -60,7 +61,7 @@ protected:
     
     geode::ScrollLayer* m_scroll = nullptr;
     cocos2d::CCLayer* m_listMenu = nullptr;
-    PaimonLoadingOverlay* m_loadingSpinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_loadingSpinner;
     cocos2d::CCMenu* m_tabsMenu = nullptr;
     CCMenuItemSpriteExtra* m_historyButton = nullptr;
     std::vector<CCMenuItemToggler*> m_tabs;

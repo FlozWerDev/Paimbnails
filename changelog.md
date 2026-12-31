@@ -1,3 +1,57 @@
+# <cy>v1.4.0</c>
+
+![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion mayor de <cl>Paimbnails v1.4.0</c> para <cg>Geode 6.1.0</c> y <cg>Geometry Dash 2.2091</c> en <cg>Windows</c> y <cg>Android 32/64</c>. Incorpora <cl>Frame Generation GPU (hasta x20 FPS)</c> junto al nuevo <cl>Optimizador de Motor GD (0% perdida)</c>, <cl>Mashup Studio</c> para mezclar y exportar canciones, <cl>Chat de Twitch en vivo</c> flotante, selector de <cl>Calidad Grafica en Android</c>, motor <cl>SVG / Vector</c> mejorado, mejoras en <cl>Comentarios, Emotes y Menciones</c>, mejoras de <cl>Video y Audio NDK</c> en Android y una correccion masiva de crashes y estabilidad.
+
+---
+
+## ![](frame:GJ_playBtn2_001.png?height=18) <cy>Frame Generation GPU y Optimizador de Motor GD</c>
+
+- <cl>Generacion de Fotogramas GPU (hasta x20 FPS)</c>: nuevo motor hibrido de camara y flujo optico (`FrameGenRenderer`, `FrameInterpolator` y shaders `fi_pyramid`, `fi_flow`, `fi_synthesize`) con suavizado cubico sub-tick y multiplicador <cg>Fijo</c> (<cy>x2..x20</c>) o <cg>FPS Adaptativo</c> (<cy>60-1200 FPS</c>).
+- <cl>Control avanzado de calidad</c>: niveles de flujo (<cg>Performance, Balanced, Ultra</c>), nitidez ajustable, desbloqueo de limite de FPS, <cg>Proteccion de HUD</c>, contador de FPS en vivo (<cy>reales -> salida</c>) y activacion independiente en <cg>niveles, editor y menus</c>.
+- <cl>Optimizador de Motor GD (0% perdida visual ni de fisicas)</c>: nuevo `EngineOptimizer` integrado en `FrameInterpPopup` y `GameplayPerformancePopup` con perfiles (<cg>Balanced, Max FPS, Ultra Stability, Custom</c>), pool multihilo CPU (`EngineWorkPool`), balanceo dinamico CPU/GPU (`SharedWorkloadBalancer`), streaming delta de atlas VBO (`AtlasDiffCore`), acelerador de triggers (`TriggerEngineCore`), pre-culling paralelo y pausa de tareas de fondo en niveles.
+
+---
+
+## ![](frame:GJ_starsIcon_001.png?height=18) <cy>Mashup Studio (Mezclador de Musica)</c>
+
+- <cl>Estudio multipista a pantalla completa</c>: nuevo `MashupStudioLayer` accesible desde `MenuMusicPopup` con linea de tiempo interactiva (mover clips, recortar inicio/fin, scrub, zoom, deshacer/rehacer y guardado/carga/renombrado de proyectos en JSON).
+- <cl>Mezcla y efectos por pista</c>: pestanas <cg>Tiempo, Mezcla, FX y Master</c> con control de offset, recorte, velocidad (`0.5x-2.0x`), tono (`-12` a `+12` semitonos), volumen, paneo, fade in/out, graves/agudos, eco, reverb, filtros paso-bajo/paso-alto, <cg>Mute/Solo</c>, normalizacion y vista previa con reproduccion en bucle.
+- <cl>Exportacion con FFmpeg</c>: nuevo `MashupExportPopup` para exportar directamente a la carpeta de canciones de Geometry Dash con <cy>Song ID</c> personalizado (o <cg>Auto ID</c>) o a cualquier carpeta en <cg>MP3, WAV, OGG o M4A</c> con selector de bitrate (<cy>128 / 192 / 320 kbps</c>) y normalizacion de volumen.
+
+---
+
+## ![](frame:GJ_chatBtn_001.png?height=18) <cy>Chat de Twitch en Vivo</c>
+
+- <cl>Overlay flotante en tiempo real</c>: nuevo `TwitchChatOverlay` arrastrable, minimizable, con scroll (rueda y tactil), auto-scroll, indicador de estado en vivo, contador de usuarios, colores de usuario, insignias (`[HOST]`, `[MOD]`, `[VIP]`, `[SUB]`, `[STAFF]`) y borrado instantaneo ante `CLEARMSG`.
+- <cl>Acceso rapido y configuracion</c>: disponible en <cg>Pause Tools</c> y mediante atajo de teclado (`Ctrl+Shift+T` en escritorio, configurable en `ManagerCutPopup`), con `TwitchChatConfigPopup` para elegir canal, opacidad (<cy>40%, 65%, 85%, 100%</c>), posicion derecha y filtros de entradas, salidas y eventos (<cg>subs, raids, cheers y anuncios</c>).
+- <cl>Cliente WebSocket TLS nativo</c>: nuevo `WebSocketClient` multiplataforma (<cg>WinHTTP</c> en Windows y <cg>JNI SSLSocket + RFC 6455</c> en Android) compartido con `TwitchIrcSource` y reconexion automatica.
+
+---
+
+## ![](frame:GJ_optionsBtn_001.png?height=18) <cy>Calidad Grafica en Android y Video NDK</c>
+
+- <cl>Calidad de Texturas en Android</c>: nuevo `AndroidGraphicsPopup` accesible desde el boton <cg>Graficos / Calidad</c> en `OptionsLayer` y desde los ajustes del mod (`android-graphics-quality`), con modos <cg>Auto, Baja (1x), Media (-hd 2x) y Alta (-uhd 4x)</c>, aviso cuando faltan packs `-uhd` y recarga segura de texturas.
+- <cl>Video y Audio nativo en Android</c>: mejoras en `DecoderNDK` (soporte `AImage` y formatos YUV420 planar/semi-planar NV12/I420/Qualcomm con `libyuv`), `AudioExtractorNDK` (decodificacion PCM via `AMediaExtractor`/`AMediaCodec`), `VideoPlayer`, `PBOUploader` y shader `yuv_vertex.glsl`.
+
+---
+
+## ![](frame:GJ_hammerIcon_001.png?height=18) <cy>Editor SVG / GIF y Comentarios</c>
+
+- <cl>Importador SVG y Vector optimizado</c>: `GifSvgImporter` incorpora cuantizacion perceptual de paleta en <cg>OkLab</c>, simplificacion <cg>Visvalingam-Whyatt</c>, ajuste directo de circulos/elipses y paralelogramos, particion planar, eliminacion de huecos cubiertos y micro-objetos ocluidos, y solapamiento interno contra grietas de 1px; mejoras en `OpenVectorRunner`, `GifImportPipeline`, `GifMotionPlanner` y `GifObjectEmitter`.
+- <cl>Comentarios, Emotes y Menciones</c>: seleccion de texto en comentarios (`CommentTextSelector`) con pulsacion larga, doble toque, botones <cg>Copiar / Todo</c> y atajos `Ctrl+C` / `Ctrl+A`; soporte en `EmoteRenderer` para <cg>menciones @usuario</c> clicables y emotes nativos de GD, ademas de mejoras en `CommentToolsHooks`, `CommentCellIds`, `LevelCommentCell` y `BadgeHooks`.
+- <cl>Interfaz y overlays</c>: mejoras visuales y de ciclo de vida en `PaimonLoadingOverlay`, `CommunityHubLayer`, `LeaderboardLayer`, `LeaderboardHistoryLayer`, `VerificationCenterLayer`, `ProfileReviewsPopup`, `ProfileViewsPopup` y `RateProfilePopup`.
+
+---
+
+## ![](frame:GJ_plainBtn_001.png?height=18) <cy>Correccion Masiva de Crashes y Estabilidad</c>
+
+- <cl>Seguridad de nodos y escenas (SafeNodeHandle)</c>: endurecimiento de `SafeNodeHandle` (`isValidCCArray`, `forEachArrayObject`, `isNodeInSubtree`, `peekNodeID`, `peekUserObject`) para evitar crashes por memoria corrupta o nodos liberados en `CCObject::retain` y `CCArray::objectAtIndex` dentro de `GlassDecorator`, `HoverRuntime`, `CustomHover`, `SnowManager`, `AmbientHooks`, `AmbientDecorator`, `StatusDock`, `BeatShaderManager`, `PetManager`, `MenuPhysicsNode`, `DynamicPopupHook`, `DynamicTransitionPanelHook`, `LayerBackgroundManager`, `DynamicSongManager` y `CursorManager`.
+- <cl>Gradientes de Iconos y Separate Dual</c>: correccion de crashes al abrir el garaje o salir de niveles (`GradientGarageLayer`, `GradientUtils`, `GradientPlayerObject`, `GradientSimplePlayer`, `GradientCharacterColorPage`, `GradientProfilePage`, `GradientSpriteBatchNode`), compatibilidad con `zilko.icon_gradients` y proteccion en `SeparateDualHelper`, `SeparateDualPlayerObject` (`toggleGhostEffect`/`GhostTrailEffect`) y `SeparateDualCharacterColorPage`.
+- <cl>Musica, Descargas y Dialogos</c>: solucionado el crash por recursion en `MenuMusicMenuLayerHook::downloadSongFinished` (con `auto-download-sounds`), proteccion de `CustomSongWidget` al salir de escena (`m_exited`/`isNodeInSubtree`), correcciones en `MenuMusicLibrary`, `MenuMusicLibraryPopup`, `TopNewsForumsLayer`, `PaimbnailsNewsPanel`, `ModlyUIHelpers` (callbacks `LazySprite` con `SafeNodeHandle`) y ejecucion unica en dialogos nativos de archivo en Windows (`FileDialog`, `IconShare`).
+- <cl>Editor, Gameplay, Android JNI y OpenGL</c>: corregido `fmt::format_error` en `PhysicsPopup`, verificacion de limites en `ReferenceSession`, guardia de `EndPortalObject` en `FrameInterpolator`, comprobacion de excepciones JNI en `DeviceStatus` y `ObsRtmpStream`, proteccion contra cierre de app en `QuickHubTouchHold`, y correcciones en `LabelExtendedGlyphs`, `FramebufferCapture`, `CaptureOverlay`, `ObsCapturePipeline`, `GLContextReload`, `RuntimeLifecycle`, `ThumbnailLoader` y `BlurDiskCache`.
+
+---
+
 # <cy>v1.3.3</c>
 
 ![](flozwer.paimbnails2/paim_Paimon.png?height=32) Actualizacion de <cl>Paimbnails v1.3.3</c> para <cg>Geode 6.1.0</c> y <cg>Geometry Dash 2.2091</c> en <cg>Windows</c> y <cg>Android 32/64</c>. Incorpora <cl>Alertas de Creadores</c> (Twitch, Kick, TikTok y YouTube), un nuevo analizador de mascaras <cl>Live Mask v2</c> para el Texture Studio, rediseno de los popups de <cl>For You</c>, <cl>Cursor</c> y <cl>Mascota</c>, y mejoras de estabilidad en Android, video y OpenGL.

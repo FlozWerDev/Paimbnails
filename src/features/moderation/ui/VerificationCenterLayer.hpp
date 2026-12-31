@@ -3,6 +3,7 @@
 #include <Geode/Geode.hpp>
 
 class PaimonLoadingOverlay;
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../services/PendingQueue.hpp"
 #include "../../../utils/ThumbnailTypes.hpp"
 #include <cstdint>
@@ -25,7 +26,7 @@ protected:
     cocos2d::CCNode* m_previewAnimNode = nullptr;
     cocos2d::CCLabelBMFont* m_previewLabel = nullptr;
     cocos2d::CCNode* m_previewBorder = nullptr;
-    PaimonLoadingOverlay* m_previewSpinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_previewSpinner;
 
     int m_currentSuggestionIndex = 0;
     std::uint64_t m_previewRequest = 0;

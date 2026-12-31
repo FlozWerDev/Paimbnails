@@ -86,7 +86,8 @@ SvgBuildResult buildAnimatedSvgPlan(
     bool loop = true,
     int sourceFrameCount = 0,
     SvgAnimProgressCallback progress = {},
-    std::atomic<bool> const* cancelled = nullptr
+    std::atomic<bool> const* cancelled = nullptr,
+    bool enableMotion = true
 );
 
 SvgBuildResult buildSvgPlanFromFile(

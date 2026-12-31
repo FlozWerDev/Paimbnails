@@ -556,6 +556,12 @@ void CommentTextSelector::attach(CCNode* parent, std::string const& text, CCNode
     if (auto* selector = create(text, textNode, size)) parent->addChild(selector, 200);
 }
 
+void CommentTextSelector::invalidateLayout() {
+    if (m_selecting) return;
+    m_lines.clear();
+    m_textRect = CCRectZero;
+}
+
 bool CommentTextSelector::handleKeyboard(KeyboardInputData& data) {
     auto selectorRef = g_activeSelector.lock();
     if (!selectorRef || data.action != KeyboardInputData::Action::Press) return false;

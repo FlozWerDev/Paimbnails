@@ -53,6 +53,7 @@ public:
     static bool isFfmpegInstalled();
 
     bool start(SessionStartRequest const& req, ObsConfig const& cfg, ObsAudioEngine& audio);
+    bool stopStreamingNative();
     void stop();
     void shutdown();
 
@@ -61,15 +62,15 @@ public:
     bool isRunning() const { return m_running.load(std::memory_order_acquire); }
 
     bool isRecording() const { return m_recording.load(std::memory_order_acquire); }
-    bool isStreaming() const { return m_streaming.load(std::memory_order_acquire); }
+    bool isStreaming() const;
     bool isReplayActive() const { return m_replayActive.load(std::memory_order_acquire); }
-    bool isReconnecting() const { return m_reconnecting.load(std::memory_order_acquire); }
+    bool isReconnecting() const;
     bool isUsingMfFallback() const { return m_usingMfFallback.load(std::memory_order_acquire); }
     bool consumeAutoLimitReached() { return m_autoLimitReached.exchange(false, std::memory_order_acq_rel); }
 
     int activeWidth() const { return m_encW; }
     int activeHeight() const { return m_encH; }
-    int reconnectAttempts() const { return m_reconnectAttempts.load(std::memory_order_relaxed); }
+    int reconnectAttempts() const;
 
     // Enqueue captured RGBA frame from GL thread (non-blocking; drops oldest if queue full).
     void pushVideoFrame(CapturedFrame&& frame);

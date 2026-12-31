@@ -1,4 +1,5 @@
 #include <Geode/Geode.hpp>
+#include <Geode/binding/EmoteSprite.hpp>
 #include <Geode/modify/CommentCell.hpp>
 #include "../../../framework/HookConventions.hpp"
 #include <mutex>
@@ -15,6 +16,7 @@
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../profiles/services/CustomBadgeService.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../core/modules/ModuleRegistry.hpp"
 #include "../services/RoleService.hpp"
 #include "../services/RoleBadges.hpp"
 #include "../../comment-cards/services/CommentCardCells.hpp"
@@ -58,6 +60,10 @@ class $modify(BadgeCommentCell, CommentCell) {
         paimon::hooks::afterNodeIdsOrLate(self, "CommentCell::loadFromComment");
     }
 
+    bool isCompactCell() {
+        return m_compactMode || (this->getContentSize().height > 1.f && this->getContentSize().height < 54.f);
+    }
+
     void onPaimonBadge(CCObject* sender) {
         if (auto node = typeinfo_cast<CCNode*>(sender)) {
             showBadgeInfoPopup(node);
@@ -99,18 +105,27 @@ class $modify(BadgeCommentCell, CommentCell) {
         if (auto* textLabel = m_mainLayer->getChildByID("comment-text-label")) {
             textLabel->setVisible(true);
         }
+        if (paimon::hasValidChildren(m_mainLayer)) {
+            for (auto* child : CCArrayExt<CCNode*>(m_mainLayer->getChildren())) {
+                if (typeinfo_cast<EmoteSprite*>(child)) {
+                    child->setVisible(true);
+                }
+            }
+        }
 
         paimon::commentcards::attachToCell(this);
 
         {
             auto fontResult = paimon::fonts::parseFontTag(std::string(comment->m_commentString));
-            bool serviceLoaded = paimon::emotes::EmoteService::get().isLoaded();
-            bool hasEmoteSyntax = paimon::emotes::EmoteRenderer::hasEmoteSyntax(fontResult.remainingText);
-            bool hasEmotes = serviceLoaded && hasEmoteSyntax;
-            bool hasMention = paimon::emotes::EmoteRenderer::hasMentionSyntax(fontResult.remainingText);
+            bool const serviceLoaded = paimon::emotes::EmoteService::get().isLoaded();
+            bool const emotesEnabled = paimon::modules::isEnabled("paimbnails.emotes.social");
+            bool const hasEmoteSyntax = paimon::emotes::EmoteRenderer::hasEmoteSyntax(fontResult.remainingText);
+            bool const hasNativeEmotes = emotesEnabled && paimon::emotes::EmoteRenderer::hasNativeEmoteSyntax(fontResult.remainingText);
+            bool const hasEmotes = serviceLoaded && hasEmoteSyntax;
+            bool const hasMention = paimon::emotes::EmoteRenderer::hasMentionSyntax(fontResult.remainingText);
 
-            if (fontResult.hasTag || hasEmotes || hasMention) {
-                this->tryRenderWithFont(fontResult.remainingText, fontResult.fontFile);
+            if (fontResult.hasTag || hasEmotes || hasNativeEmotes || hasMention) {
+                this->tryRenderWithFont(fontResult.remainingText, fontResult.fontFile, false, fontResult.hasTag);
             }
             if (!serviceLoaded && hasEmoteSyntax) {
                 paimon::SafeNodeHandle<CommentCell> weakSelf(static_cast<CommentCell*>(this));
@@ -153,10 +168,11 @@ class $modify(BadgeCommentCell, CommentCell) {
         auto menu = typeinfo_cast<CCMenu*>(this->getChildByIDRecursive("username-menu"));
         if (!menu) return;
         auto* percentage = this->getChildByIDRecursive("percentage-label");
+        float const targetHeight = isCompactCell() ? 10.5f : 15.5f;
         paimon::badges::applyRoleBadges(
             menu, roles, this,
             menu_selector(BadgeCommentCell::onPaimonBadge),
-            15.5f, percentage
+            targetHeight, percentage
         );
         if (!paimon::levelcomments::isProfileComment(this)) {
             paimon::levelcomments::applyLayout(this);
@@ -175,7 +191,7 @@ class $modify(BadgeCommentCell, CommentCell) {
         if (!emoteOpt) return;
 
         auto emoteInfo = *emoteOpt;
-        float targetHeight = 15.5f;
+        float targetHeight = isCompactCell() ? 10.5f : 15.5f;
 
         paimon::SafeNodeHandle<CommentCell> weakSelf(static_cast<CommentCell*>(this));
 
@@ -255,52 +271,67 @@ class $modify(BadgeCommentCell, CommentCell) {
     }
 
     bool tryRenderWithFont(std::string const& commentText, std::string const& fontFile,
-                           bool refreshEmotes = false) {
+                           bool refreshEmotes = false, bool forceRender = false) {
         if (!m_mainLayer) return false;
         auto* oldOverlay = m_mainLayer->getChildByID("paimon-emote-overlay"_spr);
         if (oldOverlay && !refreshEmotes) return false;
 
+        bool const compact = isCompactCell();
+        auto* textArea = typeinfo_cast<TextArea*>(findCommentTextArea(m_mainLayer));
+        auto* textLabel = typeinfo_cast<CCLabelBMFont*>(m_mainLayer->getChildByID("comment-text-label"));
+
         CCNode* targetNode = nullptr;
+        if (compact) {
+            targetNode = (textLabel && textLabel->isVisible())
+                ? static_cast<CCNode*>(textLabel)
+                : (textArea ? static_cast<CCNode*>(textArea) : static_cast<CCNode*>(textLabel));
+        } else {
+            targetNode = textArea ? static_cast<CCNode*>(textArea) : static_cast<CCNode*>(textLabel);
+        }
+        if (!targetNode) return false;
+
         cocos2d::ccColor3B textColor = {255, 255, 255};
         float maxWidth = 315.f;
         float fontSize = 1.f;
 
-        if (auto* textArea = typeinfo_cast<TextArea*>(findCommentTextArea(m_mainLayer))) {
-            targetNode = textArea;
+        if (targetNode == textArea && textArea) {
             maxWidth = textArea->m_width * textArea->getScaleX();
             fontSize = textArea->m_scale * textArea->getScale();
 
             if (auto* bitmapFont = textArea->m_label) {
                 auto* lines = bitmapFont->m_lines;
                 if (lines && lines->count() > 0) {
-                    auto* firstLine = typeinfo_cast<CCLabelBMFont*>(lines->objectAtIndex(0));
-                    if (firstLine) {
+                    if (auto* firstLine = typeinfo_cast<CCLabelBMFont*>(lines->objectAtIndex(0))) {
+                        textColor = firstLine->getColor();
                         if (auto* firstChild = firstLine->getChildByType<CCSprite>(0)) {
                             textColor = firstChild->getColor();
                         }
                     }
                 }
             }
-        }
-        else if (auto* label = typeinfo_cast<CCLabelBMFont*>(m_mainLayer->getChildByID("comment-text-label"))) {
-            targetNode = label;
+        } else if (textLabel) {
             maxWidth = 270.f;
-            fontSize = label->getScale();
-            textColor = label->getColor();
+            fontSize = textLabel->getScale();
+            textColor = textLabel->getColor();
         }
 
-        if (!targetNode) return false;
-
-        // leave room for emotes in long comments.
+        // leave room for emotes in long comments; compact cells render single-line at a clean
+        // baseline scale and let LevelCommentCell fit the result uniformly.
         float adjustedFontSize = fontSize;
-        size_t textLen = commentText.size();
-        if (textLen > 80) {
-            float reduction = std::min(static_cast<float>(textLen - 80) * 0.004f, 0.25f);
-            adjustedFontSize = fontSize * (1.f - reduction);
+        if (compact) {
+            fontSize = 0.62f;
+            maxWidth = 310.f;
+            adjustedFontSize = 0.62f;
+        } else {
+            size_t textLen = commentText.size();
+            if (textLen > 80) {
+                float reduction = std::min(static_cast<float>(textLen - 80) * 0.004f, 0.25f);
+                adjustedFontSize = fontSize * (1.f - reduction);
+            }
         }
 
         auto emoteNode = paimon::emotes::EmoteRenderer::renderComment(
-            commentText, 0.f, maxWidth, fontFile.c_str(), adjustedFontSize, true, false
+            commentText, 0.f, maxWidth, fontFile.c_str(), adjustedFontSize, forceRender, false, compact
         );
         if (!emoteNode) return false;
 
@@ -333,6 +364,15 @@ class $modify(BadgeCommentCell, CommentCell) {
         if (oldOverlay) oldOverlay->removeFromParent();
         m_mainLayer->addChild(emoteNode, targetNode->getZOrder() + 1);
         targetNode->setVisible(false);
+        if (textArea && textArea != targetNode) textArea->setVisible(false);
+        if (textLabel && textLabel != targetNode) textLabel->setVisible(false);
+        if (paimon::hasValidChildren(m_mainLayer)) {
+            for (auto* child : CCArrayExt<CCNode*>(m_mainLayer->getChildren())) {
+                if (typeinfo_cast<EmoteSprite*>(child)) {
+                    child->setVisible(false);
+                }
+            }
+        }
         return true;
     }
 };
@@ -354,7 +394,7 @@ static void deferEmoteRetry(paimon::SafeNodeHandle<CommentCell> weakSelf,
             }
 
             if (paimon::emotes::EmoteService::get().isLoaded()) {
-                commentCell->tryRenderWithFont(text, font, true);
+                commentCell->tryRenderWithFont(text, font, true, currentParse.hasTag);
                 commentCell->refreshCommentTextSelector(text);
                 if (!paimon::levelcomments::isProfileComment(commentCell)) {
                     paimon::levelcomments::applyLayout(commentCell);

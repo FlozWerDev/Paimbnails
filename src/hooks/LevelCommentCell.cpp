@@ -4,6 +4,7 @@
 #include "../features/comment-cards/render/CommentCardRenderer.hpp"
 #include "../features/info-suite/services/IdBadge.hpp"
 #include "../framework/HookConventions.hpp"
+#include "../utils/CommentTextSelector.hpp"
 #include "../utils/FluidReveal.hpp"
 #include "../utils/MainThreadDelay.hpp"
 #include "../utils/SafeNodeHandle.hpp"
@@ -14,6 +15,7 @@
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/CCMenuItemToggler.hpp>
 #include <Geode/binding/CommentCell.hpp>
+#include <Geode/binding/EmoteSprite.hpp>
 #include <Geode/binding/GJComment.hpp>
 #include <Geode/binding/InfoLayer.hpp>
 #include <Geode/binding/ProfilePage.hpp>
@@ -130,32 +132,60 @@ bool tightChildrenBoundsInSpace(CCNode* container, CCNode* space, CCRect& out) {
 
 CCRect visualBoundsInSpace(CCNode* node, CCNode* space) {
     if (!node || !space) return CCRectZero;
+    auto unionRect = [](CCRect& acc, bool& found, CCRect const& b) {
+        if (b.size.width <= 0.1f && b.size.height <= 0.1f) return;
+        if (!found) {
+            acc = b;
+            found = true;
+        } else {
+            float minX = std::min(acc.getMinX(), b.getMinX());
+            float minY = std::min(acc.getMinY(), b.getMinY());
+            float maxX = std::max(acc.getMaxX(), b.getMaxX());
+            float maxY = std::max(acc.getMaxY(), b.getMaxY());
+            acc = {minX, minY, maxX - minX, maxY - minY};
+        }
+    };
     if (auto* area = typeinfo_cast<TextArea*>(node)) {
-        if (area->m_label && area->m_label->m_lines &&
-            area->m_label->m_lines->data && area->m_label->m_lines->data->arr &&
-            area->m_label->m_lines->data->num > 0) {
+        if (area->m_label) {
             bool found = false;
             CCRect acc = CCRectZero;
-            auto* lines = area->m_label->m_lines;
-            auto const count = lines->count();
-            for (unsigned int i = 0; i < count; ++i) {
-                auto* line = typeinfo_cast<CCLabelBMFont*>(lines->objectAtIndex(i));
-                if (!line || !line->isVisible()) continue;
-                auto b = boundsInSpace(line, space);
-                if (b.size.width <= 0.1f && b.size.height <= 0.1f) continue;
-                if (!found) {
-                    acc = b;
-                    found = true;
-                } else {
-                    float minX = std::min(acc.getMinX(), b.getMinX());
-                    float minY = std::min(acc.getMinY(), b.getMinY());
-                    float maxX = std::max(acc.getMaxX(), b.getMaxX());
-                    float maxY = std::max(acc.getMaxY(), b.getMaxY());
-                    acc = {minX, minY, maxX - minX, maxY - minY};
+            if (area->m_label->m_lines &&
+                area->m_label->m_lines->data && area->m_label->m_lines->data->arr &&
+                area->m_label->m_lines->data->num > 0) {
+                auto* lines = area->m_label->m_lines;
+                auto const count = lines->count();
+                for (unsigned int i = 0; i < count; ++i) {
+                    auto* line = typeinfo_cast<CCLabelBMFont*>(lines->objectAtIndex(i));
+                    if (!line || !line->isVisible()) continue;
+                    unionRect(acc, found, boundsInSpace(line, space));
+                }
+            }
+            if (paimon::hasValidChildren(area->m_label)) {
+                auto* children = area->m_label->getChildren();
+                auto const count = children->count();
+                for (unsigned int i = 0; i < count; ++i) {
+                    auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i));
+                    if (!child || !child->isVisible() || !typeinfo_cast<EmoteSprite*>(child)) continue;
+                    unionRect(acc, found, boundsInSpace(child, space));
                 }
             }
             if (found) return acc;
         }
+    }
+    if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(node)) {
+        bool found = false;
+        CCRect acc = CCRectZero;
+        unionRect(acc, found, boundsInSpace(node, space));
+        if (paimon::hasValidChildren(lbl)) {
+            auto* children = lbl->getChildren();
+            auto const count = children->count();
+            for (unsigned int i = 0; i < count; ++i) {
+                auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i));
+                if (!child || !child->isVisible() || !typeinfo_cast<EmoteSprite*>(child)) continue;
+                unionRect(acc, found, boundsInSpace(child, space));
+            }
+        }
+        if (found) return acc;
     }
     auto b = boundsInSpace(node, space);
     if (b.size.width > 0.5f && b.size.height > 0.5f) return b;
@@ -322,7 +352,12 @@ CCMenuItemSprite* findLevelIdButton(CommentCell* cell) {
     return found;
 }
 
-CCLabelBMFont* findPercentageLabel(CommentCell* cell, CCNode* textNode) {
+CCLabelBMFont* findPercentageLabel(
+    CommentCell* cell,
+    CCNode* textArea,
+    CCNode* textLabel = nullptr,
+    CCNode* emoteOverlay = nullptr
+) {
     if (!cell || !cell->m_mainLayer) return nullptr;
     if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(cell->m_mainLayer->getChildByIDRecursive("percentage-label"))) {
         return lbl;
@@ -330,8 +365,8 @@ CCLabelBMFont* findPercentageLabel(CommentCell* cell, CCNode* textNode) {
     auto* likeLabel = findLikeLabel(cell);
     CCLabelBMFont* found = nullptr;
     std::function<void(CCNode*)> walk = [&](CCNode* n) {
-        if (!n || found) return;
-        if (n == textNode || isInsideButtonSprite(n)) return;
+        if (!n || !n->isVisible() || found) return;
+        if (n == textArea || n == textLabel || n == emoteOverlay || isInsideButtonSprite(n)) return;
         if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(n)) {
             if (lbl != likeLabel && lbl->getString() && isChatFont(lbl) &&
                 isPercentageText(lbl->getString())) {
@@ -347,7 +382,12 @@ CCLabelBMFont* findPercentageLabel(CommentCell* cell, CCNode* textNode) {
     return found;
 }
 
-CCLabelBMFont* findDateLabel(CommentCell* cell, CCNode* textNode) {
+CCLabelBMFont* findDateLabel(
+    CommentCell* cell,
+    CCNode* textArea,
+    CCNode* textLabel = nullptr,
+    CCNode* emoteOverlay = nullptr
+) {
     if (!cell || !cell->m_mainLayer) return nullptr;
     if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(cell->m_mainLayer->getChildByIDRecursive("date-label"))) {
         return lbl;
@@ -357,8 +397,8 @@ CCLabelBMFont* findDateLabel(CommentCell* cell, CCNode* textNode) {
     std::string uploadDateAgo = uploadDate.empty() ? std::string{} : (uploadDate + " ago");
     CCLabelBMFont* found = nullptr;
     std::function<void(CCNode*)> walk = [&](CCNode* n) {
-        if (!n || found) return;
-        if (n == textNode || isInsideButtonSprite(n)) return;
+        if (!n || !n->isVisible() || found) return;
+        if (n == textArea || n == textLabel || n == emoteOverlay || isInsideButtonSprite(n)) return;
         if (auto* lbl = typeinfo_cast<CCLabelBMFont*>(n)) {
             if (lbl != likeLabel && lbl->getString() && isChatFont(lbl)) {
                 std::string_view s(lbl->getString());
@@ -460,11 +500,18 @@ void applyAdaptiveToAllSmallDarkLabels(
     walk(cell->m_mainLayer);
 }
 
-CCNode* ensureChrome(CommentCell* cell, paimon::commentcards::CardLayout const& card, bool compact, bool hasAvatar, CCPoint avatarCenter) {
+CCNode* ensureChrome(
+    CommentCell* cell,
+    paimon::commentcards::CardLayout const& card,
+    bool compact,
+    bool hasAvatar,
+    CCPoint avatarCenter,
+    float headerBandH
+) {
     if (!cell) return nullptr;
     // Key encodes dimensions + mode + avatar presence so recycled cells refresh cleanly.
-    std::string const sig = fmt::format("{:.1f}x{:.1f}:{}:{}:{:.1f},{:.1f}",
-        card.size.width, card.size.height, compact ? 1 : 0, hasAvatar ? 1 : 0, avatarCenter.x, avatarCenter.y);
+    std::string const sig = fmt::format("{:.1f}x{:.1f}:{}:{}:{:.1f},{:.1f}:{:.1f}",
+        card.size.width, card.size.height, compact ? 1 : 0, hasAvatar ? 1 : 0, avatarCenter.x, avatarCenter.y, headerBandH);
 
     if (auto* existing = cell->getChildByID(kChromeId)) {
         if (auto* saved = typeinfo_cast<CCString*>(existing->getUserObject(kChromeSizeKey))) {
@@ -485,7 +532,6 @@ CCNode* ensureChrome(CommentCell* cell, paimon::commentcards::CardLayout const& 
 
     if (!compact) {
         // Native GD NineSlice header strip flush with the card top (zero cap folding / top gap).
-        float const headerBandH = 24.5f;
         if (auto* headerBg = paimon::SpriteHelper::safeCreateNineSliceFromFile("square02b_001.png")) {
             headerBg->setID("paimon-level-comment-header-bg"_spr);
             headerBg->setContentSize({card.size.width, headerBandH});
@@ -509,6 +555,31 @@ CCNode* ensureChrome(CommentCell* cell, paimon::commentcards::CardLayout const& 
                 chrome->addChild(avatarBg, 1);
             }
         }
+    } else {
+        // Render at 2x and scale 0.5 so NineSlice corner caps stay crisp at compact heights.
+        if (auto* headerBg = paimon::SpriteHelper::safeCreateNineSliceFromFile("square02b_001.png")) {
+            headerBg->setID("paimon-level-comment-header-bg"_spr);
+            headerBg->setContentSize({card.size.width * 2.f, headerBandH * 2.f});
+            headerBg->setScale(0.5f);
+            headerBg->setAnchorPoint({0.f, 1.f});
+            headerBg->setPosition({card.origin.x, cardTop});
+            headerBg->setColor({0, 0, 0});
+            headerBg->setOpacity(46);
+            chrome->addChild(headerBg, 0);
+        }
+
+        if (hasAvatar) {
+            if (auto* avatarBg = paimon::SpriteHelper::safeCreateNineSliceFromFile("square02b_001.png")) {
+                avatarBg->setID(kAvatarBgId);
+                avatarBg->setContentSize({23.f, 23.f});
+                avatarBg->setScale(0.5f);
+                avatarBg->setAnchorPoint({0.5f, 0.5f});
+                avatarBg->setPosition(avatarCenter);
+                avatarBg->setColor({0, 0, 0});
+                avatarBg->setOpacity(75);
+                chrome->addChild(avatarBg, 1);
+            }
+        }
     }
 
     return chrome;
@@ -528,10 +599,10 @@ void layoutRightHeaderCluster(
     CCNode* usernameMenu,
     CCNode* levelIdBtn
 ) {
-    float const iconH = compact ? 13.f : 15.5f;
-    float const delH = compact ? 12.f : 13.5f;
-    float const transH = compact ? 13.5f : 15.5f;
-    float const gap = compact ? 4.5f : 5.5f;
+    float const iconH = compact ? 10.5f : 15.5f;
+    float const delH = compact ? 9.5f : 13.5f;
+    float const transH = compact ? 10.5f : 15.5f;
+    float const gap = compact ? 4.f : 5.5f;
 
     auto placeRight = [&](CCNode* node, float maxH, float trailingGap) {
         if (!node || !node->getParent() || !node->isVisible()) return;
@@ -598,12 +669,12 @@ void layoutRightHeaderCluster(
     }
 
     // 1. More options ("...") far right
-    placeRight(moreOptionsBtn, compact ? 11.5f : 13.f, gap);
+    placeRight(moreOptionsBtn, compact ? 9.5f : 13.f, gap);
 
     // 2. Likes count
     if (likeLabel && likeLabel->isVisible()) {
         float base = getBaseScale(likeLabel);
-        likeLabel->setScale(std::min(base, compact ? 0.38f : 0.48f));
+        likeLabel->setScale(std::min(base, compact ? 0.34f : 0.48f));
         CCRect b = visualBoundsInSpace(likeLabel, cell);
         placeNodeByBounds(likeLabel, cell, {cursorR, rowY}, {1.f, 0.5f});
         cursorR -= b.size.width + 3.5f;
@@ -653,8 +724,8 @@ void layoutNormalCell(CommentCell* cell, paimon::commentcards::CardLayout const&
         ? emoteOverlay
         : (textArea && textArea->isVisible() ? static_cast<CCNode*>(textArea) : textLabel);
 
-    auto* pctLabel = findPercentageLabel(cell, activeText);
-    auto* dateLabel = findDateLabel(cell, activeText);
+    auto* pctLabel = findPercentageLabel(cell, textArea, textLabel, emoteOverlay);
+    auto* dateLabel = findDateLabel(cell, textArea, textLabel, emoteOverlay);
     auto* idBadge = typeinfo_cast<CCLabelBMFont*>(cell->getChildByID("info-suite-comment-id"_spr));
     auto* estDateBadge = typeinfo_cast<CCLabelBMFont*>(cell->getChildByID("info-suite-comment-date"_spr));
 
@@ -667,7 +738,7 @@ void layoutNormalCell(CommentCell* cell, paimon::commentcards::CardLayout const&
     // 2. Chrome (header band, divider, avatar frame, crisp border).
     bool const hasAvatar = playerIcon && playerIcon->isVisible();
     CCPoint const avatarCenter{cardLeft + padL + 10.f, headerY};
-    ensureChrome(cell, card, false, hasAvatar, avatarCenter);
+    ensureChrome(cell, card, false, hasAvatar, avatarCenter, 24.5f);
 
     // 3. Right header cluster (strictly ordered right-to-left, zero overlap).
     float cursorR = cardRight - padR;
@@ -803,6 +874,9 @@ void layoutNormalCell(CommentCell* cell, paimon::commentcards::CardLayout const&
 
     if (activeText) placeBodyNode(activeText);
     if (textArea && textArea != activeText) placeBodyNode(textArea);
+    if (auto* selector = typeinfo_cast<paimon::CommentTextSelector*>(mainLayer->getChildByID("paimon-text-selector"_spr))) {
+        selector->invalidateLayout();
+    }
 }
 
 void layoutCompactCell(CommentCell* cell, paimon::commentcards::CardLayout const& card) {
@@ -811,12 +885,17 @@ void layoutCompactCell(CommentCell* cell, paimon::commentcards::CardLayout const
     float const cardRight = card.origin.x + card.size.width;
     float const cardTop = card.origin.y + card.size.height;
     float const cardBot = card.origin.y;
+    float const cardH = card.size.height;
 
-    float const padL = 10.f;
+    float const padL = 7.5f;
     float const padR = 7.f;
-    float const topRowY = cardTop - 10.5f;
-    float const botRowY = cardBot + 6.5f;
+    float const headerBandH = std::clamp(cardH * 0.41f, 13.f, 16.5f);
+    float const headerY = cardTop - headerBandH * 0.5f;
+    float const bodyTop = cardTop - headerBandH - 1.f;
+    float const bodyBot = cardBot + 1.5f;
+    float const bodyMidY = (bodyBot + bodyTop) * 0.5f;
 
+    auto* playerIcon = findPlayerIcon(mainLayer);
     auto* usernameMenu = mainLayer->getChildByIDRecursive("username-menu");
     auto* levelIdBtn = findLevelIdButton(cell);
     auto* likeBtn = findLikeButton(cell);
@@ -833,8 +912,8 @@ void layoutCompactCell(CommentCell* cell, paimon::commentcards::CardLayout const
         ? emoteOverlay
         : (textLabel && textLabel->isVisible() ? textLabel : static_cast<CCNode*>(textArea));
 
-    auto* pctLabel = findPercentageLabel(cell, activeText);
-    auto* dateLabel = findDateLabel(cell, activeText);
+    auto* pctLabel = findPercentageLabel(cell, textArea, textLabel, emoteOverlay);
+    auto* dateLabel = findDateLabel(cell, textArea, textLabel, emoteOverlay);
     auto* idBadge = typeinfo_cast<CCLabelBMFont*>(cell->getChildByID("info-suite-comment-id"_spr));
     auto* estDateBadge = typeinfo_cast<CCLabelBMFont*>(cell->getChildByID("info-suite-comment-date"_spr));
 
@@ -843,64 +922,160 @@ void layoutCompactCell(CommentCell* cell, paimon::commentcards::CardLayout const
         dateLabel, pctLabel, idBadge, estDateBadge
     );
 
-    ensureChrome(cell, card, true, false, CCPointZero);
+    bool const hasAvatar = playerIcon && playerIcon->isVisible();
+    bool const iconInsideUserMenu = hasAvatar && usernameMenu && isDescendantOf(playerIcon, usernameMenu);
+    CCPoint const avatarCenter{cardLeft + padL + 5.75f, headerY};
+    ensureChrome(cell, card, true, hasAvatar && !iconInsideUserMenu, avatarCenter, headerBandH);
 
-    // Top-right action cluster (leaves bottom-right clear for adaptive date-label).
+    // Top-right action cluster (plus optional level ID pill sitting immediately to its left).
     float cursorR = cardRight - padR;
     layoutRightHeaderCluster(
-        cell, cursorR, topRowY, true,
+        cell, cursorR, headerY, true,
         moreOptionsBtn, likeLabel, likeBtn, deleteBtn, bulkToggler, translateBtn,
         usernameMenu, levelIdBtn
     );
-
-    // Bottom footer strip: levelIdBtn + #commentID on left, dateLabel + ~estDate on right.
-    float footerL = cardLeft + padL;
     if (levelIdBtn && levelIdBtn->isVisible()) {
-        capItemHeight(levelIdBtn, 11.f);
-        placeNodeByBounds(levelIdBtn, cell, {footerL, botRowY + 0.5f}, {0.f, 0.5f});
+        capItemHeight(levelIdBtn, 10.5f);
+        placeNodeByBounds(levelIdBtn, cell, {cursorR, headerY}, {1.f, 0.5f});
         CCRect lb = visualBoundsInSpace(levelIdBtn, cell);
-        footerL += lb.size.width + 5.f;
+        cursorR -= std::max(lb.size.width, 8.f) + 5.f;
+    }
+    float const rightLimitX = cursorR - 3.f;
+
+    // Top-left author cluster (mini avatar + username/badges + % + optional #id / ~date).
+    float cursorL = cardLeft + padL;
+    if (hasAvatar) {
+        float base = getBaseScale(playerIcon);
+        float rawH = std::max(playerIcon->getContentSize().height, 30.f);
+        float s = std::min(base, 10.5f / rawH);
+        playerIcon->setScale(std::max(0.24f, s));
+        if (!iconInsideUserMenu) {
+            placeNodeByBounds(playerIcon, cell, avatarCenter, {0.5f, 0.5f});
+            cursorL += 14.5f;
+        }
     }
 
-    if (idBadge && idBadge->isVisible()) {
-        idBadge->setScale(0.32f);
-        idBadge->setAnchorPoint({0.f, 0.5f});
-        idBadge->setPosition({footerL, botRowY});
-        footerL += idBadge->getScaledContentSize().width + 5.f;
+    bool const pctInsideUserMenu = pctLabel && usernameMenu && isDescendantOf(pctLabel, usernameMenu);
+    if (pctLabel && pctLabel->isVisible()) {
+        float base = getBaseScale(pctLabel);
+        pctLabel->setScale(std::min(base, 0.44f));
     }
 
-    float footerR = cardRight - padR;
-    if (dateLabel && dateLabel->isVisible()) {
-        float base = getBaseScale(dateLabel);
-        dateLabel->setScale(std::clamp(base, 0.36f, 0.44f));
-        placeNodeByBounds(dateLabel, cell, {footerR, botRowY}, {1.f, 0.5f});
-        CCRect db = visualBoundsInSpace(dateLabel, cell);
-        footerR -= db.size.width + 5.f;
+    float authorRightX = cursorL;
+    if (usernameMenu && usernameMenu->isVisible()) {
+        usernameMenu->setScale(getBaseScale(usernameMenu));
+        if (auto* layout = typeinfo_cast<AxisLayout*>(usernameMenu->getLayout())) {
+            layout->setGap(3.f);
+            layout->setAxisAlignment(AxisAlignment::Start);
+            layout->setCrossAxisAlignment(AxisAlignment::Center);
+            layout->setAutoScale(false);
+        }
+        usernameMenu->updateLayout();
+
+        CCRect uBounds = CCRectZero;
+        if (!tightChildrenBoundsInSpace(usernameMenu, cell, uBounds)) {
+            uBounds = boundsInSpace(usernameMenu, cell);
+        }
+        float const availW = std::max(44.f, rightLimitX - cursorL);
+        float const maxHeaderH = headerBandH - 2.f;
+        float factor = 1.f;
+        if (uBounds.size.width > availW && uBounds.size.width > 1.f) {
+            factor = std::min(factor, availW / uBounds.size.width);
+        }
+        if (uBounds.size.height > maxHeaderH && uBounds.size.height > 1.f) {
+            factor = std::min(factor, maxHeaderH / uBounds.size.height);
+        }
+        if (factor < 0.999f) {
+            usernameMenu->setScale(getBaseScale(usernameMenu) * std::clamp(factor, 0.40f, 1.f));
+        }
+        placeContainerByChildrenBounds(usernameMenu, cell, {cursorL, headerY}, {0.f, 0.5f});
+
+        if (tightChildrenBoundsInSpace(usernameMenu, cell, uBounds)) {
+            authorRightX = uBounds.getMaxX();
+        }
+    }
+
+    bool pctOverflow = false;
+    if (pctLabel && pctLabel->isVisible() && !pctInsideUserMenu) {
+        CCRect pb = visualBoundsInSpace(pctLabel, cell);
+        if (authorRightX + 4.f + pb.size.width <= rightLimitX) {
+            placeNodeByBounds(pctLabel, cell, {authorRightX + 4.f, headerY}, {0.f, 0.5f});
+            authorRightX += 4.f + pb.size.width;
+        } else {
+            pctOverflow = true;
+        }
+    }
+
+    if (idBadge) {
+        idBadge->setScale(0.28f);
+        float const idW = idBadge->getScaledContentSize().width;
+        if (paimon::info::idBadgesVisible() && authorRightX + 6.f + idW <= rightLimitX - 2.f) {
+            idBadge->setVisible(true);
+            idBadge->setAnchorPoint({0.f, 0.5f});
+            idBadge->setPosition({authorRightX + 6.f, headerY});
+            authorRightX += 6.f + idW;
+        } else {
+            idBadge->setVisible(false);
+        }
     }
 
     if (estDateBadge) {
-        estDateBadge->setScale(0.30f);
-        float estW = estDateBadge->getScaledContentSize().width;
-        if (paimon::info::idBadgesVisible() && footerR - estW >= footerL + 4.f) {
+        estDateBadge->setScale(0.27f);
+        float const estW = estDateBadge->getScaledContentSize().width;
+        if (paimon::info::idBadgesVisible() && (rightLimitX - 2.f) - estW >= authorRightX + 6.f) {
             estDateBadge->setVisible(true);
             estDateBadge->setAnchorPoint({1.f, 0.5f});
-            estDateBadge->setPosition({footerR, botRowY});
+            estDateBadge->setPosition({rightLimitX - 2.f, headerY});
         } else {
             estDateBadge->setVisible(false);
         }
     }
 
-    // Clamp comment text horizontally so it never touches the right action cluster.
-    if (activeText && activeText->isVisible()) {
-        float base = getBaseScale(activeText);
-        activeText->setScale(base);
-        CCRect tb = visualBoundsInSpace(activeText, cell);
-        float const maxRight = cursorR - 4.f;
-        if (tb.getMaxX() > maxRight && tb.size.width > 1.f) {
-            float const avail = std::max(40.f, maxRight - tb.getMinX());
-            float const factor = std::clamp(avail / tb.size.width, 0.55f, 1.f);
-            activeText->setScale(base * factor);
+    // Bottom body band: date (and overflow %) pinned right, single-line comment fitted left.
+    float bodyRight = cardRight - padR;
+    if (dateLabel && dateLabel->isVisible()) {
+        float base = getBaseScale(dateLabel);
+        dateLabel->setScale(std::clamp(base, 0.34f, 0.40f));
+        placeNodeByBounds(dateLabel, cell, {bodyRight, bodyMidY}, {1.f, 0.5f});
+        CCRect db = visualBoundsInSpace(dateLabel, cell);
+        bodyRight -= db.size.width + 7.f;
+    }
+
+    if (pctOverflow && pctLabel && pctLabel->isVisible()) {
+        placeNodeByBounds(pctLabel, cell, {bodyRight, bodyMidY}, {1.f, 0.5f});
+        CCRect pb = visualBoundsInSpace(pctLabel, cell);
+        bodyRight -= pb.size.width + 5.f;
+    }
+
+    float const bodyLeft = cardLeft + padL + 0.5f;
+    float const maxBodyW = std::max(60.f, bodyRight - bodyLeft);
+    float const maxBodyH = std::max(11.f, bodyTop - bodyBot);
+
+    auto placeCompactBody = [&](CCNode* body) {
+        if (!body) return;
+        float base = getBaseScale(body);
+        body->setScale(base);
+
+        CCRect tb = visualBoundsInSpace(body, cell);
+        float fitFactor = 1.f;
+        if (tb.size.height > maxBodyH && tb.size.height > 1.f) {
+            fitFactor = std::min(fitFactor, maxBodyH / tb.size.height);
         }
+        if (tb.size.width > maxBodyW && tb.size.width > 1.f) {
+            fitFactor = std::min(fitFactor, maxBodyW / tb.size.width);
+        }
+        if (fitFactor < 0.999f) {
+            body->setScale(std::max(0.15f, base * fitFactor));
+        }
+
+        placeNodeByBounds(body, cell, {bodyLeft, bodyMidY}, {0.f, 0.5f});
+    };
+
+    if (activeText) placeCompactBody(activeText);
+    if (textLabel && textLabel != activeText) placeCompactBody(textLabel);
+    if (textArea && textArea != activeText) placeCompactBody(textArea);
+    if (auto* selector = typeinfo_cast<paimon::CommentTextSelector*>(mainLayer->getChildByID("paimon-text-selector"_spr))) {
+        selector->invalidateLayout();
     }
 }
 

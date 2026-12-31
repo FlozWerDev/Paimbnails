@@ -8,7 +8,9 @@
 #include "../services/SongCoverCache.hpp"
 #include "../services/YtDlpDownloader.hpp"
 #include "../../menu-loop/services/MenuLoopControl.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/DynamicPopupRegistry.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include <Geode/ui/LazySprite.hpp>
 #include "../../../utils/TextureBudget.hpp"
@@ -514,18 +516,24 @@ cocos2d::CCNode* MenuMusicLibraryPopup::buildTrackCard(
                 clip->addChild(cover);
                 node->addChild(clip, 2);
                 pendingCover = cover;
-                // LazySprite runs its load callback while alive; avoid self-owned WeakRef<LazySprite>.
-                cover->setLoadCallback([cover, coverWidth, coverHeight, coverPath](Result<> result) {
-                    if (!cover || !cover->getParent() || result.isErr()) return;
+                // Capture SafeNodeHandle rather than raw pointers or Geode WeakRef: avoids
+                // WeakRefPool::forget() reentrancy while staying safe if the card is freed.
+                paimon::SafeNodeHandle<LazySprite> coverHandle(cover);
+                paimon::SafeNodeHandle<CCNode> cardHandle(node);
+                cover->setLoadCallback([coverHandle, cardHandle, coverWidth, coverHeight, coverPath](Result<> result) {
+                    if (paimon::isRuntimeShuttingDown() || result.isErr()) return;
+                    auto targetCover = coverHandle.lock();
+                    auto targetCard = cardHandle.lock();
+                    if (!targetCover || !targetCover->getParent()) return;
                     paimon::image::touchBudgeted(coverPath);
-                    auto const size = cover->getContentSize();
-                    cover->setScale(std::max(coverWidth / std::max(1.f, size.width),
+                    auto const size = targetCover->getContentSize();
+                    targetCover->setScale(std::max(coverWidth / std::max(1.f, size.width),
                         coverHeight / std::max(1.f, size.height)));
-                    cover->setVisible(true);
-                    auto* clip = cover->getParent();
-                    auto* card = clip ? clip->getParent() : nullptr;
-                    if (auto* fallback = card ? card->getChildByID("card-cover-fallback"_spr) : nullptr)
-                        fallback->setVisible(false);
+                    targetCover->setVisible(true);
+                    if (targetCard) {
+                        if (auto* fallback = targetCard->getChildByID("card-cover-fallback"_spr))
+                            fallback->setVisible(false);
+                    }
                 });
             }
         }

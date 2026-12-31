@@ -10,6 +10,9 @@
 #if defined(GEODE_IS_DESKTOP)
 #include "../features/cursor/services/CursorManager.hpp"
 #endif
+#if defined(GEODE_IS_ANDROID)
+#include "../features/android-graphics/AndroidGraphicsManager.hpp"
+#endif
 #include "../features/volume-scroll/services/VolumeScrollManager.hpp"
 #include "../features/dynamic-volume/services/DynamicVolumeManager.hpp"
 #include "../features/transitions/services/TransitionManager.hpp"
@@ -133,12 +136,13 @@ class $modify(PaimonMenuLayer, MenuLayer) {
         };
         for (auto const& menuID : menuIDs) {
             if (auto menu = this->getChildByID(menuID)) {
-                for (auto* btn : CCArrayExt<CCMenuItem*>(menu->getChildren())) {
-                    if (!btn) continue;
-                    for (auto* kid : CCArrayExt<CCNode*>(btn->getChildren())) {
-                        tintNode(kid);
+                paimon::forEachChild(menu, [&](CCNode* child) {
+                    if (auto* btn = typeinfo_cast<CCMenuItem*>(child)) {
+                        paimon::forEachChild(btn, [&](CCNode* kid) {
+                            tintNode(kid);
+                        });
                     }
-                }
+                });
             }
         }
 
@@ -171,6 +175,9 @@ class $modify(PaimonMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
         log::info("[MenuLayer] init");
+#if defined(GEODE_IS_ANDROID)
+        paimon::android_graphics::AndroidGraphicsManager::get().flushPendingReloadIfSafe();
+#endif
 
         // menu entry clears stale paimon audio ownership
         {

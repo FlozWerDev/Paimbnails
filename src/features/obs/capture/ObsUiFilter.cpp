@@ -17,6 +17,7 @@
 #include <excpt.h>
 #endif
 
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 #include <unordered_set>
@@ -142,6 +143,46 @@ bool isPaimonOverlayId(std::string_view id) noexcept {
            id.find("paimon-pet") != std::string_view::npos;
 }
 
+bool isForcedObsOverlayId(std::string_view id) noexcept {
+    if (id.empty()) return false;
+    return id.find("paimon-obs") != std::string_view::npos ||
+           id.find("obs-node-inspector-popup") != std::string_view::npos;
+}
+
+void collectForcedOverlayNodes(CCDirector* director, std::vector<CCNode*>& out) {
+    if (!director) return;
+    auto scan = [&](CCNode* root) {
+        if (!root) return;
+        if (auto* kids = root->getChildren()) {
+            for (auto* child : CCArrayExt<CCNode*>(kids)) {
+                if (!child || !isForcedObsOverlayId(child->getID())) continue;
+                if (std::find(out.begin(), out.end(), child) == out.end()) out.push_back(child);
+            }
+        }
+    };
+    scan(director->getNotificationNode());
+    scan(director->getRunningScene());
+}
+
+bool hasVisibleForcedObsOverlay() {
+    auto* director = CCDirector::get();
+    if (!director) return false;
+    std::vector<CCNode*> forcedNodes;
+    collectForcedOverlayNodes(director, forcedNodes);
+    for (auto* node : forcedNodes) {
+        if (!node) continue;
+        bool visible = true;
+        for (auto* cur = node; cur; cur = cur->getParent()) {
+            if (!cur->isVisible()) {
+                visible = false;
+                break;
+            }
+        }
+        if (visible) return true;
+    }
+    return false;
+}
+
 std::string nodeKeyForInspector(CCNode* node, std::string const& prefix, int index) {
     if (!node) return {};
     std::string id = node->getID();
@@ -194,7 +235,7 @@ bool visitNodeStep(void* p) {
 } // namespace
 
 bool needsCleanSceneRender(ObsUiFilterConfig const& filter) {
-    return filter.anyHidden();
+    return filter.anyHidden() || hasVisibleForcedObsOverlay();
 }
 
 std::vector<LiveUiNodeEntry> inspectLiveUiNodes(ObsUiFilterConfig const& filter) {
@@ -352,10 +393,22 @@ std::vector<LiveUiNodeEntry> inspectLiveUiNodes(ObsUiFilterConfig const& filter)
 
 ScopedUiExclusion::ScopedUiExclusion(ObsUiFilterConfig const& filter, bool forceApply) {
     if (!forceApply) return;
-    if (!filter.anyHidden()) return;
 
     auto* director = CCDirector::get();
     if (!director) return;
+
+    bool const filterHidden = filter.anyHidden();
+    std::vector<CCNode*> forcedNodes;
+    collectForcedOverlayNodes(director, forcedNodes);
+    if (!filterHidden && forcedNodes.empty()) return;
+
+    for (auto* node : forcedNodes) {
+        if (!node || !node->isVisible()) continue;
+        m_forcedHiddenNodes.emplace_back(paimon::SafeNodeHandle<CCNode>(node), true);
+        node->setVisible(false);
+    }
+
+    if (!filterHidden) return;
 
     if (auto* pl = paimon::getLivePlayLayer()) {
         auto live = collectLiveNodes(pl, pl->m_objectLayer);
@@ -620,7 +673,7 @@ ScopedUiExclusion::ScopedUiExclusion(ObsUiFilterConfig const& filter, bool force
     }
 }
 
-void ScopedUiExclusion::redrawForPlayer() {
+void ScopedUiExclusion::redrawForPlayer(bool includeFiltered) {
     if (m_redrawn) return;
     m_redrawn = true;
 
@@ -646,50 +699,57 @@ void ScopedUiExclusion::redrawForPlayer() {
         kmGLPopMatrix();
     };
 
-    std::unordered_set<CCNode*> hidden;
-    hidden.reserve(m_hiddenNodes.size());
-    for (auto& [handle, wasVisible] : m_hiddenNodes) {
-        (void)wasVisible;
-        if (auto* n = handle.get()) hidden.insert(n);
-    }
-    for (auto& [handle, wasVisible] : m_hiddenNodes) {
-        auto* node = handle.get();
-        if (!node || !wasVisible) continue;
-        bool coveredByParent = false;
-        for (auto* parent = node->getParent(); parent; parent = parent->getParent()) {
-            if (hidden.count(parent)) {
-                coveredByParent = true;
-                break;
-            }
+    auto drawList = [&](std::vector<std::pair<paimon::SafeNodeHandle<CCNode>, bool>> const& list) {
+        std::unordered_set<CCNode*> hidden;
+        hidden.reserve(list.size());
+        for (auto const& [handle, wasVisible] : list) {
+            (void)wasVisible;
+            if (auto* n = handle.get()) hidden.insert(n);
         }
-        if (!coveredByParent) drawInPlace(node);
-    }
+        for (auto const& [handle, wasVisible] : list) {
+            auto* node = handle.get();
+            if (!node || !wasVisible) continue;
+            bool coveredByParent = false;
+            for (auto* parent = node->getParent(); parent; parent = parent->getParent()) {
+                if (hidden.count(parent)) {
+                    coveredByParent = true;
+                    break;
+                }
+            }
+            if (!coveredByParent) drawInPlace(node);
+        }
+    };
 
-    for (auto& obj : m_hiddenObjects) {
-        auto* g = obj.obj.get();
-        if (!g || !obj.visible) continue;
-        g->m_isDisabled2 = obj.disabled2;
-        g->m_isInvisible = obj.invisible;
-        g->setVisible(true);
-        g->m_isHide = obj.hide;
-        g->setOpacity(obj.opacity);
-        drawInPlace(g);
-    }
+    if (includeFiltered) drawList(m_hiddenNodes);
+    drawList(m_forcedHiddenNodes);
 
-    if (m_playerVisActive) {
-        if (m_hideP1) {
-            if (auto* p = m_p1Ref.get()) {
-                paimTogglePlayer(p, m_p1State, false);
-                drawInPlace(p);
-            }
+    if (includeFiltered) {
+        for (auto& obj : m_hiddenObjects) {
+            auto* g = obj.obj.get();
+            if (!g || !obj.visible) continue;
+            g->m_isDisabled2 = obj.disabled2;
+            g->m_isInvisible = obj.invisible;
+            g->setVisible(true);
+            g->m_isHide = obj.hide;
+            g->setOpacity(obj.opacity);
+            drawInPlace(g);
         }
-        if (m_hideP2) {
-            if (auto* p = m_p2Ref.get()) {
-                paimTogglePlayer(p, m_p2State, false);
-                drawInPlace(p);
+
+        if (m_playerVisActive) {
+            if (m_hideP1) {
+                if (auto* p = m_p1Ref.get()) {
+                    paimTogglePlayer(p, m_p1State, false);
+                    drawInPlace(p);
+                }
             }
+            if (m_hideP2) {
+                if (auto* p = m_p2Ref.get()) {
+                    paimTogglePlayer(p, m_p2State, false);
+                    drawInPlace(p);
+                }
+            }
+            m_playerVisActive = false;
         }
-        m_playerVisActive = false;
     }
 }
 
@@ -703,6 +763,9 @@ ScopedUiExclusion::~ScopedUiExclusion() {
             }
             n->setVisible(wasVisible);
         }
+    }
+    for (auto& [handle, wasVisible] : m_forcedHiddenNodes) {
+        if (auto* n = handle.get()) n->setVisible(wasVisible);
     }
     for (auto& obj : m_hiddenObjects) {
         if (auto* g = obj.obj.get()) {

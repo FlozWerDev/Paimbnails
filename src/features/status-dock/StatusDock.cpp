@@ -8,6 +8,7 @@
 #include "../../utils/GeodeTextInputSafe.hpp"
 #include "../../utils/Localization.hpp"
 #include "../../utils/PaimonDrawNode.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 #include "../../utils/SpriteHelper.hpp"
 
 #include <Geode/binding/FMODAudioEngine.hpp>
@@ -2059,28 +2060,36 @@ CCNode* paimon::statusdock::createDock() {
 }
 
 void paimon::statusdock::relayoutDock(CCNode* node) {
-    if (!node) return;
-    if (node->getID() != "paimon-status-dock"_spr) return;
-    static_cast<StatusDock*>(node)->relayout();
+    if (!node || paimon::peekNodeID(node) != "paimon-status-dock"_spr) return;
+    if (auto* dock = typeinfo_cast<StatusDock*>(node)) dock->relayout();
 }
 
 CCNode* paimon::statusdock::findDockIn(CCNode* root) {
     if (!root) return nullptr;
-    if (root->getID() == "paimon-status-dock"_spr) return root;
-    for (auto* obj : CCArrayExt<CCNode*>(root->getChildren())) {
-        if (auto* hit = findDockIn(obj)) return hit;
+    if (auto* dock = typeinfo_cast<StatusDock*>(root); dock && paimon::peekNodeID(dock) == "paimon-status-dock"_spr) {
+        return dock;
     }
-    return nullptr;
+    CCNode* found = nullptr;
+    paimon::forEachChild(root, [&](CCNode* obj) -> bool {
+        if (auto* hit = findDockIn(obj)) {
+            found = hit;
+            return false;
+        }
+        return true;
+    });
+    return found;
 }
 
 bool paimon::statusdock::dockPanelOpen(CCNode* node) {
-    if (!node || node->getID() != "paimon-status-dock"_spr) return false;
-    return static_cast<StatusDock*>(node)->panelOpen();
+    if (!node || paimon::peekNodeID(node) != "paimon-status-dock"_spr) return false;
+    auto* dock = typeinfo_cast<StatusDock*>(node);
+    return dock && dock->panelOpen();
 }
 
 void paimon::statusdock::setDockPanelOpen(CCNode* node, bool open) {
-    if (!node || node->getID() != "paimon-status-dock"_spr) return;
-    auto* dock = static_cast<StatusDock*>(node);
+    if (!node || paimon::peekNodeID(node) != "paimon-status-dock"_spr) return;
+    auto* dock = typeinfo_cast<StatusDock*>(node);
+    if (!dock) return;
     if (open) {
         node->setVisible(true);
         dock->openDockPanel();

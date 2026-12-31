@@ -473,10 +473,15 @@ private:
     void restoreNodes() {
         if (m_restored) return;
         m_restored = true;
+        if (paimon::isRuntimeShuttingDown()) {
+            m_states.clear();
+            m_captured.clear();
+            return;
+        }
 
         for (auto const& state : m_states) {
             auto* node = state.node.data();
-            if (!node) continue;
+            if (!node || !node->getParent()) continue;
             node->setPosition(state.position);
             node->setAnchorPoint(state.anchor);
             node->setContentSize(state.contentSize);

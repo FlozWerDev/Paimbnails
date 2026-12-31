@@ -1812,26 +1812,28 @@ void PopupRegistry::registerAll() {
         e.displayNameByLang["spanish"] = "Interpolacion de Fotogramas";
         e.aliasesByLang["english"] = {
             "frame interpolation", "interpolation", "smooth gameplay", "motion smoothing",
-            "stutter", "micro stutter", "smooth movement"
+            "stutter", "micro stutter", "smooth movement", "frame gen", "fps multiplier",
+            "x20", "multiply fps", "frame generation"
         };
         e.aliasesByLang["spanish"] = {
             "interpolacion de fotogramas", "interpolacion", "juego mas fluido",
-            "suavizado de movimiento", "tirones", "micro tirones", "movimiento suave"
+            "suavizado de movimiento", "tirones", "micro tirones", "movimiento suave",
+            "frame gen", "multiplicar fps", "x20", "generacion de fotogramas"
         };
         e.searchPhrasesByLang["english"] = {
             "make the game look smoother", "remove micro stutter", "smooth out movement",
-            "gameplay looks choppy"
+            "gameplay looks choppy", "multiply fps up to x20"
         };
         e.searchPhrasesByLang["spanish"] = {
             "que el juego se vea mas fluido", "quitar micro tirones", "suavizar el movimiento",
-            "el juego va a tirones"
+            "el juego va a tirones", "multiplicar los fps hasta x20"
         };
         e.descriptionByLang["english"] =
-            "<cy>Frame Interpolation!</c> Draws the game between physics ticks so movement "
-            "stays smooth at any refresh rate. It lives in <cy>Extras</c>.";
+            "<cy>Frame Interpolation!</c> Cubic sub-tick smoothing plus GPU optical flow "
+            "Frame Generation to multiply FPS up to <cg>x20</c>. It lives in <cy>Extras</c>.";
         e.descriptionByLang["spanish"] =
-            "<cy>Interpolacion de Fotogramas!</c> Dibuja el juego entre pasos de fisica para "
-            "que el movimiento sea fluido a cualquier tasa de refresco. Esta en <cy>Extras</c>.";
+            "<cy>Interpolacion de Fotogramas!</c> Suavizado cubico sub-tick y Generacion de "
+            "Fotogramas GPU por flujo optico para multiplicar FPS hasta <cg>x20</c>. Esta en <cy>Extras</c>.";
         e.open = openFrameInterpolation();
         m_entries.push_back(std::move(e));
     }

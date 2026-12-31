@@ -81,14 +81,10 @@ bool hasValidChildren(CCNode* node) {
 std::vector<geode::Ref<CCNode>> snapshotChildren(CCNode* node) {
     std::vector<geode::Ref<CCNode>> out;
     if (!hasValidChildren(node)) return out;
-    auto* children = node->m_pChildren;
-    auto const count = children->count();
-    out.reserve(count);
-    for (unsigned int i = 0; i < count; ++i) {
-        if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
-            out.emplace_back(child);
-        }
-    }
+    out.reserve(static_cast<std::size_t>(node->m_pChildren->data->num));
+    paimon::forEachChild(node, [&](CCNode* child) {
+        out.emplace_back(child);
+    });
     return out;
 }
 
@@ -360,11 +356,16 @@ CCSprite* probeSlice(CCNode* host) {
     if (auto* nine = typeinfo_cast<NineSlice*>(host)) return nine->getCenter();
     if (auto* scale9 = typeinfo_cast<extension::CCScale9Sprite*>(host)) {
         auto* batch = scale9->_scale9Image;
-        auto* children = batch ? batch->getChildren() : nullptr;
-        if (!children) return nullptr;
-        for (auto* child : CCArrayExt<CCNode*>(children)) {
-            if (auto* sprite = typeinfo_cast<CCSprite*>(child)) return sprite;
-        }
+        if (!batch) return nullptr;
+        CCSprite* found = nullptr;
+        paimon::forEachChild(batch, [&](CCNode* child) -> bool {
+            if (auto* sprite = typeinfo_cast<CCSprite*>(child)) {
+                found = sprite;
+                return false;
+            }
+            return true;
+        });
+        return found;
     }
     return nullptr;
 }
@@ -454,13 +455,15 @@ bool hasVisibleOverlayChild(CCNode* node) {
     if (auto* based = typeinfo_cast<BasedButtonSprite*>(node)) {
         if (based->getTopNode()) return true;
     }
-    if (!hasValidChildren(node)) return false;
-    for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) {
-        if (child && child->isVisible() && !typeinfo_cast<GlassNode*>(child)) {
-            return true;
+    bool foundOverlay = false;
+    paimon::forEachChild(node, [&](CCNode* child) -> bool {
+        if (child->isVisible() && !typeinfo_cast<GlassNode*>(child)) {
+            foundOverlay = true;
+            return false;
         }
-    }
-    return false;
+        return true;
+    });
+    return foundOverlay;
 }
 
 CCSize effectiveUiSize(CCNode* node) {
@@ -600,9 +603,9 @@ void decorateSpriteButtonImage(CCNode* node) {
     if (decorateButtonLeaf(node)) return;
     // Some mod buttons wrap a ButtonSprite/NineSlice/CCSprite inside a plain CCNode.
     if (hasValidChildren(node)) {
-        for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) {
-            if (child && child->isVisible() && decorateButtonLeaf(child)) break;
-        }
+        paimon::forEachChild(node, [&](CCNode* child) -> bool {
+            return !(child->isVisible() && decorateButtonLeaf(child));
+        });
     }
 }
 
@@ -626,21 +629,19 @@ void decorateListLayer(CCLayerColor* list, GlassKind kind) {
     // Keep GD's table/comment border sprites at their own top Z-order so opaque
     // scrolled rows stay cleanly framed, replacing only their wood/flat chrome
     // with frosted contour-matched Liquid Glass.
-    if (auto* children = list->getChildren()) {
-        for (auto* child : CCArrayExt<CCNode*>(children)) {
-            auto* sprite = typeinfo_cast<CCSprite*>(child);
-            if (!sprite || sprite->getBatchNode() || !sprite->getTexture() || !isListBorderArt(sprite)) {
-                continue;
-            }
-            if (auto* borderPlate = attachGlass(sprite, GlassKind::Button, GlassScope::Popups)) {
-                borderPlate->setShape(GlassShape::SpriteMask);
-                borderPlate->setSpriteStyle(GlassSpriteStyle::Chrome);
-                borderPlate->setGlyph(GlassGlyph::None);
-                borderPlate->setSkinColor(std::nullopt);
-                borderPlate->setFillFactor(1.f);
-            }
+    paimon::forEachChild(list, [&](CCNode* child) {
+        auto* sprite = typeinfo_cast<CCSprite*>(child);
+        if (!sprite || sprite->getBatchNode() || !sprite->getTexture() || !isListBorderArt(sprite)) {
+            return;
         }
-    }
+        if (auto* borderPlate = attachGlass(sprite, GlassKind::Button, GlassScope::Popups)) {
+            borderPlate->setShape(GlassShape::SpriteMask);
+            borderPlate->setSpriteStyle(GlassSpriteStyle::Chrome);
+            borderPlate->setGlyph(GlassGlyph::None);
+            borderPlate->setSkinColor(std::nullopt);
+            borderPlate->setFillFactor(1.f);
+        }
+    });
 }
 
 // a list row's flat fill becomes a recessed glass row: its children
@@ -756,13 +757,12 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
     pending.reserve(128);
     int scrollVisited = 0;
     auto pushChildren = [&pending, &scrollVisited](CCNode* node, int depth, bool inScroll) {
-        auto* children = node->getChildren();
-        if (!children || depth > kChromeDepth) return;
+        if (!hasValidChildren(node) || depth > kChromeDepth) return;
         if (inScroll && scrollVisited >= kMaxScrollNodes) return;
         auto* art = sliceArtOf(node);
-        for (auto* child : CCArrayExt<CCNode*>(children)) {
-            if (child && child != art) pending.push_back({child, depth, inScroll});
-        }
+        paimon::forEachChild(node, [&](CCNode* child) {
+            if (child != art) pending.push_back({child, depth, inScroll});
+        });
     };
     pushChildren(root, 1, false);
 

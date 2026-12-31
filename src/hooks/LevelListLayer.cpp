@@ -11,6 +11,7 @@
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
 #include "../core/modules/ModuleRegistry.hpp"
 #include "../utils/SpriteHelper.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/Debug.hpp"
 #include "../utils/HttpClient.hpp"
 #include "../utils/PaimonNotification.hpp"
@@ -41,14 +42,9 @@ void collectLevelCellIDs(CCNode* node, LevelCellScanResult& result) {
         }
     }
 
-    auto* children = node->getChildren();
-    if (!children) {
-        return;
-    }
-
-    for (auto* child : CCArrayExt<CCNode*>(children)) {
+    paimon::forEachChild(node, [&](CCNode* child) {
         collectLevelCellIDs(child, result);
-    }
+    });
 }
 
 std::vector<int> buildPredictiveWindow(LevelCellScanResult const& scan, size_t lookBehind, size_t lookAhead) {
@@ -92,12 +88,10 @@ void appendButtonToSearchMenu(CCMenu* searchMenu, CCNode* btn) {
     }
 
     float rightMostX = 0.f;
-    if (auto children = searchMenu->getChildren()) {
-        for (auto* child : CCArrayExt<CCNode*>(children)) {
-            float r = child->getPositionX() + child->getContentSize().width * child->getScaleX() * 0.5f;
-            if (r > rightMostX) rightMostX = r;
-        }
-    }
+    paimon::forEachChild(searchMenu, [&](CCNode* child) {
+        float r = child->getPositionX() + child->getContentSize().width * child->getScaleX() * 0.5f;
+        if (r > rightMostX) rightMostX = r;
+    });
     btn->setPosition({rightMostX + 25.f, searchMenu->getContentSize().height / 2.f});
     searchMenu->addChild(btn);
 }
@@ -262,14 +256,17 @@ class $modify(ContextTrackingBrowser, LevelBrowserLayer) {
     CCMenu* findTopSearchMenu() {
         auto* node = this->getChildByID("search-menu");
         if (auto* menu = node ? typeinfo_cast<CCMenu*>(node) : nullptr) return menu;
-        for (auto* child : CCArrayExt<CCNode*>(this->getChildren())) {
-            if (auto menu = typeinfo_cast<CCMenu*>(child)) {
+        CCMenu* found = nullptr;
+        paimon::forEachChild(this, [&](CCNode* child) -> bool {
+            if (auto* menu = typeinfo_cast<CCMenu*>(child)) {
                 if (menu->getPosition().y > CCDirector::get()->getWinSize().height * 0.7f) {
-                    return menu;
+                    found = menu;
+                    return false;
                 }
             }
-        }
-        return nullptr;
+            return true;
+        });
+        return found;
     }
 
     void addSettingsGearButton() {

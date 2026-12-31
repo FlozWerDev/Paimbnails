@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -924,8 +925,14 @@ std::shared_ptr<std::vector<uint8_t>> renderPlayLayerToTextureV2(
         return nullptr;
     }
 
-    auto raw = std::make_shared<std::vector<uint8_t>>(
-        static_cast<size_t>(W) * static_cast<size_t>(H) * 4);
+    std::shared_ptr<std::vector<uint8_t>> raw;
+    try {
+        raw = std::make_shared<std::vector<uint8_t>>(
+            static_cast<size_t>(W) * static_cast<size_t>(H) * 4);
+    } catch (std::bad_alloc const&) {
+        log::warn("[FramebufferCapture] Out of memory allocating offscreen buffer {}x{}", W, H);
+        return nullptr;
+    }
     std::memcpy(raw->data(), pixels.get(), raw->size());
     return raw;
 }
@@ -1393,8 +1400,17 @@ void FramebufferCapture::executeIfPending() {
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &origFBO);
         if (origFBO != 0) glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-        auto rawPixels = std::make_shared<std::vector<uint8_t>>(
-            static_cast<size_t>(W) * H * 4);
+        std::shared_ptr<std::vector<uint8_t>> rawPixels;
+        try {
+            rawPixels = std::make_shared<std::vector<uint8_t>>(
+                static_cast<size_t>(W) * H * 4);
+        } catch (std::bad_alloc const&) {
+            log::warn("[FramebufferCapture] Out of memory allocating back-buffer {}x{}", W, H);
+            if (origFBO != 0) glBindFramebuffer(GL_FRAMEBUFFER, origFBO);
+            restoreCaptureState();
+            finishPendingFailure();
+            return;
+        }
 
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, rawPixels->data());
@@ -1444,9 +1460,14 @@ void FramebufferCapture::executeIfPending() {
         if (void* mapped = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY)) {
             size_t bytes = static_cast<size_t>(W) * H * 4;
             auto* p = static_cast<uint8_t const*>(mapped);
-            rawPixels->assign(p, p + bytes);
+            try {
+                rawPixels->assign(p, p + bytes);
+                readOk = pixelBufferHasContent(rawPixels->data(), rawPixels->size());
+            } catch (std::bad_alloc const&) {
+                log::warn("[FramebufferCapture] Out of memory copying PBO {}x{}", W, H);
+                readOk = false;
+            }
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-            readOk = pixelBufferHasContent(rawPixels->data(), rawPixels->size());
         }
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         deletePboIfAny();
@@ -1689,7 +1710,14 @@ void FramebufferCapture::doCaptureNode(CCNode* node) {
     }
 
     size_t bytes = static_cast<size_t>(iw) * ih * 4;
-    std::shared_ptr<uint8_t> rgba(new uint8_t[bytes], std::default_delete<uint8_t[]>());
+    auto* rawBuf = new (std::nothrow) uint8_t[bytes];
+    if (!rawBuf) {
+        log::warn("[FramebufferCapture] Out of memory allocating node capture {}x{}", iw, ih);
+        img->release();
+        fail();
+        return;
+    }
+    std::shared_ptr<uint8_t> rgba(rawBuf, std::default_delete<uint8_t[]>());
     std::memcpy(rgba.get(), data, bytes);
     forceAlphaOpaque(rgba.get(), bytes);
     img->release();

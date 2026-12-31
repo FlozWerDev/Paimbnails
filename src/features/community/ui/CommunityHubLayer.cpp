@@ -1081,16 +1081,16 @@ void CommunityHubLayer::clearList() {
 
 void CommunityHubLayer::showLoading() {
     hideLoading();
-    m_loadingSpinner = PaimonLoadingOverlay::create(
+    auto* spinner = PaimonLoadingOverlay::create(
         Localization::get().getString("community.loading").c_str(), 40.f);
-    if (m_loadingSpinner) m_loadingSpinner->show(this, 100);
+    m_loadingSpinner = spinner;
+    if (spinner) spinner->show(this, 100);
 }
 
 void CommunityHubLayer::hideLoading() {
-    if (m_loadingSpinner) {
-        m_loadingSpinner->dismiss();
-        m_loadingSpinner = nullptr;
-    }
+    auto spinner = m_loadingSpinner.lock();
+    m_loadingSpinner.reset();
+    if (spinner) spinner->dismiss();
 }
 
 void CommunityHubLayer::finishTabLoad() {

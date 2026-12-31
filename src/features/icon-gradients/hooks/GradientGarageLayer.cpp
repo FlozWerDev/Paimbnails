@@ -9,6 +9,7 @@
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 
 #include <utility>
 
@@ -52,6 +53,14 @@ bool pageSlotDisabled(bool second) {
     return second && GradientCache::is2PDisabled();
 }
 
+SimplePlayer* livePlayerObject(GJGarageLayer* garage) {
+    if (!garage) return nullptr;
+    if (garage->m_playerObject && paimon::isDirectChildOf(garage, garage->m_playerObject)) {
+        return garage->m_playerObject;
+    }
+    return typeinfo_cast<SimplePlayer*>(garage->getChildByID("player-icon"));
+}
+
 } // namespace
 
 void GradientGarageLayer::onGradient(CCObject*) {
@@ -81,11 +90,11 @@ std::vector<SimplePlayer*> GradientGarageLayer::getPageIcons() {
     CCMenu* menu = paimon::safeGetChildByType<CCMenu>(page, 0);
     if (!menu || !paimon::hasValidChildren(menu)) return dolls;
 
-    for (CCNode* node : menu->getChildrenExt()) {
+    paimon::forEachChild(menu, [&](CCNode* node) {
         GJItemIcon* item = paimon::safeGetChildByType<GJItemIcon>(node, 0);
         SimplePlayer* doll = paimon::safeGetChildByType<SimplePlayer>(item, 0);
         if (doll) dolls.push_back(doll);
-    }
+    });
 
     return dolls;
 }
@@ -108,11 +117,12 @@ void GradientGarageLayer::updateGradient() {
     auto f = m_fields.self();
 
     if (!moduleEnabled()) {
-        if (!m_playerObject || f->m_isDisabled) return;
+        auto* mainPlayer = livePlayerObject(this);
+        if (!mainPlayer || f->m_isDisabled) return;
 
         f->m_isDisabled = true;
 
-        clearDoll(m_playerObject);
+        clearDoll(mainPlayer);
 
         if (sdiEnabled()) {
             if (SimplePlayer* doll = typeinfo_cast<SimplePlayer*>(getChildByID("player2-icon"_spr)))
@@ -157,11 +167,13 @@ void GradientGarageLayer::updateGradient() {
         updatePageIcons();
 
     Loader::get()->queueInMainThread([self = Ref(this)] {
-        if (!self->m_playerObject) return;
+        if (paimon::isRuntimeShuttingDown() || !self || !self->isRunning() || !self->getParent()) return;
+        auto* mainPlayer = livePlayerObject(self.data());
+        if (!mainPlayer) return;
 
         bool p2 = sdiSaved<bool>("2pselected", false);
 
-        GradientUtils::paintMenuIcon(self->m_playerObject, false, 201);
+        GradientUtils::paintMenuIcon(mainPlayer, false, 201);
 
         if (sdiEnabled() && !GradientCache::is2PDisabled()) {
             if (SimplePlayer* doll = typeinfo_cast<SimplePlayer*>(self->getChildByID("player2-icon"_spr)))
@@ -171,7 +183,7 @@ void GradientGarageLayer::updateGradient() {
         if (pageSlotDisabled(p2) || !paimon::modules::isEnabled("paimbnails.paimonicons.global")) return;
 
         SimplePlayer* pageIcon = self->m_fields->m_pageIcon;
-        if (!pageIcon) return;
+        if (!pageIcon || !pageIcon->isRunning() || !pageIcon->getParent()) return;
 
         Gradient current = GradientUtils::getGradient(GradientUtils::getIconType(pageIcon), p2);
 
@@ -201,6 +213,7 @@ bool GradientGarageLayer::init() {
     updateGradient();
 
     Loader::get()->queueInMainThread([self = Ref(this)] {
+        if (paimon::isRuntimeShuttingDown() || !self || !self->isRunning() || !self->getParent()) return;
         CircleButtonSprite* spr = nullptr;
         if (CCSprite* glyph = paimon::SpriteHelper::safeCreate("paim_garage_gradients.png"_spr)) {
             spr = CircleButtonSprite::create(glyph, CircleBaseColor::Gray, CircleBaseSize::Medium);
@@ -242,6 +255,7 @@ void GradientGarageLayer::setupPage(int p0, IconType p1) {
     GJGarageLayer::setupPage(p0, p1);
 
     Loader::get()->queueInMainThread([self = Ref(this)] {
+        if (paimon::isRuntimeShuttingDown() || !self || !self->isRunning() || !self->getParent()) return;
         if (!self->m_iconSelection || !self->m_iconSelection->m_pages ||
             !self->m_iconSelection->m_pages->data || !self->m_iconSelection->m_pages->data->arr ||
             self->m_iconSelection->m_pages->data->num == 0) {
@@ -252,13 +266,13 @@ void GradientGarageLayer::setupPage(int p0, IconType p1) {
         CCMenu* menu = paimon::safeGetChildByType<CCMenu>(page, 0);
 
         if (menu && paimon::hasValidChildren(menu)) {
-            for (CCNode* node : menu->getChildrenExt()) {
+            paimon::forEachChild(menu, [&](CCNode* node) -> bool {
                 GJItemIcon* item = paimon::safeGetChildByType<GJItemIcon>(node, 0);
                 SimplePlayer* doll = paimon::safeGetChildByType<SimplePlayer>(item, 0);
-                if (!doll) continue;
+                if (!doll) return true;
                 self->m_fields->m_pageIcon = doll;
-                break;
-            }
+                return false;
+            });
         }
 
         self->updateGradient();

@@ -27,6 +27,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <new>
 #include <unordered_set>
 
 #ifndef GL_FRAMEBUFFER_BINDING
@@ -564,7 +565,7 @@ void ObsCapturePipeline::configure(ObsConfig const& cfg) {
     if (m_dimensionsLocked && m_lockedW > 0 && m_lockedH > 0) {
         m_outW = m_lockedW;
         m_outH = m_lockedH;
-        m_targetFps = std::clamp(cfg.video.fps, 15, 240);
+        m_targetFps = std::clamp(m_lockedFps > 0 ? m_lockedFps : cfg.video.fps, 15, 240);
         return;
     }
 
@@ -585,9 +586,10 @@ void ObsCapturePipeline::configure(ObsConfig const& cfg) {
     m_targetFps = std::clamp(cfg.video.fps, 15, 240);
 }
 
-void ObsCapturePipeline::lockSessionDimensions(int w, int h) {
+void ObsCapturePipeline::lockSessionDimensions(int w, int h, int fps) {
     m_lockedW = std::clamp(w, 320, 3840) & ~1;
     m_lockedH = std::clamp(h, 240, 2160) & ~1;
+    m_lockedFps = fps > 0 ? std::clamp(fps, 15, 240) : 0;
     m_dimensionsLocked = true;
     m_outW = m_lockedW;
     m_outH = m_lockedH;
@@ -597,6 +599,7 @@ void ObsCapturePipeline::unlockSessionDimensions() {
     m_dimensionsLocked = false;
     m_lockedW = 0;
     m_lockedH = 0;
+    m_lockedFps = 0;
 }
 
 void ObsCapturePipeline::resetSessionClock() {
@@ -678,6 +681,37 @@ bool ObsCapturePipeline::ensurePrograms() {
         glBufferData(GL_ARRAY_BUFFER, 16 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
+
+    m_compositeUTex = glGetUniformLocation(m_compositeProg, "uTex");
+    m_compositeUPrevTex = glGetUniformLocation(m_compositeProg, "uPrevTex");
+    m_compositeUTexel = glGetUniformLocation(m_compositeProg, "uTexel");
+    m_compositeUFlipY = glGetUniformLocation(m_compositeProg, "uFlipY");
+    m_compositeUShortsMode = glGetUniformLocation(m_compositeProg, "uShortsMode");
+    m_compositeUKeepAspect = glGetUniformLocation(m_compositeProg, "uKeepAspect");
+    m_compositeUSrcAspect = glGetUniformLocation(m_compositeProg, "uSrcAspect");
+    m_compositeUDstAspect = glGetUniformLocation(m_compositeProg, "uDstAspect");
+    m_compositeUBrightness = glGetUniformLocation(m_compositeProg, "uBrightness");
+    m_compositeUContrast = glGetUniformLocation(m_compositeProg, "uContrast");
+    m_compositeUSaturation = glGetUniformLocation(m_compositeProg, "uSaturation");
+    m_compositeUGamma = glGetUniformLocation(m_compositeProg, "uGamma");
+    m_compositeUVignette = glGetUniformLocation(m_compositeProg, "uVignette");
+    m_compositeUSharpen = glGetUniformLocation(m_compositeProg, "uSharpen");
+    m_compositeUTransType = glGetUniformLocation(m_compositeProg, "uTransType");
+    m_compositeUTransT = glGetUniformLocation(m_compositeProg, "uTransT");
+
+    m_blendUPrevAccum = glGetUniformLocation(m_blendProg, "uPrevAccum");
+    m_blendUCurrTex = glGetUniformLocation(m_blendProg, "uCurrTex");
+    m_blendUWeight = glGetUniformLocation(m_blendProg, "uWeight");
+
+    m_overlayUTex = glGetUniformLocation(m_overlayProg, "uTex");
+    m_overlayUOpacity = glGetUniformLocation(m_overlayProg, "uOpacity");
+    m_overlayUCircleMask = glGetUniformLocation(m_overlayProg, "uCircleMask");
+    m_overlayUChromaKey = glGetUniformLocation(m_overlayProg, "uChromaKey");
+    m_overlayUChromaColor = glGetUniformLocation(m_overlayProg, "uChromaColor");
+    m_overlayUChromaTol = glGetUniformLocation(m_overlayProg, "uChromaTol");
+
+    m_solidUColor = glGetUniformLocation(m_solidProg, "uColor");
+
     return m_vbo != 0 && m_dynamicVbo != 0;
 }
 
@@ -828,6 +862,21 @@ void ObsCapturePipeline::releaseGL(bool deleteHandles) {
     m_overlayProg = 0;
     m_solidProg = 0;
 
+    m_compositeUTex = m_compositeUPrevTex = -1;
+    m_compositeUTexel = m_compositeUFlipY = -1;
+    m_compositeUShortsMode = m_compositeUKeepAspect = -1;
+    m_compositeUSrcAspect = m_compositeUDstAspect = -1;
+    m_compositeUBrightness = m_compositeUContrast = -1;
+    m_compositeUSaturation = m_compositeUGamma = -1;
+    m_compositeUVignette = m_compositeUSharpen = -1;
+    m_compositeUTransType = m_compositeUTransT = -1;
+    m_blendUPrevAccum = m_blendUCurrTex = m_blendUWeight = -1;
+    m_overlayUTex = m_overlayUOpacity = -1;
+    m_overlayUCircleMask = m_overlayUChromaKey = -1;
+    m_overlayUChromaColor = m_overlayUChromaTol = -1;
+    m_solidUColor = -1;
+    m_sortedSources.clear();
+
     m_imageCache.clear();
     m_textCache.clear();
     m_bufferPool.clear();
@@ -837,21 +886,27 @@ void ObsCapturePipeline::releaseGL(bool deleteHandles) {
 }
 
 std::shared_ptr<std::vector<uint8_t>> ObsCapturePipeline::acquireFrameBuffer(size_t bytes) {
+    constexpr size_t kMaxFrameBufferBytes = 512ull * 1024ull * 1024ull;
+    if (bytes == 0 || bytes > kMaxFrameBufferBytes) return nullptr;
     if (m_bufferPoolBytes != bytes) {
         m_bufferPool.clear();
         m_bufferPoolBytes = bytes;
     }
     for (auto& buf : m_bufferPool) {
-        if (buf.use_count() == 1) {
+        if (buf && buf.use_count() == 1) {
             return buf;
         }
     }
-    if (m_bufferPool.size() < 8) {
+    try {
         auto fresh = std::make_shared<std::vector<uint8_t>>(bytes);
-        m_bufferPool.push_back(fresh);
+        if (m_bufferPool.size() < 8) {
+            m_bufferPool.push_back(fresh);
+        }
         return fresh;
+    } catch (std::bad_alloc const&) {
+        m_bufferPool.clear();
+        return nullptr;
     }
-    return std::make_shared<std::vector<uint8_t>>(bytes);
 }
 
 bool ObsCapturePipeline::acquireSceneTexture(
@@ -965,12 +1020,12 @@ void ObsCapturePipeline::updateFrameBlendIfEnabled(ObsConfig const& cfg) {
     glUseProgram(m_blendProg);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_blendTarget.tex);
-    glUniform1i(glGetUniformLocation(m_blendProg, "uPrevAccum"), 0);
+    glUniform1i(m_blendUPrevAccum, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_sceneTarget.tex);
-    glUniform1i(glGetUniformLocation(m_blendProg, "uCurrTex"), 1);
+    glUniform1i(m_blendUCurrTex, 1);
     glActiveTexture(GL_TEXTURE0);
-    glUniform1f(glGetUniformLocation(m_blendProg, "uWeight"), std::clamp(blendAmt, 0.f, 0.92f));
+    glUniform1f(m_blendUWeight, std::clamp(blendAmt, 0.f, 0.92f));
 
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glEnableVertexAttribArray(0);
@@ -1106,16 +1161,16 @@ void ObsCapturePipeline::drawTexturedQuad(
     glUseProgram(m_overlayProg);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glUniform1i(glGetUniformLocation(m_overlayProg, "uTex"), 0);
-    glUniform1f(glGetUniformLocation(m_overlayProg, "uOpacity"), opacity);
-    glUniform1i(glGetUniformLocation(m_overlayProg, "uCircleMask"), circleMask ? 1 : 0);
-    glUniform1i(glGetUniformLocation(m_overlayProg, "uChromaKey"), chromaKey ? 1 : 0);
+    glUniform1i(m_overlayUTex, 0);
+    glUniform1f(m_overlayUOpacity, opacity);
+    glUniform1i(m_overlayUCircleMask, circleMask ? 1 : 0);
+    glUniform1i(m_overlayUChromaKey, chromaKey ? 1 : 0);
 
     float cr = ((chromaColorRgba >> 24) & 0xFF) / 255.f;
     float cg = ((chromaColorRgba >> 16) & 0xFF) / 255.f;
     float cb = ((chromaColorRgba >> 8) & 0xFF) / 255.f;
-    glUniform3f(glGetUniformLocation(m_overlayProg, "uChromaColor"), cr, cg, cb);
-    glUniform1f(glGetUniformLocation(m_overlayProg, "uChromaTol"), chromaTolerance);
+    glUniform3f(m_overlayUChromaColor, cr, cg, cb);
+    glUniform1f(m_overlayUChromaTol, chromaTolerance);
 
     glBindBuffer(GL_ARRAY_BUFFER, m_dynamicVbo);
     glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts);
@@ -1144,7 +1199,7 @@ void ObsCapturePipeline::drawColoredRect(
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(m_solidProg);
-    glUniform4f(glGetUniformLocation(m_solidProg, "uColor"), r, g, b, a);
+    glUniform4f(m_solidUColor, r, g, b, a);
     glBindBuffer(GL_ARRAY_BUFFER, m_dynamicVbo);
     glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts);
     glEnableVertexAttribArray(0);
@@ -1163,7 +1218,8 @@ void ObsCapturePipeline::renderCompositorAndSources(
     GLuint webcamTex,
     int webcamW,
     int webcamH,
-    bool useBlendedScene
+    bool useBlendedScene,
+    bool renderPreview
 ) {
     if (!ensureTarget(m_compositeTarget, m_outW, m_outH, false)) return;
 
@@ -1199,30 +1255,30 @@ void ObsCapturePipeline::renderCompositorAndSources(
     glUseProgram(m_compositeProg);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mainTex);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uTex"), 0);
+    glUniform1i(m_compositeUTex, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_prevSceneTarget.tex ? m_prevSceneTarget.tex : mainTex);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uPrevTex"), 1);
+    glUniform1i(m_compositeUPrevTex, 1);
     glActiveTexture(GL_TEXTURE0);
 
-    glUniform2f(glGetUniformLocation(m_compositeProg, "uTexel"),
+    glUniform2f(m_compositeUTexel,
                 1.f / std::max(1, m_sceneTarget.w), 1.f / std::max(1, m_sceneTarget.h));
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uFlipY"), 1);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uShortsMode"), cfg.video.verticalShortsMode ? 1 : 0);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uKeepAspect"), cfg.video.keepAspectRatio ? 1 : 0);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uSrcAspect"),
+    glUniform1i(m_compositeUFlipY, 1);
+    glUniform1i(m_compositeUShortsMode, cfg.video.verticalShortsMode ? 1 : 0);
+    glUniform1i(m_compositeUKeepAspect, cfg.video.keepAspectRatio ? 1 : 0);
+    glUniform1f(m_compositeUSrcAspect,
                 static_cast<float>(m_sceneTarget.w) / std::max(1, m_sceneTarget.h));
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uDstAspect"),
+    glUniform1f(m_compositeUDstAspect,
                 static_cast<float>(m_outW) / std::max(1, m_outH));
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uBrightness"), cfg.video.brightness);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uContrast"), cfg.video.contrast);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uSaturation"), cfg.video.saturation);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uGamma"), cfg.video.gamma);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uVignette"), cfg.video.vignette);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uSharpen"), cfg.video.sharpen);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uTransType"),
+    glUniform1f(m_compositeUBrightness, cfg.video.brightness);
+    glUniform1f(m_compositeUContrast, cfg.video.contrast);
+    glUniform1f(m_compositeUSaturation, cfg.video.saturation);
+    glUniform1f(m_compositeUGamma, cfg.video.gamma);
+    glUniform1f(m_compositeUVignette, cfg.video.vignette);
+    glUniform1f(m_compositeUSharpen, cfg.video.sharpen);
+    glUniform1i(m_compositeUTransType,
                 m_transitionActive ? static_cast<int>(m_transitionType) : 0);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uTransT"), transT);
+    glUniform1f(m_compositeUTransT, transT);
 
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glEnableVertexAttribArray(0);
@@ -1237,17 +1293,17 @@ void ObsCapturePipeline::renderCompositorAndSources(
 
     // Composite active OBS Scene Sources in Z-order
     if (auto const* scene = cfg.scenes.findScene(cfg.scenes.activeSceneId)) {
-        std::vector<ObsSource const*> sorted;
-        sorted.reserve(scene->sources.size());
+        m_sortedSources.clear();
+        m_sortedSources.reserve(std::max(m_sortedSources.capacity(), scene->sources.size()));
         for (auto const& src : scene->sources) {
             if (src.visible && src.type != ObsSourceType::GameCapture) {
-                sorted.push_back(&src);
+                m_sortedSources.push_back(&src);
             }
         }
-        std::stable_sort(sorted.begin(), sorted.end(),
+        std::stable_sort(m_sortedSources.begin(), m_sortedSources.end(),
                          [](ObsSource const* a, ObsSource const* b) { return a->zOrder < b->zOrder; });
 
-        for (auto const* src : sorted) {
+        for (auto const* src : m_sortedSources) {
             switch (src->type) {
                 case ObsSourceType::ColorBackdrop: {
                     float r = ((src->colorRgba >> 24) & 0xFF) / 255.f;
@@ -1323,6 +1379,7 @@ void ObsCapturePipeline::renderCompositorAndSources(
     }
 
     // Update lightweight GPU preview texture (upright for UI on all GL/GLES drivers!)
+    if (!renderPreview) return;
     int const pw = cfg.video.verticalShortsMode ? 180 : 320;
     int const ph = cfg.video.verticalShortsMode ? 320 : 180;
     if (ensureTarget(m_previewTarget, pw, ph, false)) {
@@ -1338,9 +1395,13 @@ void ObsCapturePipeline::renderCompositorAndSources(
 }
 
 std::shared_ptr<std::vector<uint8_t>> ObsCapturePipeline::readbackSync(int w, int h) {
+    if (w <= 0 || h <= 0) return nullptr;
+    constexpr uint64_t kMaxPixels = (512ull * 1024ull * 1024ull) / 4ull;
+    if (static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxPixels) return nullptr;
     size_t const bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
     if (bytes == 0) return nullptr;
     auto buf = acquireFrameBuffer(bytes);
+    if (!buf) return nullptr;
     glBindFramebuffer(GL_FRAMEBUFFER, m_compositeTarget.fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, buf->data());
@@ -1379,12 +1440,17 @@ void ObsCapturePipeline::pumpPboReadback(
             mapped = pObsMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
         }
         if (mapped) {
-            auto buf = acquireFrameBuffer(static_cast<size_t>(m_pboSize));
-            std::memcpy(buf->data(), mapped, static_cast<size_t>(m_pboSize));
+            std::shared_ptr<std::vector<uint8_t>> buf;
+            if (m_pboSize > 0) {
+                buf = acquireFrameBuffer(static_cast<size_t>(m_pboSize));
+                if (buf) {
+                    std::memcpy(buf->data(), mapped, static_cast<size_t>(m_pboSize));
+                }
+            }
             if (pObsUnmapBuffer) pObsUnmapBuffer(GL_PIXEL_PACK_BUFFER);
             m_pboArmed[readIdx] = false;
 
-            if (onFrameReady) {
+            if (buf && onFrameReady) {
                 CapturedFrame frame;
                 frame.rgba = std::move(buf);
                 frame.width = w;
@@ -1420,6 +1486,7 @@ void ObsCapturePipeline::captureFrameIfDue(
     int webcamW,
     int webcamH,
     bool backbufferAlreadyClean,
+    bool renderPreview,
     FrameReadyCallback const& onFrameReady
 ) {
     void const* tok = currentGlContextToken();
@@ -1477,7 +1544,7 @@ void ObsCapturePipeline::captureFrameIfDue(
             }
             renderCompositorAndSources(
                 cfg, telemetry, spectrumBins, p1Pressed, p2Pressed,
-                webcamTex, webcamW, webcamH, needFrameBlend
+                webcamTex, webcamW, webcamH, needFrameBlend, renderPreview
             );
             pumpPboReadback(m_outW, m_outH, elapsedSec, onFrameReady);
         }
@@ -1531,7 +1598,7 @@ void ObsCapturePipeline::updateIdlePreview(
     if (acquireSceneTexture(cfg, 0, 0, vpW, vpH, glState.prevFbo, false)) {
         renderCompositorAndSources(
             cfg, telemetry, spectrumBins, p1Pressed, p2Pressed,
-            webcamTex, webcamW, webcamH, false
+            webcamTex, webcamW, webcamH, false, true
         );
     }
     glState.restore();
@@ -1546,7 +1613,8 @@ CapturedFrame ObsCapturePipeline::captureSingleSnapshot(
     GLuint webcamTex,
     int webcamW,
     int webcamH,
-    bool backbufferAlreadyClean
+    bool backbufferAlreadyClean,
+    bool renderPreview
 ) {
     CapturedFrame out;
     void const* tok = currentGlContextToken();
@@ -1578,7 +1646,7 @@ CapturedFrame ObsCapturePipeline::captureSingleSnapshot(
     if (acquireSceneTexture(cfg, 0, 0, vpW, vpH, glState.prevFbo, needClean)) {
         renderCompositorAndSources(
             cfg, telemetry, spectrumBins, p1Pressed, p2Pressed,
-            webcamTex, webcamW, webcamH, false
+            webcamTex, webcamW, webcamH, false, renderPreview
         );
         out.rgba = readbackSync(m_outW, m_outH);
         if (out.rgba) {

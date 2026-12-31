@@ -59,10 +59,11 @@ bool PaimonLoadingOverlay::init(std::string const& statusText, float spinnerSize
     m_baseText = stripTrailingDots(statusText);
     m_spinnerSize = spinnerSize;
 
-    m_badge = CCNode::create();
-    m_badge->setID("paimon-loading-badge"_spr);
-    m_badge->setScale(0.f);
-    this->addChild(m_badge, 10);
+    auto* badge = CCNode::create();
+    badge->setID("paimon-loading-badge"_spr);
+    badge->setScale(0.f);
+    this->addChild(badge, 10);
+    m_badge = badge;
 
     if (auto ring = paimon::SpriteHelper::safeCreate("loadingCircle.png")) {
         ring->setBlendFunc({GL_SRC_ALPHA, GL_ONE});
@@ -71,7 +72,7 @@ bool PaimonLoadingOverlay::init(std::string const& statusText, float spinnerSize
         if (texW > 1.f) ring->setScale(spinnerSize * 2.2f / texW);
         if (paimon::ui::motionEnabled()) ring->runAction(CCRepeatForever::create(CCRotateBy::create(1.1f, 360.f)));
         m_ring = ring;
-        m_badge->addChild(ring, 0);
+        badge->addChild(ring, 0);
     }
 
     bool hasMascot = false;
@@ -93,7 +94,7 @@ bool PaimonLoadingOverlay::init(std::string const& statusText, float spinnerSize
             CCEaseSineInOut::create(CCRotateTo::create(1.3f, -5.f)),
             nullptr
         )));
-        m_badge->addChild(emote, 1);
+        badge->addChild(emote, 1);
         return true;
     };
 
@@ -103,7 +104,7 @@ bool PaimonLoadingOverlay::init(std::string const& statusText, float spinnerSize
         float h = anim->getContentSize().height;
         if (h > 1.f) anim->setScale(spinnerSize * 1.1f / h);
         anim->setID("paimon-loading-mascot-sheet"_spr);
-        m_badge->addChild(anim, 1);
+        badge->addChild(anim, 1);
         return true;
     };
 
@@ -115,25 +116,29 @@ bool PaimonLoadingOverlay::init(std::string const& statusText, float spinnerSize
 
     // both textures missing (aggressive packs).
     if (!m_ring && !hasMascot) {
-        m_spinner = geode::LoadingSpinner::create(spinnerSize);
-        m_spinner->setID("paimon-loading-spinner"_spr);
-        m_badge->addChild(m_spinner, 1);
+        if (auto* spinner = geode::LoadingSpinner::create(spinnerSize)) {
+            spinner->setID("paimon-loading-spinner"_spr);
+            badge->addChild(spinner, 1);
+            m_spinner = spinner;
+        }
     }
 
-    m_statusLabel = CCLabelBMFont::create(m_baseText.c_str(), "bigFont.fnt");
-    m_statusLabel->setColor(paimon::ui::palette::text);
-    m_statusLabel->setScale(0.5f);
-    m_statusLabel->setAnchorPoint({0.f, 0.5f});
-    m_statusLabel->setOpacity(0);
-    m_statusLabel->setID("paimon-loading-text"_spr);
-    this->addChild(m_statusLabel, 10);
+    auto* statusLabel = CCLabelBMFont::create(m_baseText.c_str(), "bigFont.fnt");
+    statusLabel->setColor(paimon::ui::palette::text);
+    statusLabel->setScale(0.5f);
+    statusLabel->setAnchorPoint({0.f, 0.5f});
+    statusLabel->setOpacity(0);
+    statusLabel->setID("paimon-loading-text"_spr);
+    this->addChild(statusLabel, 10);
+    m_statusLabel = statusLabel;
 
-    m_funFactLabel = CCLabelBMFont::create(getRandomFunFact().c_str(), "chatFont.fnt");
-    m_funFactLabel->setScale(0.55f);
-    m_funFactLabel->setColor({255, 255, 255});
-    m_funFactLabel->setOpacity(0);
-    m_funFactLabel->setID("paimon-loading-funfact"_spr);
-    this->addChild(m_funFactLabel, 10);
+    auto* funFactLabel = CCLabelBMFont::create(getRandomFunFact().c_str(), "chatFont.fnt");
+    funFactLabel->setScale(0.55f);
+    funFactLabel->setColor({255, 255, 255});
+    funFactLabel->setOpacity(0);
+    funFactLabel->setID("paimon-loading-funfact"_spr);
+    this->addChild(funFactLabel, 10);
+    m_funFactLabel = funFactLabel;
 
     this->schedule(schedule_selector(PaimonLoadingOverlay::updateDots), 0.4f);
     this->schedule(schedule_selector(PaimonLoadingOverlay::swapFunFact), 5.f);
@@ -151,47 +156,59 @@ void PaimonLoadingOverlay::showAt(CCNode* parent, CCPoint const& position, CCSiz
     m_centerX = cx;
     m_statusY = cy + 14.f - m_spinnerSize * 1.35f - 12.f;
 
-    m_badge->setPosition({cx, cy + 14.f});
+    auto badge = m_badge.lock();
+    auto statusLabel = m_statusLabel.lock();
+    auto funFactLabel = m_funFactLabel.lock();
+
+    if (badge) badge->setPosition({cx, cy + 14.f});
     positionStatusLabel();
-    m_funFactLabel->setPosition({cx, m_statusY - 18.f});
-    m_funFactLabel->limitLabelWidth(std::max(20.f, size.width - 36.f), 0.48f, 0.18f);
+    if (funFactLabel) {
+        funFactLabel->setPosition({cx, m_statusY - 18.f});
+        funFactLabel->limitLabelWidth(std::max(20.f, size.width - 36.f), 0.48f, 0.18f);
+    }
 
     parent->addChild(this, zOrder);
 
     this->setTouchEnabled(true);
     if (!paimon::ui::motionEnabled()) {
         this->setOpacity(140);
-        m_badge->setScale(1.f);
-        m_statusLabel->setOpacity(255);
-        m_funFactLabel->setOpacity(90);
+        if (badge) badge->setScale(1.f);
+        if (statusLabel) statusLabel->setOpacity(255);
+        if (funFactLabel) funFactLabel->setOpacity(90);
         return;
     }
 
     this->runAction(CCFadeTo::create(0.25f, 140));
 
-    m_badge->runAction(
-        CCSequence::create(
-            CCEaseSineOut::create(CCScaleTo::create(paimon::ui::motionDuration(0.22f), 1.0f)),
-            CCCallFunc::create(this, callfunc_selector(PaimonLoadingOverlay::startPulse)),
-            nullptr
-        )
-    );
+    if (badge) {
+        badge->runAction(
+            CCSequence::create(
+                CCEaseSineOut::create(CCScaleTo::create(paimon::ui::motionDuration(0.22f), 1.0f)),
+                CCCallFunc::create(this, callfunc_selector(PaimonLoadingOverlay::startPulse)),
+                nullptr
+            )
+        );
+    }
 
-    m_statusLabel->runAction(
-        CCSequence::create(
-            CCDelayTime::create(0.15f),
-            CCFadeIn::create(0.2f),
-            nullptr
-        )
-    );
+    if (statusLabel) {
+        statusLabel->runAction(
+            CCSequence::create(
+                CCDelayTime::create(0.15f),
+                CCFadeIn::create(0.2f),
+                nullptr
+            )
+        );
+    }
 
-    m_funFactLabel->runAction(
-        CCSequence::create(
-            CCDelayTime::create(0.35f),
-            CCFadeTo::create(0.3f, 90),
-            nullptr
-        )
-    );
+    if (funFactLabel) {
+        funFactLabel->runAction(
+            CCSequence::create(
+                CCDelayTime::create(0.35f),
+                CCFadeTo::create(0.3f, 90),
+                nullptr
+            )
+        );
+    }
 }
 
 void PaimonLoadingOverlay::show(CCNode* parent, int zOrder) {
@@ -222,30 +239,35 @@ void PaimonLoadingOverlay::showLocal(CCNode* parent, int zOrder) {
 }
 
 void PaimonLoadingOverlay::positionStatusLabel() {
-    if (!m_statusLabel) return;
+    auto statusLabel = m_statusLabel.lock();
+    if (!statusLabel) return;
     // base text stays centered as dots grow; no wiggle.
-    m_statusLabel->setString(m_baseText.c_str());
-    m_statusLabel->limitLabelWidth(std::max(20.f, getContentSize().width - 48.f), 0.5f, 0.18f);
-    float baseW = m_statusLabel->getScaledContentSize().width;
-    m_statusLabel->setPosition({m_centerX - baseW / 2.f, m_statusY});
-    m_statusLabel->setString((m_baseText + std::string(m_dotCount, '.')).c_str());
+    statusLabel->setString(m_baseText.c_str());
+    statusLabel->limitLabelWidth(std::max(20.f, getContentSize().width - 48.f), 0.5f, 0.18f);
+    float baseW = statusLabel->getScaledContentSize().width;
+    statusLabel->setPosition({m_centerX - baseW / 2.f, m_statusY});
+    statusLabel->setString((m_baseText + std::string(m_dotCount, '.')).c_str());
 }
 
 void PaimonLoadingOverlay::updateDots(float) {
-    if (m_dismissed || !m_statusLabel) return;
+    if (m_dismissed) return;
+    auto statusLabel = m_statusLabel.lock();
+    if (!statusLabel) return;
     m_dotCount = (m_dotCount + 1) % 4;
-    m_statusLabel->setString((m_baseText + std::string(m_dotCount, '.')).c_str());
+    statusLabel->setString((m_baseText + std::string(m_dotCount, '.')).c_str());
 }
 
 void PaimonLoadingOverlay::pickNewFact() {
-    if (m_funFactLabel) {
-        m_funFactLabel->setString(getRandomFunFact().c_str());
+    if (auto funFactLabel = m_funFactLabel.lock()) {
+        funFactLabel->setString(getRandomFunFact().c_str());
     }
 }
 
 void PaimonLoadingOverlay::swapFunFact(float) {
-    if (m_dismissed || !m_funFactLabel) return;
-    m_funFactLabel->runAction(CCSequence::create(
+    if (m_dismissed) return;
+    auto funFactLabel = m_funFactLabel.lock();
+    if (!funFactLabel) return;
+    funFactLabel->runAction(CCSequence::create(
         CCFadeTo::create(0.25f, 0),
         CCCallFunc::create(this, callfunc_selector(PaimonLoadingOverlay::pickNewFact)),
         CCFadeTo::create(0.3f, 90),
@@ -254,8 +276,10 @@ void PaimonLoadingOverlay::swapFunFact(float) {
 }
 
 void PaimonLoadingOverlay::startPulse() {
-    if (m_dismissed || !m_badge || !paimon::ui::motionEnabled()) return;
-    m_badge->runAction(CCRepeatForever::create(
+    if (m_dismissed || !paimon::ui::motionEnabled()) return;
+    auto badge = m_badge.lock();
+    if (!badge) return;
+    badge->runAction(CCRepeatForever::create(
         CCSequence::create(
             CCEaseInOut::create(CCScaleTo::create(0.8f, 1.02f), 2.0f),
             CCEaseInOut::create(CCScaleTo::create(0.8f, 1.0f), 2.0f),
@@ -267,25 +291,33 @@ void PaimonLoadingOverlay::startPulse() {
 void PaimonLoadingOverlay::dismiss() {
     if (m_dismissed) return;
     m_dismissed = true;
+    geode::Ref<PaimonLoadingOverlay> selfKeep(this);
 
     this->unschedule(schedule_selector(PaimonLoadingOverlay::updateDots));
     this->unschedule(schedule_selector(PaimonLoadingOverlay::swapFunFact));
 
     this->setTouchEnabled(false);
+    if (!this->getParent()) return;
     if (!paimon::ui::motionEnabled()) { this->removeFromParent(); return; }
 
     this->runAction(CCFadeTo::create(0.2f, 0));
 
-    if (m_badge) {
-        m_badge->stopAllActions();
-        m_badge->runAction(CCEaseBackIn::create(CCScaleTo::create(0.18f, 0.f)));
+    if (auto badge = m_badge.lock()) {
+        if (badge->getParent() == this) {
+            badge->stopAllActions();
+            badge->runAction(CCEaseBackIn::create(CCScaleTo::create(0.18f, 0.f)));
+        }
     }
-    if (m_statusLabel) {
-        m_statusLabel->runAction(CCFadeOut::create(0.1f));
+    if (auto statusLabel = m_statusLabel.lock()) {
+        if (statusLabel->getParent() == this) {
+            statusLabel->runAction(CCFadeOut::create(0.1f));
+        }
     }
-    if (m_funFactLabel) {
-        m_funFactLabel->stopAllActions();
-        m_funFactLabel->runAction(CCFadeOut::create(0.1f));
+    if (auto funFactLabel = m_funFactLabel.lock()) {
+        if (funFactLabel->getParent() == this) {
+            funFactLabel->stopAllActions();
+            funFactLabel->runAction(CCFadeOut::create(0.1f));
+        }
     }
 
     this->runAction(

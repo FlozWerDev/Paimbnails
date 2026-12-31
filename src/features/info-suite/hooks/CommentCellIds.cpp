@@ -1,6 +1,7 @@
 #include "../InfoModule.hpp"
 #include "../services/IdBadge.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../hooks/LevelCommentCell.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/GJComment.hpp>
@@ -28,6 +29,9 @@ class $modify(PaimonInfoSuiteCommentCell, CommentCell) {
         if (!commentIdsEnabled() || !comment || comment->m_commentDeleted) {
             if (auto* stale = this->getChildByID(kBadgeID)) {
                 stale->removeFromParent();
+                if (!paimon::levelcomments::isProfileComment(this)) {
+                    paimon::levelcomments::applyLayout(this);
+                }
             }
             return;
         }
@@ -39,6 +43,9 @@ class $modify(PaimonInfoSuiteCommentCell, CommentCell) {
             {1.f, 0.f}, {this->getContentSize().width - 5.f, 3.f});
         if (badge && !m_accountComment) {
             paimon::info::applyAdaptiveIdBadgeContrast(badge);
+        }
+        if (!paimon::levelcomments::isProfileComment(this)) {
+            paimon::levelcomments::applyLayout(this);
         }
     }
 };

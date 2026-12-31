@@ -79,6 +79,7 @@ public:
                                        cocos2d::CCSize const& cellSize);
     static void attach(cocos2d::CCNode* parent, std::string const& text,
                        cocos2d::CCNode* textNode);
+    void invalidateLayout();
     static bool handleKeyboard(geode::KeyboardInputData& data);
 };
 

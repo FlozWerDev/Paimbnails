@@ -7,6 +7,7 @@
 #include "../ui/JumpToPagePopup.hpp"
 #include "../ui/UnregisteredProfilePopup.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../hooks/LevelCommentCell.hpp"
 #include "../../../utils/PaimonButtonHighlighter.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
@@ -60,7 +61,15 @@ class $modify(PaimonInfoSuiteCommentTools, CommentCell) {
             }
         }
 
-        if (!commentToolsEnabled()) return;
+        if (!commentToolsEnabled()) {
+            if (auto* stale = this->getChildByID(kDateBadgeID)) {
+                stale->removeFromParent();
+                if (!paimon::levelcomments::isProfileComment(this)) {
+                    paimon::levelcomments::applyLayout(this);
+                }
+            }
+            return;
+        }
 
         paimon::info::noteComment(comment->m_commentID, std::string(comment->m_uploadDate));
 
@@ -72,6 +81,9 @@ class $modify(PaimonInfoSuiteCommentTools, CommentCell) {
                          this->getContentSize().height - 4.f});
         if (badge && !m_accountComment) {
             paimon::info::applyAdaptiveIdBadgeContrast(badge);
+        }
+        if (!paimon::levelcomments::isProfileComment(this)) {
+            paimon::levelcomments::applyLayout(this);
         }
     }
 

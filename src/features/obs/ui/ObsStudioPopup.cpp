@@ -512,12 +512,12 @@ bool ObsStudioPopup::init(Tab initialTab) {
         "Paimon OBS Studio",
         tr("Suite completa tipo <cy>OBS</c> multiplataforma:\n"
            "- <cg>Grabar</c> por GPU (NVENC/AMF/QSV/VideoToolbox/MediaCodec/MF)\n"
-           "- <cp>Transmitir</c> en vivo RTMP/SRT con auto-reconexión (PC)\n"
+           "- <cp>Transmitir</c> en vivo RTMP/RTMPS/SRT con auto-reconexion\n"
            "- <cb>Clips Inteligentes</c> en RAM con miniatura y triggers\n"
            "- <co>Quitar UI una por una</c> sin ocultarla en tu pantalla",
            "Full cross-platform <cy>OBS-style suite</c> inside GD:\n"
            "- <cg>Record</c> with GPU encoders (NVENC/AMF/QSV/VideoToolbox/MediaCodec/MF)\n"
-           "- <cp>Stream</c> live via RTMP/SRT with auto-reconnect (Desktop)\n"
+           "- <cp>Stream</c> live via RTMP/RTMPS/SRT with auto-reconnect\n"
            "- <cb>Smart Clips</c> from RAM with thumbnails & auto-triggers\n"
            "- <co>Per-element UI Removal</c> without hiding your HUD")
     );
@@ -605,6 +605,16 @@ bool ObsStudioPopup::init(Tab initialTab) {
     updateLiveMetersAndSummary();
     this->scheduleUpdate();
     return true;
+}
+
+void ObsStudioPopup::onEnter() {
+    PaimonPopup::onEnter();
+    if (m_uiBuilt) return;
+    m_uiBuilt = true;
+    rebuildToolbar();
+    rebuildTabBody(false);
+    rebuildFooter();
+    updateLiveMetersAndSummary();
 }
 
 void ObsStudioPopup::syncTextInputsToConfig() {
@@ -1958,7 +1968,9 @@ void ObsStudioPopup::buildOutputTab(CCNode* content, float& y) {
                 : tr("Instala FFmpeg en 1 clic para Stream y NVENC/x264", "Install FFmpeg in 1 click for Stream & NVENC/x264");
         } else {
             titleTxt = fmt::format("{} ({})", caps.platformName, caps.nativeEncoderLabel);
-            subTxt = tr("Grabacion hardware nativa sin dependencias externas", "Zero-dependency native hardware recording");
+            subTxt = caps.supportsStreaming
+                ? tr("Grabacion + Streaming RTMP/RTMPS nativo", "Native recording + RTMP/RTMPS streaming")
+                : tr("Grabacion hardware nativa sin dependencias externas", "Zero-dependency native hardware recording");
         }
 
         addRowText(row, titleTxt, subTxt, 30.f, 270.f);

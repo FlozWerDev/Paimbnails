@@ -4,6 +4,7 @@
 #include "../../main-menu-layout/ui/MainMenuLayoutEditor.hpp"
 #include "../../main-menu-layout/services/MainMenuLayoutManager.hpp"
 #include "../../main-menu-layout/hooks/LayoutEditorKeybind.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include "../../../utils/Localization.hpp"
 
@@ -190,6 +191,7 @@ public:
     }
 
     void onUpdate(float dt) {
+        if (paimon::isRuntimeShuttingDown()) return;
         if (!s_touch.active) return;
         if (s_touch.completed) return;
 

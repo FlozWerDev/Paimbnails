@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <Geode/Geode.hpp>
 #include <cctype>
@@ -49,6 +49,8 @@ public:
 
     static bool hasEmoteSyntax(std::string const& text);
 
+    static bool hasNativeEmoteSyntax(std::string const& text);
+
     static bool hasMentionSyntax(std::string const& text);
 
     static cocos2d::CCNode* renderComment(
@@ -59,7 +61,8 @@ public:
         float fontSize = 0.45f,
         bool forceRender = false,
         // false in long comment lists (infolayer afk): first frame only.
-        bool animateGifs = true
+        bool animateGifs = true,
+        bool singleLine = false
     );
 };
 

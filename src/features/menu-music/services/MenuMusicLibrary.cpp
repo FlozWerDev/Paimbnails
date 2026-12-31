@@ -43,6 +43,9 @@ constexpr std::uintmax_t kMaxLibraryFileBytes = 16ull * 1024 * 1024;
 // read GD objects only on the main thread; workers receive independent values.
 std::vector<MusicTrack> downloadedSongCandidates(MusicDownloadManager* manager, CCDictionary* songs) {
     std::vector<MusicTrack> candidates;
+    if (!manager || !songs || songs->count() == 0 || songs->m_eDictType != cocos2d::kCCDictStr) {
+        return candidates;
+    }
     candidates.reserve(songs->count());
     auto const now = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -454,6 +457,15 @@ void MenuMusicLibrary::captureDownloadedSongBatch(std::shared_ptr<DownloadedSong
         restartDownloadedSongSync();
         return;
     }
+    if (songs->count() == 0) {
+        finishDownloadedSongCapture(snapshot);
+        return;
+    }
+    if (!songs->m_pElements || songs->m_eDictType != cocos2d::kCCDictStr) {
+        m_downloadSyncPending = false;
+        notifyChanged();
+        return;
+    }
 
     // count the cursor lookup against the same budget as metadata capture.
     constexpr std::size_t kMaxSongsPerFrame = 64;
@@ -471,8 +483,10 @@ void MenuMusicLibrary::captureDownloadedSongBatch(std::shared_ptr<DownloadedSong
     while (next && processed < kMaxSongsPerFrame &&
            (processed == 0 || std::chrono::steady_clock::now() < deadline)) {
         // a key is stable across frames; CCDictElement iterators are not.
-        snapshot->cursor = next->getStrKey();
-        auto* song = static_cast<SongInfoObject*>(next->getObject());
+        char const* rawKey = next->getStrKey();
+        if (!rawKey || !*rawKey) { restartDownloadedSongSync(); return; }
+        snapshot->cursor = rawKey;
+        auto* song = typeinfo_cast<SongInfoObject*>(next->getObject());
         if (song && !manager->isResourceSong(song->m_songID)) {
             MusicTrack track;
             track.id = fmt::format("gd_{}", song->m_songID);
@@ -487,7 +501,8 @@ void MenuMusicLibrary::captureDownloadedSongBatch(std::shared_ptr<DownloadedSong
         // re-find before following `next`: no native dictionary element survives
         // a yield or reentrant mutation. Hash lookup is O(1) on average.
         if (manager->m_songObjects != songs || songs->count() != snapshot->count ||
-            snapshot->generation != m_downloadSyncGeneration.load(std::memory_order_relaxed)) {
+            snapshot->generation != m_downloadSyncGeneration.load(std::memory_order_relaxed) ||
+            songs->m_eDictType != cocos2d::kCCDictStr || !songs->m_pElements) {
             restartDownloadedSongSync();
             return;
         }

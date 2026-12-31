@@ -39,11 +39,13 @@ public:
     ScopedUiExclusion(ScopedUiExclusion const&) = delete;
     ScopedUiExclusion& operator=(ScopedUiExclusion const&) = delete;
 
-    size_t hiddenCount() const { return m_hiddenNodes.size() + m_hiddenObjects.size(); }
+    size_t hiddenCount() const {
+        return m_hiddenNodes.size() + m_forcedHiddenNodes.size() + m_hiddenObjects.size();
+    }
 
     // Draw the hidden nodes back onto the default framebuffer so the player
     // still sees them after a clean capture. Safe to call once, before destroy.
-    void redrawForPlayer();
+    void redrawForPlayer(bool includeFiltered = true);
 
 private:
     struct HiddenObject {
@@ -59,6 +61,7 @@ private:
     void hideGameObject(GameObject* obj);
 
     std::vector<std::pair<paimon::SafeNodeHandle<cocos2d::CCNode>, bool>> m_hiddenNodes;
+    std::vector<std::pair<paimon::SafeNodeHandle<cocos2d::CCNode>, bool>> m_forcedHiddenNodes;
     std::vector<HiddenObject> m_hiddenObjects;
 
     bool m_redrawn = false;

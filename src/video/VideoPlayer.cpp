@@ -29,6 +29,7 @@
 #include <libyuv/convert_argb.h>
 
 #include <Geode/cocos/CCDirector.h>
+#include <Geode/cocos/shaders/ccGLStateCache.h>
 
 namespace paimon::video {
 
@@ -41,15 +42,15 @@ static std::thread::id s_mainThreadId;
 static std::once_flag s_mainThreadIdInit;
 static std::atomic<bool> s_mainThreadIdBound{false};
 
-static void ensureMainThreadId() {
-    if (s_mainThreadIdBound.load(std::memory_order_acquire)) return;
-    std::call_once(s_mainThreadIdInit, []() {
-        s_mainThreadId = std::this_thread::get_id();
-    });
+static bool isOnMainThread() {
+    return s_mainThreadIdBound.load(std::memory_order_acquire)
+        && std::this_thread::get_id() == s_mainThreadId;
 }
 
-static bool isOnMainThread() {
-    return std::this_thread::get_id() == s_mainThreadId;
+static void resyncCocosTexture0() {
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    cocos2d::ccGLBindTexture2D(0);
 }
 
 }
@@ -158,7 +159,6 @@ VideoPlayer::~VideoPlayer() {
 }
 
 bool VideoPlayer::init(const std::string& videoPath, const VideoPlayerCreateOptions& options) {
-    ensureMainThreadId();
     m_filePath = videoPath;
     m_createOptions = options;
     m_decoder = IVideoDecoder::create(videoPath);
@@ -243,7 +243,7 @@ void VideoPlayer::initTexture(int width, int height) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        resyncCocosTexture0();
     } else if (tex) {
         tex->release();
     }
@@ -279,7 +279,7 @@ void VideoPlayer::initYUVTextures(int width, int height) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        resyncCocosTexture0();
         return tex;
     };
 
@@ -345,9 +345,12 @@ bool VideoPlayer::uploadFrameGPU(const IVideoDecoder::Frame& frame) {
         glBindTexture(GL_TEXTURE_2D, 0);
     };
 
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     uploadPlane(m_texY->getName(),  frame.planeY,  frame.strideY,  w, h);
     uploadPlane(m_texCb->getName(), frame.planeCb, frame.strideCb, uvW, uvH);
     uploadPlane(m_texCr->getName(), frame.planeCr, frame.strideCr, uvW, uvH);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    resyncCocosTexture0();
 
     m_hasVisibleFrame = true;
     return true;
@@ -365,6 +368,12 @@ static inline void yuvToRgba(const uint8_t* planeY, int strideY,
 }
 
 void VideoPlayer::prepareGPUPipeline() {
+    if (!s_mainThreadIdBound.load(std::memory_order_acquire)) {
+        std::call_once(s_mainThreadIdInit, []() {
+            s_mainThreadId = std::this_thread::get_id();
+            s_mainThreadIdBound.store(true, std::memory_order_release);
+        });
+    }
     if (!isOnMainThread()) return;
     if (m_texWidth <= 0 || m_texHeight <= 0) return;
 
@@ -437,16 +446,6 @@ bool VideoPlayer::uploadFrame(const IVideoDecoder::Frame& frame) {
     int w = frame.width;
     int h = frame.height;
 
-    // defer conversion during a busy frame.
-    auto* director = cocos2d::CCDirector::get();
-    if (!director) return false;
-    float dt = director->getDeltaTime();
-    bool isFrameLag = dt > 0.020f;
-
-    if (isFrameLag && !m_hasVisibleFrame) {
-        return false;
-    }
-
     if (m_pboUploader.isInitialized()) {
         bool isFirstFrame = !m_hasVisibleFrame;
 
@@ -481,14 +480,17 @@ bool VideoPlayer::uploadFrame(const IVideoDecoder::Frame& frame) {
     glBindTexture(GL_TEXTURE_2D, m_texture->getName());
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h,
                     GL_RGBA, GL_UNSIGNED_BYTE, m_rgbaBuffer);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    resyncCocosTexture0();
 
     m_hasVisibleFrame = true;
     return true;
 }
 
 bool VideoPlayer::retryUploadFromRgbaBuffer() {
-    if (!m_texture || !m_rgbaBuffer) return false;
+    if (m_useGPUYuv || !m_texture || !m_rgbaBuffer) {
+        m_pendingUpload = false;
+        return false;
+    }
     if (m_pboUploader.isInitialized()) {
         if (!m_pboUploader.uploadRGBA(m_texture->getName(), m_rgbaBuffer,
                                        m_texWidth, m_texHeight)) {
@@ -498,7 +500,7 @@ bool VideoPlayer::retryUploadFromRgbaBuffer() {
         glBindTexture(GL_TEXTURE_2D, m_texture->getName());
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, m_texWidth, m_texHeight,
                         GL_RGBA, GL_UNSIGNED_BYTE, m_rgbaBuffer);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        resyncCocosTexture0();
     }
     m_hasVisibleFrame = true;
     return true;
@@ -844,6 +846,7 @@ bool VideoPlayer::resolveYUVToRGBA() {
 
     m_blitShader->use();
     m_blitShader->setUniformsForBuiltins();
+    if (m_locCS != -1) m_blitShader->setUniformLocationWith1f(m_locCS, m_colorSpace);
 
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_texCb->getName());
@@ -857,6 +860,12 @@ bool VideoPlayer::resolveYUVToRGBA() {
     m_resolveRT->begin();
     m_resolveSprite->visit();
     m_resolveRT->end();
+
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    resyncCocosTexture0();
 
     auto* rtSpr = m_resolveRT->getSprite();
     m_resolvedRGBA = rtSpr ? rtSpr->getTexture() : nullptr;
@@ -933,6 +942,9 @@ void VideoPlayer::invalidateGLResources() {
     }
     m_resolvedRGBA = nullptr;
     m_resolvedAtFrame = 0;
+    m_useGPUYuv = false;
+    m_yuvShader = nullptr;
+    m_blitShader = nullptr;
     m_locCb = m_locCr = m_locY = m_locCS = -1;
     // a pending cpu-side retry references a dead texture; the next update
     // re-uploads a fresh decoder frame instead.

@@ -2,6 +2,10 @@
 #include "core/ObsCapabilities.hpp"
 #include "core/ObsUtils.hpp"
 #include "ui/ObsFloatingHud.hpp"
+#ifdef GEODE_IS_ANDROID
+#include "encode/ObsEncoderAndroid.hpp"
+#include "ui/ObsAndroidFloatingButton.hpp"
+#endif
 #include "../../core/RuntimeLifecycle.hpp"
 #include "../../utils/FilesystemPath.hpp"
 #include "../../utils/PaimonNotification.hpp"
@@ -13,6 +17,7 @@
 #include <Geode/loader/Log.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -43,6 +48,50 @@ std::string timestampFilename() {
 std::string tr(char const* es, char const* en) {
     return Localization::get().getLanguage() == Localization::Language::SPANISH ? es : en;
 }
+
+#ifdef GEODE_IS_ANDROID
+bool adaptAndroidSessionConfig(
+    ObsConfig const& base,
+    bool wantStream,
+    int width,
+    int height,
+    ObsConfig& sessionCfg,
+    int& sessionWidth,
+    int& sessionHeight,
+    int& sessionFps,
+    std::string& error
+) {
+    sessionCfg = base;
+    int desiredBitrate = wantStream ? base.stream.streamBitrateKbps : base.video.bitrateKbps;
+    long long const requestedPixelRate = static_cast<long long>(width) * height * base.video.fps;
+    int const requestedBudget = static_cast<int>(
+        std::clamp<long long>(requestedPixelRate / 6000, 500, 60000));
+    desiredBitrate = std::min(desiredBitrate, requestedBudget);
+    bool allowHevc = !wantStream && base.video.encoder == EncoderBackend::AndroidMediaCodecHevc;
+    AndroidVideoConfig chosen = ObsEncoderAndroid::probeVideoConfig(width, height, base.video.fps, desiredBitrate, allowHevc);
+    if (!chosen.found) {
+        error = tr("Este dispositivo no soporta un modo de video compatible",
+                   "No compatible video mode on this device");
+        return false;
+    }
+    long long const chosenPixelRate = static_cast<long long>(chosen.width) * chosen.height * chosen.fps;
+    int const chosenBudget = static_cast<int>(
+        std::clamp<long long>(chosenPixelRate / 6000, 500, 60000));
+    chosen.bitrateKbps = std::min(chosen.bitrateKbps, chosenBudget);
+    sessionWidth = chosen.width;
+    sessionHeight = chosen.height;
+    sessionFps = chosen.fps;
+    sessionCfg.video.fps = chosen.fps;
+    sessionCfg.video.bitrateKbps = chosen.bitrateKbps;
+    if (wantStream) sessionCfg.stream.streamBitrateKbps = chosen.bitrateKbps;
+    if (chosen.hevc) {
+        sessionCfg.video.encoder = EncoderBackend::AndroidMediaCodecHevc;
+    } else if (sessionCfg.video.encoder == EncoderBackend::AndroidMediaCodecHevc) {
+        sessionCfg.video.encoder = EncoderBackend::AndroidMediaCodecH264;
+    }
+    return true;
+}
+#endif
 
 } // namespace
 
@@ -90,6 +139,9 @@ void ObsManager::shutdown() {
     m_audio.shutdown();
     m_pipeline.releaseGL(false);
     ObsFloatingHud::shutdown();
+#ifdef GEODE_IS_ANDROID
+    ObsAndroidFloatingButton::shutdown();
+#endif
 }
 
 void ObsManager::saveConfig() {
@@ -114,6 +166,22 @@ std::pair<int, int> ObsManager::resolveEffectiveVideoSize() const {
     }
     w = std::clamp(w, 320, 3840) & ~1;
     h = std::clamp(h, 240, 2160) & ~1;
+#ifdef GEODE_IS_ANDROID
+    if (h <= w) {
+        if (auto* glView = cocos2d::CCEGLView::sharedOpenGLView()) {
+            auto const frame = glView->getFrameSize();
+            if (frame.width >= 320.f && frame.height >= 240.f) {
+                double const scale = std::min(
+                    1.0,
+                    std::min(static_cast<double>(frame.width) / w, static_cast<double>(frame.height) / h));
+                if (scale < 0.999) {
+                    w = std::max(320, static_cast<int>(std::lround(w * scale)) & ~1);
+                    h = std::max(240, static_cast<int>(std::lround(h * scale)) & ~1);
+                }
+            }
+        }
+    }
+#endif
     return {w, h};
 }
 
@@ -167,6 +235,7 @@ bool ObsManager::ensureActiveSession(bool wantRec, bool wantStream, bool wantRep
         m_streamSession.stop();
         m_primarySession.stop();
         m_pipeline.unlockSessionDimensions();
+        m_activeSessionFps = 0;
         if (!m_studioOpen.load(std::memory_order_relaxed)) {
             m_audio.stop();
         } else {
@@ -187,7 +256,10 @@ bool ObsManager::ensureActiveSession(bool wantRec, bool wantStream, bool wantRep
             sreq.stream = true;
             sreq.width = m_primarySession.activeWidth();
             sreq.height = m_primarySession.activeHeight();
-            if (!m_streamSession.start(sreq, m_config, m_audio)) {
+            ObsConfig streamCfg = m_config;
+            if (m_activeSessionFps > 0) streamCfg.video.fps = m_activeSessionFps;
+            streamCfg.video.bitrateKbps = m_config.stream.streamBitrateKbps;
+            if (!m_streamSession.start(sreq, streamCfg, m_audio)) {
                 PaimonNotify::show(m_streamSession.lastError(), NotificationIcon::Error);
                 m_wantStream.store(false, std::memory_order_release);
                 return false;
@@ -203,12 +275,31 @@ bool ObsManager::ensureActiveSession(bool wantRec, bool wantStream, bool wantRep
 
     m_streamSession.stop();
 
-    m_pipeline.lockSessionDimensions(effW, effH);
+    ObsConfig sessionCfg = m_config;
+    int sessionFps = 0;
+#ifdef GEODE_IS_ANDROID
+    {
+        std::string error;
+        if (!adaptAndroidSessionConfig(m_config, wantStream, effW, effH, sessionCfg, effW, effH, sessionFps, error)) {
+            m_wantRec.store(false, std::memory_order_release);
+            m_wantStream.store(false, std::memory_order_release);
+            m_wantReplay.store(false, std::memory_order_release);
+            PaimonNotify::show(error, NotificationIcon::Error);
+            return false;
+        }
+    }
+#endif
+
+    m_pipeline.lockSessionDimensions(effW, effH, sessionFps);
     m_pipeline.resetSessionClock();
+    m_activeSessionFps = sessionFps > 0 ? sessionFps : m_config.video.fps;
 
     // If both record and stream are starting together, start recording/replay on primary
     // and stream on m_streamSession if autoReconnect is on (isolating stream stability).
-    bool const splitStream = wantStream && (wantRec || wantReplay);
+    bool splitStream = wantStream && (wantRec || wantReplay);
+#ifdef GEODE_IS_ANDROID
+    splitStream = false;
+#endif
 
     SessionStartRequest req;
     req.record = wantRec;
@@ -220,7 +311,7 @@ bool ObsManager::ensureActiveSession(bool wantRec, bool wantStream, bool wantRep
         req.recordOutputPath = nextRecordingPath();
     }
 
-    bool ok = m_primarySession.start(req, m_config, m_audio);
+    bool ok = m_primarySession.start(req, sessionCfg, m_audio);
     if (!ok) {
         m_pipeline.unlockSessionDimensions();
         m_wantRec.store(false, std::memory_order_release);
@@ -238,7 +329,7 @@ bool ObsManager::ensureActiveSession(bool wantRec, bool wantStream, bool wantRep
         sreq.stream = true;
         sreq.width = effW;
         sreq.height = effH;
-        if (!m_streamSession.start(sreq, m_config, m_audio)) {
+        if (!m_streamSession.start(sreq, sessionCfg, m_audio)) {
             PaimonNotify::show(m_streamSession.lastError(), NotificationIcon::Error);
             m_wantStream.store(false, std::memory_order_release);
         }
@@ -304,6 +395,14 @@ bool ObsManager::startStreaming() {
         return false;
     }
     if (m_primarySession.isStreaming() || m_streamSession.isStreaming()) return true;
+#ifdef GEODE_IS_ANDROID
+    if (m_config.stream.service == StreamService::SRT) {
+        PaimonNotify::show(tr("SRT no esta disponible en Android; usa RTMP/RTMPS",
+                              "SRT is not available on Android; use RTMP/RTMPS"),
+                           NotificationIcon::Warning);
+        return false;
+    }
+#endif
     if (m_config.stream.streamKey.empty() && m_config.stream.service != StreamService::CustomRTMP &&
         m_config.stream.service != StreamService::SRT) {
         PaimonNotify::show(tr("Configura tu Stream Key primero", "Set your Stream Key first"), NotificationIcon::Warning);
@@ -322,6 +421,15 @@ bool ObsManager::startStreaming() {
 
 void ObsManager::stopStreaming() {
     if (!m_primarySession.isStreaming() && !m_streamSession.isStreaming()) return;
+#ifdef GEODE_IS_ANDROID
+    if (m_primarySession.isStreaming() &&
+        (m_primarySession.isRecording() || m_primarySession.isReplayActive()) &&
+        m_primarySession.stopStreamingNative()) {
+        m_wantStream.store(false, std::memory_order_release);
+        PaimonNotify::show(tr("Transmision detenida", "Stream stopped"), NotificationIcon::Info);
+        return;
+    }
+#endif
     if (m_streamSession.isStreaming()) {
         m_streamSession.stop();
         m_wantStream.store(false, std::memory_order_release);
@@ -487,8 +595,8 @@ void ObsManager::beginFrameExclusion() {
 
 void ObsManager::endFrameExclusionRedraw() {
     if (!m_outputExclusion) return;
-    if (!paimon::isRuntimeShuttingDown() && m_config.uiFilter.onlyHideInOutput) {
-        m_outputExclusion->redrawForPlayer();
+    if (!paimon::isRuntimeShuttingDown()) {
+        m_outputExclusion->redrawForPlayer(m_config.uiFilter.onlyHideInOutput);
     }
     m_outputExclusion.reset();
 }
@@ -523,6 +631,7 @@ void ObsManager::onPreSwapCommon() {
             m_p2Pressed.load(std::memory_order_relaxed),
             camTex, camW, camH,
             frameExclusionActive(),
+            m_studioOpen.load(std::memory_order_relaxed),
             [this](CapturedFrame&& frame) {
                 if (m_snapshotRequested.exchange(false, std::memory_order_acq_rel) && frame.rgba) {
                     auto dir = m_config.video.outputDir.empty()
@@ -563,7 +672,8 @@ void ObsManager::onPreSwapCommon() {
             m_p1Pressed.load(std::memory_order_relaxed),
             m_p2Pressed.load(std::memory_order_relaxed),
             camTex, camW, camH,
-            frameExclusionActive()
+            frameExclusionActive(),
+            m_studioOpen.load(std::memory_order_relaxed)
         );
         if (snapFrame.rgba) {
             auto dir = m_config.video.outputDir.empty()
@@ -621,7 +731,11 @@ void ObsManager::onPostSwap() {
         !m_streamSession.isRunning() &&
         !m_streamSession.isReconnecting()) {
         std::string err = m_streamSession.lastError();
+        if (err.empty()) err = m_primarySession.lastError();
         m_streamSession.stop();
+        if (!m_wantRec.load(std::memory_order_relaxed) && !m_wantReplay.load(std::memory_order_relaxed)) {
+            m_primarySession.stop();
+        }
         m_wantStream.store(false, std::memory_order_release);
         if (!m_primarySession.isRunning()) {
             m_pipeline.unlockSessionDimensions();
@@ -643,6 +757,13 @@ void ObsManager::onPostSwap() {
     } else {
         ObsFloatingHud::hideIfIdle();
     }
+#ifdef GEODE_IS_ANDROID
+    bool const androidCaptureActive =
+        m_primarySession.isRecording() || m_primarySession.isStreaming() ||
+        m_streamSession.isStreaming() || m_primarySession.isReconnecting() ||
+        m_streamSession.isReconnecting();
+    ObsAndroidFloatingButton::update(androidCaptureActive);
+#endif
 }
 
 void ObsManager::updateCpsAndSmartTriggers() {

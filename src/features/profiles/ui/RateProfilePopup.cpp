@@ -67,8 +67,9 @@ bool RateProfilePopup::init(int accountID, std::string const& targetUsername) {
     m_countLabel->setID("count-label"_spr);
     m_mainLayer->addChild(m_countLabel, 2);
 
-    m_loadingSpinner = PaimonLoadingOverlay::create("Loading...", 20.f);
-    m_loadingSpinner->show(m_mainLayer, 3);
+    auto* spinner = PaimonLoadingOverlay::create("Loading...", 20.f);
+    m_loadingSpinner = spinner;
+    if (spinner) spinner->show(m_mainLayer, 3);
 
     auto separator = paimon::ui::makeDivider(280.f);
     separator->setPosition({centerX, contentSize.height - 104.f});
@@ -297,10 +298,10 @@ void RateProfilePopup::loadExistingRating() {
         auto popup = self.lock();
         if (!popup) return;
 
-        if (popup->m_loadingSpinner) {
-            popup->m_loadingSpinner->dismiss();
-            popup->m_loadingSpinner = nullptr;
+        if (auto spinner = popup->m_loadingSpinner.lock()) {
+            spinner->dismiss();
         }
+        popup->m_loadingSpinner.reset();
 
         if (!ok) {
             if (popup->m_countLabel) popup->m_countLabel->setString("No ratings yet");

@@ -1,4 +1,5 @@
 #include "CustomHover.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 #include "../../utils/MainThreadDelay.hpp"
 
 #include <utility>
@@ -206,8 +207,8 @@ std::string buttonKey(CCNode* node) {
     for (auto* current = node;
          current && depth < 64 && !typeinfo_cast<CCScene*>(current);
          current = current->getParent(), ++depth) {
-        // Must copy into an owning std::string: getID() returns geode::ZStringView.
-        std::string id = std::string(current->getID());
+        // Must copy into an owning std::string: peekNodeID returns std::string safely without creating metadata.
+        std::string id = paimon::peekNodeID(current);
         if (id.empty()) {
             unsigned index = 0;
             if (auto* parent = current->getParent()) {

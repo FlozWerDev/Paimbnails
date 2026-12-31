@@ -5,6 +5,8 @@
 
 #include "../GradientCache.hpp"
 #include "../GradientUtils.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 using namespace geode::prelude;
 using namespace paimon::icon_gradients;
@@ -50,8 +52,10 @@ void GradientPlayerObject::updateFlip(float) {
     for (auto [copyMember, sourceMember] : kLanes) {
         if (CCSprite* copy = f->*copyMember) {
             if (CCSprite* source = this->*sourceMember) {
-                copy->setFlipX(source->isFlipX());
-                copy->setFlipY(source->isFlipY());
+                if (copy->getParent() && source->getParent()) {
+                    copy->setFlipX(source->isFlipX());
+                    copy->setFlipY(source->isFlipY());
+                }
             }
         }
     }
@@ -78,7 +82,8 @@ void GradientPlayerObject::updateVisibility() {
     for (auto [copyMember, sourceMember] : kLanes)
         if (CCSprite* copy = f->*copyMember)
             if (CCSprite* source = this->*sourceMember)
-                copy->setOpacity(source->getOpacity());
+                if (copy->getParent() && source->getParent())
+                    copy->setOpacity(source->getOpacity());
     for (auto const& pair : f->m_robotAnimOverlays) {
         if (pair.overlay && pair.overlay->getParent() && pair.host && pair.host->getParent())
             pair.overlay->setOpacity(pair.host->getOpacity());
@@ -230,29 +235,41 @@ void GradientPlayerObject::updateAnimSprite(IconType type, Gradient const& gradi
     animList.clear();
     GradientUtils::enableChildShaders(type == IconType::Robot ? m_robotBatchNode : m_spiderBatchNode);
 
-    if (mech->m_paSprite->m_spriteParts) {
-        shadeAnimSection(CCArrayExt<CCSpritePart*>(mech->m_paSprite->m_spriteParts),
-            gradient.main, type, ColorType::Main, 100, false, false, animList);
-    }
-    if (mech->m_secondArray) {
-        shadeAnimSection(CCArrayExt<CCSprite*>(mech->m_secondArray),
-            gradient.secondary, type, ColorType::Secondary, 200, false, false, animList);
-    }
+    std::vector<CCSpritePart*> parts;
+    paimon::forEachArrayObject<CCSpritePart>(mech->m_paSprite->m_spriteParts, [&](CCSpritePart* part) {
+        parts.push_back(part);
+    });
+    std::vector<CCSprite*> secondSprites;
+    paimon::forEachArrayObject<CCSprite>(mech->m_secondArray, [&](CCSprite* spr) {
+        secondSprites.push_back(spr);
+    });
+    std::vector<CCSprite*> glowSprites;
     if (mech->m_glowSprite) {
-        shadeAnimSection(mech->m_glowSprite->getChildrenExt<CCSprite*>(),
-            gradient.glow, type, ColorType::Glow, 300, false, false, animList);
+        paimon::forEachChild(mech->m_glowSprite, [&](CCNode* node) {
+            if (auto* spr = typeinfo_cast<CCSprite*>(node)) {
+                glowSprites.push_back(spr);
+            }
+        });
+    }
+
+    if (!parts.empty()) {
+        shadeAnimSection(parts, gradient.main, type, ColorType::Main, 100, false, false, animList);
+    }
+    if (!secondSprites.empty()) {
+        shadeAnimSection(secondSprites, gradient.secondary, type, ColorType::Secondary, 200, false, false, animList);
+    }
+    if (!glowSprites.empty()) {
+        shadeAnimSection(glowSprites, gradient.glow, type, ColorType::Glow, 300, false, false, animList);
     }
     if (mech->m_extraSprite) {
         CCSprite* extra[] = {mech->m_extraSprite};
         shadeAnimSection(extra, gradient.white, type, ColorType::White, 400, false, true, animList);
     }
-    if (mech->m_paSprite->m_spriteParts) {
-        shadeAnimSection(CCArrayExt<CCSpritePart*>(mech->m_paSprite->m_spriteParts),
-            gradient.line, type, ColorType::Line, 500, true, false, animList);
+    if (!parts.empty()) {
+        shadeAnimSection(parts, gradient.line, type, ColorType::Line, 500, true, false, animList);
     }
-    if (mech->m_secondArray) {
-        shadeAnimSection(CCArrayExt<CCSprite*>(mech->m_secondArray),
-            gradient.line, type, ColorType::Line, 600, true, false, animList);
+    if (!secondSprites.empty()) {
+        shadeAnimSection(secondSprites, gradient.line, type, ColorType::Line, 600, true, false, animList);
     }
     if (mech->m_extraSprite) {
         CCSprite* extra[] = {mech->m_extraSprite};
@@ -262,9 +279,11 @@ void GradientPlayerObject::updateAnimSprite(IconType type, Gradient const& gradi
 
 // robot and spider share the whole refresh dance; only the icon kind differs.
 void GradientPlayerObject::refreshMech(IconType type) {
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
     GJBaseGameLayer* layer = m_gameLayer ? m_gameLayer : GJBaseGameLayer::get();
     if (!layer || (this != layer->m_player1 && this != layer->m_player2)) return;
     auto paint = [self = Ref(this), type] {
+        if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
         auto* current = GJBaseGameLayer::get();
         if (!current || (self.data() != current->m_player1 && self.data() != current->m_player2)) return;
         if (self->getTag() == 0xCB04 || self->shouldReturn(current)) return;
@@ -272,6 +291,7 @@ void GradientPlayerObject::refreshMech(IconType type) {
     };
     if (!m_fields->m_animSpritesInitialized) {
         Loader::get()->queueInMainThread([paint, self = Ref(this)] {
+            if (paimon::isRuntimeShuttingDown() || !moduleEnabled() || !self || !self->getParent()) return;
             paint();
             self->m_fields->m_animSpritesInitialized = true;
         });
@@ -333,12 +353,13 @@ void GradientPlayerObject::updateGradient() {
 
 bool GradientPlayerObject::init(int p0, int p1, GJBaseGameLayer* p2, CCLayer* p3, bool p4) {
     if (!PlayerObject::init(p0, p1, p2, p3, p4)) return false;
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return true;
     auto f = m_fields.self();
     auto* loader = Loader::get();
     f->m_menuDollPatchLoaded = loader->isModLoaded("yellowcat98.custom_ufo_n_ship_cube");
     f->m_swingFlipLoaded = loader->isModLoaded("rgc_exists.swingcopter_flip");
     loader->queueInMainThread([self = Ref(this)] {
-        if (!self || !self->getParent()) return;
+        if (paimon::isRuntimeShuttingDown() || !moduleEnabled() || !self || !self->getParent()) return;
         self->updateGradient();
     });
     return true;
@@ -346,6 +367,7 @@ bool GradientPlayerObject::init(int p0, int p1, GJBaseGameLayer* p2, CCLayer* p3
 
 void GradientPlayerObject::togglePlayerScale(bool p0, bool p1) {
     PlayerObject::togglePlayerScale(p0, p1);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
     if (GameManager::get()->getGameVariable("0060")) {
         m_fields->m_previousType = IconType(-9038);
         updateGradient();
@@ -354,22 +376,49 @@ void GradientPlayerObject::togglePlayerScale(bool p0, bool p1) {
 
 void GradientPlayerObject::updatePlayerFrame(int p0) {
     PlayerObject::updatePlayerFrame(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
     if (getIconType() == IconType::Cube)
         updateGradient();
 }
-void GradientPlayerObject::updatePlayerShipFrame(int p0) { PlayerObject::updatePlayerShipFrame(p0); updateGradient(); }
-void GradientPlayerObject::updatePlayerRollFrame(int p0) { PlayerObject::updatePlayerRollFrame(p0); updateGradient(); }
-void GradientPlayerObject::updatePlayerBirdFrame(int p0) { PlayerObject::updatePlayerBirdFrame(p0); updateGradient(); }
-void GradientPlayerObject::updatePlayerDartFrame(int p0) { PlayerObject::updatePlayerDartFrame(p0); updateGradient(); }
-void GradientPlayerObject::updatePlayerSwingFrame(int p0) { PlayerObject::updatePlayerSwingFrame(p0); updateGradient(); }
-void GradientPlayerObject::updatePlayerJetpackFrame(int p0) { PlayerObject::updatePlayerJetpackFrame(p0); updateGradient(); }
+void GradientPlayerObject::updatePlayerShipFrame(int p0) {
+    PlayerObject::updatePlayerShipFrame(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
+    updateGradient();
+}
+void GradientPlayerObject::updatePlayerRollFrame(int p0) {
+    PlayerObject::updatePlayerRollFrame(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
+    updateGradient();
+}
+void GradientPlayerObject::updatePlayerBirdFrame(int p0) {
+    PlayerObject::updatePlayerBirdFrame(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
+    updateGradient();
+}
+void GradientPlayerObject::updatePlayerDartFrame(int p0) {
+    PlayerObject::updatePlayerDartFrame(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
+    updateGradient();
+}
+void GradientPlayerObject::updatePlayerSwingFrame(int p0) {
+    PlayerObject::updatePlayerSwingFrame(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
+    updateGradient();
+}
+void GradientPlayerObject::updatePlayerJetpackFrame(int p0) {
+    PlayerObject::updatePlayerJetpackFrame(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
+    updateGradient();
+}
 
 void GradientPlayerObject::createRobot(int p0) {
     PlayerObject::createRobot(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
     refreshMech(IconType::Robot);
 }
 
 void GradientPlayerObject::createSpider(int p0) {
     PlayerObject::createSpider(p0);
+    if (paimon::isRuntimeShuttingDown() || !moduleEnabled()) return;
     refreshMech(IconType::Spider);
 }

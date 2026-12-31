@@ -1,16 +1,17 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include "SafeNodeHandle.hpp"
 
 // loading overlay: gd circle + paimon mascot, status text, fun facts.
 // falls back to loadingspinner under texture packs.
 class PaimonLoadingOverlay : public cocos2d::CCLayerColor {
 protected:
-    cocos2d::CCNode* m_badge = nullptr;          // ring + mascot cluster
-    cocos2d::CCSprite* m_ring = nullptr;
-    geode::LoadingSpinner* m_spinner = nullptr;  // fallback only
-    cocos2d::CCLabelBMFont* m_statusLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_funFactLabel = nullptr;
+    paimon::SafeNodeHandle<cocos2d::CCNode> m_badge;          // ring + mascot cluster
+    paimon::SafeNodeHandle<cocos2d::CCSprite> m_ring;
+    paimon::SafeNodeHandle<geode::LoadingSpinner> m_spinner;  // fallback only
+    paimon::SafeNodeHandle<cocos2d::CCLabelBMFont> m_statusLabel;
+    paimon::SafeNodeHandle<cocos2d::CCLabelBMFont> m_funFactLabel;
 
     std::string m_baseText;      // status text without the animated dots
     float m_spinnerSize = 40.f;

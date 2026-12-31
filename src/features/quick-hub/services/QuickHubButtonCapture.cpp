@@ -80,16 +80,18 @@ std::string ownerLayerClass(CCNode* node) {
 
 // main scene layer: first cclayer with its own class.
 std::string sceneLayerClass(CCScene* scene) {
-    if (!scene) return {};
-    auto* children = scene->getChildren();
-    if (!children) return {};
-    for (unsigned int i = 0; i < children->count(); ++i) {
-        auto* child = typeinfo_cast<CCLayer*>(children->objectAtIndex(i));
-        if (!child) continue;
+    std::string result;
+    paimon::forEachChild(scene, [&](CCNode* node) -> bool {
+        auto* child = typeinfo_cast<CCLayer*>(node);
+        if (!child) return true;
         auto cls = classNameOf(child);
-        if (!isGenericLayerClass(cls)) return cls;
-    }
-    return {};
+        if (!isGenericLayerClass(cls)) {
+            result = std::move(cls);
+            return false;
+        }
+        return true;
+    });
+    return result;
 }
 
 // early captures stored "ccmenu" as screen; ignoring those keeps the filter from dropping them.
@@ -196,11 +198,9 @@ void collectIconCandidate(CCNode* node, std::string& bestName, float& bestArea) 
         }
     }
 
-    if (auto* children = node->getChildren()) {
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            collectIconCandidate(typeinfo_cast<CCNode*>(children->objectAtIndex(i)), bestName, bestArea);
-        }
-    }
+    paimon::forEachChild(node, [&](CCNode* child) {
+        collectIconCandidate(child, bestName, bestArea);
+    });
 }
 
 std::string findIconFrame(CCNode* node) {
@@ -228,11 +228,9 @@ void collectFrameNames(CCNode* node, std::string& out) {
             out += name;
         }
     }
-    if (auto* children = node->getChildren()) {
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            collectFrameNames(typeinfo_cast<CCNode*>(children->objectAtIndex(i)), out);
-        }
-    }
+    paimon::forEachChild(node, [&](CCNode* child) {
+        collectFrameNames(child, out);
+    });
 }
 
 std::string findLabelText(CCNode* node) {
@@ -247,13 +245,16 @@ std::string findLabelText(CCNode* node) {
             if (std::string str = s; !str.empty()) return str;
         }
     }
-    if (auto* children = node->getChildren()) {
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            auto text = findLabelText(typeinfo_cast<CCNode*>(children->objectAtIndex(i)));
-            if (!text.empty()) return text;
+    std::string found;
+    paimon::forEachChild(node, [&](CCNode* child) -> bool {
+        auto text = findLabelText(child);
+        if (!text.empty()) {
+            found = std::move(text);
+            return false;
         }
-    }
-    return {};
+        return true;
+    });
+    return found;
 }
 
 bool isActuallyVisible(CCNode* node) {
@@ -303,9 +304,12 @@ CCNode* resolvePath(CCScene* scene, std::vector<int> const& path) {
     if (path.empty()) return nullptr;
     CCNode* current = scene;
     for (int index : path) {
-        auto* children = current ? current->getChildren() : nullptr;
-        if (!children || index < 0 || index >= static_cast<int>(children->count())) return nullptr;
-        current = typeinfo_cast<CCNode*>(children->objectAtIndex(index));
+        if (!paimon::hasValidChildren(current)) return nullptr;
+        auto* data = current->m_pChildren->data;
+        if (index < 0 || static_cast<unsigned int>(index) >= static_cast<unsigned int>(data->num)) {
+            return nullptr;
+        }
+        current = typeinfo_cast<CCNode*>(data->arr[index]);
     }
     return current;
 }
@@ -321,17 +325,17 @@ CCMenuItem* resolveIdPath(CCNode* root, std::vector<std::string> const& path, si
     }
 
     auto const& want = path[depth];
-    auto* children = root->getChildren();
-    if (!children) return nullptr;
-
-    for (unsigned int i = 0; i < children->count(); ++i) {
-        auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i));
-        if (!child) continue;
+    CCMenuItem* found = nullptr;
+    paimon::forEachChild(root, [&](CCNode* child) -> bool {
         // empty stretch in the original path accepts any middle node.
-        if (!want.empty() && child->getID() != want) continue;
-        if (auto* found = resolveIdPath(child, path, depth + 1, requireInteractable)) return found;
-    }
-    return nullptr;
+        if (!want.empty() && child->getID() != want) return true;
+        if (auto* candidate = resolveIdPath(child, path, depth + 1, requireInteractable)) {
+            found = candidate;
+            return false;
+        }
+        return true;
+    });
+    return found;
 }
 
 CCPoint worldCenterOf(CCNode* node) {
@@ -351,9 +355,10 @@ CCPoint normalizedCenterOf(CCNode* node) {
 CCMenuItem* findButtonAt(CCNode* node, CCPoint worldPoint) {
     if (!node || !node->isVisible()) return nullptr;
 
-    if (auto* children = node->getChildren()) {
-        for (int i = static_cast<int>(children->count()) - 1; i >= 0; --i) {
-            auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i));
+    if (paimon::hasValidChildren(node)) {
+        auto* data = node->m_pChildren->data;
+        for (int i = static_cast<int>(data->num) - 1; i >= 0; --i) {
+            auto* child = typeinfo_cast<CCNode*>(data->arr[i]);
             if (auto* found = findButtonAt(child, worldPoint)) return found;
         }
     }
@@ -440,11 +445,9 @@ struct ButtonMatch {
 void scanBestButton(CCNode* node, CustomQuickButton const& def, ButtonMatch& best) {
     if (!node || !node->isVisible()) return;
 
-    if (auto* children = node->getChildren()) {
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            scanBestButton(typeinfo_cast<CCNode*>(children->objectAtIndex(i)), def, best);
-        }
-    }
+    paimon::forEachChild(node, [&](CCNode* child) {
+        scanBestButton(child, def, best);
+    });
 
     auto* item = typeinfo_cast<CCMenuItem*>(node);
     if (!item || !isInteractable(item)) return;

@@ -21,6 +21,7 @@
 #include "../../../utils/AudioInterop.hpp"
 #include "../../../utils/MainThreadDelay.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/utils/random.hpp>
 #include <filesystem>
 #include <fstream>
@@ -1161,17 +1162,18 @@ void LayerBackgroundManager::hideOriginalBg(CCLayer* layer) {
             if (layer->getChildByID(bgNodeIDs[j])) { foundByID = true; break; }
         }
         if (!foundByID) {
-            for (auto* child : CCArrayExt<CCNode*>(children)) {
+            paimon::forEachChild(layer, [&](CCNode* child) -> bool {
                 auto* sprite = typeinfo_cast<CCSprite*>(child);
-                if (!sprite) continue;
+                if (!sprite) return true;
                 auto* tex = sprite->getTexture();
-                if (!tex) continue;
+                if (!tex) return true;
                 auto cs = sprite->getContentSize();
                 if (cs.width >= ws.width * 0.5f && cs.height >= ws.height * 0.5f) {
                     sprite->setVisible(false);
-                    return;
+                    return false;
                 }
-            }
+                return true;
+            });
         }
     }
 }
@@ -1195,16 +1197,17 @@ void LayerBackgroundManager::showOriginalBg(CCLayer* layer) {
     if (!children) return;
 
     auto winSize = CCDirector::get()->getWinSize();
-    for (auto* child : CCArrayExt<CCNode*>(children)) {
-        if (!child || std::string(child->getID()).rfind("paimon-", 0) == 0) continue;
+    paimon::forEachChild(layer, [&](CCNode* child) -> bool {
+        if (paimon::peekNodeID(child).rfind("paimon-", 0) == 0) return true;
         auto* sprite = typeinfo_cast<CCSprite*>(child);
-        if (!sprite || !sprite->getTexture()) continue;
+        if (!sprite || !sprite->getTexture()) return true;
         auto size = sprite->getContentSize();
         if (size.width >= winSize.width * 0.5f && size.height >= winSize.height * 0.5f) {
             sprite->setVisible(true);
-            return;
+            return false;
         }
-    }
+        return true;
+    });
 }
 
 void LayerBackgroundManager::applyVanillaBackgroundTintFix(CCLayer* layer) {
@@ -1233,20 +1236,21 @@ void LayerBackgroundManager::applyVanillaBackgroundTintFix(CCLayer* layer) {
     }
 
     auto winSize = CCDirector::get()->getWinSize();
-    for (auto* child : CCArrayExt<CCNode*>(children)) {
-        if (!child || !child->isVisible()) continue;
-        auto id = std::string(child->getID());
-        if (!id.empty() && id.rfind("paimon-", 0) == 0) continue;
+    paimon::forEachChild(layer, [&](CCNode* child) -> bool {
+        if (!child->isVisible()) return true;
+        auto id = paimon::peekNodeID(child);
+        if (!id.empty() && id.rfind("paimon-", 0) == 0) return true;
 
         auto* sprite = typeinfo_cast<CCSprite*>(child);
-        if (!sprite || !sprite->getTexture()) continue;
+        if (!sprite || !sprite->getTexture()) return true;
 
         auto size = sprite->getContentSize();
         if (size.width >= winSize.width * 0.5f && size.height >= winSize.height * 0.5f) {
             sprite->setColor({255, 255, 255});
-            return;
+            return false;
         }
-    }
+        return true;
+    });
 }
 
 CCTexture2D* LayerBackgroundManager::getCachedStaticTexture(std::filesystem::path const& path) {
@@ -3170,15 +3174,15 @@ bool LayerBackgroundManager::muteActiveVideoAudio() {
         }
     }
     if (auto* scene = CCDirector::get()->getRunningScene()) {
-        for (auto* sceneChild : CCArrayExt<CCNode*>(scene->getChildren())) {
+        paimon::forEachChild(scene, [&](CCNode* sceneChild) {
             auto* container = sceneChild->getChildByID("paimon-layerbg-container"_spr);
             if (!container) {
-                for (auto* layerChild : CCArrayExt<CCNode*>(sceneChild->getChildren())) {
+                paimon::forEachChild(sceneChild, [&](CCNode* layerChild) -> bool {
                     container = layerChild->getChildByID("paimon-layerbg-container"_spr);
-                    if (container) break;
-                }
+                    return container == nullptr;
+                });
             }
-            if (!container) continue;
+            if (!container) return;
             if (auto* updateNode = container->getChildByID("paimon-video-update"_spr)) {
                 auto* vbn = static_cast<VideoBackgroundUpdateNode*>(updateNode);
                 vbn->m_ownsVideoAudioFlag = false;
@@ -3188,7 +3192,7 @@ bool LayerBackgroundManager::muteActiveVideoAudio() {
                     p->fadeAudioOut(0.0f);
                 }
             }
-        }
+        });
     }
     paimon::setVideoAudioInteropActive(false);
     return muted;
@@ -3274,21 +3278,22 @@ void LayerBackgroundManager::broadcastRotationUpdate(int newRotationDegrees) {
 
     auto winSize = CCDirector::get()->getWinSize();
 
-    for (auto* sceneChild : CCArrayExt<CCNode*>(scene->getChildren())) {
+    paimon::forEachChild(scene, [&](CCNode* sceneChild) {
         auto* container = sceneChild->getChildByID("paimon-layerbg-container"_spr);
         if (!container) {
-            for (auto* layerChild : CCArrayExt<CCNode*>(sceneChild->getChildren())) {
+            paimon::forEachChild(sceneChild, [&](CCNode* layerChild) -> bool {
                 container = layerChild->getChildByID("paimon-layerbg-container"_spr);
-                if (container) break;
-            }
+                return container == nullptr;
+            });
         }
-        if (!container) continue;
+        if (!container) return;
 
-        for (auto* child : CCArrayExt<CCNode*>(container->getChildren())) {
-            if (child->getID() == "paimon-video-update"_spr) continue;
-            if (child->getID() == "paimon-we-credit-label"_spr) continue;
-            if (typeinfo_cast<CCLayerColor*>(child)) continue;
-            if (child->getID() == "paimon-video-preview"_spr) continue;
+        paimon::forEachChild(container, [&](CCNode* child) -> bool {
+            auto const childId = paimon::peekNodeID(child);
+            if (childId == "paimon-video-update"_spr) return true;
+            if (childId == "paimon-we-credit-label"_spr) return true;
+            if (typeinfo_cast<CCLayerColor*>(child)) return true;
+            if (childId == "paimon-video-preview"_spr) return true;
 
             child->setRotation(static_cast<float>(newRotationDegrees));
 
@@ -3307,9 +3312,9 @@ void LayerBackgroundManager::broadcastRotationUpdate(int newRotationDegrees) {
                     child->setScale(std::max(scX, scY));
                 }
             }
-            break;
-        }
-    }
+            return false;
+        });
+    });
 
     log::info("[LayerBgMgr] broadcastRotationUpdate: {} deg", newRotationDegrees);
 }

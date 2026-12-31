@@ -14,10 +14,11 @@ namespace {
 constexpr std::size_t kMinTrackedCells = 8;
 constexpr int kMinTrackedFrames = 3;
 constexpr std::size_t kMaxTrackedGroups = 24;
-constexpr std::size_t kMaxOpenChains = 12;
+constexpr std::size_t kMaxOpenChains = 24;
 constexpr std::size_t kMaxOffsetsPerChain = 4;
 constexpr int kSearchRadius = 2;
 constexpr float kMatchRatio = 0.6f;
+constexpr float kMoveEps = 1e-3f;
 
 struct Component {
     std::vector<int> positions;
@@ -166,7 +167,7 @@ std::size_t scoreOffset(
     return count;
 }
 
-Chain startChain(Component const& component) {
+Chain startChain(Component const& component, int frame) {
     Chain chain;
     chain.positions = component.positions;
     chain.colors = component.colors;
@@ -174,17 +175,17 @@ Chain startChain(Component const& component) {
     chain.aliveCount = chain.positions.size();
     chain.refCenterX = component.centerX;
     chain.refCenterY = component.centerY;
-    chain.keys.push_back({0, 0, 0});
+    chain.keys.push_back({frame, 0.f, 0.f});
     return chain;
 }
 
 bool chainMoves(Chain const& chain, int limit) {
     bool moves = false;
     for (std::size_t i = 1; i < chain.keys.size(); ++i) {
-        int const stepX = chain.keys[i].x - chain.keys[i - 1].x;
-        int const stepY = chain.keys[i].y - chain.keys[i - 1].y;
+        float const stepX = chain.keys[i].x - chain.keys[i - 1].x;
+        float const stepY = chain.keys[i].y - chain.keys[i - 1].y;
         if (std::abs(stepX) > limit || std::abs(stepY) > limit) return false;
-        moves = moves || stepX != 0 || stepY != 0;
+        moves = moves || std::abs(stepX) > kMoveEps || std::abs(stepY) > kMoveEps;
     }
     return moves;
 }
@@ -215,19 +216,21 @@ MotionAnalysis analyzeMotion(
             if (!chain.open) continue;
             auto const& current = frames[static_cast<std::size_t>(frame)];
             auto const& last = chain.keys.back();
+            int const lastX = static_cast<int>(std::lround(last.x));
+            int const lastY = static_cast<int>(std::lround(last.y));
             int velocityX = 0;
             int velocityY = 0;
             if (chain.keys.size() > 1) {
                 auto const& previous = chain.keys[chain.keys.size() - 2];
-                velocityX = last.x - previous.x;
-                velocityY = last.y - previous.y;
+                velocityX = lastX - static_cast<int>(std::lround(previous.x));
+                velocityY = lastY - static_cast<int>(std::lround(previous.y));
             }
 
             // search adjacent candidates because fractional-cell drift can miss a blob center.
             std::vector<std::pair<int, int>> offsets;
             for (int dy = -kSearchRadius; dy <= kSearchRadius; ++dy) {
                 for (int dx = -kSearchRadius; dx <= kSearchRadius; ++dx) {
-                    offsets.emplace_back(last.x + velocityX + dx, last.y + velocityY + dy);
+                    offsets.emplace_back(lastX + velocityX + dx, lastY + velocityY + dy);
                 }
             }
             // long jumps miss the sweep, so similar-size blobs propose their own shift.
@@ -250,15 +253,15 @@ MotionAnalysis analyzeMotion(
                 1, chain.positions.size() / 256);
             std::size_t bestCount = 0;
             int bestTravel = 0;
-            int bestX = last.x;
-            int bestY = last.y;
+            int bestX = lastX;
+            int bestY = lastY;
             int bestComponent = -1;
             for (std::size_t i = 0; i < offsets.size(); ++i) {
                 auto const count = scoreOffset(
                     chain, current, width, height,
                     offsets[i].first, offsets[i].second, stride, nullptr);
-                int const travel = std::abs(offsets[i].first - last.x) +
-                    std::abs(offsets[i].second - last.y);
+                int const travel = std::abs(offsets[i].first - lastX) +
+                    std::abs(offsets[i].second - lastY);
                 if (count < bestCount) continue;
                 if (count == bestCount && bestCount > 0 && travel >= bestTravel) continue;
                 bestCount = count;
@@ -278,7 +281,7 @@ MotionAnalysis analyzeMotion(
             }
             chain.alive = hit;
             chain.aliveCount = matched;
-            chain.keys.push_back({frame, bestX, bestY});
+            chain.keys.push_back({frame, static_cast<float>(bestX), static_cast<float>(bestY)});
             if (bestComponent >= 0) {
                 components[static_cast<std::size_t>(bestComponent)].taken = true;
             }
@@ -291,30 +294,40 @@ MotionAnalysis analyzeMotion(
             }
         }
 
-        if (frame > 0) continue;
+        // Allow starting new chains on any frame so sprites that enter mid-animation are tracked too.
         for (auto& component : components) {
+            if (component.taken) continue;
             if (chains.size() >= kMaxOpenChains) break;
-            chains.push_back(startChain(component));
+            chains.push_back(startChain(component, frame));
         }
     }
 
     std::vector<MotionGroup> merged;
     std::vector<std::vector<std::int64_t>> signatures;
     for (auto const& chain : chains) {
-        // track only cells shared by every frame; a missing frame would expose the background fill.
-        if (static_cast<int>(chain.keys.size()) != frameCount) continue;
+        if (static_cast<int>(chain.keys.size()) < kMinTrackedFrames) continue;
         if (chain.aliveCount < kMinTrackedCells) continue;
         // untracked leftovers get eaten by the background, so track only while
         // that's the edge and not half the drawing.
         if (chain.aliveCount * 5 < chain.positions.size() * 4) continue;
         if (!chainMoves(chain, std::max(width, height) / 3)) continue;
 
+        float const baseX = chain.keys.front().x;
+        float const baseY = chain.keys.front().y;
+        int const shiftX = static_cast<int>(std::lround(baseX));
+        int const shiftY = static_cast<int>(std::lround(baseY));
+
+        std::vector<MotionKey> normKeys;
+        normKeys.reserve(chain.keys.size());
         std::vector<std::int64_t> signature;
         signature.reserve(chain.keys.size() * 3);
         for (auto const& key : chain.keys) {
+            float const nx = key.x - baseX;
+            float const ny = key.y - baseY;
+            normKeys.push_back({key.frame, nx, ny});
             signature.push_back(key.frame);
-            signature.push_back(key.x);
-            signature.push_back(key.y);
+            signature.push_back(static_cast<std::int64_t>(std::lround(nx)));
+            signature.push_back(static_cast<std::int64_t>(std::lround(ny)));
         }
         auto const match = std::find(signatures.begin(), signatures.end(), signature);
         std::size_t index = static_cast<std::size_t>(match - signatures.begin());
@@ -322,16 +335,19 @@ MotionAnalysis analyzeMotion(
             signatures.push_back(std::move(signature));
             merged.emplace_back();
             auto& group = merged.back();
-            group.keys = chain.keys;
+            group.keys = std::move(normKeys);
             group.mask.assign(static_cast<std::size_t>(words), 0);
-            for (auto const& key : chain.keys) {
+            for (auto const& key : group.keys) {
                 group.mask[static_cast<std::size_t>(key.frame / 64)] |=
                     std::uint64_t{1} << (key.frame % 64);
             }
         }
         for (std::size_t i = 0; i < chain.positions.size(); ++i) {
             if (!chain.alive[i]) continue;
-            merged[index].positions.push_back(chain.positions[i]);
+            int const px = chain.positions[i] % width + shiftX;
+            int const py = chain.positions[i] / width + shiftY;
+            if (px < 0 || py < 0 || px >= width || py >= height) continue;
+            merged[index].positions.push_back(py * width + px);
             merged[index].colors.push_back(chain.colors[i]);
         }
     }
@@ -349,10 +365,14 @@ MotionAnalysis analyzeMotion(
         static_cast<std::size_t>(frameCount), std::vector<std::uint8_t>(cells, 0));
     std::vector<std::uint8_t> touched(cells, 0);
     for (auto index : order) {
+        if (merged[index].positions.empty()) continue;
         for (auto const& key : merged[index].keys) {
+            int const ox = static_cast<int>(std::lround(key.x));
+            int const oy = static_cast<int>(std::lround(key.y));
             for (int position : merged[index].positions) {
-                int const x = position % width + key.x;
-                int const y = position / width + key.y;
+                int const x = position % width + ox;
+                int const y = position / width + oy;
+                if (x < 0 || y < 0 || x >= width || y >= height) continue;
                 auto const cell = static_cast<std::size_t>(y * width + x);
                 covered[static_cast<std::size_t>(key.frame)][cell] = 1;
                 touched[cell] = 1;
@@ -360,6 +380,7 @@ MotionAnalysis analyzeMotion(
         }
         analysis.groups.push_back(std::move(merged[index]));
     }
+    if (analysis.groups.empty()) return analysis;
 
     // rebuild exposed background from clear frames so it can use fixed objects.
     analysis.residual = frames;
@@ -389,8 +410,13 @@ MotionAnalysis analyzeMotion(
             best = count;
         }
 
-        // fill every frame to permit fixed objects; plan comparison accounts for lost silhouette edges.
-        for (auto& frame : analysis.residual) frame.cells[position] = plate;
+        // Only replace cells on frames actually covered by a moving group so
+        // partial-lifetime tracks never overwrite unrelated uncovered frames.
+        for (int frame = 0; frame < frameCount; ++frame) {
+            if (covered[static_cast<std::size_t>(frame)][position]) {
+                analysis.residual[static_cast<std::size_t>(frame)].cells[position] = plate;
+            }
+        }
     }
     return analysis;
 }
@@ -400,16 +426,41 @@ std::size_t motionMoveCount(
     int frames,
     bool loop
 ) {
+    if (frames <= 1) return 0;
     std::size_t count = 0;
     for (auto const& track : tracks) {
+        if (track.snap) {
+            float curX = 0.f;
+            float curY = 0.f;
+            for (int frame = 1; frame < frames; ++frame) {
+                auto const* k = keyAt(track, frame);
+                if (!k) continue;
+                if (std::abs(k->x - curX) > kMoveEps || std::abs(k->y - curY) > kMoveEps) {
+                    ++count;
+                    curX = k->x;
+                    curY = k->y;
+                }
+            }
+            if (loop) {
+                auto const* k0 = keyAt(track, 0);
+                float const targetX = k0 ? k0->x : 0.f;
+                float const targetY = k0 ? k0->y : 0.f;
+                if (std::abs(targetX - curX) > kMoveEps || std::abs(targetY - curY) > kMoveEps) {
+                    ++count;
+                }
+            }
+            continue;
+        }
         int const last = loop ? frames - 1 : frames - 2;
         for (int frame = 0; frame <= last; ++frame) {
             int const next = frame + 1 >= frames ? 0 : frame + 1;
             auto const* from = keyAt(track, frame);
             auto const* to = keyAt(track, next);
             if (from && to) {
-                if (from->x != to->x || from->y != to->y) ++count;
-            } else if (from && loop && (from->x != 0 || from->y != 0)) {
+                if (std::abs(to->x - from->x) > kMoveEps || std::abs(to->y - from->y) > kMoveEps) {
+                    ++count;
+                }
+            } else if (from && loop && (std::abs(from->x) > kMoveEps || std::abs(from->y) > kMoveEps)) {
                 ++count;
             }
         }

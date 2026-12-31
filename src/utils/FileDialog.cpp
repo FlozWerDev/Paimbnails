@@ -1,9 +1,11 @@
 #include "FileDialog.hpp"
 #include "FilesystemPath.hpp"
+#include "../core/RuntimeLifecycle.hpp"
 
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/general.hpp>
 #include <Geode/utils/async.hpp>
+#include <atomic>
 
 using namespace geode::prelude;
 namespace gfile = geode::utils::file;
@@ -14,12 +16,18 @@ using FilePickHolder =
 
 // leaked on purpose: async runtime outlives teardown.
 static FilePickHolder& s_filePickHolder = *new FilePickHolder();
+static std::atomic<bool> s_pickInFlight{false};
+static std::atomic<bool> s_pickSuppressed{false};
 
 namespace pt {
 namespace {
 
 auto stdPickCallback(FilePickCallback callback) {
     return [callback = std::move(callback)](Result<std::optional<asp::fs::Path>> result) {
+        s_pickInFlight.store(false, std::memory_order_release);
+        if (paimon::isRuntimeShuttingDown() || s_pickSuppressed.load(std::memory_order_acquire)) {
+            return;
+        }
         if (result.isErr()) {
             callback(Err(std::move(result).unwrapErr()));
             return;
@@ -31,6 +39,22 @@ auto stdPickCallback(FilePickCallback callback) {
         }
         callback(Ok(std::optional<std::filesystem::path>{paimon::paths::toStdPath(*selected)}));
     };
+}
+
+template <typename Future>
+void spawnPick(Future&& future, FilePickCallback cb) {
+    if (paimon::isRuntimeShuttingDown() || s_pickSuppressed.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (s_pickInFlight.exchange(true, std::memory_order_acq_rel)) {
+        log::warn("[FileDialog] Ignoring overlapping file pick request while dialog is active");
+        return;
+    }
+    s_filePickHolder.spawn(
+        "Paimbnails FilePicker",
+        std::forward<Future>(future),
+        stdPickCallback(std::move(cb))
+    );
 }
 
 } // namespace
@@ -133,115 +157,67 @@ gfile::FilePickOptions::Filter paiFilter() {
 }
 
 void pickPai(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {paiFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {paiFilter()}}), std::move(cb));
 }
 
 void savePai(std::string const& defaultName, FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {paiFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {paiFilter()}}), std::move(cb));
 }
 
 void pickImage(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {imageFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {imageFilter()}}), std::move(cb));
 }
 
 void pickCursorAsset(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {cursorAssetFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {cursorAssetFilter()}}), std::move(cb));
 }
 
 void pickGif(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {gifFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {gifFilter()}}), std::move(cb));
 }
 
 void pickGmd(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {gmdFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {gmdFilter()}}), std::move(cb));
 }
 
 void pickJson(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {jsonFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {jsonFilter()}}), std::move(cb));
 }
 
 void pickPmod(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {pmodFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {pmodFilter()}}), std::move(cb));
 }
 
 void pickAudio(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {audioFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {audioFilter()}}), std::move(cb));
 }
 
 void pickVideo(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {videoFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {videoFilter()}}), std::move(cb));
 }
 
 void pickMedia(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {mediaFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {mediaFilter()}}), std::move(cb));
 }
 
 void pickEditorMedia(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {editorMediaFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {editorMediaFilter()}}), std::move(cb));
 }
 
 void saveImage(std::string const& defaultName, FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {pngFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {pngFilter()}}), std::move(cb));
 }
 
 void saveJson(std::string const& defaultName, FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {jsonFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {jsonFilter()}}), std::move(cb));
 }
 
 void savePmod(std::string const& defaultName, FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {pmodFilter()}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::SaveFile, {asp::fs::Path(defaultName), {pmodFilter()}}), std::move(cb));
 }
 
 void pickFolder(FilePickCallback cb) {
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFolder, {}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFolder, {}), std::move(cb));
 }
 
 void pickFolder(std::filesystem::path const& defaultPath, FilePickCallback cb) {
@@ -252,14 +228,20 @@ void pickFolder(std::filesystem::path const& defaultPath, FilePickCallback cb) {
             defPath = paimon::paths::toSdkPath(defaultPath);
         }
     }
-    s_filePickHolder.spawn("Paimbnails FilePicker",
-        gfile::pick(gfile::PickMode::OpenFolder, {defPath, {}}),
-        stdPickCallback(std::move(cb))
-    );
+    spawnPick(gfile::pick(gfile::PickMode::OpenFolder, {defPath, {}}), std::move(cb));
 }
 
 void cancelPendingFilePick() {
+    s_pickSuppressed.store(true, std::memory_order_release);
+#ifdef _WIN32
+    // Cancelling an in-flight asyncNfdPick coroutine on Windows triggers std::terminate
+    // inside Geode's loader/src/platform/windows/util.cpp. Suppress callbacks instead.
+    if (!s_pickInFlight.load(std::memory_order_acquire)) {
+        s_filePickHolder.cancel();
+    }
+#else
     s_filePickHolder.cancel();
+#endif
 }
 
 } // namespace pt

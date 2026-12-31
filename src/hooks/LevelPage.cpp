@@ -8,6 +8,7 @@
 #include "../core/modules/ModuleRegistry.hpp"
 #include "../managers/ThumbnailAPI.hpp"
 #include "../utils/Assets.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/SpriteHelper.hpp"
 #include <algorithm>
 #include <vector>
@@ -88,13 +89,11 @@ class $modify(PaimonLevelPage, LevelPage) {
                 m_fields->m_thumbClipper = nullptr;
                 m_fields->m_thumbSprite = nullptr;
             }
-            if (auto* children = m_levelDisplay->getChildren()) {
-                for (auto* child : CCArrayExt<CCNode*>(children)) {
-                    if (child && child->getID() != "paimbnails-clipper"_spr) {
-                        child->setVisible(true);
-                    }
+            paimon::forEachChild(m_levelDisplay, [](CCNode* child) {
+                if (child->getID() != "paimbnails-clipper"_spr) {
+                    child->setVisible(true);
                 }
-            }
+            });
 
             if (thumbnailId <= 0 || !paimon::modules::isEnabled("paimbnails.thumbnails.browser")) return;
 

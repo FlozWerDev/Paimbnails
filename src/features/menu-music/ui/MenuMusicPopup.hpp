@@ -53,6 +53,7 @@ protected:
     void onOpenExternalSongs(cocos2d::CCObject*);
     void onOpenTags(cocos2d::CCObject*);
     void onOpenAdd(cocos2d::CCObject*);
+    void onOpenMashup(cocos2d::CCObject*);
     void onOpenSettings(cocos2d::CCObject*);
     void onHold(cocos2d::CCObject*);
     void onFavorite(cocos2d::CCObject*);

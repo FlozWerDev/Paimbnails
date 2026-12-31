@@ -1,16 +1,27 @@
 #pragma once
 
 #include "ObsReplayRing.hpp"
+#include "ObsRtmpStream.hpp"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 namespace paimon::obs {
+
+struct AndroidVideoConfig {
+    int width = 0;
+    int height = 0;
+    int fps = 0;
+    int bitrateKbps = 0;
+    bool hevc = false;
+    bool found = false;
+};
 
 // Native Android MediaCodec (H.264/HEVC + AAC) + MediaMuxer encoder supporting
 // simultaneous MP4 recording and in-RAM packet ring for zero-reencode Smart Clips.
@@ -31,15 +42,33 @@ public:
         int audioBitrateKbps,
         int keyframeIntervalSec,
         bool useHevc,
-        ObsEncodedPacketRing* replayRing // optional
+        ObsEncodedPacketRing* replayRing,
+        std::string const& rtmpUrl = {},
+        std::string const& rtmpKey = {},
+        bool rtmpAutoReconnect = true,
+        int rtmpMaxRetries = 5
     );
 
-    bool pushVideoRgba(uint8_t const* rgba, int width, int height, int64_t ptsUs);
+    static AndroidVideoConfig probeVideoConfig(
+        int desiredWidth,
+        int desiredHeight,
+        int desiredFps,
+        int desiredBitrateKbps,
+        bool allowHevc
+    );
+
+    static void convertRgbaToYuv(uint8_t const* rgba, int width, int height, bool planar, uint8_t* out);
+
+    bool pushVideoNv12(uint8_t const* nv12, int width, int height, int64_t ptsUs);
     bool pushAudioFloat(float const* interleavedStereo, size_t frames, int64_t ptsUs);
+    void stopRtmp();
     void stop();
 
     uint64_t outputBytes() const;
     std::string lastError() const;
+    bool isRtmpReconnecting() const;
+    int rtmpReconnectAttempts() const;
+    std::string streamError() const;
     bool isUsingI420() const { return m_useI420; }
 
     // Zero-reencode mux of an encoded replay snapshot into a standalone MP4 file.
@@ -82,9 +111,12 @@ private:
     std::filesystem::path m_recordPath;
     ObsEncodedPacketRing* m_replayRing = nullptr;
 
-    std::vector<uint8_t> m_yuvScratch;
     std::vector<int16_t> m_pcmScratch;
     std::vector<PendingMuxPkt> m_pendingMux;
+    std::vector<uint8_t> m_streamScratch;
+    std::unique_ptr<ObsRtmpStream> m_rtmp;
+    mutable std::mutex m_rtmpMutex;
+    bool m_wantStream = false;
 
     std::atomic<uint64_t> m_encodedBytes{0};
     mutable std::mutex m_mutex;

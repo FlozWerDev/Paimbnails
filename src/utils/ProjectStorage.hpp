@@ -1,9 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
@@ -42,18 +45,23 @@ inline std::optional<std::filesystem::path> resolveProjectDirectory(
     if (!isSafeProjectId(id)) return std::nullopt;
     std::error_code ec;
     auto absolute = std::filesystem::absolute(root, ec);
-    if (ec) return std::nullopt;
+    if (ec || absolute.empty()) absolute = root.lexically_normal();
+    if (absolute.empty()) return std::nullopt;
     auto base = std::filesystem::weakly_canonical(absolute, ec);
-    if (ec) return std::nullopt;
+    if (ec || base.empty()) base = absolute.lexically_normal();
     auto candidate = base / std::string(id);
-    auto status = std::filesystem::symlink_status(candidate, ec);
-    // a missing leaf is already confined by its validated single component.
-    // canonicalizing a nonexistent child can fail on otherwise writable Windows temp roots.
-    if (ec == std::errc::no_such_file_or_directory) return candidate;
-    if (ec || std::filesystem::is_symlink(status)) return std::nullopt;
-    ec.clear();
-    auto resolved = std::filesystem::weakly_canonical(candidate, ec);
-    if (ec || resolved.parent_path() != base) return std::nullopt;
+    std::error_code statusEc;
+    auto status = std::filesystem::symlink_status(candidate, statusEc);
+    if (statusEc == std::errc::no_such_file_or_directory) return candidate;
+    if (statusEc) {
+        if (status.type() == std::filesystem::file_type::not_found) return candidate;
+        return std::nullopt;
+    }
+    if (std::filesystem::is_symlink(status)) return std::nullopt;
+    if (status.type() == std::filesystem::file_type::not_found) return candidate;
+    std::error_code resolvedEc;
+    auto resolved = std::filesystem::weakly_canonical(candidate, resolvedEc);
+    if (!resolvedEc && !resolved.empty() && resolved.parent_path() != base) return std::nullopt;
     return candidate;
 }
 
@@ -69,15 +77,38 @@ inline std::filesystem::path projectDirectory(
 }
 
 inline std::string newProjectId() {
-    std::random_device random;
+    static std::mutex mutex;
+    static std::atomic<std::uint64_t> sequence{0};
+    static std::mt19937_64 engine = [] {
+        std::uint64_t seed = static_cast<std::uint64_t>(
+            std::chrono::high_resolution_clock::now().time_since_epoch().count());
+        try {
+            std::random_device random;
+            seed ^= (static_cast<std::uint64_t>(random()) << 32) ^
+                    static_cast<std::uint64_t>(random());
+        } catch (...) {
+        }
+        seed ^= static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&seed));
+        return std::mt19937_64(seed);
+    }();
+    std::uint64_t value = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        value = engine() ^ (sequence.fetch_add(1, std::memory_order_relaxed) * 0x9E3779B97F4A7C15ULL);
+    }
     constexpr char hex[] = "0123456789abcdef";
     std::string id = "p-";
-    for (int word = 0; word < 4; ++word) {
-        auto value = static_cast<std::uint32_t>(random());
-        for (int digit = 0; digit < 8; ++digit) {
-            id += hex[value & 15u];
-            value >>= 4;
-        }
+    for (int digit = 0; digit < 16; ++digit) {
+        id += hex[value & 15u];
+        value >>= 4;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        value = engine();
+    }
+    for (int digit = 0; digit < 16; ++digit) {
+        id += hex[value & 15u];
+        value >>= 4;
     }
     return id;
 }
@@ -88,10 +119,14 @@ inline std::filesystem::path reserveProjectDirectory(
     ec.clear();
     std::filesystem::create_directories(root, ec);
     if (ec) return {};
-    for (int attempt = 0; attempt < 32; ++attempt) {
+    std::error_code absEc;
+    auto lexicalRoot = std::filesystem::absolute(root, absEc);
+    if (absEc || lexicalRoot.empty()) lexicalRoot = root.lexically_normal();
+    for (int attempt = 0; attempt < 64; ++attempt) {
         auto id = newProjectId();
         auto path = resolveProjectDirectory(root, id);
-        if (!path) continue;
+        if (!path) path = lexicalRoot / id;
+        ec.clear();
         if (std::filesystem::create_directory(*path, ec)) return *path;
         if (ec && ec != std::errc::file_exists) return {};
         ec.clear();

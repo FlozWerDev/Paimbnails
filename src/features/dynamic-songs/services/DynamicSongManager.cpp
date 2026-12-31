@@ -955,14 +955,16 @@ bool sceneIsTransitioningOrBlocked() {
             || typeinfo_cast<LoadingCircle*>(node) != nullptr;
     };
 
-    for (auto* child : CCArrayExt<CCNode*>(scene->getChildren())) {
-        if (isBlocker(child)) return true;
-        if (!child->getChildren()) continue;
-        for (auto* grandChild : CCArrayExt<CCNode*>(child->getChildren())) {
-            if (isBlocker(grandChild)) return true;
-        }
-    }
-    return false;
+    bool blocked = false;
+    paimon::forEachChild(scene, [&](CCNode* child) -> bool {
+        if (isBlocker(child)) { blocked = true; return false; }
+        paimon::forEachChild(child, [&](CCNode* grandChild) -> bool {
+            if (isBlocker(grandChild)) { blocked = true; return false; }
+            return true;
+        });
+        return !blocked;
+    });
+    return blocked;
 }
 
 }

@@ -69,10 +69,10 @@ CCNode* hoverVisualOf(CCNode* node) {
 CCNode* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
     if (!node || --budget < 0 || !node->isVisible() || !node->isRunning()) return nullptr;
     if (auto* play = typeinfo_cast<PlayLayer*>(node)) {
-        auto* children = play->getChildren();
-        if (!children) return nullptr;
-        for (int i = static_cast<int>(children->count()) - 1; i >= 0; --i) {
-            auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(static_cast<unsigned int>(i)));
+        if (!paimon::hasValidChildren(play)) return nullptr;
+        auto* data = play->m_pChildren->data;
+        for (int i = static_cast<int>(data->num) - 1; i >= 0; --i) {
+            auto* child = typeinfo_cast<CCNode*>(data->arr[i]);
             if (!child || !child->isVisible()) continue;
             if (!typeinfo_cast<EndLevelLayer*>(child) && !typeinfo_cast<RetryLevelLayer*>(child) &&
                 !typeinfo_cast<PauseLayer*>(child) && !typeinfo_cast<FLAlertLayer*>(child)) continue;
@@ -82,10 +82,12 @@ CCNode* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
         }
         return nullptr;
     }
-    if (node->getID() == "custom-hover-popup"_spr ||
-        typeinfo_cast<LevelEditorLayer*>(node) ||
+    if (typeinfo_cast<LevelEditorLayer*>(node) ||
         typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<geode::Label*>(node) ||
         typeinfo_cast<CCParticleSystem*>(node)) {
+        return nullptr;
+    }
+    if (paimon::peekNodeID(node) == "custom-hover-popup"_spr) {
         return nullptr;
     }
 
@@ -108,8 +110,7 @@ CCNode* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
         return pointInNodeBounds(btn, point) ? static_cast<CCNode*>(btn) : nullptr;
     }
 
-    auto* children = node->getChildren();
-    if (!children || children->count() == 0) return nullptr;
+    if (!paimon::hasValidChildren(node)) return nullptr;
 
     struct ChildOrder {
         CCNode* node;
@@ -117,20 +118,22 @@ CCNode* hit(CCNode* node, CCPoint const& point, int& budget, bool& blocked) {
         unsigned int arrival;
     };
 
-    auto const count = children->count();
+    auto const count = static_cast<unsigned int>(node->m_pChildren->data->num);
     ChildOrder inlineOrder[32];
     std::vector<ChildOrder> heapOrder;
     ChildOrder* ordered = inlineOrder;
+    size_t capacity = 32;
     if (count > 32) {
         heapOrder.resize(count);
         ordered = heapOrder.data();
+        capacity = count;
     }
     size_t orderedCount = 0;
-    for (unsigned int i = 0; i < count && orderedCount < (count > 32 ? count : 32); ++i) {
-        if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
-            ordered[orderedCount++] = {child, child->getZOrder(), child->getOrderOfArrival()};
-        }
-    }
+    paimon::forEachChild(node, [&](CCNode* child) -> bool {
+        if (orderedCount >= capacity) return false;
+        ordered[orderedCount++] = {child, child->getZOrder(), child->getOrderOfArrival()};
+        return true;
+    });
 
     if (orderedCount > 1) {
         std::sort(ordered, ordered + orderedCount, [](ChildOrder const& a, ChildOrder const& b) {
@@ -428,12 +431,15 @@ void init() {
             if (!root || !root->isRunning()) return false;
             if (auto* input = typeinfo_cast<geode::TextInput*>(root); input && input->isFocused()) return true;
             if (auto* legacy = typeinfo_cast<CCTextInputNode*>(root); legacy && legacy->m_selected) return true;
-            auto* kids = root->getChildren();
-            if (!kids) return false;
-            for (unsigned int i = 0; i < kids->count(); ++i) {
-                if (self(self, typeinfo_cast<CCNode*>(kids->objectAtIndex(i)))) return true;
-            }
-            return false;
+            bool found = false;
+            paimon::forEachChild(root, [&](CCNode* child) -> bool {
+                if (self(self, child)) {
+                    found = true;
+                    return false;
+                }
+                return true;
+            });
+            return found;
         };
         auto* director = CCDirector::get();
         auto* scene = director ? director->getRunningScene() : nullptr;

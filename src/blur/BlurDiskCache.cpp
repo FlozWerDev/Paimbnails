@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <new>
 #include <shared_mutex>
 #include <system_error>
 
@@ -318,7 +319,14 @@ void BlurDiskCache::lookupAsync(std::string const& rawKey, ReadyCallback onReady
             fail();
             return;
         }
-        std::vector<uint8_t> pixels(pixelBytes);
+        std::vector<uint8_t> pixels;
+        try {
+            pixels.resize(pixelBytes);
+        } catch (std::bad_alloc const&) {
+            log::warn("[BlurDiskCache] out of memory loading {} ({} bytes)", key, pixelBytes);
+            fail();
+            return;
+        }
         f.read(reinterpret_cast<char*>(pixels.data()), pixelBytes);
         if (!f) {
             fail();
@@ -410,7 +418,14 @@ void BlurDiskCache::storeFromTextureAsync(std::string const& rawKey, CCTexture2D
     }
 
     std::size_t pixelBytes = static_cast<std::size_t>(ow) * oh * 4;
-    auto pixels = std::make_shared<std::vector<uint8_t>>(data, data + pixelBytes);
+    std::shared_ptr<std::vector<uint8_t>> pixels;
+    try {
+        pixels = std::make_shared<std::vector<uint8_t>>(data, data + pixelBytes);
+    } catch (std::bad_alloc const&) {
+        img->release();
+        log::warn("[BlurDiskCache] out of memory copying readback {}x{}", ow, oh);
+        return;
+    }
     img->release();
 
     auto const readbackMs = std::chrono::duration_cast<std::chrono::milliseconds>(

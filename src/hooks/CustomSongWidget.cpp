@@ -1,8 +1,10 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CustomSongWidget.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
+#include <Geode/ui/NodeEvent.hpp>
 #include "../framework/HookConventions.hpp"
 #include "../utils/EditorContext.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../utils/Shaders.hpp"
 #include "../blur/BlurSystem.hpp"
 #include "../utils/SpriteHelper.hpp"
@@ -46,6 +48,9 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
         CCPoint             m_clipPos  = {0, 0};
         uint32_t            m_callbackGeneration = 0;
         CustomSongWidget*   m_owner = nullptr;
+        bool                m_requestingSongMetadata = false;
+        int                 m_lastRequestedMetadataSongID = 0;
+        bool                m_exited = false;
 
         ~Fields() {
             if (!m_owner) return;
@@ -70,7 +75,9 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
     }
 
     bool isUnderEditorHierarchy() {
-        for (auto* node = this->getParent(); node; node = node->getParent()) {
+        if (paimon::isRuntimeShuttingDown() || !this->isRunning() || m_fields->m_exited) return false;
+        int hops = 0;
+        for (auto* node = this->getParent(); node && hops < 32; node = node->getParent(), ++hops) {
             if (typeinfo_cast<LevelEditorLayer*>(node)) return true;
             if (typeinfo_cast<EditorUI*>(node)) return true;
             if (typeinfo_cast<CustomSongLayer*>(node)) return true;
@@ -83,7 +90,9 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
     }
 
     LevelInfoLayer* findLevelInfoLayer() {
-        for (auto* node = this->getParent(); node; node = node->getParent()) {
+        if (paimon::isRuntimeShuttingDown() || !this->isRunning() || m_fields->m_exited) return nullptr;
+        int hops = 0;
+        for (auto* node = this->getParent(); node && hops < 32; node = node->getParent(), ++hops) {
             if (auto* lil = typeinfo_cast<LevelInfoLayer*>(node)) {
                 return lil;
             }
@@ -134,9 +143,25 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
     }
 
     void requestSongMetadataIfNeeded() {
+        if (m_fields->m_requestingSongMetadata) return;
         if (!hasPlaceholderSongLabels()) return;
         refreshSongLabelsFromCache();
         if (!hasPlaceholderSongLabels()) return;
+        int const songID = resolveSongID();
+        if (songID <= 0) return;
+        if (m_fields->m_lastRequestedMetadataSongID == songID) return;
+
+        auto* widget = asBase();
+        m_fields->m_lastRequestedMetadataSongID = songID;
+        m_fields->m_requestingSongMetadata = true;
+        struct MetadataRequestGuard {
+            CustomSongWidget* owner;
+            ~MetadataRequestGuard() {
+                if (paimon::csw::Lifecycle::isAlive(owner)) {
+                    static_cast<PaimonCustomSongWidget*>(owner)->m_fields->m_requestingSongMetadata = false;
+                }
+            }
+        } guard{widget};
         getSongInfoIfUnloaded();
     }
 
@@ -383,7 +408,16 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
 
         m_fields.self();
         m_fields->m_owner = asBase();
+        m_fields->m_exited = false;
         paimon::csw::Lifecycle::registerWidget(m_fields->m_owner);
+        this->addOnEnterCallback([this] {
+            m_fields->m_exited = false;
+            return true;
+        });
+        this->addOnExitCallback([this] {
+            m_fields->m_exited = true;
+            return true;
+        });
 
         if (isPassthroughMode()) {
             return true;
@@ -427,12 +461,17 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
     $override
     void loadSongInfoFinished(SongInfoObject* object) {
         if (paimon::isRuntimeShuttingDown()) return;
-        CustomSongWidget::loadSongInfoFinished(object);
-        if (isPassthroughMode()) return;
-
         auto* widget = asBase();
+        if (!paimon::csw::Lifecycle::isAlive(widget)) {
+            CustomSongWidget::loadSongInfoFinished(object);
+            return;
+        }
+        Ref<CustomSongWidget> keepAlive(widget);
+        CustomSongWidget::loadSongInfoFinished(object);
         if (!paimon::csw::Lifecycle::isAlive(widget)) return;
+        if (!this->isRunning() || m_fields->m_exited) return;
         if (paimon::csw::Lifecycle::shouldSkipDelegateCall(widget)) return;
+        if (isPassthroughMode()) return;
 
         refreshSongLabelsFromCache();
         if (shouldManageBlur()) {
@@ -442,17 +481,25 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
 
     $override
     void songStateChanged() {
+        if (paimon::isRuntimeShuttingDown()) return;
         auto* widget = asBase();
         if (paimon::csw::Lifecycle::shouldSkipDelegateCall(widget)) {
             return;
         }
 
+        Ref<CustomSongWidget> keepAlive(widget);
+        if (!this->isRunning() || m_fields->m_exited) {
+            CustomSongWidget::songStateChanged();
+            return;
+        }
         if (isPassthroughMode()) {
             CustomSongWidget::songStateChanged();
             return;
         }
 
         CustomSongWidget::songStateChanged();
+        if (!paimon::csw::Lifecycle::isAlive(widget)) return;
+        if (!this->isRunning() || m_fields->m_exited) return;
 
         if (!shouldManageBlur()) return;
         requestSongMetadataIfNeeded();
@@ -461,8 +508,21 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
     $override
     void updateSongInfo() {
         if (paimon::isRuntimeShuttingDown()) return;
+        auto* widget = asBase();
         // no isalive here: init calls this before registration; m_isInCell is set after init
-        if (paimon::csw::Lifecycle::isDetachedCellWidget(asBase())) return;
+        if (paimon::csw::Lifecycle::isDetachedCellWidget(widget)) return;
+
+        Ref<CustomSongWidget> keepAlive(widget);
+        if (!paimon::csw::Lifecycle::isAlive(widget)) {
+            // gd calls this from init() before registration/parenting
+            CustomSongWidget::updateSongInfo();
+            return;
+        }
+
+        if (!this->isRunning() || m_fields->m_exited) {
+            CustomSongWidget::updateSongInfo();
+            return;
+        }
 
         if (isPassthroughMode()) {
             CustomSongWidget::updateSongInfo();
@@ -472,8 +532,8 @@ class $modify(PaimonCustomSongWidget, CustomSongWidget) {
         // gd calls this from init() before parenting
         CustomSongWidget::updateSongInfo();
 
-        auto* widget = asBase();
         if (!paimon::csw::Lifecycle::isAlive(widget)) return;
+        if (!this->isRunning() || m_fields->m_exited) return;
         if (paimon::csw::Lifecycle::shouldSkipDelegateCall(widget)) return;
 
         if (!shouldManageBlur()) return;

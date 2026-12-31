@@ -4,7 +4,7 @@
     "win": "2.2091",
     "android": "2.2091"
   },
-  "version": "v1.3.3",
+  "version": "v1.4.0",
   "id": "flozwer.paimbnails2",
   "name": "Paimbnails",
   "developer": "FlozWer",
@@ -85,6 +85,14 @@
       "description": "Smooth mouse wheel scrolling in menus and lists.",
       "default": true,
       "platforms": ["win", "mac"]
+    },
+    "android-graphics-quality": {
+      "type": "string",
+      "name": "Graphics Quality (Android)",
+      "description": "Change Geometry Dash texture quality on Android (Auto, Low, Medium, High) instead of keeping it fixed. Also available from GD Options > Graphics. High requires UHD (-uhd) textures (e.g. via Texture Loader).",
+      "default": "auto",
+      "one-of": ["auto", "low", "medium", "high"],
+      "platforms": ["android"]
     },
     "search-history-title": {
       "name": "Search History",
@@ -1977,6 +1985,25 @@
       "description": "TikTok refuses unsigned requests, so its chat is read through a public relay that returns the raw webcast data. Change this only if the default stops working; leave it empty to use the default.",
       "default": "https://tiktok.eulerstream.com/webcast/fetch",
       "enable-if": "twitch-requests-enabled"
+    },
+    "twitch-chat-title": {
+      "name": "Twitch Chat Overlay",
+      "description": "Floating draggable Twitch chat overlay (PC & Android), accessible from the Paimbnails pause tools popup and via hotkey on PC.",
+      "type": "title"
+    },
+    "twitch-chat-channel": {
+      "type": "string",
+      "name": "Twitch Chat Channel",
+      "description": "Twitch username to read in the floating chat overlay. Leave empty to reuse the Level Requests Twitch channel.",
+      "default": ""
+    },
+    "twitch-chat-keybind": {
+      "type": "keybind",
+      "name": "Toggle Twitch Chat Overlay",
+      "description": "Show or hide the floating Twitch chat overlay from anywhere in the game (PC).",
+      "default": "Ctrl+Shift+T",
+      "category": "universal",
+      "allow-in-text-inputs": false
     },
     "info-suite-title": {
       "name": "Paimon Info Suite",

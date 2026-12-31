@@ -10,10 +10,35 @@
 #include <media/NdkMediaFormat.h>
 #include <cstring>
 #include <chrono>
+#include <fcntl.h>
 #include <filesystem>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 namespace paimon::video {
+
+namespace {
+
+int setExtractorDataSource(AMediaExtractor* extractor, std::string const& path) {
+    if (!extractor || path.empty()) return AMEDIA_ERROR_INVALID_PARAMETER;
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        struct stat st{};
+        if (::fstat(fd, &st) == 0 && st.st_size > 0) {
+            int rc = AMediaExtractor_setDataSourceFd(
+                extractor, fd, 0, static_cast<off64_t>(st.st_size));
+            ::close(fd);
+            if (rc == AMEDIA_OK) return rc;
+            geode::log::warn("[AudioExtract] setDataSourceFd failed ({}), trying path fallback", rc);
+        } else {
+            ::close(fd);
+        }
+    }
+    return AMediaExtractor_setDataSource(extractor, path.c_str());
+}
+
+} // namespace
 
 // mediacodec output is 16-bit pcm by default.
 AudioPcm extractAudioToPcm(const std::string& videoPath) {
@@ -24,7 +49,7 @@ AudioPcm extractAudioToPcm(const std::string& videoPath) {
     AMediaExtractor* extractor = AMediaExtractor_new();
     if (!extractor) return {};
 
-    if (AMediaExtractor_setDataSource(extractor, videoPath.c_str()) != AMEDIA_OK) {
+    if (setExtractorDataSource(extractor, videoPath) != AMEDIA_OK) {
         geode::log::warn("[AudioExtract] setDataSource failed: {}", videoPath);
         AMediaExtractor_delete(extractor);
         return {};

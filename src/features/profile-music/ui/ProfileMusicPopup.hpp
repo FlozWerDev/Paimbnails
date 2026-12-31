@@ -4,6 +4,7 @@
 #include <Geode/Geode.hpp>
 
 class PaimonLoadingOverlay;
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../services/ProfileMusicManager.hpp"
 #include <vector>
 
@@ -39,7 +40,7 @@ protected:
     cocos2d::CCLayerColor* m_selectionOverlay = nullptr;
     cocos2d::CCNode* m_startHandle = nullptr;
     cocos2d::CCNode* m_endHandle = nullptr;
-    PaimonLoadingOverlay* m_loadingSpinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_loadingSpinner;
 
     cocos2d::CCNode* m_playbackCursor = nullptr;
     bool m_isPreviewPlaying = false;

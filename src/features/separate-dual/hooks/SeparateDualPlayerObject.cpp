@@ -1,4 +1,6 @@
 #include "../SeparateDualHelper.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 
@@ -79,7 +81,7 @@ class $modify(PaimonSeparateDualPlayer, PlayerObject) {
     }
 
     void update(float delta) {
-        if (!moduleEnabled() || !isLiveFighter()) return PlayerObject::update(delta);
+        if (paimon::isRuntimeShuttingDown() || !moduleEnabled() || !isLiveFighter()) return PlayerObject::update(delta);
         ShipStreak liveType = this->m_shipStreakType;
         this->m_shipStreakType = static_cast<ShipStreak>(DualKitVault::get()->slotIcon(
             paimon::separate_dual::IconSlot::ShipFire, kitSide()));
@@ -182,12 +184,14 @@ class $modify(PaimonSeparateDualPlayer, PlayerObject) {
             vault->slotIcon(paimon::separate_dual::IconSlot::Robot, Side::Secondary)));
     }
 
-    void rebuildVehicleGlow() {
-        if (this->m_ghostType == GhostType::Enabled) {
-            this->toggleGhostEffect(GhostType::Disabled);
+    bool hasLiveGhostTrail() const {
+        if (!this->m_ghostTrail) return false;
+        if (this->m_parentLayer && paimon::isDirectChildOf(this->m_parentLayer, this->m_ghostTrail)) return true;
+        if (this->m_gameLayer && this->m_gameLayer->m_objectLayer &&
+            paimon::isDirectChildOf(this->m_gameLayer->m_objectLayer, this->m_ghostTrail)) {
+            return true;
         }
-        this->toggleGhostEffect(this->m_ghostType);
-        applyGlowDress();
+        return false;
     }
 
     void toggleRobotMode(bool enable, bool noEffects) {
@@ -198,8 +202,23 @@ class $modify(PaimonSeparateDualPlayer, PlayerObject) {
             vault->slotIcon(paimon::separate_dual::IconSlot::Robot, Side::Primary),
             vault->slotIcon(paimon::separate_dual::IconSlot::Robot, Side::Secondary));
         if (this->m_robotSprite->m_iconRequestID != want) {
-            this->createRobot(want);
-            rebuildVehicleGlow();
+            thread_local bool s_inRobotRebuild = false;
+            if (!s_inRobotRebuild) {
+                s_inRobotRebuild = true;
+                struct ResetFlag {
+                    bool& flag;
+                    ~ResetFlag() { flag = false; }
+                } reset{s_inRobotRebuild};
+                bool const hadLiveGhost = (this->m_ghostType == GhostType::Enabled && hasLiveGhostTrail());
+                if (hadLiveGhost) {
+                    this->toggleGhostEffect(GhostType::Disabled);
+                }
+                this->createRobot(want);
+                if (hadLiveGhost && !this->m_isDead && this->m_parentLayer) {
+                    this->toggleGhostEffect(GhostType::Enabled);
+                }
+                applyGlowDress();
+            }
         }
         PlayerObject::toggleRobotMode(enable, noEffects);
     }
@@ -221,8 +240,23 @@ class $modify(PaimonSeparateDualPlayer, PlayerObject) {
             vault->slotIcon(paimon::separate_dual::IconSlot::Spider, Side::Primary),
             vault->slotIcon(paimon::separate_dual::IconSlot::Spider, Side::Secondary));
         if (this->m_spiderSprite->m_iconRequestID != want) {
-            this->createSpider(want);
-            rebuildVehicleGlow();
+            thread_local bool s_inSpiderRebuild = false;
+            if (!s_inSpiderRebuild) {
+                s_inSpiderRebuild = true;
+                struct ResetFlag {
+                    bool& flag;
+                    ~ResetFlag() { flag = false; }
+                } reset{s_inSpiderRebuild};
+                bool const hadLiveGhost = (this->m_ghostType == GhostType::Enabled && hasLiveGhostTrail());
+                if (hadLiveGhost) {
+                    this->toggleGhostEffect(GhostType::Disabled);
+                }
+                this->createSpider(want);
+                if (hadLiveGhost && !this->m_isDead && this->m_parentLayer) {
+                    this->toggleGhostEffect(GhostType::Enabled);
+                }
+                applyGlowDress();
+            }
         }
         PlayerObject::toggleSpiderMode(enable, noEffects);
     }

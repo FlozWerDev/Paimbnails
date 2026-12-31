@@ -5,7 +5,7 @@ using namespace geode::prelude;
 
 class $modify(PaimonGradientSpriteBatchNode, CCSpriteBatchNode) {
     void visit() {
-        if (getUserFlag("gradient-child-shaders"_spr)) {
+        if (m_pUserObject && getUserFlag("gradient-child-shaders"_spr)) {
             CCNode::visit();
             return;
         }
@@ -13,7 +13,7 @@ class $modify(PaimonGradientSpriteBatchNode, CCSpriteBatchNode) {
     }
 
     void draw() {
-        if (getUserFlag("gradient-child-shaders"_spr)) {
+        if (m_pUserObject && getUserFlag("gradient-child-shaders"_spr)) {
             CCNode::draw();
             return;
         }

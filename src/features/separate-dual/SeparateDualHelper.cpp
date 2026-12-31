@@ -372,10 +372,20 @@ IconSlot currentForm(PlayerObject* player) {
     return IconSlot::Cube;
 }
 
+bool isLivePlayerChild(PlayerObject* player, CCNode const* child) {
+    if (!player || !child) return false;
+    if (player->m_parentLayer && paimon::isDirectChildOf(player->m_parentLayer, child)) return true;
+    if (player->m_gameLayer && player->m_gameLayer->m_objectLayer &&
+        paimon::isDirectChildOf(player->m_gameLayer->m_objectLayer, child)) {
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 void DualKitVault::dressFighter(PlayerObject* player, Side side) {
-    if (!player) return;
+    if (!player || !player->m_gameLayer || !player->m_parentLayer) return;
     auto gm = GameManager::get();
     if (!gm) return;
 
@@ -398,7 +408,10 @@ void DualKitVault::dressFighter(PlayerObject* player, Side side) {
         paintFormFrame(player, currentForm(player), slotIcon(currentForm(player), side));
     }
 
-    player->toggleGhostEffect(player->m_ghostType);
+    if (player->m_ghostType == GhostType::Enabled && !player->m_isDead &&
+        (!player->m_ghostTrail || isLivePlayerChild(player, player->m_ghostTrail))) {
+        player->toggleGhostEffect(GhostType::Enabled);
+    }
     player->m_hasGlow = haloEnabled(side);
     player->enableCustomGlowColor(gm->colorForIdx(haloOf(side)));
     player->updatePlayerGlow();
@@ -424,7 +437,7 @@ void DualKitVault::dressDoll(SimplePlayer* player, IconType type, Side side) {
 }
 
 void DualKitVault::fitTrail(PlayerObject* player, Side side) {
-    if (!player || !player->m_regularTrail) return;
+    if (!player || !isLivePlayerChild(player, player->m_regularTrail)) return;
     int trail = slotIcon(IconSlot::Trail, side);
     if (trail < 1 || trail > 7) trail = 1;
     TrailLook const& look = kTrailLooks[trail - 1];
@@ -474,7 +487,7 @@ void DualKitVault::fitShipExhaust(PlayerObject* player, Side side) {
     }
     CCTexture2D* art = CCTextureCache::get()->addImage(exhaustFrame(exhaust, 0), false);
     if (!art) return;
-    if (CCMotionStreak* node = exhaustNode(side)) {
+    if (CCMotionStreak* node = exhaustNode(side); node && isLivePlayerChild(player, node)) {
         node->setTexture(art);
         player->m_shipStreak = node;
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../core/modules/ModuleRegistry.hpp"
+#include "../engine-optimizer/EngineOptimizer.hpp"
 
 #include <atomic>
 
@@ -43,6 +44,10 @@ inline bool isOptionActive(char const* moduleId) {
 
 inline void setActive(bool active) {
     s_active.store(active, std::memory_order_relaxed);
+}
+
+inline bool isEngineOptimizerActive() {
+    return engineopt::EngineOptimizer::get().isEffectivelyEnabled();
 }
 
 } // namespace paimon::gameplayperf

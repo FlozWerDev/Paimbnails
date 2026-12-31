@@ -71,6 +71,9 @@ public:
     void removeInvalidationListener(int listenerId);
 
     void setMaxConcurrentTasks(int max);
+    // Pause dispatching background disk/network thumbnail work during gameplay.
+    void setGameplayPaused(bool paused);
+    bool isGameplayPaused() const { return m_gameplayPaused.load(std::memory_order_relaxed); }
     // do not call from thumbnailloader's constructor (reentry into get()).
     void applyConcurrentDownloadsSetting();
 
@@ -155,6 +158,7 @@ private:
     bool isGlobalCooldownActive() const;
 
     std::atomic<bool> m_shuttingDown{false};
+    std::atomic<bool> m_gameplayPaused{false};
     std::atomic<bool> m_cleanupStarted{false};
     std::atomic<bool> m_cleanupFinished{false};
 

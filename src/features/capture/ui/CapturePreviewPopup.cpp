@@ -28,6 +28,7 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <filesystem>
+#include <new>
 #include <chrono>
 #include <iomanip>
 #include <sstream>
@@ -1087,7 +1088,12 @@ void CapturePreviewPopup::applyCrop(const CropRect& rect) {
     if (rect.width <= 0 || rect.height <= 0 || rect.x < 0 || rect.y < 0 ||
         rect.x + rect.width > m_width || rect.y + rect.height > m_height) return;
     size_t newSize = static_cast<size_t>(rect.width) * rect.height * 4;
-    std::shared_ptr<uint8_t> croppedBuffer(new uint8_t[newSize], std::default_delete<uint8_t[]>());
+    auto* rawCropped = new (std::nothrow) uint8_t[newSize];
+    if (!rawCropped) {
+        log::warn("[CapturePreviewPopup] Out of memory cropping {}x{}", rect.width, rect.height);
+        return;
+    }
+    std::shared_ptr<uint8_t> croppedBuffer(rawCropped, std::default_delete<uint8_t[]>());
     const uint8_t* srcData = m_buffer.get();
     uint8_t* dstData = croppedBuffer.get();
 

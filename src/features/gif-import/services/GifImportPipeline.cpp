@@ -2034,6 +2034,7 @@ Candidate temporalCandidate(
     int const words = (frameCount + 63) / 64;
     std::map<BucketKey, std::vector<int>> buckets;
 
+    bool const canLiftOccluded = matchesGridExactly(context.mode) && !context.ranks.empty();
     for (int position = 0; position < width * height; ++position) {
         std::map<int, std::vector<std::uint64_t>> local;
         for (int frame = 0; frame < frameCount; ++frame) {
@@ -2043,6 +2044,27 @@ Candidate temporalCandidate(
             it->second[static_cast<std::size_t>(frame / 64)] |= std::uint64_t{1} << (frame % 64);
         }
         for (auto& [color, mask] : local) {
+            // Occlusion-aware static lifting: if every frame where `color` is missing
+            // at `position` is covered by a strictly higher paint rank, lift it to all frames.
+            if (canLiftOccluded && !allFrames(mask, frameCount) &&
+                color >= 0 && static_cast<std::size_t>(color) < context.ranks.size()) {
+                int const myRank = context.ranks[static_cast<std::size_t>(color)];
+                bool alwaysCovered = true;
+                for (int frame = 0; frame < frameCount; ++frame) {
+                    if (maskBit(mask, frame)) continue;
+                    int const other = frames[static_cast<std::size_t>(frame)].cells[static_cast<std::size_t>(position)];
+                    if (other < 0 || static_cast<std::size_t>(other) >= context.ranks.size() ||
+                        context.ranks[static_cast<std::size_t>(other)] <= myRank) {
+                        alwaysCovered = false;
+                        break;
+                    }
+                }
+                if (alwaysCovered) {
+                    for (int frame = 0; frame < frameCount; ++frame) {
+                        mask[static_cast<std::size_t>(frame / 64)] |= std::uint64_t{1} << (frame % 64);
+                    }
+                }
+            }
             buckets[{color, std::move(mask)}].push_back(position);
         }
     }
@@ -2105,6 +2127,121 @@ Candidate temporalCandidate(
     if (usesPaintGeometry(context.mode)) {
         prunePaintObjectsByVisibility(
             candidate.staticObjects, candidate.tracks, frameCount, width, height);
+    }
+
+    // Trigger-aware hybrid track coalescing: keep the highest-ROI multi-frame
+    // shared tracks within kPlaybackTriggerLimit and demote unprofitable/excess
+    // tracks into per-frame fallback tracks so long animations stay playable.
+    if (frameCount > 1 && !candidate.tracks.empty()) {
+        auto trackTransitions = [&](std::vector<std::uint64_t> const& mask) -> std::size_t {
+            std::size_t count = maskBit(mask, 0) ? 0 : 1;
+            for (int f = 1; f < frameCount; ++f) {
+                if (maskBit(mask, f) != maskBit(mask, f - 1)) ++count;
+            }
+            if (loop && maskBit(mask, frameCount - 1) != maskBit(mask, 0)) ++count;
+            return count;
+        };
+        auto maskPop = [&](std::vector<std::uint64_t> const& mask) -> int {
+            int count = 0;
+            for (int f = 0; f < frameCount; ++f) {
+                if (maskBit(mask, f)) ++count;
+            }
+            return count;
+        };
+        std::size_t const rawTriggers = triggerCount(candidate.tracks, {}, frameCount, loop);
+        bool anyUnprofitable = false;
+        for (auto const& track : candidate.tracks) {
+            int const pop = maskPop(track.mask);
+            if (pop >= 2 &&
+                static_cast<std::size_t>(pop - 1) * track.objects.size() <=
+                    trackTransitions(track.mask)) {
+                anyUnprofitable = true;
+                break;
+            }
+        }
+        if (rawTriggers > kPlaybackTriggerLimit || anyUnprofitable) {
+            std::size_t const baseSpawns = 1 +
+                (loop ? static_cast<std::size_t>(frameCount)
+                      : (frameCount > 2 ? static_cast<std::size_t>(frameCount - 2) : 0));
+            std::vector<std::vector<Primitive>> perFrameFallback(static_cast<std::size_t>(frameCount));
+            struct TrackScore {
+                std::size_t index = 0;
+                std::size_t transitions = 0;
+                std::int64_t netSavings = 0;
+            };
+            std::vector<TrackScore> multi;
+            for (std::size_t i = 0; i < candidate.tracks.size(); ++i) {
+                auto& tr = candidate.tracks[i];
+                int const pop = maskPop(tr.mask);
+                std::size_t const trans = trackTransitions(tr.mask);
+                if (pop <= 1) {
+                    for (int f = 0; f < frameCount; ++f) {
+                        if (maskBit(tr.mask, f)) {
+                            auto& dst = perFrameFallback[static_cast<std::size_t>(f)];
+                            dst.insert(dst.end(), tr.objects.begin(), tr.objects.end());
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                std::int64_t const saved =
+                    static_cast<std::int64_t>(pop - 1) * static_cast<std::int64_t>(tr.objects.size());
+                multi.push_back({i, trans, saved - static_cast<std::int64_t>(trans)});
+            }
+
+            std::sort(multi.begin(), multi.end(), [](auto const& a, auto const& b) {
+                double const ra = static_cast<double>(a.netSavings) /
+                    static_cast<double>(std::max<std::size_t>(a.transitions, 1));
+                double const rb = static_cast<double>(b.netSavings) /
+                    static_cast<double>(std::max<std::size_t>(b.transitions, 1));
+                if (std::abs(ra - rb) > 1e-6) return ra > rb;
+                return a.netSavings > b.netSavings;
+            });
+
+            // Reserve worst-case single-frame fallback budget (1 track per frame with transitions <= 3).
+            std::size_t const singleFrameReserve = std::min<std::size_t>(
+                static_cast<std::size_t>(frameCount) * 2 + 2,
+                kPlaybackTriggerLimit > baseSpawns ? kPlaybackTriggerLimit - baseSpawns : 0);
+            std::size_t const sharedBudget =
+                kPlaybackTriggerLimit > baseSpawns + singleFrameReserve
+                    ? kPlaybackTriggerLimit - baseSpawns - singleFrameReserve
+                    : 0;
+
+            std::vector<VisibilityTrack> coalesced;
+            std::size_t sharedUsed = 0;
+            bool changed = false;
+            for (auto const& ms : multi) {
+                auto& tr = candidate.tracks[ms.index];
+                if (ms.netSavings > 0 && sharedUsed + ms.transitions <= sharedBudget) {
+                    sharedUsed += ms.transitions;
+                    coalesced.push_back(std::move(tr));
+                } else {
+                    changed = true;
+                    for (int f = 0; f < frameCount; ++f) {
+                        if (!maskBit(tr.mask, f)) continue;
+                        auto& dst = perFrameFallback[static_cast<std::size_t>(f)];
+                        dst.insert(dst.end(), tr.objects.begin(), tr.objects.end());
+                    }
+                }
+            }
+            if (changed) {
+                for (int f = 0; f < frameCount; ++f) {
+                    auto& objs = perFrameFallback[static_cast<std::size_t>(f)];
+                    if (objs.empty()) continue;
+                    sortByLayer(objs);
+                    VisibilityTrack ft;
+                    ft.mask.assign(static_cast<std::size_t>(words), 0);
+                    ft.mask[static_cast<std::size_t>(f / 64)] |= std::uint64_t{1} << (f % 64);
+                    ft.objects = std::move(objs);
+                    coalesced.push_back(std::move(ft));
+                }
+                candidate.tracks = std::move(coalesced);
+                if (usesPaintGeometry(context.mode)) {
+                    prunePaintObjectsByVisibility(
+                        candidate.staticObjects, candidate.tracks, frameCount, width, height);
+                }
+            }
+        }
     }
     candidate.triggers = triggerCount(candidate.tracks, {}, frameCount, loop);
     return candidate;

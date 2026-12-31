@@ -90,19 +90,17 @@ public:
     }
 
     void swapFullscreenSprites(CCNode* parent) {
-        if (!parent) return;
-        auto* children = parent->getChildren();
-        if (!children) return;
+        if (!parent || !paimon::hasValidChildren(parent)) return;
 
         std::vector<cocos2d::CCNode*> snapshot;
-        snapshot.reserve(children->count());
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            snapshot.push_back(static_cast<cocos2d::CCNode*>(children->objectAtIndex(i)));
-        }
+        snapshot.reserve(static_cast<size_t>(parent->m_pChildren->data->num));
+        paimon::forEachChild(parent, [&](CCNode* child) {
+            snapshot.push_back(child);
+        });
 
         for (auto* child : snapshot) {
             if (!child) continue;
-            auto id = std::string(child->getID());
+            auto id = paimon::peekNodeID(child);
             if (!id.empty() && id.rfind("paimon-", 0) == 0) continue;
             auto* spr = typeinfo_cast<cocos2d::CCSprite*>(child);
             if (!spr) continue;
@@ -116,13 +114,15 @@ public:
     }
 
     void swapSiblingSprites(CCNode* parent, cocos2d::CCNode* targetLayer) {
-        if (!parent) return;
-        auto* siblings = parent->getChildren();
-        if (!siblings) return;
-        for (unsigned int i = 0; i < siblings->count(); ++i) {
-            auto* sibling = static_cast<cocos2d::CCNode*>(siblings->objectAtIndex(i));
+        if (!parent || !paimon::hasValidChildren(parent)) return;
+        std::vector<CCNode*> snapshot;
+        snapshot.reserve(static_cast<size_t>(parent->m_pChildren->data->num));
+        paimon::forEachChild(parent, [&](CCNode* child) {
+            snapshot.push_back(child);
+        });
+        for (auto* sibling : snapshot) {
             if (!sibling || sibling == targetLayer) continue;
-            auto id = std::string(sibling->getID());
+            auto id = paimon::peekNodeID(sibling);
             if (!id.empty() && id.rfind("paimon-", 0) == 0) continue;
             if (auto* siblingLayer = typeinfo_cast<cocos2d::CCLayer*>(sibling)) {
                 if (siblingLayer->isTouchEnabled() || siblingLayer->isKeypadEnabled()) {
@@ -140,7 +140,7 @@ public:
     void walkAndSwap(cocos2d::CCNode* node, int depth) {
         if (!node) return;
         if (depth > 3) return;
-        auto id = std::string(node->getID());
+        auto id = paimon::peekNodeID(node);
         if (!id.empty() && id.rfind("paimon-", 0) == 0) return;
 
         if (auto* spr = typeinfo_cast<cocos2d::CCSprite*>(node)) {
@@ -155,13 +155,12 @@ public:
             }
         }
 
-        auto* children = node->getChildren();
-        if (!children) return;
+        if (!paimon::hasValidChildren(node)) return;
         std::vector<cocos2d::CCNode*> snapshot;
-        snapshot.reserve(children->count());
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            snapshot.push_back(static_cast<cocos2d::CCNode*>(children->objectAtIndex(i)));
-        }
+        snapshot.reserve(static_cast<size_t>(node->m_pChildren->data->num));
+        paimon::forEachChild(node, [&](CCNode* child) {
+            snapshot.push_back(child);
+        });
         for (auto* c : snapshot) {
             walkAndSwap(c, depth + 1);
         }
@@ -289,13 +288,9 @@ void collectShaderSprites(CCNode* node, std::vector<Shaders::ShaderBgSprite*>& o
     if (auto* spr = typeinfo_cast<Shaders::ShaderBgSprite*>(node)) {
         out.push_back(spr);
     }
-    auto* children = node->getChildren();
-    if (!children) return;
-    for (unsigned int i = 0; i < children->count(); ++i) {
-        if (auto* child = static_cast<CCNode*>(children->objectAtIndex(i))) {
-            collectShaderSprites(child, out);
-        }
-    }
+    paimon::forEachChild(node, [&](CCNode* child) {
+        collectShaderSprites(child, out);
+    });
 }
 
 CCLayer* findLayerByKey(std::string const& key) {
@@ -304,34 +299,31 @@ CCLayer* findLayerByKey(std::string const& key) {
     auto* scene = dir->getRunningScene();
     if (!scene) return nullptr;
 
-    auto* children = scene->getChildren();
-    if (!children) return nullptr;
-
-    for (unsigned int i = 0; i < children->count(); ++i) {
-        auto* child = static_cast<CCNode*>(children->objectAtIndex(i));
-        if (!child) continue;
-
+    if (!paimon::hasValidChildren(scene)) return nullptr;
+    CCLayer* found = nullptr;
+    paimon::forEachChild(scene, [&](CCNode* child) -> bool {
         if (key == "menu") {
-            if (auto* l = typeinfo_cast<MenuLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<MenuLayer*>(child)) { found = l; return false; }
         } else if (key == "creator") {
-            if (auto* l = typeinfo_cast<CreatorLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<CreatorLayer*>(child)) { found = l; return false; }
         } else if (key == "levelinfo") {
-            if (auto* l = typeinfo_cast<LevelInfoLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<LevelInfoLayer*>(child)) { found = l; return false; }
         } else if (key == "levelselect") {
-            if (auto* l = typeinfo_cast<LevelSelectLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<LevelSelectLayer*>(child)) { found = l; return false; }
         } else if (key == "browser") {
-            if (auto* l = typeinfo_cast<LevelBrowserLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<LevelBrowserLayer*>(child)) { found = l; return false; }
         } else if (key == "search") {
-            if (auto* l = typeinfo_cast<LevelSearchLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<LevelSearchLayer*>(child)) { found = l; return false; }
         } else if (key == "leaderboards") {
-            if (auto* l = typeinfo_cast<LeaderboardsLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<LeaderboardsLayer*>(child)) { found = l; return false; }
         } else if (key == "profile") {
-            if (auto* l = typeinfo_cast<ProfilePage*>(child)) return l;
+            if (auto* l = typeinfo_cast<ProfilePage*>(child)) { found = l; return false; }
         } else if (key == "garage") {
-            if (auto* l = typeinfo_cast<GJGarageLayer*>(child)) return l;
+            if (auto* l = typeinfo_cast<GJGarageLayer*>(child)) { found = l; return false; }
         }
-    }
-    return nullptr;
+        return true;
+    });
+    return found;
 }
 
 }
@@ -540,11 +532,9 @@ void BeatShaderManager::refreshLiveSpriteUniforms() {
         if (auto* sw = typeinfo_cast<BeatShaderVanillaSwap*>(node)) {
             swaps.push_back(sw);
         }
-        if (auto* children = node->getChildren()) {
-            for (unsigned int i = 0; i < children->count(); ++i) {
-                walk(static_cast<CCNode*>(children->objectAtIndex(i)));
-            }
-        }
+        paimon::forEachChild(node, [&](CCNode* child) {
+            walk(child);
+        });
     };
     walk(scene);
     for (auto* sw : swaps) {

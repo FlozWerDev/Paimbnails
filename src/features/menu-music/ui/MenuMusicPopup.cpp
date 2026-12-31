@@ -12,6 +12,7 @@
 #include "ExternalSongsPopup.hpp"
 #include "MusicTagsPopup.hpp"
 #include "MenuMusicSettingsPopup.hpp"
+#include "MashupStudioLayer.hpp"
 
 #include "../services/MenuMusicCopy.hpp"
 #include "../services/MenuMusicLibrary.hpp"
@@ -344,6 +345,7 @@ void MenuMusicPopup::buildTopBar() {
             "<cj>1.</c> <cg>Add Music</c>: link (YouTube...) or file.\n"
             "<cj>2.</c> <cy>Mode</c>: <cl>Off</c>=vanilla | <cl>All Songs</c>=all | <cl>Playlist</c>=active\n"
             "<cj>3.</c> <cg>My Songs</c> > play any. <cg>Folders</c>=bulk import, <cg>GD</c>=sync GD songs.\n\n"
+            "<co>Mashup</co>: top-left button - layer clips and export to GD (custom ID) or any folder.\n"
             "<cy>Actions:</c> hold, fav, block, copy, +List, replay toast.\n"
             "<cy>Hotkeys:</c> <cj>0-9</c> jump | <cj>Ctrl+Left/Right</c> prev/next | <cj>J/L</c> seek | <cj>Ctrl+K</c> songs | <cj>Ctrl+H</c> hold",
             0.56f);
@@ -388,6 +390,20 @@ void MenuMusicPopup::buildTopBar() {
         ->setDefaultScaleLimits(0.4f, 1.0f));
     topMenu->updateLayout();
     m_mainLayer->addChild(topMenu, 20);
+
+    // Top-left button opening the mashup studio (layered mix editor + export).
+    if (auto* mashMenu = CCMenu::create()) {
+        mashMenu->setPosition({0.f, 0.f});
+        if (auto* mashBtn = paimon::ui::makeButton(
+                paimon::loc::tx("Mashup", "Mashup"),
+                [this] { this->onOpenMashup(nullptr); },
+                paimon::ui::Btn::Pink, 62.f, 0.42f, "bigFont.fnt")) {
+            mashBtn->setID("mm-mashup-btn"_spr);
+            mashBtn->setPosition({kOuterPad + 2.f + 31.f, headerY});
+            mashMenu->addChild(mashBtn);
+        }
+        m_mainLayer->addChild(mashMenu, 20);
+    }
 }
 
 void MenuMusicPopup::onOpenSettings(cocos2d::CCObject*) {
@@ -1374,6 +1390,9 @@ void MenuMusicPopup::onOpenTags(CCObject*) {
 }
 void MenuMusicPopup::onOpenAdd(CCObject*) {
     if (auto p = MenuMusicAddPopup::create()) p->show();
+}
+void MenuMusicPopup::onOpenMashup(CCObject*) {
+    MashupStudioLayer::open();
 }
 
 void MenuMusicPopup::onHold(CCObject*) {

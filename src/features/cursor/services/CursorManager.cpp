@@ -118,16 +118,15 @@ bool containsVisibleLayerMatch(CCNode* node, std::set<std::string> const& filter
     if (!node || !node->isVisible()) return false;
     if (nodeMatchesLayerFilters(node, filters)) return true;
 
-    auto* children = node->getChildren();
-    if (!children) return false;
-
-    for (auto* child : CCArrayExt<CCNode*>(children)) {
+    bool found = false;
+    paimon::forEachChild(node, [&](CCNode* child) -> bool {
         if (containsVisibleLayerMatch(child, filters)) {
-            return true;
+            found = true;
+            return false;
         }
-    }
-
-    return false;
+        return true;
+    });
+    return found;
 }
 
 bool sampleCursorPosition(CCPoint& outPos, bool& outInsideWindow) {
@@ -229,11 +228,9 @@ void scanCursorContext(CCNode* node, CCPoint const& worldPos, int depth,
         }
     }
 
-    auto* children = node->getChildren();
-    if (!children) return;
-    for (auto* child : CCArrayExt<CCNode*>(children)) {
+    paimon::forEachChild(node, [&](CCNode* child) {
         scanCursorContext(child, worldPos, depth + 1, ctx);
-    }
+    });
 }
 }
 

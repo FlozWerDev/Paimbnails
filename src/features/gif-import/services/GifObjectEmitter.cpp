@@ -562,14 +562,36 @@ Result<PreparedImport> prepareImport(
             return options.loop ? eventGroups[frame] : eventGroups[frame - 1];
         };
 
+        // Precompute end-of-cycle offsets for snap motion tracks so loop wrap at frame 0
+        // matches motionMoveCount() 1-to-1.
+        std::vector<std::pair<float, float>> snapCur(plan.motionTracks.size(), {0.f, 0.f});
+        std::vector<std::pair<float, float>> snapEnd(plan.motionTracks.size(), {0.f, 0.f});
+        constexpr float kMoveEps = 1e-3f;
+        for (std::size_t i = 0; i < plan.motionTracks.size(); ++i) {
+            auto const& track = plan.motionTracks[i];
+            if (!track.snap) continue;
+            float cx = 0.f;
+            float cy = 0.f;
+            for (std::size_t f = 1; f < plan.frames.size(); ++f) {
+                auto const* k = keyAt(track, static_cast<int>(f));
+                if (!k) continue;
+                if (std::abs(k->x - cx) > kMoveEps || std::abs(k->y - cy) > kMoveEps) {
+                    cx = k->x;
+                    cy = k->y;
+                }
+            }
+            snapEnd[i] = {cx, cy};
+        }
+
         // move towards the next pose during the current frame so the pose lands at the next frame boundary.
         auto appendMotionStep = [&](std::size_t frame, std::size_t next, int eventGroup) {
             for (std::size_t i = 0; i < plan.motionTracks.size(); ++i) {
                 auto const& track = plan.motionTracks[i];
+                if (track.snap) continue;
                 auto const* from = keyAt(track, static_cast<int>(frame));
                 auto const* to = keyAt(track, static_cast<int>(next));
-                int stepX = 0;
-                int stepY = 0;
+                float stepX = 0.f;
+                float stepY = 0.f;
                 if (from && to) {
                     stepX = to->x - from->x;
                     stepY = to->y - from->y;
@@ -579,9 +601,9 @@ Result<PreparedImport> prepareImport(
                 } else {
                     continue;
                 }
-                if (stepX == 0 && stepY == 0) continue;
+                if (std::abs(stepX) <= kMoveEps && std::abs(stepY) <= kMoveEps) continue;
                 auto const position = triggerPosition();
-                float const duration = to && std::abs(stepX) + std::abs(stepY) <= 4
+                float const duration = to && (std::abs(stepX) + std::abs(stepY) <= 4.001f)
                     ? std::max(plan.frames[frame].delayMs, 10) / 1000.f
                     : 0.f;
                 appendMove(
@@ -622,6 +644,40 @@ Result<PreparedImport> prepareImport(
                     payload, position.x, position.y, motionGroups[track],
                     visibleAt(plan.motionTracks[track].mask, static_cast<int>(frame)),
                     eventGroup);
+            }
+            // Instant frame-boundary moves for snap motion tracks.
+            for (std::size_t i = 0; i < plan.motionTracks.size(); ++i) {
+                auto const& track = plan.motionTracks[i];
+                if (!track.snap) continue;
+                if (frame == 0) {
+                    auto const* k0 = keyAt(track, 0);
+                    float const targetX = k0 ? k0->x : 0.f;
+                    float const targetY = k0 ? k0->y : 0.f;
+                    float const dx = targetX - snapEnd[i].first;
+                    float const dy = targetY - snapEnd[i].second;
+                    if (std::abs(dx) > kMoveEps || std::abs(dy) > kMoveEps) {
+                        auto const position = triggerPosition();
+                        appendMove(
+                            payload, position.x, position.y, motionGroups[i],
+                            dx * options.pixelSize / moveScale,
+                            -dy * options.pixelSize / moveScale,
+                            0.f, eventGroup);
+                    }
+                } else {
+                    auto const* k = keyAt(track, static_cast<int>(frame));
+                    if (!k) continue;
+                    float const dx = k->x - snapCur[i].first;
+                    float const dy = k->y - snapCur[i].second;
+                    if (std::abs(dx) > kMoveEps || std::abs(dy) > kMoveEps) {
+                        auto const position = triggerPosition();
+                        appendMove(
+                            payload, position.x, position.y, motionGroups[i],
+                            dx * options.pixelSize / moveScale,
+                            -dy * options.pixelSize / moveScale,
+                            0.f, eventGroup);
+                        snapCur[i] = {k->x, k->y};
+                    }
+                }
             }
 
             bool const hasNext = frame + 1 < plan.frames.size();
@@ -800,7 +856,9 @@ private:
                             float const frac = static_cast<float>(done) / static_cast<float>(total);
                             progress->value.store(0.20f + frac * 0.78f, std::memory_order_relaxed);
                         }
-                    });
+                    },
+                    nullptr,
+                    options.motion);
                 progress->stage.store(static_cast<int>(BuildStage::Done), std::memory_order_relaxed);
                 progress->value.store(1.f, std::memory_order_relaxed);
                 result.plan = std::move(svgRes.plan);
@@ -843,7 +901,9 @@ private:
                                 float const frac = static_cast<float>(done) / static_cast<float>(total);
                                 progress->value.store(0.72f + frac * 0.26f, std::memory_order_relaxed);
                             }
-                        });
+                        },
+                        nullptr,
+                        options.motion);
                     progress->stage.store(static_cast<int>(BuildStage::Done), std::memory_order_relaxed);
                     progress->value.store(1.f, std::memory_order_relaxed);
                     result.plan = std::move(svgRes.plan);

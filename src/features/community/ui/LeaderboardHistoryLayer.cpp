@@ -122,8 +122,9 @@ bool LeaderboardHistoryLayer::init() {
     m_pageLbl->setOpacity(180);
     this->addChild(m_pageLbl, 15);
 
-    m_loadingSpinner = PaimonLoadingOverlay::create("Loading...", 40.f);
-    m_loadingSpinner->show(this, 100);
+    auto* spinner = PaimonLoadingOverlay::create("Loading...", 40.f);
+    m_loadingSpinner = spinner;
+    if (spinner) spinner->show(this, 100);
 
     this->setKeypadEnabled(true);
 #if defined(GEODE_IS_WINDOWS)
@@ -219,7 +220,7 @@ void LeaderboardHistoryLayer::onTab(CCObject* sender) {
         m_listContainer = nullptr;
     }
 
-    if (m_loadingSpinner) m_loadingSpinner->setVisible(true);
+    if (auto spinner = m_loadingSpinner.lock()) spinner->setVisible(true);
 
     loadHistory(type);
 }
@@ -229,7 +230,7 @@ void LeaderboardHistoryLayer::onNextPage(CCObject*) {
     if (m_currentPage < totalPages - 1) {
         m_currentPage++;
         if (m_listContainer) { m_listContainer->removeFromParent(); m_listContainer = nullptr; }
-        if (m_loadingSpinner) m_loadingSpinner->setVisible(true);
+        if (auto spinner = m_loadingSpinner.lock()) spinner->setVisible(true);
         loadHistory(m_currentType);
     }
 }
@@ -238,7 +239,7 @@ void LeaderboardHistoryLayer::onPrevPage(CCObject*) {
     if (m_currentPage > 0) {
         m_currentPage--;
         if (m_listContainer) { m_listContainer->removeFromParent(); m_listContainer = nullptr; }
-        if (m_loadingSpinner) m_loadingSpinner->setVisible(true);
+        if (auto spinner = m_loadingSpinner.lock()) spinner->setVisible(true);
         loadHistory(m_currentType);
     }
 }
@@ -299,7 +300,7 @@ void LeaderboardHistoryLayer::loadHistory(std::string type) {
             }
         }
 
-        if (layer->m_loadingSpinner) layer->m_loadingSpinner->setVisible(false);
+        if (auto spinner = layer->m_loadingSpinner.lock()) spinner->setVisible(false);
         layer->createList();
 
         if (!layer->m_entries.empty()) {

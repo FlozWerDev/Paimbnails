@@ -423,14 +423,15 @@ void GifToSheetPopup::exportTo(std::filesystem::path pngPath) {
 
 void GifToSheetPopup::showBusy(std::string const& text) {
     if (m_busyOverlay) return;
-    m_busyOverlay = PaimonLoadingOverlay::create(text, 30.f);
-    if (m_busyOverlay) m_busyOverlay->showLocal(m_mainLayer, 300);
+    auto* overlay = PaimonLoadingOverlay::create(text, 30.f);
+    m_busyOverlay = overlay;
+    if (overlay) overlay->showLocal(m_mainLayer, 300);
 }
 
 void GifToSheetPopup::hideBusy() {
-    if (!m_busyOverlay) return;
-    m_busyOverlay->dismiss();
-    m_busyOverlay = nullptr;
+    auto overlay = m_busyOverlay.lock();
+    m_busyOverlay.reset();
+    if (overlay) overlay->dismiss();
 }
 
 } // namespace paimon::dev

@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../ui/PaimonPopup.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include "../../editor-suite/EditorPopupKit.hpp"
 #include "../GifImportTypes.hpp"
@@ -147,7 +148,7 @@ private:
     editor::kit::Pill m_ditherPill;
     editor::kit::Pill m_loopPill;
     editor::kit::Pill m_glowPill;
-    PaimonLoadingOverlay* m_busyOverlay = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_busyOverlay;
 };
 
 } // namespace paimon::gifimport

@@ -307,7 +307,7 @@ bool isUiContainerOrWidget(CCNode* node) {
 
 bool isFullScreenBackdrop(CCNode* node) {
     if (!node || isUiContainerOrWidget(node)) return false;
-    if (!isBackgroundNodeClass(node) && !isBackgroundOrOverlayId(node->getID())) return false;
+    if (!isBackgroundNodeClass(node) && !isBackgroundOrOverlayId(paimon::peekNodeID(node))) return false;
     auto const win = CCDirector::get()->getWinSize();
     if (!(win.width > 0.f) || !(win.height > 0.f)) return false;
     auto const sz = node->getScaledContentSize();
@@ -382,15 +382,15 @@ void ensureBackdropProbe(CCNode* layer) {
 
     auto isLayerBackgroundNode = [](CCNode* child) {
         if (!child || !child->isVisible()) return false;
-        auto const id = child->getID();
+        auto const id = paimon::peekNodeID(child);
         if (typeinfo_cast<MenuGameLayer*>(child) != nullptr) return true;
         if (isBackgroundOrOverlayId(id) && !isUiContainerOrWidget(child)) return true;
         return child->getZOrder() < 0 && isFullScreenBackdrop(child);
     };
 
     if (hasValidChildren(layer)) {
-        for (auto* child : CCArrayExt<CCNode*>(layer->getChildren())) {
-            if (!child || !child->isVisible() || typeinfo_cast<AmbientBackdropProbe*>(child)) continue;
+        paimon::forEachChild(layer, [&](CCNode* child) {
+            if (!child->isVisible() || typeinfo_cast<AmbientBackdropProbe*>(child)) return;
             int const z = child->getZOrder();
             if (isLayerBackgroundNode(child)) {
                 if (!foundBg || z > maxBgZ) {
@@ -403,7 +403,7 @@ void ensureBackdropProbe(CCNode* layer) {
             } else {
                 minUiZ = std::min(minUiZ, z);
             }
-        }
+        });
     }
 
     bool const canSampleBeforeUi = !foundBg || maxBgZ < minUiZ;
@@ -442,7 +442,7 @@ void seedBackdropFromLayer(CCNode* root, CCScene* ownerScene) {
                 return;
             }
         }
-        auto const id = child->getID();
+        auto const id = paimon::peekNodeID(child);
         if (id.find("paimon-bg-container") != std::string_view::npos ||
             id.find("paimon-layerbg-container") != std::string_view::npos) {
             if (!hasValidChildren(child)) continue;
@@ -462,7 +462,7 @@ void seedBackdropFromLayer(CCNode* root, CCScene* ownerScene) {
 
 bool isEligibleButtonOverlaySprite(CCSprite* sprite) {
     if (!sprite || !sprite->isVisible() || sprite->getBatchNode() || !sprite->getTexture()) return false;
-    if (isContainerSpriteNode(sprite) || isUserMediaOrContentId(sprite->getID())) return false;
+    if (isContainerSpriteNode(sprite) || isUserMediaOrContentId(paimon::peekNodeID(sprite))) return false;
     if (isAdditiveBlend(sprite)) return false;
     auto* tex = sprite->getTexture();
     if (tex->getPixelsWide() <= 4 || tex->getPixelsHigh() <= 4) return false;
@@ -472,18 +472,18 @@ bool isEligibleButtonOverlaySprite(CCSprite* sprite) {
 
 void decorateButtonOverlays(CCNode* parent, CCNode* skipA = nullptr, CCNode* skipB = nullptr, int depth = 0) {
     if (!parent || depth > 2 || !hasValidChildren(parent)) return;
-    for (auto* child : CCArrayExt<CCNode*>(parent->getChildren())) {
-        if (!child || !child->isVisible() || child == skipA || child == skipB) continue;
+    paimon::forEachChild(parent, [&](CCNode* child) {
+        if (!child->isVisible() || child == skipA || child == skipB) return;
         if (typeinfo_cast<AmbientNode*>(child) || typeinfo_cast<CCLabelBMFont*>(child) ||
             typeinfo_cast<CCClippingNode*>(child) ||
             isContainerSpriteNode(child) || isNodeIgnoredForAmbient(child)) {
-            continue;
+            return;
         }
         // Button glyphs keep their original colors: nothing inside a button
         // is repainted as an overlay. kept as a traversal so call sites and
         // their skip parameters stay unchanged.
         decorateButtonOverlays(child, nullptr, nullptr, depth + 1);
-    }
+    });
 }
 
 void decorateButtonLeaf(CCNode* node) {
@@ -629,7 +629,7 @@ bool isEligiblePanelSlice(CCNode* slice, bool topLevelLayer) {
 bool isEligiblePanelBorderSprite(CCSprite* sprite) {
     if (!sprite || !sprite->isVisible() || sprite->getBatchNode()) return false;
     if (isContainerSpriteNode(sprite)) return false;
-    if (isUserMediaOrContentId(sprite->getID())) return false;
+    if (isUserMediaOrContentId(paimon::peekNodeID(sprite))) return false;
     auto* tex = sprite->getTexture();
     if (!tex || tex->getPixelsWide() <= 4 || tex->getPixelsHigh() <= 4) return false;
     auto const& texRect = sprite->getTextureRect();
@@ -657,13 +657,11 @@ void decorateListContainer(CCLayerColor* list, bool allowPanels) {
     if (isEligibleListColorHost(list)) {
         attachAmbient(list, AmbientKind::Panel, AmbientScope::Panels);
     }
-    if (auto* children = list->getChildren()) {
-        for (auto* child : CCArrayExt<CCNode*>(children)) {
-            if (auto* spr = typeinfo_cast<CCSprite*>(child); isEligiblePanelBorderSprite(spr)) {
-                attachAmbient(spr, AmbientKind::Panel, AmbientScope::Panels);
-            }
+    paimon::forEachChild(list, [&](CCNode* child) {
+        if (auto* spr = typeinfo_cast<CCSprite*>(child); isEligiblePanelBorderSprite(spr)) {
+            attachAmbient(spr, AmbientKind::Panel, AmbientScope::Panels);
         }
-    }
+    });
 }
 
 void decorateListBordersNode(ListBorders* borders, bool allowPanels) {
@@ -680,7 +678,7 @@ void decorateListBordersNode(ListBorders* borders, bool allowPanels) {
 bool isEligibleUiAssetSprite(CCSprite* sprite) {
     if (!sprite || !sprite->isVisible() || sprite->getBatchNode()) return false;
     if (isContainerSpriteNode(sprite)) return false;
-    if (isUserMediaOrContentId(sprite->getID())) return false;
+    if (isUserMediaOrContentId(paimon::peekNodeID(sprite))) return false;
     auto* tex = sprite->getTexture();
     // Skip Cocos's 2x2 dummy container texture and hairline 1..4px stretched solid blocks.
     if (!tex || tex->getPixelsWide() <= 4 || tex->getPixelsHigh() <= 4) return false;
@@ -833,7 +831,7 @@ void scanUiTree(CCNode* root, UiScanOptions const& opts) {
             continue;
         }
         if (auto* sprite = typeinfo_cast<CCSprite*>(node)) {
-            if (isPanelFrameArtId(sprite->getID()) || isCornerArtSprite(sprite) || isListBorderArtSprite(sprite)) {
+            if (isPanelFrameArtId(paimon::peekNodeID(sprite)) || isCornerArtSprite(sprite) || isListBorderArtSprite(sprite)) {
                 // gold frame art keeps its color; never repaint it as panel trim.
             } else if (allowAssets && isEligibleUiAssetSprite(sprite)) {
                 attachAmbient(sprite, AmbientKind::Asset, AmbientScope::Assets);
@@ -1089,19 +1087,22 @@ bool isNodeIgnoredForAmbient(CCNode* node) {
     bool const isButtonNode = typeinfo_cast<ButtonSprite*>(node) != nullptr ||
         typeinfo_cast<BasedButtonSprite*>(node) != nullptr ||
         typeinfo_cast<CCMenuItem*>(node) != nullptr;
-    auto const id = node->getID();
+    auto const id = paimon::peekNodeID(node);
     if (isPaimonBackgroundId(id)) return true;
     // Allow popup 9-slice backgrounds (e.g. MessageThreadsPage) while still ignoring sprite/layer backdrops.
     if (!isButtonNode && !isSliceHost(node) && isSceneBackdropId(id)) return true;
-    if (node->getUserObject("button-skin-ui"_spr) != nullptr) return true;
+    if (paimon::peekUserObject(node, "button-skin-ui"_spr) != nullptr) return true;
     if (auto* selfItem = typeinfo_cast<CCMenuItem*>(node); selfItem && isSkinnedMenuItem(selfItem)) return true;
 
     // Walk all ancestors to exclude ProfilePage, ButtonSkin UI, and gameplay subtrees at any depth.
-    for (CCNode* cur = node; cur; cur = cur->getParent()) {
-        if (isGameplayOrContentNode(cur)) return true;
-        if (cur->getUserObject("button-skin-ui"_spr) != nullptr) return true;
-        if (auto* item = typeinfo_cast<CCMenuItem*>(cur)) {
-            if (isSkinnedMenuItem(item)) return true;
+    if (node->isRunning()) {
+        int hops = 0;
+        for (CCNode* cur = node; cur && hops < 32; cur = cur->getParent(), ++hops) {
+            if (isGameplayOrContentNode(cur)) return true;
+            if (paimon::peekUserObject(cur, "button-skin-ui"_spr) != nullptr) return true;
+            if (auto* item = typeinfo_cast<CCMenuItem*>(cur)) {
+                if (isSkinnedMenuItem(item)) return true;
+            }
         }
     }
     return false;

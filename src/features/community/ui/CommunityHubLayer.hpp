@@ -20,6 +20,7 @@
 
 class PaimonLoadingOverlay;
 class SimplePlayer;
+#include "../../../utils/SafeNodeHandle.hpp"
 
 class CommunityHubLayer : public cocos2d::CCLayer {
 public:
@@ -164,7 +165,7 @@ protected:
     cocos2d::CCMenu* m_tabsMenu = nullptr;
     std::vector<CCMenuItemToggler*> m_tabs;
 
-    PaimonLoadingOverlay* m_loadingSpinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_loadingSpinner;
 
     cocos2d::CCNode* m_listContainer = nullptr;
     geode::ScrollLayer* m_scrollView = nullptr;

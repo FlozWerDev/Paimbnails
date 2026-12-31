@@ -2,6 +2,7 @@
 
 #include <Geode/binding/CustomSongWidget.hpp>
 #include "../core/RuntimeLifecycle.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include <cocos2d.h>
 #include <atomic>
 #include <mutex>
@@ -47,21 +48,23 @@ public:
         return editorTeardownDepth().load(std::memory_order_acquire) > 0;
     }
 
-    // cell delegate reads cell->m_tableView->m_cellDelegate; off-scene or stale-scene lists may be freed
+    // cell delegate reads cell->m_tableView->m_cellDelegate; off-scene or stale-scene lists may be freed.
+    // Never dereference m_pParent on a non-running node: Cocos2d-x 2.2.3 ~CCNode() does not clear child->m_pParent.
     static bool isDetachedCellWidget(CustomSongWidget const* widget) {
         if (!widget || !widget->m_isInCell) return false;
         if (paimon::isRuntimeShuttingDown()) return true;
-        // a live node's parent is live or null (ccnode dtor clears it)
-        auto* node = static_cast<cocos2d::CCNode*>(const_cast<CustomSongWidget*>(widget));
-        while (auto* parent = node->getParent()) node = parent;
-        auto* scene = geode::cast::typeinfo_cast<cocos2d::CCScene*>(node);
-        if (!scene) return true;
-        if (auto* director = cocos2d::CCDirector::get()) {
-            if (auto* running = director->getRunningScene(); running && scene != running) {
-                return true;
-            }
-        }
-        return false;
+        if (!widget->isRunning()) return true;
+        auto* director = cocos2d::CCDirector::get();
+        auto* running = director ? director->getRunningScene() : nullptr;
+        if (!running) return true;
+        return !paimon::isNodeInSubtree(running, widget, 24);
+    }
+
+    static bool isLiveInScene(CustomSongWidget const* widget) {
+        if (!widget || paimon::isRuntimeShuttingDown() || !widget->isRunning()) return false;
+        auto* director = cocos2d::CCDirector::get();
+        auto* running = director ? director->getRunningScene() : nullptr;
+        return running && paimon::isNodeInSubtree(running, widget, 24);
     }
 
     // parentless or cell-hosted widgets during editor teardown are detached or have stale delegates

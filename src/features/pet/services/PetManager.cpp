@@ -7,6 +7,7 @@
 #include "../../../utils/LocalAssetStore.hpp"
 #include "../../../utils/EditorContext.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../audio/services/PaimonAudio.hpp"
 #include "../../achievements/services/AchievementService.hpp"
@@ -56,7 +57,7 @@ void ensurePetNodeIsFrontmost(CCScene* scene, CCNode* petNode) {
 
 bool layerNameMatchesNode(CCNode* node, std::string const& layerName) {
     if (!node) return false;
-    auto const& nodeID = node->getID();
+    auto const nodeID = paimon::peekNodeID(node);
     if (!nodeID.empty() &&
         nodeID.find(layerName) != std::string::npos) return true;
     auto className = geode::cocos::getObjectName(node);
@@ -75,22 +76,26 @@ bool allNonGameplayLayersSelected(std::set<std::string> const& selectedLayers) {
 }
 
 bool sceneMatchesAnyLayer(CCScene* scene, std::vector<std::string> const& layerOptions) {
-    if (!scene) return false;
-    for (auto* child : CCArrayExt<CCNode*>(scene->getChildren())) {
-        if (!child) continue;
+    bool matched = false;
+    paimon::forEachChild(scene, [&](CCNode* child) -> bool {
         for (auto const& layerName : layerOptions) {
-            if (layerNameMatchesNode(child, layerName)) return true;
-        }
-        if (auto* grandChildren = child->getChildren()) {
-            for (auto* gc : CCArrayExt<CCNode*>(grandChildren)) {
-                if (!gc) continue;
-                for (auto const& layerName : layerOptions) {
-                    if (layerNameMatchesNode(gc, layerName)) return true;
-                }
+            if (layerNameMatchesNode(child, layerName)) {
+                matched = true;
+                return false;
             }
         }
-    }
-    return false;
+        paimon::forEachChild(child, [&](CCNode* gc) -> bool {
+            for (auto const& layerName : layerOptions) {
+                if (layerNameMatchesNode(gc, layerName)) {
+                    matched = true;
+                    return false;
+                }
+            }
+            return true;
+        });
+        return !matched;
+    });
+    return matched;
 }
 }
 
@@ -1880,12 +1885,10 @@ void PetManager::updateParticles(float dt) {
         m_particleAccum = 0.f;
     }
 
-    if (m_particleNode->getChildren()) {
+    if (paimon::hasValidChildren(m_particleNode)) {
         auto toRemove = std::vector<CCNode*>();
-        for (auto* child : CCArrayExt<CCNode*>(m_particleNode->getChildren())) {
-            if (!child) continue;
-
-            auto vx = static_cast<CCString*>(child->getUserObject());
+        paimon::forEachChild(m_particleNode, [&](CCNode* child) {
+            auto* vx = typeinfo_cast<CCString*>(child->getUserObject());
             if (vx) {
                 std::string data = vx->getCString();
                 auto p1 = data.find('|');
@@ -1913,7 +1916,7 @@ void PetManager::updateParticles(float dt) {
                     }
                 }
             }
-        }
+        });
         for (auto* n : toRemove) n->removeFromParent();
     }
 }

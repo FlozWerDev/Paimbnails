@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include "../../../utils/GIFDecoder.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 class PaimonLoadingOverlay;
 
@@ -37,7 +38,7 @@ protected:
     cocos2d::CCLabelBMFont* m_previewHint = nullptr;
     geode::TextInput* m_colsInput = nullptr;
     cocos2d::CCSprite* m_previewSprite = nullptr;
-    PaimonLoadingOverlay* m_busyOverlay = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_busyOverlay;
 };
 
 } // namespace paimon::dev

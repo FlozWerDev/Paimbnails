@@ -5,6 +5,7 @@
 #include "../GradientCache.hpp"
 #include "../GradientUtils.hpp"
 #include "../../global-icon/GlobalIconGradients.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 using namespace geode::prelude;
 using namespace paimon::icon_gradients;
@@ -42,12 +43,13 @@ void GradientProfilePage::updateGradient() {
     bool p2 = m_fields->m_isSecondPlayer;
 
     int slot = 0;
-    for (CCNode* entry : menu->getChildrenExt<CCNode*>()) {
-        if (slot > static_cast<int>(IconType::Jetpack)) break;
-        if (SimplePlayer* doll = entry->getChildByType<SimplePlayer>(0))
+    paimon::forEachChild(menu, [&](CCNode* entry) -> bool {
+        if (slot > static_cast<int>(IconType::Jetpack)) return false;
+        if (SimplePlayer* doll = paimon::safeGetChildByType<SimplePlayer>(entry, 0))
             GradientUtils::applyGradient(doll, GradientUtils::getGradient(slotKind(slot), p2), false, p2, 99);
         slot++;
-    }
+        return true;
+    });
 }
 
 void GradientProfilePage::getUserInfoFinished(GJUserScore* p0) {

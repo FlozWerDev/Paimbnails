@@ -6,6 +6,8 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace paimon {
@@ -101,9 +103,80 @@ public:
     }
 };
 
+inline bool isValidCCArray(cocos2d::CCArray const* arr) {
+    return arr && arr->data && arr->data->arr && arr->data->num > 0;
+}
+
+template <class T, class Fn>
+inline void forEachArrayObject(cocos2d::CCArray const* arr, Fn&& fn) {
+    if (!isValidCCArray(arr)) return;
+    auto* data = arr->data;
+    auto const count = static_cast<unsigned int>(data->num);
+    for (unsigned int i = 0; i < count; ++i) {
+        if (auto* obj = geode::cast::typeinfo_cast<T*>(data->arr[i])) {
+            if constexpr (std::is_same_v<std::invoke_result_t<Fn&, T*>, bool>) {
+                if (!fn(obj)) break;
+            } else {
+                fn(obj);
+            }
+        }
+    }
+}
+
 inline bool hasValidChildren(cocos2d::CCNode const* node) {
-    auto* children = node ? node->m_pChildren : nullptr;
-    return children && children->data && children->data->arr && children->data->num > 0;
+    return node && isValidCCArray(node->m_pChildren);
+}
+
+// Pure top-down pointer-identity check against root's children; never calls
+// getChildren(), retain(), or dereferences target or m_pParent.
+inline bool isNodeInSubtree(
+    cocos2d::CCNode const* root,
+    cocos2d::CCNode const* target,
+    int maxDepth = 16
+) {
+    if (!root || !target || maxDepth < 0) return false;
+    if (root == target) return true;
+    if (maxDepth == 0 || !hasValidChildren(root)) return false;
+    auto* data = root->m_pChildren->data;
+    auto const count = static_cast<unsigned int>(data->num);
+    for (unsigned int i = 0; i < count; ++i) {
+        auto* raw = data->arr[i];
+        if (raw == static_cast<cocos2d::CCObject const*>(target)) {
+            return true;
+        }
+        if (auto* child = geode::cast::typeinfo_cast<cocos2d::CCNode*>(raw)) {
+            if (isNodeInSubtree(child, target, maxDepth - 1)) return true;
+        }
+    }
+    return false;
+}
+
+// Reads node ID without triggering GeodeNodeMetadata::set(node) when m_pUserObject is null.
+inline std::string peekNodeID(cocos2d::CCNode* node) {
+    if (!node || !node->m_pUserObject) return {};
+    return std::string(node->getID());
+}
+
+// Reads a user object without triggering GeodeNodeMetadata::set(node) when m_pUserObject is null.
+inline cocos2d::CCObject* peekUserObject(cocos2d::CCNode* node, std::string_view key) {
+    if (!node || !node->m_pUserObject) return nullptr;
+    return node->getUserObject(key);
+}
+
+template <class Fn>
+inline void forEachChild(cocos2d::CCNode const* node, Fn&& fn) {
+    if (!hasValidChildren(node)) return;
+    auto* data = node->m_pChildren->data;
+    auto const count = static_cast<unsigned int>(data->num);
+    for (unsigned int i = 0; i < count; ++i) {
+        if (auto* child = geode::cast::typeinfo_cast<cocos2d::CCNode*>(data->arr[i])) {
+            if constexpr (std::is_same_v<std::invoke_result_t<Fn&, cocos2d::CCNode*>, bool>) {
+                if (!fn(child)) break;
+            } else {
+                fn(child);
+            }
+        }
+    }
 }
 
 template <class T>

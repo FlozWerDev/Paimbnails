@@ -6,6 +6,7 @@
 #include <Geode/cocos/CCDirector.h>
 #include <Geode/cocos/platform/CCEGLViewProtocol.h>
 #include <Geode/cocos/platform/CCGL.h>
+#include <Geode/cocos/shaders/ccGLStateCache.h>
 #include <cstring>
 #include <limits>
 #include <thread>
@@ -106,48 +107,9 @@ static PFN_glFenceSync     pglFenceSync        = nullptr;
 static PFN_glClientWaitSync pglClientWaitSync  = nullptr;
 static PFN_glDeleteSync    pglDeleteSync       = nullptr;
 
-// pbo uploads are gles3-only; function pointers alone are not a reliable gate,
-// so check the actual context version.
-static bool isGLES3Context() {
-    static int cached = -1;
-    if (cached < 0) {
-        if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
-            return false;
-        }
-        const char* ver = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-        if (!ver) {
-            return false;
-        }
-        cached = std::strstr(ver, "OpenGL ES 3") ? 1 : 0;
-        if (cached == 0) {
-            geode::log::info("PBOUploader: GL context is not GLES3 ('{}') - "
-                             "PBO uploads disabled, using direct texture upload",
-                             ver);
-        }
-    }
-    return cached == 1;
-}
-
-static void loadGLSyncFunctions() {
-    if (pglMapBufferRange) return;
-    pglMapBufferRange  = (PFN_glMapBufferRange)eglGetProcAddress("glMapBufferRange");
-    pglUnmapBuffer     = (PFN_glUnmapBuffer)eglGetProcAddress("glUnmapBuffer");
-    pglFenceSync       = (PFN_glFenceSync)eglGetProcAddress("glFenceSync");
-    pglClientWaitSync  = (PFN_glClientWaitSync)eglGetProcAddress("glClientWaitSync");
-    pglDeleteSync      = (PFN_glDeleteSync)eglGetProcAddress("glDeleteSync");
-
-    if (!pglMapBufferRange || !pglUnmapBuffer) {
-        geode::log::warn("PBOUploader: glMapBufferRange/glUnmapBuffer not available on this device");
-        pglMapBufferRange = nullptr;
-        pglUnmapBuffer    = nullptr;
-    }
-    if (!pglFenceSync || !pglClientWaitSync || !pglDeleteSync) {
-        geode::log::warn("PBOUploader: GLES3 fence sync not available; PBO rotation will be unprotected");
-        pglFenceSync      = nullptr;
-        pglClientWaitSync = nullptr;
-        pglDeleteSync     = nullptr;
-    }
-}
+// android always uses direct glTexSubImage2D upload (see beginInit), so keep
+// GL sync/map pointers null without querying EGL entry points.
+static void loadGLSyncFunctions() {}
 
 #define glMapBufferRange pglMapBufferRange
 #undef glUnmapBuffer
@@ -333,10 +295,15 @@ bool PBOUploader::beginInit() {
         return false;
     }
 #elif defined(GEODE_IS_ANDROID)
-// gles2 pbo uploads can silently no-op and produce black textures; use direct upload.
-    if (!isGLES3Context() || !pglMapBufferRange || !pglUnmapBuffer) {
-        return false;
+    // android unified memory drivers (mali/adreno) can produce black textures or
+    // GL_INVALID_OPERATION when mixing GLES3 PBOs with Cocos's unsized GL_LUMINANCE
+    // textures / EGL ES 2.0 contexts; direct glTexSubImage2D is reliable and fast.
+    static bool s_loggedAndroidDirect = false;
+    if (!s_loggedAndroidDirect) {
+        s_loggedAndroidDirect = true;
+        geode::log::info("PBOUploader: Android uses direct texture upload");
     }
+    return false;
 #elif defined(GEODE_IS_MACOS)
 // uploadsinglepbo maps unconditionally, so reject legacy contexts here.
     if (!pglMapBufferRange || !pglUnmapBuffer) {
@@ -521,6 +488,7 @@ static void uploadSinglePBO(GLuint pbo, int pboSize, GLuint texId,
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
                             format, GL_UNSIGNED_BYTE, data);
             glBindTexture(GL_TEXTURE_2D, 0);
+            cocos2d::ccGLBindTexture2D(0);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 #else
             const uint8_t* uploadPtr = data;
@@ -535,6 +503,7 @@ static void uploadSinglePBO(GLuint pbo, int pboSize, GLuint texId,
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
                             format, GL_UNSIGNED_BYTE, uploadPtr);
             glBindTexture(GL_TEXTURE_2D, 0);
+            cocos2d::ccGLBindTexture2D(0);
 #endif
             if (format != GL_RGBA) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         }
@@ -546,6 +515,7 @@ static void uploadSinglePBO(GLuint pbo, int pboSize, GLuint texId,
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
                     format, GL_UNSIGNED_BYTE, nullptr);
     glBindTexture(GL_TEXTURE_2D, 0);
+    cocos2d::ccGLBindTexture2D(0);
     if (format != GL_RGBA) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 }
@@ -635,6 +605,7 @@ void PBOUploader::endRGBAUpload(GLuint texId, int width, int height) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
                     GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glBindTexture(GL_TEXTURE_2D, 0);
+    cocos2d::ccGLBindTexture2D(0);
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID) || defined(GEODE_IS_MACOS)

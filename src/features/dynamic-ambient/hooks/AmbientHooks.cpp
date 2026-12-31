@@ -1,5 +1,6 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../framework/HookConventions.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../services/AmbientDecorator.hpp"
 #include "../services/AmbientRuntime.hpp"
 
@@ -117,15 +118,23 @@ class $modify(PaimonAmbientButtonSprite, ButtonSprite) {
     bool init(char const* caption, int width, int minWidth, float scale, bool absolute,
               char const* font, char const* bg, float height) {
         if (!ButtonSprite::init(caption, width, minWidth, scale, absolute, font, bg, height)) return false;
-        paimon::ambient::decorateButtonSprite(this);
+        if (!paimon::isRuntimeShuttingDown() && paimon::ambient::AmbientRuntime::get().active()) {
+            paimon::ambient::decorateButtonSprite(this);
+        }
         return true;
     }
 
     $override
     void updateBGImage(char const* filename) {
-        bool const alreadyStyled = this->getUserObject("paimon-ambient-decorated"_spr) != nullptr;
+        if (paimon::isRuntimeShuttingDown() || !this->isRunning() || !paimon::ambient::AmbientRuntime::get().active()) {
+            ButtonSprite::updateBGImage(filename);
+            return;
+        }
+        bool const alreadyStyled = paimon::peekUserObject(this, "paimon-ambient-decorated"_spr) != nullptr;
         ButtonSprite::updateBGImage(filename);
-        paimon::ambient::decorateButtonSprite(this, alreadyStyled);
+        if (!paimon::isRuntimeShuttingDown() && this->isRunning()) {
+            paimon::ambient::decorateButtonSprite(this, alreadyStyled);
+        }
     }
 };
 
@@ -137,7 +146,9 @@ class $modify(PaimonAmbientSpriteButtonSprite, ButtonSprite) {
                                 noScaleSpriteForBG, unk)) {
             return false;
         }
-        paimon::ambient::decorateButtonSprite(this);
+        if (!paimon::isRuntimeShuttingDown() && paimon::ambient::AmbientRuntime::get().active()) {
+            paimon::ambient::decorateButtonSprite(this);
+        }
         return true;
     }
 };

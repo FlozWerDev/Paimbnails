@@ -2083,6 +2083,78 @@ bool vertXGradientTriggersBuildAndRender() {
     return true;
 }
 
+bool partialLifetimeMovingSpriteTracked() {
+    // Sprite enters on original frame 2, slides through frame 7, exits on frame 8 (10 frames total).
+    // quantizeFromSource merges consecutive identical empty frames (0+1 -> 0, 8+9 -> 7) -> 8 plan frames.
+    auto source = animation(24, 10, 10, 0, 0, 0, 0);
+    for (int frame = 0; frame < 10; ++frame) {
+        for (int x = 0; x < 24; ++x) setPixel(source, frame, x, 9, 30, 200, 90);
+        if (frame >= 2 && frame <= 7) {
+            int const startX = 2 + (frame - 2) * 2;
+            for (int y = 2; y < 6; ++y) {
+                for (int x = 0; x < 4; ++x) {
+                    setPixel(source, frame, startX + x, y, 230, 40, 60);
+                }
+            }
+        }
+    }
+    auto options = exactOptions(24);
+    auto const result = buildPlan(source, options);
+    options.motion = false;
+    auto const plain = buildPlan(source, options);
+    if (!result || !plain) return false;
+    int wrong = 0;
+    if (result.plan.frames.size() != 8) {
+        std::cout << "partial-motion: frames inesperados=" << result.plan.frames.size() << '\n';
+        return false;
+    }
+    for (int frame = 0; frame < 8; ++frame) {
+        auto const pixels = renderPlanFrame(result.plan, frame, 1);
+        auto alpha = [&](int x, int y) {
+            return pixels[(static_cast<std::size_t>(y) * result.plan.width + x) * 4 + 3];
+        };
+        if (frame >= 1 && frame <= 6) {
+            int const startX = 2 + (frame - 1) * 2;
+            if (alpha(startX, 3) == 0 || alpha(startX + 3, 3) == 0) ++wrong;
+            if (alpha(startX + 5 < 24 ? startX + 5 : 0, 3) != 0) ++wrong;
+        } else {
+            for (int x = 0; x < 24; ++x) if (alpha(x, 3) != 0) ++wrong;
+        }
+    }
+    bool const pass = result.plan.motionTracks.size() == 1 &&
+        result.plan.visualObjects < plain.plan.visualObjects &&
+        wrong == 0;
+    std::cout << "partial-motion: pistas=" << result.plan.motionTracks.size()
+              << " moves=" << result.plan.moveTriggers
+              << " formas=" << result.plan.visualObjects
+              << " sin-motion=" << plain.plan.visualObjects
+              << " fallos=" << wrong << '\n';
+    return pass;
+}
+
+bool hybridTemporalStaysPlayable() {
+    // 16-frame animation with shifting blocks -> temporal stays <= 512 triggers via hybrid coalescing.
+    auto source = animation(24, 16, 16, 20, 20, 30);
+    for (int frame = 0; frame < 16; ++frame) {
+        for (int x = 0; x < 24; ++x) setPixel(source, frame, x, 0, 200, 200, 220);
+        if (frame < 8) {
+            for (int y = 10; y < 14; ++y)
+                for (int x = 2; x < 8; ++x) setPixel(source, frame, x, y, 40, 200, 90);
+        }
+        int const px = (frame * 3) % 20;
+        for (int y = 3; y < 7; ++y)
+            for (int x = 0; x < 3; ++x) setPixel(source, frame, px + x, y, 230, 60, 70);
+    }
+    auto options = exactOptions(24);
+    options.motion = false;
+    auto const result = buildPlan(source, options);
+    bool const pass = result && result.plan.triggerObjects <= 512;
+    std::cout << "hybrid-temporal: triggers=" << (result ? result.plan.triggerObjects : 0)
+              << " obj=" << (result ? result.plan.totalObjects : 0)
+              << " strat=" << (result ? result.plan.strategy : "") << '\n';
+    return pass;
+}
+
 int main(int argc, char** argv) {
     bool const resolution = resolutionControlsPreserveDetailAndDuration();
     bool const fixedResolution = manualResolutionNeverSilentlyShrinks();
@@ -2119,6 +2191,8 @@ int main(int argc, char** argv) {
     bool const artAnimation = artAnimationKeepsTriggersBounded();
     bool const motion = movingSpriteBecomesMoveTriggers();
     bool const motionFrames = movedSpriteLandsOnEveryFrame();
+    bool const partialMotion = partialLifetimeMovingSpriteTracked();
+    bool const hybridTemporal = hybridTemporalStaysPlayable();
     bool const glow = glowAddsBlendedHalos();
     bool const paintCoverage = paintModePaintsEveryCell();
     bool const paintStrokes = paintModeRotatesTheSilhouette();
@@ -2167,6 +2241,8 @@ int main(int argc, char** argv) {
     if (!artAnimation) std::cerr << "FAIL: art animation exceeded the trigger cap\n";
     if (!motion) std::cerr << "FAIL: a sliding sprite was copied instead of moved\n";
     if (!motionFrames) std::cerr << "FAIL: move triggers left the sprite off its frame\n";
+    if (!partialMotion) std::cerr << "FAIL: partial-lifetime moving sprite failed\n";
+    if (!hybridTemporal) std::cerr << "FAIL: hybrid temporal exceeded trigger cap\n";
     if (!glow) std::cerr << "FAIL: glow did not add blended halo objects\n";
     if (!paintCoverage) std::cerr << "FAIL: paint mode left target cells unpainted\n";
     if (!paintStrokes) std::cerr << "FAIL: paint mode did not build rotated strokes\n";
@@ -2197,7 +2273,7 @@ int main(int argc, char** argv) {
     if (!renderAnimation) std::cerr << "FAIL: render animation exceeded its object budget\n";
     return resolution && fixedResolution && selectedSize && motionSampling && softModes && vertXMode && blurCompaction && solid && watermark && blockSweeps && background && backgroundSolid && temporal && duplicates && schedule && noLoop && playback &&
         budget && circle && stroke && triangle && curve && colors && artAnimation &&
-        motion && motionFrames && glow &&
+        motion && motionFrames && partialMotion && hybridTemporal && glow &&
         paintCoverage && paintStrokes && paintRepairs && paintSolidRect && paintMergedRects &&
         paintDetails && paintRepairRuns &&
         paintJoins && paintSpeckles && paintGaps && paintPinholes && paintSeams &&

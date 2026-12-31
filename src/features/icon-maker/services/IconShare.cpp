@@ -1,5 +1,6 @@
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/SafeUnzip.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "IconShare.hpp"
 
 #include "../persist/IconPaths.hpp"
@@ -10,6 +11,7 @@
 #include <Geode/utils/file.hpp>
 #include <fmt/format.h>
 
+#include <atomic>
 #include <system_error>
 #include <set>
 
@@ -27,6 +29,8 @@ using PickHolder =
 // see filedialog.cpp: do not let taskholder's destructor race geode's runtime
 // destructor. runtimelifecycle explicitly cancels the pending operation.
 PickHolder& s_pickHolder = *new PickHolder();
+std::atomic<bool> s_pickInFlight{false};
+std::atomic<bool> s_pickSuppressed{false};
 
 gfile::FilePickOptions::Filter paimbiconFilter() {
     gfile::FilePickOptions::Filter f;
@@ -184,9 +188,20 @@ geode::Result<std::string> IconShare::importProject(std::filesystem::path const&
 }
 
 void IconShare::pickAndImport(std::function<void(geode::Result<std::string>)> callback) {
+    if (paimon::isRuntimeShuttingDown() || s_pickSuppressed.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (s_pickInFlight.exchange(true, std::memory_order_acq_rel)) {
+        log::warn("[IconShare] Ignoring overlapping file pick request while dialog is active");
+        return;
+    }
     s_pickHolder.spawn("Paimbicon Import",
         gfile::pick(gfile::PickMode::OpenFile, {std::nullopt, {paimbiconFilter()}}),
         [callback = std::move(callback)](Result<std::optional<asp::fs::Path>> res) {
+            s_pickInFlight.store(false, std::memory_order_release);
+            if (paimon::isRuntimeShuttingDown() || s_pickSuppressed.load(std::memory_order_acquire)) {
+                return;
+            }
             if (!res) {
                 if (callback) callback(Err(res.unwrapErr()));
                 return;
@@ -198,7 +213,14 @@ void IconShare::pickAndImport(std::function<void(geode::Result<std::string>)> ca
 }
 
 void IconShare::cancelPendingPick() {
+    s_pickSuppressed.store(true, std::memory_order_release);
+#ifdef _WIN32
+    if (!s_pickInFlight.load(std::memory_order_acquire)) {
+        s_pickHolder.cancel();
+    }
+#else
     s_pickHolder.cancel();
+#endif
 }
 
 }  // namespace paimon::icon_maker

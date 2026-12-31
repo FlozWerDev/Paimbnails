@@ -1464,15 +1464,15 @@ void ProfileMusicPopup::loadExistingConfig() {
 void ProfileMusicPopup::showLoading() {
     if (m_loadingSpinner) return;
 
-    m_loadingSpinner = PaimonLoadingOverlay::create(tr("music.loading_default").c_str(), 30.f);
-    m_loadingSpinner->show(m_mainLayer, 100);
+    auto* spinner = PaimonLoadingOverlay::create(tr("music.loading_default").c_str(), 30.f);
+    m_loadingSpinner = spinner;
+    if (spinner) spinner->show(m_mainLayer, 100);
 }
 
 void ProfileMusicPopup::hideLoading() {
-    if (m_loadingSpinner) {
-        m_loadingSpinner->dismiss();
-        m_loadingSpinner = nullptr;
-    }
+    auto spinner = m_loadingSpinner.lock();
+    m_loadingSpinner.reset();
+    if (spinner) spinner->dismiss();
 }
 
 void ProfileMusicPopup::showError(std::string const& message) {

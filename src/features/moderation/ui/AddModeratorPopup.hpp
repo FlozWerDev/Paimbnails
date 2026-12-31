@@ -1,5 +1,6 @@
-﻿#pragma once
+#pragma once
 #include "../../../ui/PaimonPopup.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/Geode.hpp>
 #include <string>
@@ -12,7 +13,7 @@ class PaimonLoadingOverlay;
 class AddModeratorPopup : public PaimonPopup {
 protected:
     geode::TextInput* m_usernameInput = nullptr;
-    PaimonLoadingOverlay* m_loadingSpinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_loadingSpinner;
     geode::CopyableFunction<void(bool, std::string const&)> m_callback;
 
     cocos2d::CCMenu* m_tabMenu = nullptr;

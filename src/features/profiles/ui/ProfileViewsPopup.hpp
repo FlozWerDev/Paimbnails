@@ -1,9 +1,10 @@
-﻿#pragma once
+#pragma once
 #include "../../../ui/PaimonPopup.hpp"
 #include <Geode/Geode.hpp>
 
 class PaimonLoadingOverlay;
 #include "../../../features/forum/services/ForumApi.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 class ProfileViewsPopup : public PaimonPopup {
 protected:
@@ -12,7 +13,7 @@ protected:
     cocos2d::CCLabelBMFont* m_countLabel = nullptr;
     geode::ScrollLayer* m_scrollView = nullptr;
     cocos2d::CCNode* m_scrollContent = nullptr;
-    PaimonLoadingOverlay* m_spinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_spinner;
 
     bool init(int accountID);
     void loadViews();

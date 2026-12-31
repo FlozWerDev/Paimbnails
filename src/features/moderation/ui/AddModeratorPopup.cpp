@@ -293,8 +293,9 @@ void AddModeratorPopup::onAdd(CCObject*) {
         return;
     }
 
-    m_loadingSpinner = PaimonLoadingOverlay::create(Localization::get().getString("rolemgr.searching"), 30.f);
-    m_loadingSpinner->show(m_mainLayer, 100);
+    auto* spinner = PaimonLoadingOverlay::create(Localization::get().getString("rolemgr.searching"), 30.f);
+    m_loadingSpinner = spinner;
+    if (spinner) spinner->show(m_mainLayer, 100);
 
     WeakRef<AddModeratorPopup> self = this;
     std::string role = m_activeRole;
@@ -305,7 +306,8 @@ void AddModeratorPopup::onAdd(CCObject*) {
             if (!popup) return;
 
             if (!ok) {
-                if (popup->m_loadingSpinner) { popup->m_loadingSpinner->dismiss(); popup->m_loadingSpinner = nullptr; }
+                if (auto spinner = popup->m_loadingSpinner.lock()) spinner->dismiss();
+                popup->m_loadingSpinner.reset();
                 PopupManager::get().alert(Localization::get().getString("rolemgr.error_title"), fmt::format(fmt::runtime(Localization::get().getString("rolemgr.user_not_found")), username)).showInstant();
                 return;
             }
@@ -315,7 +317,8 @@ void AddModeratorPopup::onAdd(CCObject*) {
                 [self, role, targetName](bool success, std::string const& message) {
                     auto popup = self.lock();
                     if (!popup) return;
-                    if (popup->m_loadingSpinner) { popup->m_loadingSpinner->dismiss(); popup->m_loadingSpinner = nullptr; }
+                    if (auto spinner = popup->m_loadingSpinner.lock()) spinner->dismiss();
+                popup->m_loadingSpinner.reset();
 
                     if (success) {
                         PaimonNotify::show(
@@ -354,14 +357,16 @@ void AddModeratorPopup::onRemove(CCObject* sender) {
             auto popup = self.lock();
             if (!popup) return;
 
-            popup->m_loadingSpinner = PaimonLoadingOverlay::create("...", 30.f);
-            popup->m_loadingSpinner->show(popup->m_mainLayer, 100);
+            auto* spinner = PaimonLoadingOverlay::create("...", 30.f);
+            popup->m_loadingSpinner = spinner;
+            if (spinner) spinner->show(popup->m_mainLayer, 100);
 
             HttpClient::get().removeRoleMember(role, username, 0,
                 [self, role, username](bool success, std::string const& message) {
                     auto popup = self.lock();
                     if (!popup) return;
-                    if (popup->m_loadingSpinner) { popup->m_loadingSpinner->dismiss(); popup->m_loadingSpinner = nullptr; }
+                    if (auto spinner = popup->m_loadingSpinner.lock()) spinner->dismiss();
+                popup->m_loadingSpinner.reset();
 
                     if (success) {
                         PaimonNotify::show(

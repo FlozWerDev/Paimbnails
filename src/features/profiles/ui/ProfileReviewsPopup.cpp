@@ -124,8 +124,9 @@ bool ProfileReviewsPopup::init(int accountID) {
     m_emptyLabel->setVisible(false);
     m_mainLayer->addChild(m_emptyLabel, 3);
 
-    m_spinner = PaimonLoadingOverlay::create("Loading...", 35.f);
-    m_spinner->show(m_mainLayer, 10);
+    auto* spinner = PaimonLoadingOverlay::create("Loading...", 35.f);
+    m_spinner = spinner;
+    if (spinner) spinner->show(m_mainLayer, 10);
 
     loadReviews();
     paimon::markDynamicPopup(this);
@@ -247,8 +248,9 @@ void ProfileReviewsPopup::buildToolbar() {
         refreshSpr->setScale(0.42f);
         auto* refreshBtn = CCMenuItemExt::createSpriteExtra(refreshSpr, [this](auto*) {
             if (m_spinner) return;
-            m_spinner = PaimonLoadingOverlay::create("Loading...", 35.f);
-            m_spinner->show(m_mainLayer, 10);
+            auto* spinner = PaimonLoadingOverlay::create("Loading...", 35.f);
+            m_spinner = spinner;
+            if (spinner) spinner->show(m_mainLayer, 10);
             loadReviews();
         });
         refreshBtn->setID("reviews-refresh-btn"_spr);
@@ -292,10 +294,10 @@ void ProfileReviewsPopup::loadReviews() {
         auto popup = self.lock();
         if (!popup || gen != popup->m_requestGeneration) return;
 
-        if (popup->m_spinner) {
-            popup->m_spinner->dismiss();
-            popup->m_spinner = nullptr;
+        if (auto spinner = popup->m_spinner.lock()) {
+            spinner->dismiss();
         }
+        popup->m_spinner.reset();
 
         if (!ok) {
             popup->applyResponse(0.f, 0, matjson::Value());

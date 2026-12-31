@@ -90,8 +90,9 @@ bool ProfileViewsPopup::init(int accountID) {
     listInset->setPosition({13.f, 8.f});
     m_mainLayer->addChild(listInset, 0);
 
-    m_spinner = PaimonLoadingOverlay::create("Loading...", 35.f);
-    m_spinner->show(m_mainLayer, 10);
+    auto* spinner = PaimonLoadingOverlay::create("Loading...", 35.f);
+    m_spinner = spinner;
+    if (spinner) spinner->show(m_mainLayer, 10);
 
     loadViews();
     paimon::markDynamicPopup(this);
@@ -119,10 +120,10 @@ void ProfileViewsPopup::loadViews() {
         [self, gen](paimon::forum::Result<std::vector<ProfileView>> result) {
             auto popup = self.lock();
             if (!popup || gen != popup->m_requestGeneration) return;
-            if (popup->m_spinner) {
-                popup->m_spinner->dismiss();
-                popup->m_spinner = nullptr;
+            if (auto spinner = popup->m_spinner.lock()) {
+                spinner->dismiss();
             }
+            popup->m_spinner.reset();
             if (!result.ok) {
                 std::string msg = "Failed to load views";
                 if (result.error.find("not available") != std::string::npos) {

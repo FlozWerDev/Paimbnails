@@ -10,6 +10,7 @@
 #include "../../../utils/BoundedFileRead.hpp"
 #include "../../../utils/FilesystemPath.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/ThreadTracker.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../pet/services/PetManager.hpp"
@@ -1254,52 +1255,49 @@ void PaimonKernel::remountAssetsForCurrentScene() {
 }
 
 void PaimonKernel::syncActiveLayerFromScene(CCScene* scene) {
-    if (!scene || m_previewStageActive) return;
-    auto* children = scene->getChildren();
-    if (!children) return;
+    if (!scene || m_previewStageActive || !paimon::hasValidChildren(scene)) return;
 
     std::string detectedName;
     CCNode* detectedNode = nullptr;
     uint64_t detectedEvt = EVT_NONE;
 
-    for (unsigned int i = 0; i < children->count(); ++i) {
-        auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i));
-        if (!child) continue;
+    paimon::forEachChild(scene, [&](CCNode* child) -> bool {
         if (typeinfo_cast<MenuLayer*>(child)) {
             detectedName = "MenuLayer";
             detectedNode = child;
             detectedEvt = EVT_MENU_OPENED;
-            break;
+            return false;
         }
         if (typeinfo_cast<CreatorLayer*>(child)) {
             detectedName = "CreatorLayer";
             detectedNode = child;
             detectedEvt = EVT_CREATOR_OPENED;
-            break;
+            return false;
         }
         if (typeinfo_cast<GJGarageLayer*>(child)) {
             detectedName = "GJGarageLayer";
             detectedNode = child;
             detectedEvt = EVT_GARAGE_OPENED;
-            break;
+            return false;
         }
         if (typeinfo_cast<LevelSearchLayer*>(child)) {
             detectedName = "LevelSearchLayer";
             detectedNode = child;
             detectedEvt = EVT_SEARCH_OPENED;
-            break;
+            return false;
         }
         if (typeinfo_cast<LevelSelectLayer*>(child)) {
             detectedName = "LevelSelectLayer";
             detectedNode = child;
-            break;
+            return false;
         }
         if (typeinfo_cast<PlayLayer*>(child)) {
             detectedName = "PlayLayer";
             detectedNode = child;
-            break;
+            return false;
         }
-    }
+        return true;
+    });
 
     if (!detectedNode) {
         // Custom layers (PaiForge, Paimon Hub...) keep the last real screen name only

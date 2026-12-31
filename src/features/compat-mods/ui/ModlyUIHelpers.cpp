@@ -1,5 +1,7 @@
 #include "ModlyUIHelpers.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/ui/LazySprite.hpp>
@@ -64,15 +66,17 @@ CCNode* createImageSlot(std::string const& url, float width, float height,
     sprite->setOpacity(0);
     clipper->addChild(sprite, 1);
 
-    // LazySprite invokes its own load callback while alive; capturing WeakRef<LazySprite>
-    // to itself triggers re-entrant WeakRefPool::forget() on destruction.
-    sprite->setLoadCallback([sprite, width, height](Result<> res) {
-        if (!res.isOk() || !sprite || !sprite->getParent()) return;
-        auto size = sprite->getContentSize();
+    // Capture SafeNodeHandle rather than raw pointer or Geode WeakRef.
+    paimon::SafeNodeHandle<LazySprite> spriteHandle(sprite);
+    sprite->setLoadCallback([spriteHandle, width, height](Result<> res) {
+        if (paimon::isRuntimeShuttingDown() || !res.isOk()) return;
+        auto target = spriteHandle.lock();
+        if (!target || !target->getParent()) return;
+        auto size = target->getContentSize();
         if (size.width <= 0.f || size.height <= 0.f) return;
         // cover the slot, letting the stencil crop the overflow.
-        sprite->setScale(std::max(width / size.width, height / size.height));
-        sprite->runAction(CCFadeIn::create(0.25f));
+        target->setScale(std::max(width / size.width, height / size.height));
+        target->runAction(CCFadeIn::create(0.25f));
     });
     sprite->loadFromUrl(url);
 

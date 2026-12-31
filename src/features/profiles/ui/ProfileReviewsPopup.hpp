@@ -7,6 +7,7 @@
 
 class PaimonLoadingOverlay;
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../editor-suite/EditorPopupKit.hpp"
 
 class ProfileReviewsPopup : public PaimonPopup {
@@ -31,7 +32,7 @@ protected:
     geode::ScrollLayer* m_scrollView = nullptr;
     cocos2d::CCNode* m_scrollbar = nullptr;
     cocos2d::CCLabelBMFont* m_emptyLabel = nullptr;
-    PaimonLoadingOverlay* m_spinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_spinner;
 
     std::vector<Review> m_reviews;
     std::vector<paimon::editor::kit::Pill> m_filterPills;

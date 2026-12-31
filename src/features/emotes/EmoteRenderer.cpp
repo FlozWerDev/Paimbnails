@@ -150,6 +150,17 @@ bool EmoteRenderer::hasEmoteSyntax(std::string const& text) {
     return false;
 }
 
+bool EmoteRenderer::hasNativeEmoteSyntax(std::string const& text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != ':') continue;
+        auto end = text.find(':', i + 1);
+        if (end == std::string::npos || end <= i + 1) continue;
+        auto name = text.substr(i + 1, end - i - 1);
+        if (nativeEmoteDef(name)) return true;
+    }
+    return false;
+}
+
 bool EmoteRenderer::hasMentionSyntax(std::string const& text) {
     for (size_t i = 0; i < text.size(); ++i) {
         if (matchMention(text, i) > 0) return true;
@@ -216,12 +227,13 @@ CCNode* EmoteRenderer::renderComment(
     const char* font,
     float fontSize,
     bool forceRender,
-    bool animateGifs
+    bool animateGifs,
+    bool singleLine
 ) {
     auto refProbe = CCLabelBMFont::create("Ag", "chatFont.fnt");
     if (emoteSize <= 0.f) {
         float originalRefHeight = refProbe ? refProbe->getContentSize().height * fontSize : 20.f;
-        emoteSize = originalRefHeight * 1.2f;
+        emoteSize = originalRefHeight * (singleLine ? 1.15f : 1.2f);
     }
 
     auto tokens = parseTokens(rawText);
@@ -255,8 +267,8 @@ CCNode* EmoteRenderer::renderComment(
     }
     float fontHeight = fontProbe->getContentSize().height * fontScale;
 
-    constexpr float LINE_GAP = 3.f;
-    float lineHeight = std::max(emoteSize, refHeight) + LINE_GAP;
+    float const lineGap = singleLine ? 0.f : 3.f;
+    float lineHeight = std::max(emoteSize, refHeight) + lineGap;
 
     float baselineAdjust = (refHeight - fontHeight) / 2.f;
 
@@ -284,6 +296,18 @@ CCNode* EmoteRenderer::renderComment(
                 size_t chunkStart = chunkOffset;
                 chunkOffset += chunk.size();
                 if (chunk == "\n") {
+                    if (singleLine) {
+                        if (curX > 0.f) {
+                            float spaceW = fontHeight * 0.35f;
+                            if (auto* spaceLbl = CCLabelBMFont::create(" ", font)) {
+                                float w = spaceLbl->getContentSize().width * fontScale;
+                                if (w > 0.f) spaceW = w;
+                            }
+                            curX += spaceW;
+                            maxUsedX = std::max(maxUsedX, curX);
+                        }
+                        continue;
+                    }
                     maxUsedX = std::max(maxUsedX, curX);
                     curX = 0.f;
                     curY -= lineHeight;
@@ -300,7 +324,7 @@ CCNode* EmoteRenderer::renderComment(
 
                 float labelW = label->getContentSize().width * fontScale;
 
-                if (curX + labelW > maxWidth && curX > 0.f) {
+                if (!singleLine && curX + labelW > maxWidth && curX > 0.f) {
                     maxUsedX = std::max(maxUsedX, curX);
                     curX = 0.f;
                     curY -= lineHeight;
@@ -321,7 +345,7 @@ CCNode* EmoteRenderer::renderComment(
 
         } else if (auto* et = std::get_if<EmoteToken>(&token)) {
             size_t emoteStart = et->start;
-            if (curX + emoteSize > maxWidth && curX > 0.f) {
+            if (!singleLine && curX + emoteSize > maxWidth && curX > 0.f) {
                 maxUsedX = std::max(maxUsedX, curX);
                 curX = 0.f;
                 curY -= lineHeight;
@@ -393,7 +417,7 @@ CCNode* EmoteRenderer::renderComment(
                 float labelW = label->getContentSize().width * fontScale;
                 float labelH = label->getContentSize().height * fontScale;
 
-                if (curX + labelW > maxWidth && curX > 0.f) {
+                if (!singleLine && curX + labelW > maxWidth && curX > 0.f) {
                     maxUsedX = std::max(maxUsedX, curX);
                     curX = 0.f;
                     curY -= lineHeight;
@@ -422,8 +446,7 @@ CCNode* EmoteRenderer::renderComment(
         child->setPositionY(child->getPositionY() + totalH);
     }
 
-    float clampedW = std::min(maxUsedX, maxWidth);
-    container->setContentSize({clampedW, totalH});
+    container->setContentSize({maxUsedX, totalH});
 
     return container;
 }

@@ -5,9 +5,12 @@
 #include "../../editor-suite/EditorHelpers.hpp"
 #include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/ImageLoadHelper.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/EditorUI.hpp>
+#include <Geode/binding/GameObjectCopy.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
+#include <Geode/binding/UndoObject.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -336,25 +339,72 @@ void ReferenceSession::deselectAnchor(GameObject* anchor) {
 }
 
 namespace {
-bool hasValidSections(GameObject* obj) {
-    return obj
-        && obj->m_outerSectionIndex >= 0
-        && obj->m_middleSectionIndex >= 0
-        && obj->m_innerSectionIndex >= 0;
+bool hasValidSections(LevelEditorLayer* ed, GameObject* obj) {
+    if (!ed || !obj) return false;
+    if (obj->m_outerSectionIndex < 0 || obj->m_middleSectionIndex < 0 || obj->m_innerSectionIndex < 0) {
+        return false;
+    }
+    auto const outerIdx = static_cast<size_t>(obj->m_outerSectionIndex);
+    if (outerIdx >= ed->m_sections.size()) return false;
+    auto* outer = ed->m_sections[outerIdx];
+    if (!outer) return false;
+    auto const midIdx = static_cast<size_t>(obj->m_middleSectionIndex);
+    if (midIdx >= outer->size()) return false;
+    auto* middle = (*outer)[midIdx];
+    if (!middle) return false;
+    auto const innerIdx = static_cast<size_t>(obj->m_innerSectionIndex);
+    return innerIdx < middle->size();
 }
 
 void removeAnchorSafely(LevelEditorLayer* ed, GameObject* anchor, bool& internalFlag) {
     if (!ed || !anchor) return;
-    if (ed->m_objects && ed->m_objects->containsObject(anchor) && anchor->m_outerSectionIndex >= 0) {
+    if (paimon::isValidCCArray(ed->m_objects) && ed->m_objects->containsObject(anchor) && hasValidSections(ed, anchor)) {
         internalFlag = true;
         ed->removeObject(anchor, true);
         internalFlag = false;
     } else {
-        if (anchor->m_outerSectionIndex >= 0) {
+        if (hasValidSections(ed, anchor)) {
             ed->removeObjectFromSection(anchor);
         }
-        if (ed->m_objects) ed->m_objects->removeObject(anchor, true);
+        if (paimon::isValidCCArray(ed->m_objects)) ed->m_objects->removeObject(anchor, true);
         if (anchor->getParent()) anchor->removeFromParent();
+    }
+}
+
+bool undoEntryTouchesAnchor(UndoObject* undo, GameObject* target) {
+    if (!undo || !target) return false;
+    if (auto* copy = undo->m_objectCopy; copy && copy->m_object == target) return true;
+    if (!paimon::isValidCCArray(undo->m_objects)) return false;
+    bool const copies = undo->m_command == UndoCommand::Transform;
+    bool touched = false;
+    paimon::forEachArrayObject<CCObject>(undo->m_objects, [&](CCObject* item) -> bool {
+        if (item == target) {
+            touched = true;
+            return false;
+        }
+        if (copies) {
+            auto* copy = typeinfo_cast<GameObjectCopy*>(item);
+            if (copy && copy->m_object == target) {
+                touched = true;
+                return false;
+            }
+        }
+        return true;
+    });
+    return touched;
+}
+
+void purgeAnchorFromUndoStack(CCArray* stack, GameObject* target, bool undoSide) {
+    if (!paimon::isValidCCArray(stack) || !target) return;
+    for (unsigned int i = stack->count(); i-- > 0;) {
+        auto* undo = typeinfo_cast<UndoObject*>(stack->objectAtIndex(i));
+        if (!undo || !undoEntryTouchesAnchor(undo, target)) continue;
+        bool const hasLink = undoSide ? i > 0 : i + 1 < stack->count();
+        if (hasLink) {
+            auto* link = typeinfo_cast<UndoObject*>(stack->objectAtIndex(undoSide ? i - 1 : i + 1));
+            if (link) link->m_redo = link->m_redo && undo->m_redo;
+        }
+        stack->removeObjectAtIndex(i, true);
     }
 }
 } // namespace
@@ -371,6 +421,8 @@ bool ReferenceSession::removeEntry(int id) {
     if (auto anchor = it->anchor.lock()) {
         deselectAnchor(anchor.data());
         if (ed && !it->deletedInEditor) {
+            purgeAnchorFromUndoStack(ed->m_undoObjects, anchor.data(), true);
+            purgeAnchorFromUndoStack(ed->m_redoObjects, anchor.data(), false);
             removeAnchorSafely(ed, anchor.data(), m_internalRemoval);
         }
     }
@@ -401,13 +453,12 @@ bool ReferenceSession::deleteSelectedAnchors(EditorUI* ui) {
         int const id = entryIdForAnchor(ui->m_selectedObject);
         if (id > 0) refIds.push_back(id);
         else hasNormalSelected = true;
-    } else if (ui->m_selectedObjects && ui->m_selectedObjects->count() > 0) {
-        for (auto* obj : CCArrayExt<GameObject*>(ui->m_selectedObjects)) {
-            if (!obj) continue;
+    } else if (paimon::isValidCCArray(ui->m_selectedObjects)) {
+        paimon::forEachArrayObject<GameObject>(ui->m_selectedObjects, [&](GameObject* obj) {
             int const id = entryIdForAnchor(obj);
             if (id > 0) refIds.push_back(id);
             else hasNormalSelected = true;
-        }
+        });
     }
 
     if (refIds.empty()) return false;
@@ -664,20 +715,21 @@ void ReferenceSession::onObjectRemoved(LevelEditorLayer* editor, GameObject* obj
 
 void ReferenceSession::reconcileUndoRedo(LevelEditorLayer* editor) {
     if (!isAttached(editor) || !editor->m_objects || m_items.empty()) return;
+    bool const hasObjects = paimon::isValidCCArray(editor->m_objects);
     for (auto& item : m_items) {
         auto anchor = item.anchor.lock();
         if (!anchor) {
             item.deletedInEditor = true;
             continue;
         }
-        item.deletedInEditor = !editor->m_objects->containsObject(anchor.data());
+        item.deletedInEditor = !hasObjects || !editor->m_objects->containsObject(anchor.data());
     }
     syncAll(editor);
 }
 
 std::vector<StashedAnchor> ReferenceSession::stripAnchorsForSerialization(LevelEditorLayer* editor) {
     std::vector<StashedAnchor> stashed;
-    if (!isAttached(editor) || !editor->m_objects || m_items.empty()) return stashed;
+    if (!isAttached(editor) || !paimon::isValidCCArray(editor->m_objects) || m_items.empty()) return stashed;
 
     syncAll(editor);
 
@@ -697,7 +749,7 @@ void ReferenceSession::restoreAnchorsAfterSerialization(
     LevelEditorLayer* editor,
     std::vector<StashedAnchor>& stashed
 ) {
-    if (!editor || !editor->m_objects || stashed.empty()) return;
+    if (!editor || !editor->m_objects || !editor->m_objects->data || !editor->m_objects->data->arr || stashed.empty()) return;
     for (auto it = stashed.rbegin(); it != stashed.rend(); ++it) {
         if (!it->object) continue;
         unsigned int const insertIdx = std::min<unsigned int>(it->index, editor->m_objects->count());

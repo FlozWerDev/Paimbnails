@@ -1,4 +1,6 @@
 #include "../services/DynamicPanelTransitions.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
+#include <Geode/binding/GameObject.hpp>
 #include <Geode/modify/CCNode.hpp>
 #if !defined(GEODE_IS_ARM_MAC) && !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID64)
 #include <Geode/modify/CCBlockLayer.hpp>
@@ -50,7 +52,8 @@ class $modify(PaimonDynamicPanelNodes, CCNode) {
     }
 
     void removeAllChildrenWithCleanup(bool cleanup) {
-        if (dynamic::isInFastBypass() || !dynamic::isPanelTransitionsEnabled()) {
+        if (dynamic::isInFastBypass() || !dynamic::isPanelTransitionsEnabled() ||
+            typeinfo_cast<GameObject*>(this) != nullptr) {
             CCNode::removeAllChildrenWithCleanup(cleanup);
             return;
         }
@@ -60,11 +63,9 @@ class $modify(PaimonDynamicPanelNodes, CCNode) {
             CCNode::removeAllChildrenWithCleanup(cleanup);
             return;
         }
-        if (auto* children = getChildren()) {
-            for (auto* child : CCArrayExt<CCNode*>(children)) {
-                if (dynamic::panelWillChange(child, this, false)) break;
-            }
-        }
+        paimon::forEachChild(this, [&](CCNode* child) -> bool {
+            return !dynamic::panelWillChange(child, this, false);
+        });
         CCNode::removeAllChildrenWithCleanup(cleanup);
     }
 };

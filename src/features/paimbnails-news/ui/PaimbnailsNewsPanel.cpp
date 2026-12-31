@@ -2,14 +2,18 @@
 
 #include "NewsRichText.hpp"
 #include "../../../ui/PaimonUI.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../compat-mods/ui/ModlyUIHelpers.hpp"
 
 #include <Geode/ui/LazySprite.hpp>
 #include <Geode/ui/LoadingSpinner.hpp>
+#include <Geode/ui/NodeEvent.hpp>
 #include <Geode/utils/web.hpp>
 #include <algorithm>
+#include <memory>
 
 using namespace geode::prelude;
 using paimon::loc::tr;
@@ -99,6 +103,7 @@ std::string linkPreview(std::string const& url) {
 }
 
 void loadImageInto(CCNode* box, std::string const& url, CCSize const& size) {
+    if (!box) return;
     auto* sprite = LazySprite::create(size, false);
     if (!sprite) return;
     sprite->setPosition({size.width / 2.f, size.height / 2.f});
@@ -106,28 +111,52 @@ void loadImageInto(CCNode* box, std::string const& url, CCSize const& size) {
     box->addChild(sprite, 1);
 
     auto* spinner = LoadingSpinner::create(std::min(24.f, size.height * 0.5f));
-    spinner->setPosition({size.width / 2.f, size.height / 2.f});
-    box->addChild(spinner, 2);
+    if (spinner) {
+        spinner->setPosition({size.width / 2.f, size.height / 2.f});
+        box->addChild(spinner, 2);
+    }
 
-    // LazySprite invokes its own load callback while alive; avoid capturing
-    // WeakRef to itself or its parent box (which causes re-entrant WeakRefPool::forget).
-    sprite->setLoadCallback([sprite, box, spinner, size](Result<> result) {
-        if (spinner && spinner->getParent() == box) spinner->removeFromParent();
-        if (!sprite || !box || sprite->getParent() != box) return;
+    paimon::SafeNodeHandle<CCNode> boxHandle(box);
+    paimon::SafeNodeHandle<CCNode> spinnerHandle(spinner);
+    paimon::SafeNodeHandle<CCNode> spriteHandle(sprite);
+
+    // Capture SafeNodeHandle rather than raw pointers or Geode WeakRef: SafeNodeHandle
+    // avoids WeakRefPool::forget() reentrancy while remaining valid even if a node is
+    // destroyed without cleanup(). Lock all handles into stack Refs before mutating.
+    sprite->setLoadCallback([boxHandle, spinnerHandle, spriteHandle, size](Result<> result) {
+        if (paimon::isRuntimeShuttingDown()) return;
+        auto targetBox = boxHandle.lock();
+        auto targetSpinner = spinnerHandle.lock();
+        auto targetSprite = spriteHandle.lock();
+        CCSize const targetSize = size;
+
+        if (targetSpinner && targetBox && targetSpinner->getParent() == targetBox.data()) {
+            targetSpinner->removeFromParent();
+        }
+        if (!targetBox || !targetSprite || targetSprite->getParent() != targetBox.data()) return;
         if (!result.isOk()) {
-            sprite->removeFromParent();
             auto* failed = CCLabelBMFont::create(
                 tr("pai.news.image_failed", "Image unavailable").c_str(), "chatFont.fnt");
-            failed->setScale(0.45f);
-            failed->setColor(paimon::ui::palette::dim);
-            failed->setPosition({size.width / 2.f, size.height / 2.f});
-            box->addChild(failed, 1);
+            if (failed) {
+                failed->setScale(0.45f);
+                failed->setColor(paimon::ui::palette::dim);
+                failed->setPosition({targetSize.width / 2.f, targetSize.height / 2.f});
+                targetBox->addChild(failed, 1);
+            }
+            // Defer removal so LazySprite::Impl::onError finishes unwinding before
+            // the sprite and its load-callback lambda frame are destroyed.
+            Loader::get()->queueInMainThread([spriteRef = targetSprite, boxRef = targetBox]() {
+                if (paimon::isRuntimeShuttingDown()) return;
+                if (spriteRef && boxRef && spriteRef->getParent() == boxRef.data()) {
+                    spriteRef->removeFromParent();
+                }
+            });
             return;
         }
-        auto const content = sprite->getContentSize();
+        auto const content = targetSprite->getContentSize();
         if (content.width <= 0.f || content.height <= 0.f) return;
-        sprite->setScale(std::min(size.width / content.width, size.height / content.height));
-        sprite->runAction(CCFadeIn::create(0.2f));
+        targetSprite->setScale(std::min(targetSize.width / content.width, targetSize.height / content.height));
+        targetSprite->runAction(CCFadeIn::create(0.2f));
     });
     sprite->loadFromUrl(url);
 }

@@ -376,6 +376,221 @@ bool testCurvedArcChopperAndCompactDShape() {
     return check(ok, "D-shape convex arc chops into Circle + compact core with <=6 objs and skew<=74.5");
 }
 
+bool testLayeredCoveredHoleAndConsolidationLossless() {
+    // Non-planar layered SVG with:
+    //  1) A hole completely covered by a higher-Z green square (should eliminate hole cleanly).
+    //  2) Two collinear touching red rectangles (should fuse into 1 Block losslessly).
+    std::string const svg = R"svg(
+        <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="200" height="200" fill="#f8f8f8"/>
+            <path fill="#2244aa" d="M 20 20 L 180 20 L 180 180 L 20 180 Z M 60 60 L 60 140 L 140 140 L 140 60 Z"/>
+            <rect x="55" y="55" width="90" height="90" fill="#20aa50"/>
+            <rect x="10" y="10" width="40" height="20" fill="#e03040"/>
+            <rect x="50" y="10" width="40" height="20" fill="#e03040"/>
+        </svg>
+    )svg";
+    SvgOptions opt;
+    opt.dimension = 100;
+    opt.maxColors = 8;
+    auto res = buildSvgPlan(svg, opt);
+    if (!res) return check(false, "layered covered-hole + consolidation build failed");
+
+    auto px = renderPlanFrame(res.plan, 0, 1, false);
+    auto rgbAt = [&](int x, int y) {
+        std::size_t i = (static_cast<std::size_t>(y) * res.plan.width + x) * 4;
+        return std::array<int, 3>{px[i], px[i + 1], px[i + 2]};
+    };
+    auto centerGreen = rgbAt(50, 50);
+    auto blueRing = rgbAt(20, 50);
+    auto redBarLeft = rgbAt(15, 10);
+    auto redBarRight = rgbAt(35, 10);
+
+    bool ok =
+        res.stats.eliminatedHoles >= 1 &&
+        res.plan.totalObjects <= 4 && // 1 backdrop + 1 blue + 1 green + 1 fused red!
+        centerGreen[1] > 140 && centerGreen[0] < 70 &&
+        blueRing[2] > 140 && blueRing[0] < 70 &&
+        redBarLeft[0] > 190 && redBarRight[0] > 190;
+    return check(ok, "layered covered hole eliminated & collinear same-color blocks fused losslessly");
+}
+
+bool testAnimatedSvgOcclusionAwareStaticLift() {
+    // 4-frame animation where a red square moves across a blue square (completely covering it
+    // on frames 1 & 2 if the blue square sits underneath). Actually let's put the red square
+    // completely covering the blue square on frames 1 & 2 in SVG paint order (higher Z)!
+    std::string const f0 = R"svg(
+        <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="100" height="100" fill="#ffffff"/>
+            <rect x="40" y="40" width="20" height="20" fill="#2060e0"/>
+            <rect x="5" y="5" width="20" height="20" fill="#e03040"/>
+        </svg>
+    )svg";
+    std::string const f1 = R"svg(
+        <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="100" height="100" fill="#ffffff"/>
+            <rect x="30" y="30" width="40" height="40" fill="#e03040"/>
+        </svg>
+    )svg";
+    std::string const f2 = R"svg(
+        <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="100" height="100" fill="#ffffff"/>
+            <rect x="40" y="40" width="20" height="20" fill="#2060e0"/>
+            <rect x="75" y="5" width="20" height="20" fill="#e03040"/>
+        </svg>
+    )svg";
+    std::vector<SvgFrame> frames{{80, f0}, {80, f1}, {80, f2}, {80, f1}};
+    SvgOptions opt;
+    opt.dimension = 100;
+    opt.maxColors = 4;
+    opt.objectBudget = 500;
+    auto res = buildAnimatedSvgPlan(frames, opt, true, 4, {}, nullptr, false);
+    if (!res) return check(false, "occlusion-aware static lift build failed");
+
+    // Both white backdrop AND blue square (covered by red on frames 1 & 3) lift into staticObjects!
+    auto px0 = renderPlanFrame(res.plan, 0, 1, false);
+    auto px1 = renderPlanFrame(res.plan, 1, 1, false);
+    auto at = [&](std::vector<std::uint8_t> const& buf, int x, int y) {
+        std::size_t i = (static_cast<std::size_t>(y) * res.plan.width + x) * 4;
+        return std::array<int, 3>{buf[i], buf[i + 1], buf[i + 2]};
+    };
+    auto f0Center = at(px0, 50, 50); // blue
+    auto f1Center = at(px1, 50, 50); // red (covering blue!)
+    bool ok =
+        res.plan.staticObjects.size() == 2 &&
+        f0Center[2] > 180 && f0Center[0] < 90 &&
+        f1Center[0] > 180 && f1Center[2] < 90;
+    return check(ok, "animated SVG lifts occluded under-layer shape into staticObjects losslessly");
+}
+
+bool testAnimatedSvgPartialSpanTrackSharing() {
+    // 6-frame animation: green bar appears on frames 0,1,2 while red indicator moves each frame.
+    auto makeFrame = [](int f) {
+        std::string bar = (f < 3)
+            ? R"(<rect x="10" y="70" width="80" height="15" fill="#20b050"/>)"
+            : "";
+        std::string dot = "<rect x=\"" + std::to_string(10 + f * 12) +
+            "\" y=\"15\" width=\"10\" height=\"10\" fill=\"#e03040\"/>";
+        return std::string(R"svg(<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">)svg") +
+            R"(<rect x="0" y="0" width="100" height="100" fill="#ffffff"/>)" +
+            bar + dot + "</svg>";
+    };
+    std::vector<SvgFrame> frames;
+    for (int f = 0; f < 6; ++f) frames.push_back({80, makeFrame(f)});
+    SvgOptions opt;
+    opt.dimension = 100;
+    opt.maxColors = 4;
+    opt.objectBudget = 500;
+    auto res = buildAnimatedSvgPlan(frames, opt, true, 6, {}, nullptr, false);
+    if (!res) return check(false, "partial span sharing build failed");
+
+    // Green bar must be emitted ONCE across frames {0,1,2} (not 3 copies!).
+    int greenCount = 0;
+    for (auto const& t : res.plan.tracks) {
+        if (visibleAt(t.mask, 0) && visibleAt(t.mask, 1) && visibleAt(t.mask, 2) &&
+            !visibleAt(t.mask, 3) && !visibleAt(t.mask, 4) && !visibleAt(t.mask, 5)) {
+            greenCount += static_cast<int>(t.objects.size());
+        }
+    }
+    auto px1 = renderPlanFrame(res.plan, 1, 1, false);
+    auto px4 = renderPlanFrame(res.plan, 4, 1, false);
+    auto atG = [&](std::vector<std::uint8_t> const& buf, int x, int y) {
+        return buf[(static_cast<std::size_t>(y) * res.plan.width + x) * 4 + 1];
+    };
+    bool ok =
+        greenCount == 1 &&
+        atG(px1, 50, 77) > 140 &&
+        atG(px4, 50, 77) > 230; // white background when hidden
+    return check(ok, "animated SVG shares partial-span {0,1,2} object in 1 VisibilityTrack");
+}
+
+bool testAnimatedSvgMotionTrackReuse() {
+    // 8-frame animation: a 3-primitive character translates horizontally (+8 per frame).
+    auto makeFrame = [](int f) {
+        int const bx = 8 + f * 8;
+        return std::string(R"svg(<svg viewBox="0 0 120 100" xmlns="http://www.w3.org/2000/svg">)svg") +
+            R"(<rect x="0" y="0" width="120" height="100" fill="#ffffff"/>)" +
+            "<rect x=\"" + std::to_string(bx) + "\" y=\"40\" width=\"24\" height=\"24\" fill=\"#e03040\"/>" +
+            "<circle cx=\"" + std::to_string(bx + 6) + "\" cy=\"32\" r=\"6\" fill=\"#2060e0\"/>" +
+            "<circle cx=\"" + std::to_string(bx + 18) + "\" cy=\"32\" r=\"6\" fill=\"#20a050\"/>" +
+            "</svg>";
+    };
+    std::vector<SvgFrame> frames;
+    for (int f = 0; f < 8; ++f) frames.push_back({80, makeFrame(f)});
+    SvgOptions opt;
+    opt.dimension = 120;
+    opt.maxColors = 8;
+    opt.objectBudget = 500;
+
+    auto resMotion = buildAnimatedSvgPlan(frames, opt, true, 8, {}, nullptr, true);
+    auto resNoMotion = buildAnimatedSvgPlan(frames, opt, true, 8, {}, nullptr, false);
+    auto resMotionOnce = buildAnimatedSvgPlan(frames, opt, false, 8, {}, nullptr, true);
+    if (!resMotion || !resNoMotion || !resMotionOnce) return check(false, "motion track build failed");
+
+    // Verify exact trigger formula matches GifObjectEmitter::prepareImport for BOTH loop modes!
+    auto exactTriggers = [](ImportPlan const& p, bool isLoop) {
+        std::size_t t = 0;
+        for (auto const& tr : p.tracks) if (!visibleAt(tr.mask, 0)) ++t;
+        for (auto const& tr : p.motionTracks) if (!visibleAt(tr.mask, 0)) ++t;
+        ++t;
+        std::size_t const first = isLoop ? 0 : 1;
+        for (std::size_t f = first; f < p.frames.size(); ++f) {
+            std::size_t const prev = f == 0 ? p.frames.size() - 1 : f - 1;
+            for (auto const& tr : p.tracks)
+                if (visibleAt(tr.mask, static_cast<int>(f)) != visibleAt(tr.mask, static_cast<int>(prev))) ++t;
+            for (auto const& tr : p.motionTracks)
+                if (visibleAt(tr.mask, static_cast<int>(f)) != visibleAt(tr.mask, static_cast<int>(prev))) ++t;
+            if (f + 1 < p.frames.size() || isLoop) ++t;
+        }
+        t += motionMoveCount(p.motionTracks, static_cast<int>(p.frames.size()), isLoop);
+        return t;
+    };
+
+    // Verify every single frame renders accurately!
+    int wrong = 0;
+    for (int f = 0; f < 8; ++f) {
+        auto px = renderPlanFrame(resMotion.plan, f, 1, false);
+        int const cx = 8 + f * 8 + 12;
+        std::size_t const idx = (52u * resMotion.plan.width + static_cast<std::size_t>(cx)) * 4;
+        if (px[idx] < 180 || px[idx + 2] > 100) ++wrong;
+    }
+
+    bool ok =
+        resMotion.plan.motionTracks.size() >= 1 &&
+        resMotion.plan.moveTriggers > 0 &&
+        resMotion.plan.visualObjects < resNoMotion.plan.visualObjects &&
+        resMotion.plan.totalObjects < resNoMotion.plan.totalObjects &&
+        resMotion.plan.triggerObjects == exactTriggers(resMotion.plan, true) &&
+        resMotionOnce.plan.triggerObjects == exactTriggers(resMotionOnce.plan, false) &&
+        wrong == 0;
+    return check(ok, "animated SVG rigid-body MotionTrack saves objects, renders all 8 frames, exact triggers");
+}
+
+bool testAnimatedSvgConsecutiveHoldMerge() {
+    std::string const f0 = R"svg(
+        <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="100" height="100" fill="#ffffff"/>
+            <rect x="10" y="10" width="30" height="30" fill="#e03040"/>
+        </svg>
+    )svg";
+    std::string const f1 = R"svg(
+        <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="100" height="100" fill="#ffffff"/>
+            <rect x="60" y="60" width="30" height="30" fill="#2060e0"/>
+        </svg>
+    )svg";
+    std::vector<SvgFrame> frames{{50, f0}, {70, f0}, {90, f1}, {60, f1}};
+    SvgOptions opt;
+    opt.dimension = 100;
+    opt.maxColors = 4;
+    auto res = buildAnimatedSvgPlan(frames, opt, true, 4);
+    bool ok =
+        static_cast<bool>(res) &&
+        res.plan.frames.size() == 2 &&
+        res.plan.frames[0].delayMs == 120 &&
+        res.plan.frames[1].delayMs == 150;
+    return check(ok, "animated SVG coalesces consecutive duplicate hold frames and sums delays");
+}
+
 } // namespace
 
 int main() {
@@ -391,5 +606,10 @@ int main() {
     ok &= testPositiveRotationWrappingInSerializer();
     ok &= testOverlappingSameColorPruningNoHole();
     ok &= testCurvedArcChopperAndCompactDShape();
+    ok &= testLayeredCoveredHoleAndConsolidationLossless();
+    ok &= testAnimatedSvgOcclusionAwareStaticLift();
+    ok &= testAnimatedSvgPartialSpanTrackSharing();
+    ok &= testAnimatedSvgMotionTrackReuse();
+    ok &= testAnimatedSvgConsecutiveHoldMerge();
     return ok ? 0 : 1;
 }

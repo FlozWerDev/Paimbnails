@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 CPP_TESTS = {
     "request_queue_regression": ["src/features/twitch-requests/TwitchRequestParser.cpp"],
+    "android_graphics_quality_regression": [],
     "request_verification_regression": [],
     "visible_rows_regression": [],
     "capture_operation_regression": [],
@@ -64,6 +65,12 @@ CPP_TESTS = {
     "editor_optimizer_regression": [
         "src/features/editor-optimizer/StructureOptimizerCore.cpp",
     ],
+    "engine_optimizer_regression": [
+        "src/features/engine-optimizer/EngineWorkPool.cpp",
+        "src/features/engine-optimizer/SharedWorkloadBalancer.cpp",
+        "src/features/engine-optimizer/TriggerEngineCore.cpp",
+        "src/features/engine-optimizer/AtlasDiffCore.cpp",
+    ],
     "editor_physics_regression": [],
     "editor_physics_native_regression": [],
     "editor_physics_preview_regression": [
@@ -100,6 +107,7 @@ CPP_TESTS = {
     "packcache_roundtrip_regression": ["src/utils/AtomicFileWrite.cpp"],
     "blur_disk_init_regression": [],
     "menumusic_save_guard_regression": ["src/utils/AtomicFileWrite.cpp"],
+    "mashup_mix_plan_regression": [],
     "autopreview_guard_regression": [],
     "foryou_recommendation_regression": [],
     "translator_text_regression": ["src/features/translator/TranslatorText.cpp"],
@@ -121,6 +129,9 @@ CPP_TESTS = {
     ],
     "obs_system_regression": [
         "src/features/obs/encode/ObsReplayRing.cpp",
+    ],
+    "twitch_chat_regression": [
+        "src/features/twitch-chat/TwitchChatParser.cpp",
     ],
 }
 CPP_TEST_FILES = {
@@ -283,6 +294,8 @@ def main():
             ("ui_layout_regression.py", []),
             ("discord_presence_regression.py", []),
             ("rtx_render_regression.py", ["--static-only"]),
+            ("frame_interp_regression.py", []),
+            ("engine_optimizer_audit.py", []),
             ("module_catalog_regression.py", []),
             ("dependency_paths_regression.py", []),
             ("local_mod_deploy_regression.py", []),

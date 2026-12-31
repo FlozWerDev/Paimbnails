@@ -111,7 +111,7 @@ ObsPlatformCaps const& platformCaps() {
         bool const androidMic = androidMicAvailable();
         c.supportsFfmpeg = false;
         c.supportsNativeEncoder = true;
-        c.supportsStreaming = false;
+        c.supportsStreaming = true;
         c.supportsReplayBuffer = true;
         c.supportsMicCapture = androidMic;
         c.supportsDesktopAudio = false;

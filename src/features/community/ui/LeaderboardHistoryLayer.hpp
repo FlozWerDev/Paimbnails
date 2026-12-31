@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <Geode/DefaultInclude.hpp>
 #include <Geode/ui/LoadingSpinner.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
@@ -6,6 +6,7 @@
 #include <fmod.hpp>
 
 class PaimonLoadingOverlay;
+#include "../../../utils/SafeNodeHandle.hpp"
 
 class LeaderboardHistoryLayer : public cocos2d::CCLayer, public LevelManagerDelegate {
 public:
@@ -36,7 +37,7 @@ protected:
     void loadLevelsFailed(char const* key, int) override;
     void setupPageInfo(std::string, char const*) override;
 
-    PaimonLoadingOverlay* m_loadingSpinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_loadingSpinner;
     std::vector<CCMenuItemToggler*> m_tabs;
     std::string m_currentType = "daily";
 

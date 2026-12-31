@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <atomic>
+#include <new>
 #include <thread>
 #include <cmath>
 #include <algorithm>
@@ -500,7 +501,16 @@ void ThumbnailLoader::drainPendingUploads() {
         }
 
         attemptedUpload = true;
-        auto tex = new CCTexture2D();
+        auto* tex = new (std::nothrow) CCTexture2D();
+        if (!tex) {
+            if (pu.image) {
+                pu.image->release();
+                pu.image = nullptr;
+            }
+            log::warn("[ThumbnailLoader] out of memory allocating CCTexture2D");
+            finishTask(pu.task, nullptr, false);
+            continue;
+        }
         bool ok = false;
 
         if (pu.image) {
@@ -859,8 +869,17 @@ void ThumbnailLoader::cancelLoad(int levelID, bool isGif) {
     }
 }
 
+void ThumbnailLoader::setGameplayPaused(bool paused) {
+    bool const prev = m_gameplayPaused.exchange(paused, std::memory_order_acq_rel);
+    if (prev && !paused && !m_shuttingDown.load(std::memory_order_acquire)) {
+        processQueue();
+        processUrlQueue();
+    }
+}
+
 void ThumbnailLoader::processQueue() {
     if (m_shuttingDown.load(std::memory_order_acquire)) return;
+    if (m_gameplayPaused.load(std::memory_order_acquire)) return;
 
     while (m_activeTaskCount < m_maxConcurrentTasks && !m_priorityQueue.empty()) {
         auto topIt = m_priorityQueue.begin();
@@ -1821,6 +1840,7 @@ void ThumbnailLoader::requestUrlLoad(std::string const& url, LoadCallback callba
 
 void ThumbnailLoader::processUrlQueue() {
     if (m_shuttingDown.load(std::memory_order_acquire)) return;
+    if (m_gameplayPaused.load(std::memory_order_acquire)) return;
     while (m_activeUrlTaskCount < m_maxConcurrentUrlTasks) {
         std::shared_ptr<Task> bestTask = nullptr;
         for (auto& [_, task] : m_urlTasks) {
@@ -2020,46 +2040,54 @@ ThumbnailLoader::DecodeResult ThumbnailLoader::decodeImageData(std::vector<uint8
     }
 
     if (!result.success && !data.empty()) {
-        auto* img = new CCImage();
-        if (img->initWithImageData(const_cast<uint8_t*>(data.data()), data.size())) {
+        auto* img = new (std::nothrow) CCImage();
+        if (img && img->initWithImageData(const_cast<uint8_t*>(data.data()), data.size())) {
             int const w = img->getWidth();
             int const h = img->getHeight();
             uint64_t const pixels = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
+            uint8_t const* src = img->getData();
             // never hand a full-size CCImage to the main thread: convert it to
             // RGBA and downsample here, on the worker.
-            if (w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim &&
+            if (src && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim &&
                 pixels > 0 && pixels <= kMaxSourcePixels) {
-                int const components = img->hasAlpha() ? 4 : 3;
-                std::vector<uint8_t> rgba;
-                uint8_t const* src = img->getData();
-                if (components == 4) {
-                    rgba.assign(src, src + static_cast<size_t>(pixels) * 4);
-                } else {
-                    rgba.resize(static_cast<size_t>(pixels) * 4);
-                    ImageConverter::rgbToRgbaFast(src, rgba.data(), static_cast<size_t>(pixels));
-                }
-
-                result.originalWidth = w;
-                result.originalHeight = h;
-                result.width = w;
-                result.height = h;
-                if (maxDim > 0 && (w > maxDim || h > maxDim)) {
-                    auto ds = ImageLoadHelper::downsampleForCache(rgba.data(), w, h, maxDim);
-                    if (!ds.pixels.empty() && ds.width > 0 && ds.height > 0) {
-                        result.pixels = std::move(ds.pixels);
-                        result.width = ds.width;
-                        result.height = ds.height;
+                try {
+                    int const components = img->hasAlpha() ? 4 : 3;
+                    std::vector<uint8_t> rgba;
+                    if (components == 4) {
+                        rgba.assign(src, src + static_cast<size_t>(pixels) * 4);
+                    } else {
+                        rgba.resize(static_cast<size_t>(pixels) * 4);
+                        ImageConverter::rgbToRgbaFast(src, rgba.data(), static_cast<size_t>(pixels));
                     }
-                } else {
-                    result.pixels = std::move(rgba);
+
+                    result.originalWidth = w;
+                    result.originalHeight = h;
+                    result.width = w;
+                    result.height = h;
+                    if (maxDim > 0 && (w > maxDim || h > maxDim)) {
+                        auto ds = ImageLoadHelper::downsampleForCache(rgba.data(), w, h, maxDim);
+                        if (!ds.pixels.empty() && ds.width > 0 && ds.height > 0) {
+                            result.pixels = std::move(ds.pixels);
+                            result.width = ds.width;
+                            result.height = ds.height;
+                        }
+                    } else {
+                        result.pixels = std::move(rgba);
+                    }
+                    result.success = !result.pixels.empty();
+                } catch (std::bad_alloc const&) {
+                    log::warn("[ThumbnailLoader] out of memory decoding CCImage {}x{} (nivel {})", w, h, realID);
+                    result.pixels.clear();
+                    result.success = false;
                 }
-                result.success = !result.pixels.empty();
             } else {
                 log::warn("[ThumbnailLoader] CCImage demasiado grande para subir: {}x{} (nivel {})", w, h, realID);
             }
             img->release();
-        } else {
+        } else if (img) {
             img->release();
+        } else {
+            log::warn("[ThumbnailLoader] out of memory allocating CCImage (nivel {})", realID);
         }
     }
 

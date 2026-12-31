@@ -1,4 +1,5 @@
 #include "MenuPhysicsNode.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <algorithm>
@@ -24,11 +25,9 @@ namespace {
             }
             return;
         }
-        if (auto* children = n->getChildren()) {
-            for (int i = 0; i < static_cast<int>(children->count()); ++i) {
-                collectButtons(typeinfo_cast<CCNode*>(children->objectAtIndex(i)), exclude, out);
-            }
-        }
+        paimon::forEachChild(n, [&](CCNode* child) {
+            collectButtons(child, exclude, out);
+        });
     }
 
     PhysicsConfig readConfig() {

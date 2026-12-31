@@ -685,7 +685,7 @@ void PhysicsPopup::refreshBodies() {
 
     auto const& a = bodies.front();
     auto const bodyA = fmt::format(
-        fmt::runtime(tx("A: {} objeto{} | {} | {}", "A: {} object{}{} | {} | {}")),
+        fmt::runtime(tx("A: {} objeto{} | {} | {}", "A: {} object{} | {} | {}")),
         liveObjectCount(a), liveObjectCount(a) == 1 ? "" : "s",
         a.exactGroup > 0
             ? fmt::format(fmt::runtime(tx("grupo {}", "group {}")), a.exactGroup)

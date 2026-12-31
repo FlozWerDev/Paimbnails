@@ -3,6 +3,7 @@
 #include "JoinPrivateForumPopup.hpp"
 #include "SuggestNewsForumPopup.hpp"
 #include "../../../core/ModAuthFlow.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../ui/PaiConfigKit.hpp"
 #include "../../../ui/PaimonUI.hpp"
 #include "../../../utils/AccountVerifier.hpp"
@@ -10,6 +11,7 @@
 #include "../../../utils/HttpClient.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include "../../../utils/SpriteHelper.hpp"
 #include "../../../utils/UnicodeLabel.hpp"
 #include "../../backgrounds/services/LayerBackgroundManager.hpp"
@@ -540,13 +542,16 @@ CCNode* TopNewsForumsLayer::createServerIcon(NewsProvider const& provider) {
         auto* sprite = LazySprite::create({kIconSize, kIconSize}, false);
         sprite->setPosition({kIconSize * 0.5f, kIconSize * 0.5f});
         sprite->setOpacity(0);
-        // LazySprite invokes its load callback while alive; avoid capturing self-owned WeakRef<LazySprite>.
-        sprite->setLoadCallback([sprite](Result<> res) {
-            if (!res.isOk() || !sprite || !sprite->getParent()) return;
-            auto const sz = sprite->getContentSize();
+        // Capture SafeNodeHandle rather than raw pointer or Geode WeakRef.
+        paimon::SafeNodeHandle<LazySprite> spriteHandle(sprite);
+        sprite->setLoadCallback([spriteHandle](Result<> res) {
+            if (paimon::isRuntimeShuttingDown() || !res.isOk()) return;
+            auto target = spriteHandle.lock();
+            if (!target || !target->getParent()) return;
+            auto const sz = target->getContentSize();
             if (sz.width <= 0.f || sz.height <= 0.f) return;
-            sprite->setScale(std::min(kIconSize / sz.width, kIconSize / sz.height));
-            sprite->runAction(CCFadeIn::create(0.2f));
+            target->setScale(std::min(kIconSize / sz.width, kIconSize / sz.height));
+            target->runAction(CCFadeIn::create(0.2f));
         });
         sprite->loadFromUrl(provider.iconUrl);
         container->addChild(sprite);

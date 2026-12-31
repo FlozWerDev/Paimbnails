@@ -637,10 +637,9 @@ void VerificationCenterLayer::setPreviewTexture(CCTexture2D* tex) {
 }
 
 void VerificationCenterLayer::dismissPreviewSpinner() {
-    if (m_previewSpinner) {
-        m_previewSpinner->dismiss();
-        m_previewSpinner = nullptr;
-    }
+    auto spinner = m_previewSpinner.lock();
+    m_previewSpinner.reset();
+    if (spinner) spinner->dismiss();
 }
 
 void VerificationCenterLayer::showNoPreview() {
@@ -894,8 +893,9 @@ void VerificationCenterLayer::showPreviewForItem(int index) {
     clearPreview();
     if (m_previewLabel) m_previewLabel->setVisible(false);
 
-    m_previewSpinner = PaimonLoadingOverlay::create("Loading...", 40.f);
-    m_previewSpinner->showLocal(m_previewPanel, 10);
+    auto* spinner = PaimonLoadingOverlay::create("Loading...", 40.f);
+    m_previewSpinner = spinner;
+    if (spinner) spinner->showLocal(m_previewPanel, 10);
 
     int itemID = item.levelID;
     WeakRef<VerificationCenterLayer> self = this;

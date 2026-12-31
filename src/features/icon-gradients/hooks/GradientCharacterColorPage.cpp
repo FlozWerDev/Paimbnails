@@ -5,9 +5,30 @@
 #include "GradientGarageLayer.hpp"
 #include "../GradientCache.hpp"
 #include "../GradientUtils.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 
 using namespace geode::prelude;
 using namespace paimon::icon_gradients;
+
+namespace {
+GradientGarageLayer* findGarageLayer(CCNode* parent) {
+    if (auto* garage = typeinfo_cast<GJGarageLayer*>(parent)) {
+        return static_cast<GradientGarageLayer*>(garage);
+    }
+    if (parent) {
+        if (auto* garage = parent->getChildByType<GJGarageLayer>(0)) {
+            return static_cast<GradientGarageLayer*>(garage);
+        }
+    }
+    if (auto* scene = CCScene::get()) {
+        if (auto* garage = scene->getChildByType<GJGarageLayer>(0)) {
+            return static_cast<GradientGarageLayer*>(garage);
+        }
+    }
+    return nullptr;
+}
+} // namespace
 
 void GradientCharacterColorPage::updateGradient() {
     if (!moduleEnabled()) return;
@@ -15,15 +36,16 @@ void GradientCharacterColorPage::updateGradient() {
     bool p2 = sdiSaved<bool>("2pselected", false);
 
     Loader::get()->queueInMainThread([self = Ref(this), p2] {
-        CCArrayExt<SimplePlayer*> dolls = CCArrayExt<SimplePlayer*>(self->m_playerObjects);
-
-        for (size_t i = 0; i < dolls.size(); i++) {
+        if (paimon::isRuntimeShuttingDown() || !self || !self->isRunning() || !self->getParent()) return;
+        size_t i = 0;
+        paimon::forEachArrayObject<SimplePlayer>(self->m_playerObjects, [&](SimplePlayer* doll) {
             // slot 1 is the ship doll, or the jetpack one when toggled.
             IconType kind = (i == 1 && !self->m_fields->m_isShip)
                 ? IconType::Jetpack
                 : static_cast<IconType>(i);
-            GradientUtils::applyGradient(dolls[i], GradientUtils::getGradient(kind, p2), false, p2, 372);
-        }
+            GradientUtils::applyGradient(doll, GradientUtils::getGradient(kind, p2), false, p2, 372);
+            ++i;
+        });
     });
 }
 
@@ -50,17 +72,21 @@ void GradientCharacterColorPage::onPlayerColor(CCObject* sender) {
 }
 
 void GradientCharacterColorPage::onClose(CCObject* sender) {
-    auto garage = static_cast<GradientGarageLayer*>(getParent());
+    Ref<GJGarageLayer> garageRef = findGarageLayer(getParent());
 
     CharacterColorPage::onClose(sender);
 
-    garage->updateGradient();
+    if (garageRef && garageRef->getParent()) {
+        static_cast<GradientGarageLayer*>(garageRef.data())->updateGradient();
+    }
 }
 
 void GradientCharacterColorPage::keyBackClicked() {
-    auto garage = static_cast<GradientGarageLayer*>(getParent());
+    Ref<GJGarageLayer> garageRef = findGarageLayer(getParent());
 
     CharacterColorPage::keyBackClicked();
 
-    garage->updateGradient();
+    if (garageRef && garageRef->getParent()) {
+        static_cast<GradientGarageLayer*>(garageRef.data())->updateGradient();
+    }
 }

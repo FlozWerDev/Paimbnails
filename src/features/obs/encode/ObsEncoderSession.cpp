@@ -735,7 +735,51 @@ void ObsEncoderSession::setLastError(std::string err) {
 
 std::string ObsEncoderSession::lastError() const {
     std::lock_guard<std::mutex> lock(m_errMutex);
+    if (!m_lastError.empty()) return m_lastError;
+#ifdef GEODE_IS_ANDROID
+    if (m_native && m_native->android) return m_native->android->streamError();
+#endif
     return m_lastError;
+}
+
+bool ObsEncoderSession::isStreaming() const {
+    if (!m_streaming.load(std::memory_order_acquire) || !m_running.load(std::memory_order_acquire)) {
+        return false;
+    }
+#ifdef GEODE_IS_ANDROID
+    if (m_native && m_native->android) {
+        return m_native->android->streamError().empty();
+    }
+#endif
+    return true;
+}
+
+bool ObsEncoderSession::isReconnecting() const {
+#ifdef GEODE_IS_ANDROID
+    if (m_native && m_native->android && m_native->android->isRtmpReconnecting()) return true;
+#endif
+    return m_reconnecting.load(std::memory_order_acquire);
+}
+
+int ObsEncoderSession::reconnectAttempts() const {
+#ifdef GEODE_IS_ANDROID
+    if (m_native && m_native->android && m_native->android->isRtmpReconnecting()) {
+        return m_native->android->rtmpReconnectAttempts();
+    }
+#endif
+    return m_reconnectAttempts.load(std::memory_order_relaxed);
+}
+
+bool ObsEncoderSession::stopStreamingNative() {
+#ifdef GEODE_IS_ANDROID
+    if (m_backendMode == BackendMode::AndroidMediaCodec && m_native && m_native->android) {
+        m_native->android->stopRtmp();
+        m_streaming.store(false, std::memory_order_release);
+        m_req.stream = false;
+        return true;
+    }
+#endif
+    return false;
 }
 
 void ObsEncoderSession::setActiveCodecName(std::string name) {
@@ -861,10 +905,8 @@ bool ObsEncoderSession::start(SessionStartRequest const& req, ObsConfig const& c
     bool started = false;
 
 #if defined(GEODE_IS_ANDROID)
-    if (!req.stream) {
-        started = startAndroidEncoder(req, m_cfg);
-        if (started) m_backendMode = BackendMode::AndroidMediaCodec;
-    }
+    started = startAndroidEncoder(req, m_cfg);
+    if (started) m_backendMode = BackendMode::AndroidMediaCodec;
 #elif defined(GEODE_IS_IOS)
     if (req.record && !req.stream && !req.replay) {
         started = startAppleEncoder(req, m_cfg);
@@ -903,9 +945,12 @@ bool ObsEncoderSession::start(SessionStartRequest const& req, ObsConfig const& c
 #endif
 
     if (!started) {
+#if !defined(GEODE_IS_ANDROID) && !defined(GEODE_IS_IOS)
         if (req.stream && !probe.ffmpegAvailable) {
             setLastError("FFmpeg is required for live streaming. Install FFmpeg in Output tab.");
-        } else if (lastError().empty()) {
+        } else
+#endif
+        if (lastError().empty()) {
             setLastError("Failed to initialize video encoder.");
         }
         return false;
@@ -949,7 +994,7 @@ bool ObsEncoderSession::startAndroidEncoder(SessionStartRequest const& req, ObsC
 #ifdef GEODE_IS_ANDROID
     if (!m_native) m_native = std::make_unique<NativeImpl>();
     m_native->android = std::make_unique<ObsEncoderAndroid>();
-    bool const useHevc = (cfg.video.encoder == EncoderBackend::AndroidMediaCodecHevc);
+    bool const useHevc = !req.stream && (cfg.video.encoder == EncoderBackend::AndroidMediaCodecHevc);
     m_native->useHevc = useHevc;
 
     std::filesystem::path recPath;
@@ -962,11 +1007,14 @@ bool ObsEncoderSession::startAndroidEncoder(SessionStartRequest const& req, ObsC
         }
     }
 
+    std::string rtmpUrl = req.stream ? cfg.stream.serverUrl : std::string();
+    std::string rtmpKey = req.stream ? cfg.stream.streamKey : std::string();
     bool ok = m_native->android->start(
         recPath, m_encW, m_encH, cfg.video.fps,
         cfg.video.bitrateKbps, cfg.audio.audioBitrateKbps,
         cfg.video.keyframeIntervalSec, useHevc,
-        req.replay ? &m_packetRing : nullptr
+        req.replay ? &m_packetRing : nullptr,
+        rtmpUrl, rtmpKey, cfg.stream.autoReconnect, cfg.stream.maxReconnectRetries
     );
     if (!ok) {
         setLastError(m_native->android->lastError());
@@ -1555,8 +1603,14 @@ void ObsEncoderSession::pushVideoFrame(CapturedFrame&& frame) {
     if (!m_running.load(std::memory_order_acquire)) return;
     if (m_paused.load(std::memory_order_relaxed)) return;
 
+    size_t maxFrames = kMaxQueueFrames;
+    if (frame.rgba && !frame.rgba->empty()) {
+        constexpr size_t kQueueBudgetBytes = 48ull * 1024ull * 1024ull;
+        maxFrames = std::clamp<size_t>(kQueueBudgetBytes / frame.rgba->size(), 1, kMaxQueueFrames);
+    }
+
     std::lock_guard<std::mutex> lock(m_queueMutex);
-    if (m_frameQueue.size() >= kMaxQueueFrames) {
+    while (m_frameQueue.size() >= maxFrames) {
         m_frameQueue.pop_front();
         m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
     }
@@ -1571,6 +1625,16 @@ void ObsEncoderSession::videoWorkerLoop(ObsConfig cfg) {
     double const framePeriod = 1.0 / static_cast<double>(fps);
     size_t const nv12Bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 3 / 2;
     std::vector<uint8_t> nv12Buf(nv12Bytes);
+#ifdef GEODE_IS_ANDROID
+    std::vector<uint8_t> prevNv12Buf(nv12Bytes);
+    bool havePrevAndroid = false;
+    bool androidLastRealQueued = true;
+    bool androidFirstFrame = true;
+    bool androidPauseLatch = false;
+    int64_t androidLastSlot = -1;
+    double androidTimelineSec = 0.0;
+    double androidLastSourceSec = 0.0;
+#endif
 
     auto fpsWindowStart = std::chrono::steady_clock::now();
     auto lastSizePoll = fpsWindowStart;
@@ -1579,19 +1643,8 @@ void ObsEncoderSession::videoWorkerLoop(ObsConfig cfg) {
     bool havePrevNv12 = false;
 
     auto writeNv12Frame = [&](uint8_t const* nv12, CapturedFrame const& refFrame, uint64_t frameIdx) -> bool {
-        int64_t const ptsUs = static_cast<int64_t>(static_cast<double>(frameIdx) * 1'000'000.0 / static_cast<double>(fps));
         double const ptsSec = static_cast<double>(frameIdx) / static_cast<double>(fps);
 
-        if (m_backendMode == BackendMode::AndroidMediaCodec) {
-#ifdef GEODE_IS_ANDROID
-            if (m_native && m_native->android && refFrame.rgba) {
-                return m_native->android->pushVideoRgba(refFrame.rgba->data(), w, h, ptsUs);
-            }
-#else
-            (void)ptsUs;
-#endif
-            return false;
-        }
         if (m_backendMode == BackendMode::AppleAssetWriter) {
 #if defined(GEODE_IS_MACOS) || defined(GEODE_IS_IOS)
             if (m_native && m_native->apple) {
@@ -1647,6 +1700,9 @@ void ObsEncoderSession::videoWorkerLoop(ObsConfig cfg) {
     };
 
     while (!m_stopRequested.load(std::memory_order_acquire)) {
+#ifdef GEODE_IS_ANDROID
+        if (m_paused.load(std::memory_order_relaxed)) androidPauseLatch = true;
+#endif
         if (cfg.video.maxRecordingMinutes > 0 && m_recording.load(std::memory_order_relaxed)) {
             if (recordElapsedSec() >= static_cast<double>(cfg.video.maxRecordingMinutes) * 60.0) {
                 m_autoLimitReached.store(true, std::memory_order_release);
@@ -1669,35 +1725,88 @@ void ObsEncoderSession::videoWorkerLoop(ObsConfig cfg) {
 
         auto const t0 = std::chrono::steady_clock::now();
 
-        // CFR lag-compensation: if game stuttered past expected frame schedule, duplicate previous frame up to 4x.
-        double const expectedSec = static_cast<double>(pacedVideoFrames) * framePeriod;
-        if (havePrevNv12 && frame.timestampSec > expectedSec + 1.5 * framePeriod) {
-            int dupes = std::min(4, static_cast<int>((frame.timestampSec - expectedSec) / framePeriod));
-            for (int d = 0; d < dupes && !m_stopRequested.load(std::memory_order_acquire); ++d) {
-                if (!writeNv12Frame(nv12Buf.data(), frame, pacedVideoFrames)) break;
+        bool handledAndroid = false;
+#ifdef GEODE_IS_ANDROID
+        if (m_backendMode == BackendMode::AndroidMediaCodec && m_native && m_native->android) {
+            handledAndroid = true;
+            ObsEncoderAndroid& enc = *m_native->android;
+            enc.convertRgbaToYuv(frame.rgba->data(), w, h, enc.isUsingI420(), nv12Buf.data());
+
+            if (androidFirstFrame) {
+                androidFirstFrame = false;
+                androidTimelineSec = 0.0;
+                androidPauseLatch = false;
+            } else if (androidPauseLatch) {
+                androidTimelineSec += framePeriod;
+                androidPauseLatch = false;
+            } else {
+                double const delta = std::max(0.0, frame.timestampSec - androidLastSourceSec);
+                androidTimelineSec += delta;
+            }
+            androidLastSourceSec = frame.timestampSec;
+
+            int64_t targetSlot = static_cast<int64_t>(std::llround(androidTimelineSec * static_cast<double>(fps)));
+            if (androidLastSlot < 0) targetSlot = 0;
+            else if (targetSlot <= androidLastSlot) targetSlot = androidLastSlot + 1;
+
+            int64_t const maxDupes = 8;
+            if (havePrevAndroid && androidLastRealQueued && androidLastSlot >= 0) {
+                int64_t dupes = targetSlot - androidLastSlot - 1;
+                if (dupes > maxDupes) dupes = maxDupes;
+                for (int64_t i = 0; i < dupes; ++i) {
+                    int64_t const slot = androidLastSlot + 1;
+                    int64_t const dupPtsUs = slot * 1'000'000LL / fps;
+                    if (!enc.pushVideoNv12(prevNv12Buf.data(), w, h, dupPtsUs)) break;
+                    androidLastSlot = slot;
+                    ++fpsFrames;
+                    m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+
+            int64_t const realPtsUs = targetSlot * 1'000'000LL / fps;
+            if (enc.pushVideoNv12(nv12Buf.data(), w, h, realPtsUs)) {
+                androidLastSlot = targetSlot;
+                ++fpsFrames;
+                m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
+                std::swap(nv12Buf, prevNv12Buf);
+                havePrevAndroid = true;
+                androidLastRealQueued = true;
+            } else {
+                androidLastRealQueued = false;
+                m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
+            }
+            pacedVideoFrames = static_cast<uint64_t>(std::max<int64_t>(0, androidLastSlot + 1));
+        }
+#endif
+
+        if (!handledAndroid) {
+            double const expectedSec = static_cast<double>(pacedVideoFrames) * framePeriod;
+            if (havePrevNv12 && frame.timestampSec > expectedSec + 1.5 * framePeriod) {
+                int dupes = std::min(4, static_cast<int>((frame.timestampSec - expectedSec) / framePeriod));
+                for (int d = 0; d < dupes && !m_stopRequested.load(std::memory_order_acquire); ++d) {
+                    if (!writeNv12Frame(nv12Buf.data(), frame, pacedVideoFrames)) break;
+                    ++pacedVideoFrames;
+                    ++fpsFrames;
+                    m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+
+            convertRgbaToNv12(frame.rgba->data(), w, h, nv12Buf.data());
+            havePrevNv12 = true;
+
+            if (!writeNv12Frame(nv12Buf.data(), frame, pacedVideoFrames)) {
+                if (!m_stopRequested.load(std::memory_order_acquire) && m_backendMode == BackendMode::FfmpegPipe) {
+                    if (tryReconnectStream()) {
+                        continue;
+                    }
+                    m_ffmpegBroken.store(true, std::memory_order_release);
+                    break;
+                }
+            } else {
                 ++pacedVideoFrames;
                 ++fpsFrames;
                 m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
             }
-        }
-
-        if (m_backendMode != BackendMode::AndroidMediaCodec) {
-            convertRgbaToNv12(frame.rgba->data(), w, h, nv12Buf.data());
-            havePrevNv12 = true;
-        }
-
-        if (!writeNv12Frame(nv12Buf.data(), frame, pacedVideoFrames)) {
-            if (!m_stopRequested.load(std::memory_order_acquire) && m_backendMode == BackendMode::FfmpegPipe) {
-                if (tryReconnectStream()) {
-                    continue;
-                }
-                m_ffmpegBroken.store(true, std::memory_order_release);
-                break;
-            }
-        } else {
-            ++pacedVideoFrames;
-            ++fpsFrames;
-            m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
         }
 
         float const encMs = std::chrono::duration<float, std::milli>(

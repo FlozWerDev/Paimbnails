@@ -2,7 +2,11 @@
 // kept separate from menu-loop override so the features can be disabled independently.
 
 #include <Geode/modify/MenuLayer.hpp>
+#include <algorithm>
 #include <memory>
+#include <tuple>
+#include <utility>
+#include <vector>
 #include <Geode/modify/CustomSongWidget.hpp>
 #include <Geode/modify/MusicDownloadManager.hpp>
 #include <Geode/binding/SongInfoObject.hpp>
@@ -33,6 +37,21 @@ using namespace paimon::menumusic;
 namespace {
     std::string s_lastToastTrackId;
     bool s_restoredSessionPlayback = false;
+
+    // Guard against mutual recursion between CustomSongWidget::downloadSongFinished
+    // and downloadAssetFinished (e.g. with treehousefalcon.auto-download-sounds).
+    thread_local std::vector<std::pair<CustomSongWidget*, int>> s_activeSongFinish;
+    thread_local std::vector<std::tuple<CustomSongWidget*, int, int>> s_activeAssetFinish;
+
+    struct SongFinishGuard {
+        std::vector<std::pair<CustomSongWidget*, int>>& stack;
+        ~SongFinishGuard() { stack.pop_back(); }
+    };
+
+    struct AssetFinishGuard {
+        std::vector<std::tuple<CustomSongWidget*, int, int>>& stack;
+        ~AssetFinishGuard() { stack.pop_back(); }
+    };
 
     void scheduleDownloadedSync() {
         if (paimon::isRuntimeShuttingDown()) return;
@@ -299,6 +318,15 @@ class $modify(PaimonMenuMusicSongWidget, CustomSongWidget) {
 
     $override
     void downloadSongFinished(int id) {
+        auto* widget = static_cast<CustomSongWidget*>(this);
+        auto const key = std::make_pair(widget, id);
+        if (s_activeSongFinish.size() >= 8 ||
+            std::find(s_activeSongFinish.begin(), s_activeSongFinish.end(), key) != s_activeSongFinish.end()) {
+            return;
+        }
+        s_activeSongFinish.push_back(key);
+        SongFinishGuard guard{s_activeSongFinish};
+
         if (!paimon::isRuntimeShuttingDown()) {
             auto& lib = MenuMusicLibrary::get();
             lib.forgetDownloadedPresence(id);
@@ -310,6 +338,15 @@ class $modify(PaimonMenuMusicSongWidget, CustomSongWidget) {
 
     $override
     void downloadAssetFinished(int id, GJAssetType type) {
+        auto* widget = static_cast<CustomSongWidget*>(this);
+        auto const key = std::make_tuple(widget, id, static_cast<int>(type));
+        if (s_activeAssetFinish.size() >= 8 ||
+            std::find(s_activeAssetFinish.begin(), s_activeAssetFinish.end(), key) != s_activeAssetFinish.end()) {
+            return;
+        }
+        s_activeAssetFinish.push_back(key);
+        AssetFinishGuard guard{s_activeAssetFinish};
+
         bool const isSong = (type == GJAssetType::Song);
         if (isSong && !paimon::isRuntimeShuttingDown()) {
             auto& lib = MenuMusicLibrary::get();

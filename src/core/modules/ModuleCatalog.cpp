@@ -349,8 +349,8 @@ std::vector<Module> buildCatalog() {
         saved("paimbnails.pausezoom.gameplay", "Pause Zoom",
               "Zoom and hide the pause menu with keybinds.",
               "module-pause-zoom", "HUD", S::Gameplay, true),
-        custom("paimbnails.frameinterp.gameplay", "Frame Interpolation",
-               "Draws between physics ticks so movement stays smooth at any refresh rate.",
+        custom("paimbnails.frameinterp.gameplay", "Frame Interpolation & Engine Opt",
+               "Zero-loss GD Engine Optimizer, cubic sub-tick smoothing & GPU Frame Gen up to x20 FPS.",
                "Motion", S::Gameplay, false),
 
         setting("paimbnails.profileredesign.profile", "Profile Redesign",

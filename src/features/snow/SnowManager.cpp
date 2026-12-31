@@ -10,7 +10,9 @@
 #endif
 #include "../../utils/AtomicFileWrite.hpp"
 #include "../../utils/FilesystemPath.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 #include "../gameplay-performance/GameplayPerformance.hpp"
+#include "../settings-panel/ui/PaimonMultiSettingsPanel.hpp"
 
 #include <Geode/binding/AchievementBar.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
@@ -106,11 +108,11 @@ bool pointInRect(Vec2 p, Rect const& r) {
 
 bool isModalBlockingNode(CCNode* node) {
     if (!node) return false;
-    if (node->getID() == "paimon-multisettings-panel"_spr) return true;
     return typeinfo_cast<FLAlertLayer*>(node) != nullptr ||
            typeinfo_cast<GJDropDownLayer*>(node) != nullptr ||
            typeinfo_cast<PauseLayer*>(node) != nullptr ||
-           typeinfo_cast<DialogLayer*>(node) != nullptr;
+           typeinfo_cast<DialogLayer*>(node) != nullptr ||
+           typeinfo_cast<PaimonMultiSettingsPanel*>(node) != nullptr;
 }
 
 bool isNodeOrDescendantOf(CCNode* node, CCNode* root) {
@@ -130,21 +132,21 @@ CCNode* rootAncestorOf(CCNode* node) {
 
 bool isSkippedSubtree(CCNode* node) {
     if (!node) return true;
-    auto const id = node->getID();
-    if (id == "paimon-snow-overlay"_spr ||
-        id == "paimon-snow-ticker"_spr ||
-        id == "paimon-hidden-menu"_spr ||
-        id == "paimon-hidden-btn"_spr ||
-        id == "paimon-hidden-animated"_spr ||
-        id == "paimon-status-dock"_spr) {
+    if (typeinfo_cast<GJBaseGameLayer*>(node) != nullptr ||
+        typeinfo_cast<MenuGameLayer*>(node) != nullptr ||
+        typeinfo_cast<EditorUI*>(node) != nullptr ||
+        typeinfo_cast<CCLabelBMFont*>(node) != nullptr ||
+        typeinfo_cast<CCParticleSystem*>(node) != nullptr ||
+        typeinfo_cast<AchievementBar*>(node) != nullptr) {
         return true;
     }
-    return typeinfo_cast<GJBaseGameLayer*>(node) != nullptr ||
-           typeinfo_cast<MenuGameLayer*>(node) != nullptr ||
-           typeinfo_cast<EditorUI*>(node) != nullptr ||
-           typeinfo_cast<CCLabelBMFont*>(node) != nullptr ||
-           typeinfo_cast<CCParticleSystem*>(node) != nullptr ||
-           typeinfo_cast<AchievementBar*>(node) != nullptr;
+    auto const id = paimon::peekNodeID(node);
+    return id == "paimon-snow-overlay"_spr ||
+           id == "paimon-snow-ticker"_spr ||
+           id == "paimon-hidden-menu"_spr ||
+           id == "paimon-hidden-btn"_spr ||
+           id == "paimon-hidden-animated"_spr ||
+           id == "paimon-status-dock"_spr;
 }
 
 CCNode* resolveButtonVisual(CCNode* item) {
@@ -646,7 +648,7 @@ void SnowManager::scanSceneTargets(CCScene* scene) {
             return TargetKind::Sprite;
         }
         // Custom container (e.g. Paimon profile picture container)
-        if (item && item->getID() == "profile-button") {
+        if (item && paimon::peekNodeID(item) == "profile-button") {
             return TargetKind::AvatarFrame;
         }
         return TargetKind::RoundedRect;
@@ -727,7 +729,7 @@ void SnowManager::scanSceneTargets(CCScene* scene) {
         // Prominent UI Assets (logos, title banners, exposed frames) when enabled
         if (m_config.snowOnAssets && depth >= 1) {
             if (auto* spr = typeinfo_cast<CCSprite*>(node)) {
-                auto const id = spr->getID();
+                auto const id = paimon::peekNodeID(spr);
                 auto const bf = spr->getBlendFunc();
                 bool const additive = (bf.dst == GL_ONE && bf.src != GL_ZERO);
                 bool const isGameplayWidget =
@@ -760,7 +762,7 @@ void SnowManager::scanSceneTargets(CCScene* scene) {
                     }
                 }
             } else if ((typeinfo_cast<NineSlice*>(node) || typeinfo_cast<extension::CCScale9Sprite*>(node)) &&
-                       !state.hasClip && !isBackdropOrDecorativeId(node->getID())) {
+                       !state.hasClip && !isBackdropOrDecorativeId(paimon::peekNodeID(node))) {
                 Rect bounds{};
                 if (computeWorldBoundsRect(node, bounds)) {
                     // Only exposed outer window/popup frames, not translucent dark insets
@@ -781,16 +783,13 @@ void SnowManager::scanSceneTargets(CCScene* scene) {
             }
         }
 
-        auto* children = node->getChildren();
-        if (!children || children->count() == 0) return;
+        if (!paimon::hasValidChildren(node)) return;
 
         std::vector<ChildOrder> ordered;
-        ordered.reserve(children->count());
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
-                ordered.push_back({child, child->getZOrder(), child->getOrderOfArrival()});
-            }
-        }
+        ordered.reserve(static_cast<size_t>(node->m_pChildren->data->num));
+        paimon::forEachChild(node, [&](CCNode* child) {
+            ordered.push_back({child, child->getZOrder(), child->getOrderOfArrival()});
+        });
         if (ordered.size() > 1) {
             std::sort(ordered.begin(), ordered.end(), [](ChildOrder const& a, ChildOrder const& b) {
                 if (a.zOrder != b.zOrder) return a.zOrder < b.zOrder;
@@ -842,22 +841,16 @@ void SnowManager::collectForegroundOccluders(CCSize const& winSize) {
     };
 
     auto considerChildren = [&](CCNode* parent) {
-        auto* children = parent ? parent->getChildren() : nullptr;
-        if (!children) return;
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            considerModalRoot(typeinfo_cast<CCNode*>(children->objectAtIndex(i)));
-        }
+        paimon::forEachChild(parent, [&](CCNode* child) {
+            considerModalRoot(child);
+        });
     };
 
     considerChildren(scene);
     // Popups nested one level inside the base layer (e.g. added to MenuLayer).
-    if (auto* children = scene->getChildren()) {
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(i))) {
-                considerChildren(child);
-            }
-        }
-    }
+    paimon::forEachChild(scene, [&](CCNode* child) {
+        considerChildren(child);
+    });
     // Modals hosted by the overlay manager draw above the scene too.
     // (The snow overlay itself is a plain CCNode and never passes the modal test.)
     if (auto* overlay = OverlayManager::get()) {

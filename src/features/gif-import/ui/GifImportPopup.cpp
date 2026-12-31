@@ -1040,7 +1040,8 @@ void GifImportPopup::startProcess() {
                                 progress->value.store(0.20f + frac * 0.78f, std::memory_order_relaxed);
                             }
                         },
-                        cancelToken.get());
+                        cancelToken.get(),
+                        options.motion);
                     progress->stage.store(static_cast<int>(BuildStage::Done), std::memory_order_relaxed);
                     progress->value.store(1.f, std::memory_order_relaxed);
                     BuildResult result;
@@ -1129,7 +1130,8 @@ void GifImportPopup::startProcess() {
                                     progress->value.store(0.72f + frac * 0.26f, std::memory_order_relaxed);
                                 }
                             },
-                            cancelToken.get());
+                            cancelToken.get(),
+                            options.motion);
                         progress->stage.store(static_cast<int>(BuildStage::Done), std::memory_order_relaxed);
                         progress->value.store(1.f, std::memory_order_relaxed);
                         result.plan = std::move(svgRes.plan);
@@ -1939,14 +1941,15 @@ void GifImportPopup::toggleGlow() {
 
 void GifImportPopup::showBusy(std::string const& text) {
     if (m_busyOverlay) return;
-    m_busyOverlay = PaimonLoadingOverlay::create(text, 30.f);
-    if (m_busyOverlay) m_busyOverlay->showLocal(m_mainLayer, 300);
+    auto* overlay = PaimonLoadingOverlay::create(text, 30.f);
+    m_busyOverlay = overlay;
+    if (overlay) overlay->showLocal(m_mainLayer, 300);
 }
 
 void GifImportPopup::hideBusy() {
-    if (!m_busyOverlay) return;
-    m_busyOverlay->dismiss();
-    m_busyOverlay = nullptr;
+    auto overlay = m_busyOverlay.lock();
+    m_busyOverlay.reset();
+    if (overlay) overlay->dismiss();
 }
 
 GifImportPopup::~GifImportPopup() {

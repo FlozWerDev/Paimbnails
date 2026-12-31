@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "../VideoDecoder.hpp"
 
@@ -67,6 +67,10 @@ private:
         bool isReadableColorFormat(int colorFormat) const;
         bool isSemiPlanar(int colorFormat) const;
 
+        bool configureAndStartCodec(char const* codecName, bool setFlexibleColor, bool useImageReader);
+        bool openBestCodec();
+        bool fallbackToSoftwareDecoder();
+
         // yuv_420_888 sidesteps vendor color-format guessing.
         bool setupImageReader();
         void releaseImageReader();
@@ -77,13 +81,17 @@ private:
         AImageReader*    m_imageReader = nullptr;
         ANativeWindow*   m_readerWindow = nullptr; // owned by m_imagereader
         bool             m_useImageReader = false;
+        bool             m_usingSoftwareDecoder = false;
         int              m_trackIdx  = -1;
+        std::string      m_mime;
 
         VideoRingBuffer  m_ring;
         int              m_width  = 0;
         int              m_height = 0;
         int              m_outputStride = 0;
         int              m_outputSliceHeight = 0;
+        int              m_cropLeft = 0;
+        int              m_cropTop = 0;
         int              m_outputColorFormat = 0;
         VideoColorMatrix m_colorMatrix = VideoColorMatrix::Auto;
         bool             m_fullRange = false;

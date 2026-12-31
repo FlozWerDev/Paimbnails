@@ -48,6 +48,7 @@ constexpr KeybindDef kAllKeybinds[] = {
     {"quick-hub-hold-button",     "Quick Hub (Mantener)",       "Quick Hub (Hold)",          "General",  "General",  false, true},
     {"level-search-enter",        "Busqueda Rapida",            "Quick Search",              "General",  "General",  false, false},
     {"paimon-assistant-keybind",  "Asistente Paimon",           "Paimon Assistant",          "General",  "General",  false, false},
+    {"twitch-chat-keybind",       "Chat de Twitch",             "Twitch Chat",               "General",  "General",  false, false},
     // Captura & Feedback
     {"capture-keybind",           "Capturar Miniatura",         "Capture Thumbnail",         "Captura",  "Capture",  false, false},
     {"capture-menu-keybind",      "Abrir Menu de Captura",      "Open Capture Menu",         "Captura",  "Capture",  false, false},

@@ -28,6 +28,7 @@ public:
 protected:
     ~ObsStudioPopup() override;
     bool init(Tab initialTab);
+    void onEnter() override;
     void update(float dt) override;
     void onExit() override;
     void cleanup() override;
@@ -88,6 +89,7 @@ private:
     bool m_lastPausedState = false;
     bool m_lastReconnectingState = false;
     float m_meterAccum = 0.f;
+    bool m_uiBuilt = false;
 };
 
 bool isExperimentalNoticeDismissed();

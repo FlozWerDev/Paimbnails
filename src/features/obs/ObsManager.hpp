@@ -138,6 +138,7 @@ private:
 
     std::unique_ptr<ScopedUiExclusion> m_outputExclusion;
     std::chrono::steady_clock::time_point m_lastIdlePreview{};
+    int m_activeSessionFps = 0;
 };
 
 } // namespace paimon::obs

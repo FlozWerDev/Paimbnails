@@ -1,4 +1,5 @@
 #include "../SeparateDualHelper.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CharacterColorPage.hpp>
 #include <Geode/ui/NodeEvent.hpp>
@@ -47,7 +48,7 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
     }
 
     void hangSideTag(char const* text, ccColor3B color, float anchorX, float insetX) {
-        if (!m_cursors || m_cursors->count() == 0) return;
+        if (!paimon::isValidCCArray(m_cursors)) return;
         auto* cursor = typeinfo_cast<CCNode*>(m_cursors->objectAtIndex(0));
         if (!cursor) return;
         auto* label = CCLabelBMFont::create(text, "bigFont.fnt");
@@ -75,17 +76,15 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
 
         if (vault->sideActiveIsSecondary()) {
             size_t count = std::min<size_t>(
-                std::size(kDollTypes), m_playerObjects ? m_playerObjects->count() : 0);
+                std::size(kDollTypes), paimon::isValidCCArray(m_playerObjects) ? m_playerObjects->count() : 0);
             for (size_t i = 0; i < count; ++i) {
-                vault->dressDoll(
-                    static_cast<SimplePlayer*>(m_playerObjects->objectAtIndex(i)),
-                    kDollTypes[i],
-                    Side::Secondary
-                );
+                if (auto* doll = typeinfo_cast<SimplePlayer*>(m_playerObjects->objectAtIndex(i))) {
+                    vault->dressDoll(doll, kDollTypes[i], Side::Secondary);
+                }
             }
 
             if (m_glowToggler) m_glowToggler->toggle(!vault->haloEnabled(Side::Secondary));
-            float cursorW = (m_cursors && m_cursors->count() > 0 && m_cursors->objectAtIndex(0))
+            float cursorW = (paimon::isValidCCArray(m_cursors) && m_cursors->objectAtIndex(0))
                 ? static_cast<CCNode*>(m_cursors->objectAtIndex(0))->getContentWidth()
                 : 0.f;
             hangSideTag("P2", {0, 255, 255}, 1.f, cursorW - 2.5f);
@@ -114,14 +113,14 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
         if (!moduleEnabled()) return;
         auto vault = DualKitVault::get();
 
-        if (m_fields->sideTag && m_cursors && p0 >= 0 && p0 < static_cast<int>(m_cursors->count())) {
+        if (m_fields->sideTag && paimon::isValidCCArray(m_cursors) && p0 >= 0 && p0 < static_cast<int>(m_cursors->count())) {
             if (auto* targetCursor = typeinfo_cast<CCNode*>(m_cursors->objectAtIndex(p0))) {
                 m_fields->sideTag->removeFromParentAndCleanup(false);
                 targetCursor->addChild(m_fields->sideTag);
             }
         }
 
-        if (vault->sideActiveIsSecondary() && m_colorButtons && m_cursors && m_mainLayer && m_buttonMenu) {
+        if (vault->sideActiveIsSecondary() && m_colorButtons && paimon::isValidCCArray(m_cursors) && m_mainLayer && m_buttonMenu) {
             int ink = vault->inkOf(Side::Secondary);
             int trim = vault->trimOf(Side::Secondary);
             int halo = vault->haloOf(Side::Secondary);
@@ -155,7 +154,7 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
             char const* key = keyForColorMode(m_colorMode);
 
             if (vault->load<int64_t>(key, 0) != sender->getTag()) {
-                if (m_cursors && m_colorMode >= 0 && m_colorMode < static_cast<int>(m_cursors->count())
+                if (paimon::isValidCCArray(m_cursors) && m_colorMode >= 0 && m_colorMode < static_cast<int>(m_cursors->count())
                     && m_mainLayer && m_buttonMenu) {
                     if (auto* cursor = typeinfo_cast<CCNode*>(m_cursors->objectAtIndex(m_colorMode))) {
                         cursor->setPosition(
@@ -192,13 +191,13 @@ class $modify(PaimonSeparateDualColor, CharacterColorPage) {
 
         if (vault->sideActiveIsSecondary()) {
             auto gm = GameManager::get();
-            for (auto* icon : CCArrayExt<SimplePlayer*>(m_playerObjects)) {
+            paimon::forEachArrayObject<SimplePlayer>(m_playerObjects, [&](SimplePlayer* icon) {
                 icon->setColor(gm->colorForIdx(vault->inkOf(Side::Secondary)));
                 icon->setSecondColor(gm->colorForIdx(vault->trimOf(Side::Secondary)));
                 icon->enableCustomGlowColor(gm->colorForIdx(vault->haloOf(Side::Secondary)));
                 icon->m_hasGlowOutline = vault->haloEnabled(Side::Secondary);
                 icon->updateColors();
-            }
+            });
         }
     }
 };

@@ -27,7 +27,7 @@ void GradientSimplePlayer::updatePlayerFrame(int p0, IconType type) {
     if (!moduleEnabled() || !paimon::modules::isEnabled("paimbnails.paimonicons.global")) return;
 
     Loader::get()->queueInMainThread([self = Ref(this)] {
-        if (paimon::isRuntimeShuttingDown() || !self) return;
+        if (paimon::isRuntimeShuttingDown() || !self || !self->isRunning()) return;
         if (!self->getParent() || !typeinfo_cast<GJItemIcon*>(self->getParent())) return;
         if (CCSprite* spr = paimon::safeGetChildByType<CCSprite>(self.data(), 0)) {
             if (spr->getOpacity() <= 120) return;
@@ -35,7 +35,8 @@ void GradientSimplePlayer::updatePlayerFrame(int p0, IconType type) {
 
         bool p2 = false;
         if (sdiEnabled() && sdiSaved<bool>("2pselected", false)) {
-            for (CCNode* p = self->getParent(); p; p = p->getParent()) {
+            int hops = 0;
+            for (CCNode* p = self->getParent(); p && hops < 32; p = p->getParent(), ++hops) {
                 if (typeinfo_cast<GJGarageLayer*>(p)) {
                     p2 = true;
                     break;

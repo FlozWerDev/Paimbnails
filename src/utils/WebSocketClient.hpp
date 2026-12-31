@@ -8,8 +8,8 @@
 
 namespace paimon::net {
 
-// winhttp websocket client over tls. only windows has an implementation;
-// elsewhere connect() returns false so the caller can report it.
+// TLS WebSocket client: WinHTTP on Windows, JNI SSLSocket + RFC 6455 on Android.
+// Elsewhere connect() returns false so the caller can report it.
 class WebSocketClient {
 public:
     struct Options {

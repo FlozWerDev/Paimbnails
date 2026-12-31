@@ -11,8 +11,10 @@
 #include <Geode/utils/file.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <fmt/format.h>
 #include <fstream>
@@ -456,6 +458,55 @@ OpenVectorFramesResult OpenVectorRunner::vectorizeFramesToSvg(
         return h;
     };
 
+    // Fast perceptual near-duplicate check (eliminates H.264/VP9 noise on held frames).
+    auto framesNearlyIdentical = [&](std::uint8_t const* a, std::uint8_t const* b) -> bool {
+        int const w = source.width;
+        int const h = source.height;
+        std::size_t const totalPx = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+        if (totalPx == 0) return true;
+        int const step = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(totalPx) / 16384.0)));
+        std::array<double, 64> tileRgb{};
+        std::array<double, 64> tileAlpha{};
+        std::array<int, 64> tileCount{};
+        double sumAll = 0.0;
+        int totalSamples = 0;
+
+        for (int y = 0; y < h; y += step) {
+            int const ty = std::min(7, y * 8 / h);
+            std::size_t const row = static_cast<std::size_t>(y) * static_cast<std::size_t>(w);
+            for (int x = 0; x < w; x += step) {
+                int const tx = std::min(7, x * 8 / w);
+                int const ti = ty * 8 + tx;
+                std::size_t const off = (row + static_cast<std::size_t>(x)) * 4;
+                int const dr = std::abs(static_cast<int>(a[off]) - static_cast<int>(b[off]));
+                int const dg = std::abs(static_cast<int>(a[off + 1]) - static_cast<int>(b[off + 1]));
+                int const db = std::abs(static_cast<int>(a[off + 2]) - static_cast<int>(b[off + 2]));
+                int const da = std::abs(static_cast<int>(a[off + 3]) - static_cast<int>(b[off + 3]));
+                tileRgb[static_cast<std::size_t>(ti)] += static_cast<double>(dr + dg + db) / 3.0;
+                tileAlpha[static_cast<std::size_t>(ti)] += static_cast<double>(da);
+                ++tileCount[static_cast<std::size_t>(ti)];
+                sumAll += static_cast<double>(dr + dg + db + da) * 0.25;
+                ++totalSamples;
+                // Early reject if mean already clearly exceeds threshold.
+                if (totalSamples >= 512 && sumAll > static_cast<double>(totalSamples) * 3.0) {
+                    return false;
+                }
+            }
+        }
+        if (totalSamples == 0) return true;
+        double const meanDiff = sumAll / static_cast<double>(totalSamples);
+        if (meanDiff >= 1.6) return false;
+        double maxTileRgb = 0.0;
+        double maxTileAlpha = 0.0;
+        for (int ti = 0; ti < 64; ++ti) {
+            int const c = tileCount[static_cast<std::size_t>(ti)];
+            if (c == 0) continue;
+            maxTileRgb = std::max(maxTileRgb, tileRgb[static_cast<std::size_t>(ti)] / static_cast<double>(c));
+            maxTileAlpha = std::max(maxTileAlpha, tileAlpha[static_cast<std::size_t>(ti)] / static_cast<double>(c));
+        }
+        return maxTileRgb < 6.5 && maxTileAlpha < 4.0;
+    };
+
     std::vector<SourceFrame const*> uniqueFrames;
     std::vector<int> uniqueRefCount;
     std::vector<std::size_t> selectedToUnique(selected.size(), 0);
@@ -472,6 +523,26 @@ OpenVectorFramesResult OpenVectorRunner::vectorizeFramesToSvg(
                 ++uniqueRefCount[u];
                 found = true;
                 break;
+            }
+        }
+        // Check previous unique frame first, then up to 16 recent unique frames (blinks/loops).
+        if (!found && !uniqueFrames.empty()) {
+            std::size_t const prevU = (i > 0) ? selectedToUnique[i - 1] : (uniqueFrames.size() - 1);
+            if (framesNearlyIdentical(uniqueFrames[prevU]->rgba.data(), frame->rgba.data())) {
+                selectedToUnique[i] = prevU;
+                ++uniqueRefCount[prevU];
+                found = true;
+            } else {
+                std::size_t const firstCheck = uniqueFrames.size() > 16 ? uniqueFrames.size() - 16 : 0;
+                for (std::size_t u = uniqueFrames.size(); u-- > firstCheck;) {
+                    if (u == prevU) continue;
+                    if (framesNearlyIdentical(uniqueFrames[u]->rgba.data(), frame->rgba.data())) {
+                        selectedToUnique[i] = u;
+                        ++uniqueRefCount[u];
+                        found = true;
+                        break;
+                    }
+                }
             }
         }
         if (!found) {

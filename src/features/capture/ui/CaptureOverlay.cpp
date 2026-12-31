@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <chrono>
+#include <new>
 #include <unordered_set>
 #include <iomanip>
 #include <sstream>
@@ -517,7 +518,16 @@ void CaptureOverlay::onDownload(CCObject*) {
 
 // worker outlives this scope.
     size_t dataSize = static_cast<size_t>(m_captureWidth) * m_captureHeight * 4;
-    std::shared_ptr<uint8_t> bufCopy(new uint8_t[dataSize], std::default_delete<uint8_t[]>());
+    auto* rawCopy = new (std::nothrow) uint8_t[dataSize];
+    if (!rawCopy) {
+        log::warn("[CaptureOverlay] Out of memory copying screenshot {}x{}", m_captureWidth, m_captureHeight);
+        PaimonNotify::show(
+            paimon::loc::tx("Error al guardar la captura.", "Failed to save screenshot."),
+            NotificationIcon::Error
+        );
+        return;
+    }
+    std::shared_ptr<uint8_t> bufCopy(rawCopy, std::default_delete<uint8_t[]>());
     std::memcpy(bufCopy.get(), m_rgbaBuffer.get(), dataSize);
     int w = m_captureWidth, h = m_captureHeight;
 

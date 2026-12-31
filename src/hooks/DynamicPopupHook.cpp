@@ -13,6 +13,7 @@
 #include "../utils/EditorContext.hpp"
 #include "../core/RuntimeLifecycle.hpp"
 #include "../utils/MainThreadDelay.hpp"
+#include "../utils/SafeNodeHandle.hpp"
 #include "../features/transitions/services/DynamicTransitionManager.hpp"
 #include "../features/transitions/services/DynamicPanelTransitions.hpp"
 #include <algorithm>
@@ -30,7 +31,7 @@ bool isEditorContextActive() {
 void disablePopupControls(CCNode* node) {
     if (!node) return;
     if (auto* layer = typeinfo_cast<CCLayer*>(node)) layer->setTouchEnabled(false);
-    for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) disablePopupControls(child);
+    paimon::forEachChild(node, [](CCNode* child) { disablePopupControls(child); });
 }
 }
 
@@ -58,7 +59,7 @@ class $modify(PaimonButtonOriginCapture, CCMenuItemSpriteExtra) {
 
     $override
     void selected() {
-        if (!isEditorContextActive()) {
+        if (!paimon::isRuntimeShuttingDown() && !isEditorContextActive()) {
             if (s_originCaptureEnabled.load(std::memory_order_acquire) && this->getParent()) {
                 auto sz = this->getContentSize();
                 if (sz.width > 0.f && sz.height > 0.f) {
@@ -423,7 +424,7 @@ class $modify(PaimonDynamicPopupHook, FLAlertLayer) {
 
     void runExitAnimation() {
         auto* ml = m_mainLayer;
-        if (!ml) { FLAlertLayer::keyBackClicked(); return; }
+        if (!ml || !paimon::isDirectChildOf(this, ml)) { FLAlertLayer::keyBackClicked(); return; }
 
         auto scaleTo = [this](float duration, float x, float y = -1.f) {
             return CCScaleTo::create(duration, x * m_fields->m_finalScaleX,
@@ -581,7 +582,7 @@ class $modify(PaimonDynamicPopupHook, FLAlertLayer) {
         auto self = Ref<FLAlertLayer>(this);
         // defer removal so a destructor cannot return into freed memory
         Loader::get()->queueInMainThread([self]() {
-            if (paimon::isRuntimeShuttingDown()) return;
+            if (paimon::isRuntimeShuttingDown() || !self || !self->getParent()) return;
             self->removeFromParentAndCleanup(true);
         });
     }
@@ -653,7 +654,7 @@ class $modify(PaimonDynamicPopupRemoval, CCNode) {
     }
 
     void removeFromParentAndCleanup(bool cleanup) {
-        if (cleanup && getParent() && !paimon::isRuntimeShuttingDown()) {
+        if (cleanup && getParent() && m_pUserObject && !paimon::isRuntimeShuttingDown()) {
             if (auto* popup = typeinfo_cast<FLAlertLayer*>(this);
                 popup && paimon::isManagedDynamicPopup(popup)) {
                 Ref<FLAlertLayer> keepAlive = popup;

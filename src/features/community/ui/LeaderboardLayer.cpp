@@ -456,14 +456,15 @@ void LeaderboardLayer::keyBackClicked() {
 
 void LeaderboardLayer::showLoading() {
     dismissLoading();
-    m_loadingSpinner = PaimonLoadingOverlay::create("Loading...", 50.f);
-    if (m_loadingSpinner) m_loadingSpinner->show(this, 100);
+    auto* spinner = PaimonLoadingOverlay::create("Loading...", 50.f);
+    m_loadingSpinner = spinner;
+    if (spinner) spinner->show(this, 100);
 }
 
 void LeaderboardLayer::dismissLoading() {
-    if (!m_loadingSpinner) return;
-    m_loadingSpinner->dismiss();
-    m_loadingSpinner = nullptr;
+    auto spinner = m_loadingSpinner.lock();
+    m_loadingSpinner.reset();
+    if (spinner) spinner->dismiss();
 }
 
 void LeaderboardLayer::onTab(CCObject* sender) {

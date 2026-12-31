@@ -300,6 +300,9 @@ namespace general {
     inline bool autoUpdate() {
         return internal::safeSetting<bool>("auto-update", false);
     }
+    inline std::string androidGraphicsQuality() {
+        return internal::safeSetting<std::string>("android-graphics-quality", "auto");
+    }
 }
 
 namespace smoothscroll {

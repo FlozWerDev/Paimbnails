@@ -9,7 +9,11 @@
 #include <cstring>
 #include <chrono>
 #include <algorithm>
+#include <array>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <thread>
 
 namespace paimon {
@@ -52,6 +56,35 @@ const ImageReaderApi& imageReaderApi() {
         return a;
     }();
     return api;
+}
+
+int setExtractorDataSource(AMediaExtractor* extractor, std::string const& path) {
+    if (!extractor || path.empty()) return AMEDIA_ERROR_INVALID_PARAMETER;
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        struct stat st{};
+        if (::fstat(fd, &st) == 0 && st.st_size > 0) {
+            int rc = AMediaExtractor_setDataSourceFd(
+                extractor, fd, 0, static_cast<off64_t>(st.st_size));
+            ::close(fd);
+            if (rc == AMEDIA_OK) return rc;
+            geode::log::warn("DecoderNDK: setDataSourceFd failed ({}), trying path fallback", rc);
+        } else {
+            ::close(fd);
+        }
+    }
+    return AMediaExtractor_setDataSource(extractor, path.c_str());
+}
+
+std::array<char const*, 2> softwareDecoderNamesForMime(std::string const& mime) {
+    if (mime == "video/avc")            return {"c2.android.avc.decoder",   "OMX.google.h264.decoder"};
+    if (mime == "video/hevc")           return {"c2.android.hevc.decoder",  "OMX.google.hevc.decoder"};
+    if (mime == "video/x-vnd.on2.vp9")  return {"c2.android.vp9.decoder",   "OMX.google.vp9.decoder"};
+    if (mime == "video/x-vnd.on2.vp8")  return {"c2.android.vp8.decoder",   "OMX.google.vp8.decoder"};
+    if (mime == "video/av01")           return {"c2.android.av1.decoder",   "c2.android.av1-dav1d.decoder"};
+    if (mime == "video/mp4v-es")        return {"c2.android.mpeg4.decoder", "OMX.google.mpeg4.decoder"};
+    if (mime == "video/3gpp")           return {"c2.android.h263.decoder",  "OMX.google.h263.decoder"};
+    return {nullptr, nullptr};
 }
 
 // pixel stride 2 means interleaved nv12 samples.
@@ -123,20 +156,28 @@ void DecoderNDK::State::updateOutputFormat() {
     if (!m_codec) return;
     AMediaFormat* fmt = AMediaCodec_getOutputFormat(m_codec);
     if (!fmt) return;
-    m_outputStride = std::max(1, getFormatInt32(fmt, "stride", m_width));
-    m_outputSliceHeight = std::max(m_height, getFormatInt32(fmt, "slice-height", m_height));
+    int fmtW = getFormatInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, m_width);
+    int fmtH = getFormatInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, m_height);
+    int cropL = std::max(0, getFormatInt32(fmt, "crop-left", 0));
+    int cropT = std::max(0, getFormatInt32(fmt, "crop-top", 0));
+    int rawStride = getFormatInt32(fmt, "stride", 0);
+    int rawSlice = getFormatInt32(fmt, "slice-height", 0);
+    m_outputStride = std::max({1, m_width, fmtW, rawStride});
+    m_outputSliceHeight = std::max({1, m_height, fmtH, rawSlice});
+    m_cropLeft = (cropL + m_width <= m_outputStride) ? cropL : 0;
+    m_cropTop = (cropT + m_height <= m_outputSliceHeight) ? cropT : 0;
     int cf = getFormatInt32(fmt, "color-format", m_outputColorFormat);
     m_outputColorFormat = cf;
     m_outputFormatValid.store(true, std::memory_order_release);
     readColorAspects(fmt);
 
-    geode::log::info("DecoderNDK: output format - {}x{} stride={} slice={} color-format=0x{:X}",
+    geode::log::info("DecoderNDK: output format - {}x{} stride={} slice={} crop=({},{}) color-format=0x{:X}",
                      m_width, m_height, m_outputStride, m_outputSliceHeight,
-                     static_cast<unsigned>(cf));
+                     m_cropLeft, m_cropTop, static_cast<unsigned>(cf));
 
     if (!isReadableColorFormat(cf)) {
         geode::log::warn("DecoderNDK: color-format 0x{:X} is not CPU-readable, "
-                         "decoding will be aborted", static_cast<unsigned>(cf));
+                         "will attempt software decoder fallback", static_cast<unsigned>(cf));
     }
     AMediaFormat_delete(fmt);
 }
@@ -157,6 +198,122 @@ DecoderNDK::State::~State() {
     releaseImageReader();
 }
 
+bool DecoderNDK::State::configureAndStartCodec(char const* codecName, bool setFlexibleColor, bool useImageReader) {
+    if (!m_extractor || m_trackIdx < 0 || m_mime.empty()) return false;
+
+    AMediaFormat* trackFmt = AMediaExtractor_getTrackFormat(m_extractor, m_trackIdx);
+    if (!trackFmt) return false;
+
+    AMediaCodec* codec = codecName
+        ? AMediaCodec_createCodecByName(codecName)
+        : AMediaCodec_createDecoderByType(m_mime.c_str());
+    if (!codec) {
+        AMediaFormat_delete(trackFmt);
+        return false;
+    }
+
+    ANativeWindow* target = nullptr;
+    if (useImageReader) {
+        if (!setupImageReader()) {
+            AMediaCodec_delete(codec);
+            AMediaFormat_delete(trackFmt);
+            return false;
+        }
+        target = m_readerWindow;
+    } else if (setFlexibleColor) {
+        // avoid opaque output: the raw-buffer path needs cpu-readable planes.
+        AMediaFormat_setInt32(trackFmt, "color-format", kCF_YUV420Flexible);
+    }
+
+    media_status_t status = AMediaCodec_configure(codec, trackFmt, target, nullptr, 0);
+    AMediaFormat_delete(trackFmt);
+
+    if (status != AMEDIA_OK) {
+        geode::log::warn("DecoderNDK: configure failed for '{}' (flex={} surface={} err={})",
+                         codecName ? codecName : m_mime.c_str(),
+                         setFlexibleColor, useImageReader, static_cast<int>(status));
+        AMediaCodec_delete(codec);
+        if (useImageReader) releaseImageReader();
+        return false;
+    }
+
+    status = AMediaCodec_start(codec);
+    if (status != AMEDIA_OK) {
+        geode::log::warn("DecoderNDK: start failed for '{}' (flex={} surface={} err={})",
+                         codecName ? codecName : m_mime.c_str(),
+                         setFlexibleColor, useImageReader, static_cast<int>(status));
+        // never stop an unstarted codec; crashes some mali/powervr drivers.
+        AMediaCodec_delete(codec);
+        if (useImageReader) releaseImageReader();
+        return false;
+    }
+
+    m_codec = codec;
+    m_codecConfigured = true;
+    m_codecStarted = true;
+    m_useImageReader = useImageReader;
+    m_usingSoftwareDecoder = (codecName != nullptr);
+    geode::log::info("DecoderNDK: started '{}' (flex={} surface={} mime={})",
+                     codecName ? codecName : "default",
+                     setFlexibleColor, useImageReader, m_mime);
+    return true;
+}
+
+bool DecoderNDK::State::openBestCodec() {
+    // Tier 1: default/HW decoder in ByteBuffer mode with COLOR_FormatYUV420Flexible.
+    if (configureAndStartCodec(nullptr, true, false)) return true;
+
+    // Tier 2: default/HW decoder in ByteBuffer mode without forcing color-format.
+    if (configureAndStartCodec(nullptr, false, false)) return true;
+
+    // Tier 3: CTS software decoders in ByteBuffer mode.
+    for (char const* name : softwareDecoderNamesForMime(m_mime)) {
+        if (!name) continue;
+        if (configureAndStartCodec(name, true, false)) return true;
+        if (configureAndStartCodec(name, false, false)) return true;
+    }
+
+    // Tier 4 (last resort): default decoder backed by AImageReader surface.
+    if (configureAndStartCodec(nullptr, false, true)) return true;
+
+    return false;
+}
+
+bool DecoderNDK::State::fallbackToSoftwareDecoder() {
+    if (m_usingSoftwareDecoder || m_mime.empty() || !m_extractor) return false;
+
+    if (m_codec) {
+        if (m_codecStarted) {
+            AMediaCodec_stop(m_codec);
+        }
+        AMediaCodec_delete(m_codec);
+        m_codec = nullptr;
+    }
+    m_codecConfigured = false;
+    m_codecStarted = false;
+    releaseImageReader();
+
+    AMediaExtractor_seekTo(m_extractor, 0, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
+    m_outputStride = m_width;
+    m_outputSliceHeight = m_height;
+    m_cropLeft = 0;
+    m_cropTop = 0;
+    m_outputColorFormat = 0;
+    m_outputFormatValid.store(false, std::memory_order_release);
+
+    for (char const* name : softwareDecoderNamesForMime(m_mime)) {
+        if (!name) continue;
+        if (configureAndStartCodec(name, true, false) ||
+            configureAndStartCodec(name, false, false)) {
+            geode::log::info("DecoderNDK: switched to software decoder '{}'", name);
+            return true;
+        }
+    }
+
+    geode::log::warn("DecoderNDK: no working software decoder found for {}", m_mime);
+    return false;
+}
+
 bool DecoderNDK::open(const std::string& path) {
     closeInternal();
     auto st = std::make_shared<State>();
@@ -167,7 +324,7 @@ bool DecoderNDK::open(const std::string& path) {
         return false;
     }
 
-    int rc = AMediaExtractor_setDataSource(st->m_extractor, path.c_str());
+    int rc = setExtractorDataSource(st->m_extractor, path);
     if (rc != AMEDIA_OK) {
         geode::log::warn("DecoderNDK: setDataSource failed ({})", rc);
         return false;
@@ -188,48 +345,23 @@ bool DecoderNDK::open(const std::string& path) {
         AMediaFormat_delete(trackFmt);
         return false;
     }
+    st->m_mime = mime;
 
-    st->m_codec = AMediaCodec_createDecoderByType(mime);
-    if (!st->m_codec) {
-        geode::log::warn("DecoderNDK: createDecoderByType({}) failed", mime);
-        AMediaFormat_delete(trackFmt);
-        return false;
-    }
-
-    // static container metadata; read before trackfmt is consumed by configure.
+    // static container metadata; read before trackfmt is deleted.
     st->m_rotation = ((getFormatInt32(trackFmt, "rotation-degrees", 0) % 360) + 360) % 360;
     st->readColorAspects(trackFmt);
-
-// prefer aimagereader; it normalises the output layout across vendors.
-    st->m_useImageReader = st->setupImageReader();
-
-    ANativeWindow* target = nullptr;
-    if (st->m_useImageReader) target = st->m_readerWindow;
-
-// avoid opaque output: the raw-buffer path needs cpu-readable planes.
-    if (!target) {
-        AMediaFormat_setInt32(trackFmt, "color-format", kCF_YUV420Flexible);
-    }
-
-    media_status_t status = AMediaCodec_configure(st->m_codec, trackFmt, target, nullptr, 0);
     AMediaFormat_delete(trackFmt);
 
-    if (status != AMEDIA_OK) {
-        geode::log::warn("DecoderNDK: configure failed ({})", static_cast<int>(status));
+    if (!st->openBestCodec()) {
+        geode::log::warn("DecoderNDK: all codec initialization tiers failed for {}", st->m_mime);
         return false;
     }
-    st->m_codecConfigured = true;
-
-    status = AMediaCodec_start(st->m_codec);
-    if (status != AMEDIA_OK) {
-        geode::log::warn("DecoderNDK: start failed ({})", static_cast<int>(status));
-        return false;
-    }
-    st->m_codecStarted = true;
 
     AMediaExtractor_selectTrack(st->m_extractor, st->m_trackIdx);
     st->m_outputStride = st->m_width;
     st->m_outputSliceHeight = st->m_height;
+    st->m_cropLeft = 0;
+    st->m_cropTop = 0;
     st->m_outputColorFormat = 0;
     st->m_outputFormatValid.store(false, std::memory_order_release);
 
@@ -419,10 +551,21 @@ void DecoderNDK::State::decodeLoop() {
     // stopDecoding(); the stop flag also gates each dequeue/read below.
     ThreadExitSignal exitSignal(m_threadDone);
     geode::utils::thread::setName("PaimonDecodeNDK");
+    static constexpr uint32_t kFlagCodecConfig = 2;
     bool inputDone = false;
     bool pendingLoopFlush = false;
+    bool loggedSmallBuf = false;
     int frameCount = 0;
     int skippedBeforeFormat = 0;
+    int imageReaderFailures = 0;
+
+    auto resetForFallback = [&]() {
+        inputDone = false;
+        pendingLoopFlush = false;
+        loggedSmallBuf = false;
+        skippedBeforeFormat = 0;
+        imageReaderFailures = 0;
+    };
 
     while (m_decoding.load(std::memory_order_relaxed)) {
         if (pendingLoopFlush) {
@@ -436,7 +579,7 @@ void DecoderNDK::State::decodeLoop() {
                 uint8_t* inputBuf = AMediaCodec_getInputBuffer(m_codec, inputIdx, &bufSize);
                 if (inputBuf) {
                     int sampleSize = AMediaExtractor_readSampleData(m_extractor, inputBuf, bufSize);
-                    if (sampleSize < 0 && m_looping.load(std::memory_order_relaxed)) {
+                    if (sampleSize < 0 && m_looping.load(std::memory_order_relaxed) && frameCount > 0) {
                         // rewind instead of draining; pts restarts at 0.
                         AMediaExtractor_seekTo(m_extractor, 0, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
                         AMediaCodec_queueInputBuffer(m_codec, inputIdx, 0, 0, 0, 0);
@@ -454,6 +597,14 @@ void DecoderNDK::State::decodeLoop() {
                         AMediaExtractor_advance(m_extractor);
                     }
                 }
+            } else if (inputIdx < -3) {
+                geode::log::warn("DecoderNDK: dequeueInputBuffer fatal error ({})", inputIdx);
+                if (frameCount == 0 && fallbackToSoftwareDecoder()) {
+                    resetForFallback();
+                    continue;
+                }
+                m_finished.store(true, std::memory_order_release);
+                break;
             }
         }
 
@@ -472,14 +623,26 @@ void DecoderNDK::State::decodeLoop() {
                 break;
             }
 
+            if ((info.flags & kFlagCodecConfig) != 0) {
+                AMediaCodec_releaseOutputBuffer(m_codec, outputIdx, false);
+                continue;
+            }
+
             if (m_useImageReader) {
                 int64_t pts = info.presentationTimeUs;
                 AMediaCodec_releaseOutputBuffer(m_codec, outputIdx, true);
                 if (drainImageReader(pts)) {
+                    imageReaderFailures = 0;
                     ++frameCount;
                     if (frameCount == 1) {
                         geode::log::info("DecoderNDK: first frame via AImageReader ({}x{})",
                                          m_width, m_height);
+                    }
+                } else {
+                    ++imageReaderFailures;
+                    if (frameCount == 0 && imageReaderFailures >= 5 && fallbackToSoftwareDecoder()) {
+                        resetForFallback();
+                        continue;
                     }
                 }
                 continue;
@@ -494,8 +657,12 @@ void DecoderNDK::State::decodeLoop() {
                                      "force-querying output format", skippedBeforeFormat);
                     updateOutputFormat();
                     if (!m_outputFormatValid.load(std::memory_order_acquire)) {
-                        geode::log::warn("DecoderNDK: forced format query still invalid, aborting");
                         AMediaCodec_releaseOutputBuffer(m_codec, outputIdx, false);
+                        if (frameCount == 0 && fallbackToSoftwareDecoder()) {
+                            resetForFallback();
+                            continue;
+                        }
+                        geode::log::warn("DecoderNDK: forced format query still invalid, aborting");
                         m_finished.store(true, std::memory_order_release);
                         break;
                     }
@@ -509,6 +676,10 @@ void DecoderNDK::State::decodeLoop() {
                 geode::log::warn("DecoderNDK: unreadable color-format 0x{:X}, stopping",
                                  static_cast<unsigned>(m_outputColorFormat));
                 AMediaCodec_releaseOutputBuffer(m_codec, outputIdx, false);
+                if (frameCount == 0 && fallbackToSoftwareDecoder()) {
+                    resetForFallback();
+                    continue;
+                }
                 m_finished.store(true, std::memory_order_release);
                 break;
             }
@@ -539,21 +710,59 @@ void DecoderNDK::State::decodeLoop() {
             }
 
             int stride = std::max(m_width, m_outputStride);
+            int cropX = (m_cropLeft >= 0 && m_cropLeft + m_width <= stride) ? m_cropLeft : 0;
             int sliceHeight = std::max(m_height, m_outputSliceHeight);
+            int cropY = (m_cropTop >= 0 && m_cropTop + m_height <= sliceHeight) ? m_cropTop : 0;
             int uvH = (m_height + 1) / 2;
             int uvW = (m_width + 1) / 2;
+            int cropUvX = cropX / 2;
+            int cropUvY = cropY / 2;
             bool semiPlanar = isSemiPlanar(m_outputColorFormat);
 
-            auto const yPlaneBytes = static_cast<uint64_t>(stride) * sliceHeight;
-            auto const minYBytes = static_cast<uint64_t>(stride) * m_height;
-            auto const neededSemi = yPlaneBytes + static_cast<uint64_t>(stride) * (uvH - 1) + uvW * 2;
-            auto const planarUvStride = (static_cast<uint64_t>(stride) + 1) / 2;
-            auto const planarUvRows = (static_cast<uint64_t>(sliceHeight) + 1) / 2;
-            auto const neededPlanar = yPlaneBytes + planarUvStride * (planarUvRows + uvH - 1) + uvW;
+            auto computeLayout = [&](int sh, uint64_t& yPlaneBytes, uint64_t& minYBytes,
+                                     uint64_t& neededSemi, uint64_t& planarUvStride,
+                                     uint64_t& planarUvRows, uint64_t& neededPlanar) {
+                yPlaneBytes = static_cast<uint64_t>(stride) * static_cast<uint64_t>(sh);
+                minYBytes = static_cast<uint64_t>(stride) * static_cast<uint64_t>(cropY + m_height - 1)
+                          + static_cast<uint64_t>(cropX + m_width);
+                neededSemi = yPlaneBytes
+                           + static_cast<uint64_t>(stride) * static_cast<uint64_t>(cropUvY + uvH - 1)
+                           + static_cast<uint64_t>(cropUvX + uvW) * 2;
+                planarUvStride = (static_cast<uint64_t>(stride) + 1) / 2;
+                planarUvRows = (static_cast<uint64_t>(sh) + 1) / 2;
+                neededPlanar = yPlaneBytes
+                             + planarUvStride * (planarUvRows + static_cast<uint64_t>(cropUvY + uvH - 1))
+                             + static_cast<uint64_t>(cropUvX + uvW);
+            };
+
+            uint64_t yPlaneBytes = 0, minYBytes = 0, neededSemi = 0;
+            uint64_t planarUvStride = 0, planarUvRows = 0, neededPlanar = 0;
+            computeLayout(sliceHeight, yPlaneBytes, minYBytes, neededSemi,
+                          planarUvStride, planarUvRows, neededPlanar);
+
+            // some drivers over-report slice-height on compact output buffers.
+            uint64_t const minNeeded = semiPlanar ? std::min(neededSemi, neededPlanar) : neededPlanar;
+            if (outSize < minNeeded && sliceHeight > m_height + cropY) {
+                int compactSlice = m_height + cropY;
+                uint64_t cY = 0, cMinY = 0, cSemi = 0, cUvS = 0, cUvR = 0, cPlanar = 0;
+                computeLayout(compactSlice, cY, cMinY, cSemi, cUvS, cUvR, cPlanar);
+                if (outSize >= (semiPlanar ? std::min(cSemi, cPlanar) : cPlanar)) {
+                    sliceHeight = compactSlice;
+                    yPlaneBytes = cY;
+                    minYBytes = cMinY;
+                    neededSemi = cSemi;
+                    planarUvStride = cUvS;
+                    planarUvRows = cUvR;
+                    neededPlanar = cPlanar;
+                }
+            }
 
             if (outSize < minYBytes) {
-                geode::log::warn("DecoderNDK: output buffer too small ({} < {})",
-                                 outSize, minYBytes);
+                if (!loggedSmallBuf) {
+                    loggedSmallBuf = true;
+                    geode::log::warn("DecoderNDK: output buffer too small ({} < {})",
+                                     outSize, minYBytes);
+                }
                 AMediaCodec_releaseOutputBuffer(m_codec, outputIdx, false);
                 continue;
             }
@@ -563,35 +772,41 @@ void DecoderNDK::State::decodeLoop() {
                 semiPlanar = false;
             }
 
-            int yCopy = std::min(m_width, stride);
-            if (slot->strideY == stride) {
+            if (cropX == 0 && cropY == 0 && slot->strideY == stride) {
                 std::memcpy(slot->planeY, outBuf, static_cast<size_t>(stride) * m_height);
             } else {
                 for (int r = 0; r < m_height; ++r) {
                     std::memcpy(slot->planeY + r * slot->strideY,
-                                outBuf + static_cast<size_t>(r) * stride,
-                                yCopy);
+                                outBuf + static_cast<size_t>(cropY + r) * stride + cropX,
+                                m_width);
                 }
             }
 
-            if (semiPlanar && stride >= uvW * 2 && outSize >= neededSemi) {
-                libyuv::SplitUVPlane(outBuf + static_cast<size_t>(yPlaneBytes), stride,
+            if (semiPlanar && stride >= (cropUvX + uvW) * 2 && outSize >= neededSemi) {
+                const uint8_t* uvStart = outBuf
+                    + static_cast<size_t>(yPlaneBytes + static_cast<uint64_t>(cropUvY) * stride
+                                          + static_cast<uint64_t>(cropUvX) * 2);
+                libyuv::SplitUVPlane(uvStart, stride,
                                      slot->planeCb, slot->strideCb,
                                      slot->planeCr, slot->strideCr,
                                      uvW, uvH);
-            } else if (!semiPlanar && outSize >= neededPlanar) {
+            } else if (!semiPlanar && planarUvStride >= static_cast<uint64_t>(cropUvX + uvW)
+                       && outSize >= neededPlanar) {
                 // planar formats use i420 order (y, cb, cr).
                 const uint8_t* uStart = outBuf + static_cast<size_t>(yPlaneBytes);
                 const uint8_t* vStart = uStart + static_cast<size_t>(planarUvStride * planarUvRows);
                 for (int r = 0; r < uvH; ++r) {
-                    std::memcpy(slot->planeCb + r * slot->strideCb,
-                                uStart + static_cast<size_t>(static_cast<uint64_t>(r) * planarUvStride),
-                                uvW);
-                    std::memcpy(slot->planeCr + r * slot->strideCr,
-                                vStart + static_cast<size_t>(static_cast<uint64_t>(r) * planarUvStride),
-                                uvW);
+                    size_t const uvOff = static_cast<size_t>(
+                        static_cast<uint64_t>(cropUvY + r) * planarUvStride + cropUvX);
+                    std::memcpy(slot->planeCb + r * slot->strideCb, uStart + uvOff, uvW);
+                    std::memcpy(slot->planeCr + r * slot->strideCr, vStart + uvOff, uvW);
                 }
             } else {
+                if (!loggedSmallBuf) {
+                    loggedSmallBuf = true;
+                    geode::log::warn("DecoderNDK: chroma plane out of bounds (outSize={} semi={} neededSemi={} neededPlanar={})",
+                                     outSize, semiPlanar, neededSemi, neededPlanar);
+                }
                 AMediaCodec_releaseOutputBuffer(m_codec, outputIdx, false);
                 continue;
             }
@@ -608,6 +823,14 @@ void DecoderNDK::State::decodeLoop() {
             AMediaCodec_releaseOutputBuffer(m_codec, outputIdx, false);
         } else if (outputIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
             updateOutputFormat();
+        } else if (outputIdx < -3) {
+            geode::log::warn("DecoderNDK: dequeueOutputBuffer fatal error ({})", outputIdx);
+            if (frameCount == 0 && fallbackToSoftwareDecoder()) {
+                resetForFallback();
+                continue;
+            }
+            m_finished.store(true, std::memory_order_release);
+            break;
         }
     }
 }

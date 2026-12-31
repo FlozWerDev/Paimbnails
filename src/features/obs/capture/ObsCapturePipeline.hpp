@@ -41,7 +41,7 @@ public:
     void configure(ObsConfig const& cfg);
 
     // Lock dimensions during an active recording/stream so window resize never breaks the encoder.
-    void lockSessionDimensions(int w, int h);
+    void lockSessionDimensions(int w, int h, int fps = 0);
     void unlockSessionDimensions();
     void resetSessionClock();
 
@@ -56,6 +56,7 @@ public:
         int webcamW,
         int webcamH,
         bool backbufferAlreadyClean,
+        bool renderPreview,
         FrameReadyCallback const& onFrameReady
     );
 
@@ -81,7 +82,8 @@ public:
         GLuint webcamTex,
         int webcamW,
         int webcamH,
-        bool backbufferAlreadyClean
+        bool backbufferAlreadyClean,
+        bool renderPreview
     );
 
     // Deferred scene transition request (safe to call outside GL draw).
@@ -162,7 +164,8 @@ private:
         GLuint webcamTex,
         int webcamW,
         int webcamH,
-        bool useBlendedScene
+        bool useBlendedScene,
+        bool renderPreview
     );
 
     void drawTexturedQuad(
@@ -194,6 +197,39 @@ private:
     bool m_dimensionsLocked = false;
     int m_lockedW = 0;
     int m_lockedH = 0;
+    int m_lockedFps = 0;
+
+    GLint m_compositeUTex = -1;
+    GLint m_compositeUPrevTex = -1;
+    GLint m_compositeUTexel = -1;
+    GLint m_compositeUFlipY = -1;
+    GLint m_compositeUShortsMode = -1;
+    GLint m_compositeUKeepAspect = -1;
+    GLint m_compositeUSrcAspect = -1;
+    GLint m_compositeUDstAspect = -1;
+    GLint m_compositeUBrightness = -1;
+    GLint m_compositeUContrast = -1;
+    GLint m_compositeUSaturation = -1;
+    GLint m_compositeUGamma = -1;
+    GLint m_compositeUVignette = -1;
+    GLint m_compositeUSharpen = -1;
+    GLint m_compositeUTransType = -1;
+    GLint m_compositeUTransT = -1;
+
+    GLint m_blendUPrevAccum = -1;
+    GLint m_blendUCurrTex = -1;
+    GLint m_blendUWeight = -1;
+
+    GLint m_overlayUTex = -1;
+    GLint m_overlayUOpacity = -1;
+    GLint m_overlayUCircleMask = -1;
+    GLint m_overlayUChromaKey = -1;
+    GLint m_overlayUChromaColor = -1;
+    GLint m_overlayUChromaTol = -1;
+
+    GLint m_solidUColor = -1;
+
+    std::vector<ObsSource const*> m_sortedSources;
 
     std::chrono::steady_clock::time_point m_sessionStart{};
     double m_nextCaptureDueSec = 0.0;

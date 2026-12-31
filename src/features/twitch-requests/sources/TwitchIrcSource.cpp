@@ -100,10 +100,10 @@ void TwitchIrcSource::start() {
         }
     );
     if (!started) {
-#ifdef GEODE_IS_WINDOWS
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_ANDROID)
         fail(tx("No se pudo iniciar la conexion al chat de Twitch", "Could not start Twitch chat connection"));
 #else
-        fail(tx("El chat de Twitch solo funciona en Windows", "Twitch chat only works on Windows"));
+        fail(tx("El chat de Twitch no esta disponible en esta plataforma", "Twitch chat is not available on this platform"));
 #endif
         return;
     }

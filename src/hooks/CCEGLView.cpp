@@ -10,6 +10,7 @@
 #include "../features/cursor/services/CursorManager.hpp"
 #endif
 #include "../features/editor-colorpicker/ui/ColorPickerOverlay.hpp"
+#include "../features/frame-interp/services/FrameGenRenderer.hpp"
 #include "../features/liquid-glass/services/GlassRuntime.hpp"
 #include "../features/obs/ObsManager.hpp"
 #include "../features/pet/services/PetManager.hpp"
@@ -138,6 +139,16 @@ class $modify(CaptureView, CCEGLView) {
             CCEGLView::swapBuffers();
             return;
         }
+        if (paimon::frameinterp::FrameGenRenderer::get().isInSyntheticPresent()) {
+#if defined(GEODE_IS_DESKTOP)
+            {
+                paimon::frameperf::Scope perf(paimon::frameperf::Stage::Cursor);
+                CursorManager::get().renderOverlay();
+            }
+#endif
+            CCEGLView::swapBuffers();
+            return;
+        }
         {
         paimon::frameperf::Scope perf(paimon::frameperf::Stage::Capture);
         if (FramebufferCapture::hasPendingCapture()) {
@@ -154,6 +165,9 @@ class $modify(CaptureView, CCEGLView) {
             paimon::frameperf::Scope perf(paimon::frameperf::Stage::RTX);
             paimon::rtx::RTXRenderer::get().renderFrame();
         }
+
+        // GPU multi-frame generation captures the post-RTX backbuffer before cursor/OBS.
+        paimon::frameinterp::FrameGenRenderer::get().onRealFramePostRTX();
 
         // OBS capture before custom cursor if cursor exclusion is enabled.
         // On macOS/iOS the existing ObsGameHooks::drawScene pump handles OBS.

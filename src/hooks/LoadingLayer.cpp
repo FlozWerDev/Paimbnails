@@ -2,6 +2,7 @@
 #include "../core/PreloadActions.hpp"
 #include "../features/backgrounds/services/LayerBackgroundManager.hpp"
 #include "../utils/MainThread.hpp"
+#include "../video/VideoPlayer.hpp"
 
 using namespace geode::prelude;
 
@@ -16,6 +17,7 @@ class $modify(PaimonLoadingLayer, LoadingLayer) {
         if (!m_fields->m_backgroundApplied) {
             m_fields->m_backgroundApplied = true;
             paimon::captureMainThread();
+            paimon::video::VideoPlayer::bindMainThreadId();
             paimon::preload::preloadMenuAssets();
             auto& backgrounds = LayerBackgroundManager::get();
             backgrounds.applyBackground(this, "loading");

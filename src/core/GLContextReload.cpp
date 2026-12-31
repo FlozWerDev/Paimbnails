@@ -34,6 +34,8 @@
 #include "../features/custom-slider/services/CustomSliderManager.hpp"
 #include "../features/progressbar/services/ProgressBarManager.hpp"
 #include "../features/rtx/services/RTXRenderer.hpp"
+#include "../features/frame-interp/services/FrameGenRenderer.hpp"
+#include "../features/engine-optimizer/EngineOptimizer.hpp"
 #include "../features/snow/SnowManager.hpp"
 #include "../features/icon-maker/services/IconApplier.hpp"
 #include "../features/icon-maker/services/IconThumbs.hpp"
@@ -115,6 +117,8 @@ void resetModGLState(bool oldContextStillAlive) {
     paimon::menumusic::VinylDisc::clearTextureCache();
 
     paimon::rtx::RTXRenderer::get().onGLContextReload(oldContextStillAlive);
+    paimon::frameinterp::FrameGenRenderer::get().onGLContextReload(oldContextStillAlive);
+    paimon::engineopt::EngineOptimizer::get().onGLContextReload(oldContextStillAlive);
     paimon::snow::SnowManager::get().onGLContextReload(oldContextStillAlive);
 
     LayerBackgroundManager::get().onGLContextReload();

@@ -267,8 +267,8 @@ struct VisibilityTrack {
 // where the figure sits in a frame, in cells, against the reference pose.
 struct MotionKey {
     int frame = 0;
-    int x = 0;
-    int y = 0;
+    float x = 0.f;
+    float y = 0.f;
 };
 
 // a silhouette repeated across frames at shifting spots: drawn once and run
@@ -277,6 +277,9 @@ struct MotionTrack {
     std::vector<std::uint64_t> mask;
     std::vector<Primitive> objects;
     std::vector<MotionKey> keys;
+    // true: exact frame-boundary instant moves (duration 0) driven by curX/curY
+    // at eventGroup(frame); false: smooth native glide between consecutive keys.
+    bool snap = false;
 };
 
 struct ImportPlan {

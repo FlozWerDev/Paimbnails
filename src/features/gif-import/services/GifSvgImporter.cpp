@@ -1133,11 +1133,39 @@ struct QuantizedPalette {
 QuantizedPalette quantizeShapeColors(
     std::vector<ParsedShape> const& shapes,
     std::vector<double> const& areas,
-    SvgOptions const& options
+    SvgOptions const& options,
+    std::vector<Color> const* forcedPalette = nullptr
 ) {
     QuantizedPalette out;
     out.shapeColor.assign(shapes.size(), 0);
     if (shapes.empty()) return out;
+
+    if (forcedPalette && !forcedPalette->empty()) {
+        std::unordered_set<std::uint32_t> uniqueRgb;
+        uniqueRgb.reserve(shapes.size());
+        std::vector<OkLab> forcedLabs;
+        forcedLabs.reserve(forcedPalette->size());
+        for (auto const& c : *forcedPalette) forcedLabs.push_back(rgbToOkLab(c));
+        out.palette = *forcedPalette;
+        for (std::size_t i = 0; i < shapes.size(); ++i) {
+            Color c = shapes[i].color;
+            uniqueRgb.insert((static_cast<std::uint32_t>(c.r) << 16) |
+                             (static_cast<std::uint32_t>(c.g) << 8) | c.b);
+            OkLab lab = rgbToOkLab(c);
+            int best = 0;
+            float bestD = std::numeric_limits<float>::max();
+            for (std::size_t k = 0; k < forcedLabs.size(); ++k) {
+                float d = oklabDistance(lab, forcedLabs[k]);
+                if (d < bestD) {
+                    bestD = d;
+                    best = static_cast<int>(k);
+                }
+            }
+            out.shapeColor[i] = best;
+        }
+        out.uniqueInputColors = static_cast<int>(uniqueRgb.size());
+        return out;
+    }
 
     struct ColorEntry {
         Color color{};
@@ -5897,6 +5925,421 @@ void finalizePlanCounts(ImportPlan& plan) {
     plan.totalObjects = plan.visualObjects;
 }
 
+// Post-emission lossless 2->1 primitive consolidation: merges collinear/touching same-color
+// Blocks and collapses nearby/overlapping same-color primitive pairs into 1 Block/Triangle
+// ONLY when verified pixel-for-pixel against the sorted composite buffer (0.00 dB loss).
+void consolidatePlanPrimitives(
+    ImportPlan& plan,
+    SvgOptions const& options,
+    SvgStats& stats,
+    bool hasBackdrop
+) {
+    if (!options.mergeParallelograms || plan.staticObjects.size() < 2) return;
+    if (plan.width <= 0 || plan.height <= 0) return;
+
+    std::stable_sort(plan.staticObjects.begin(), plan.staticObjects.end(),
+        [](Primitive const& a, Primitive const& b) { return a.layer < b.layer; });
+
+    int const maxSide = std::max(plan.width, plan.height);
+    int const scale = std::clamp(
+        static_cast<int>(std::ceil(768.0 / static_cast<double>(maxSide))), 2, 4);
+    int const outW = plan.width * scale;
+    int const outH = plan.height * scale;
+    std::size_t const totalPx = static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH);
+    if (totalPx == 0 || totalPx > 4u * 1024u * 1024u) return;
+
+    auto& objs = plan.staticObjects;
+    std::size_t const n = objs.size();
+    std::vector<ShapeXform> xforms(n);
+    std::vector<std::array<int, 4>> boxes(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        xforms[i] = xformOf(objs[i]);
+        boxes[i] = xformBox(xforms[i], plan.width, plan.height);
+    }
+
+    std::vector<std::int32_t> topObj(totalPx, -1);
+    std::vector<std::int16_t> topColor(totalPx, -1);
+    std::vector<int> visCount(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        std::int32_t const id = static_cast<std::int32_t>(i);
+        std::int16_t const col = static_cast<std::int16_t>(objs[i].color);
+        forEachSample(xforms[i], plan.width, plan.height, scale, [&](int x, int y) {
+            std::size_t const idx = static_cast<std::size_t>(y) * outW + static_cast<std::size_t>(x);
+            std::int32_t const prev = topObj[idx];
+            if (prev >= 0 && prev != id) --visCount[static_cast<std::size_t>(prev)];
+            if (prev != id) ++visCount[i];
+            topObj[idx] = id;
+            topColor[idx] = col;
+            return false;
+        });
+    }
+
+    std::vector<std::uint8_t> dead(n, 0);
+    std::size_t const startIdx = (hasBackdrop && !objs.empty() && objs[0].layer == 0) ? 1 : 0;
+
+    auto interveningColorConflict = [&](std::size_t i, std::size_t j, std::uint16_t color) -> bool {
+        auto const& bj = boxes[j];
+        for (std::size_t k = i + 1; k < j; ++k) {
+            if (dead[k] || objs[k].color == color) continue;
+            auto const& bk = boxes[k];
+            if (bk[2] < bj[0] || bk[0] > bj[2] || bk[3] < bj[1] || bk[1] > bj[3]) continue;
+            return true;
+        }
+        return false;
+    };
+
+    auto checkCandidateSafe = [&](
+        Primitive const& cand,
+        std::size_t i,
+        std::size_t j,
+        std::size_t targetIdx,
+        std::uint16_t color
+    ) -> bool {
+        if (!std::isfinite(cand.x) || !std::isfinite(cand.y) ||
+            !std::isfinite(cand.width) || !std::isfinite(cand.height) ||
+            !std::isfinite(cand.rotation) || !std::isfinite(cand.skew)) {
+            return false;
+        }
+        if (cand.width <= 0.01f || cand.height <= 0.01f || std::abs(cand.skew) > 73.5f) {
+            return false;
+        }
+        int const expectedOwned = visCount[i] + visCount[j];
+        if (expectedOwned <= 0) return false;
+        auto const xf = xformOf(cand);
+        int coveredOwned = 0;
+        bool safe = true;
+        std::int32_t const ii = static_cast<std::int32_t>(i);
+        std::int32_t const jj = static_cast<std::int32_t>(j);
+        std::int32_t const tt = static_cast<std::int32_t>(targetIdx);
+        std::int16_t const col = static_cast<std::int16_t>(color);
+        forEachSample(xf, plan.width, plan.height, scale, [&](int x, int y) {
+            std::size_t const idx = static_cast<std::size_t>(y) * outW + static_cast<std::size_t>(x);
+            std::int32_t const owner = topObj[idx];
+            if (owner == ii || owner == jj) {
+                ++coveredOwned;
+                return false;
+            }
+            if (owner < 0) {
+                safe = false;
+                return true;
+            }
+            if (owner > tt || topColor[idx] == col) {
+                return false;
+            }
+            safe = false;
+            return true;
+        });
+        return safe && coveredOwned == expectedOwned;
+    };
+
+    auto commitMerge = [&](
+        Primitive const& cand,
+        std::size_t i,
+        std::size_t j,
+        std::size_t targetIdx
+    ) {
+        std::size_t const otherIdx = (targetIdx == j) ? i : j;
+        std::int16_t const savedLayer = objs[targetIdx].layer;
+        objs[targetIdx] = cand;
+        objs[targetIdx].layer = savedLayer;
+        xforms[targetIdx] = xformOf(objs[targetIdx]);
+        boxes[targetIdx] = xformBox(xforms[targetIdx], plan.width, plan.height);
+        dead[otherIdx] = 1;
+        visCount[otherIdx] = 0;
+
+        std::int32_t const ii = static_cast<std::int32_t>(i);
+        std::int32_t const jj = static_cast<std::int32_t>(j);
+        std::int32_t const tt = static_cast<std::int32_t>(targetIdx);
+        std::int16_t const col = static_cast<std::int16_t>(objs[targetIdx].color);
+        forEachSample(xforms[targetIdx], plan.width, plan.height, scale, [&](int x, int y) {
+            std::size_t const idx = static_cast<std::size_t>(y) * outW + static_cast<std::size_t>(x);
+            std::int32_t const owner = topObj[idx];
+            if (owner == ii || owner == jj || (owner >= 0 && owner < tt)) {
+                if (owner != tt) {
+                    if (owner >= 0) --visCount[static_cast<std::size_t>(owner)];
+                    ++visCount[targetIdx];
+                    topObj[idx] = tt;
+                    topColor[idx] = col;
+                }
+            }
+            return false;
+        });
+    };
+
+    auto normDeg360 = [](double deg) {
+        double r = std::fmod(deg, 360.0);
+        if (r < 0.0) r += 360.0;
+        return r;
+    };
+    auto angDiff180 = [&](double a, double b) {
+        double d = std::abs(normDeg360(a - b));
+        d = std::min(d, 360.0 - d);
+        return std::min(d, std::abs(d - 180.0));
+    };
+
+    auto tryFuseBlocks = [&](Primitive const& a, Primitive const& b, Primitive& mergedOut) -> bool {
+        if (a.kind != PrimitiveKind::Block || b.kind != PrimitiveKind::Block) return false;
+        if (std::abs(a.skew - b.skew) > 0.5f) return false;
+        bool const orthogonal = std::abs(a.skew) < 0.25f && std::abs(b.skew) < 0.25f;
+        double ax = a.width, ay = a.height, arot = normDeg360(a.rotation);
+        double bx = b.width, by = b.height, brot = normDeg360(b.rotation);
+        if (orthogonal) {
+            while (arot >= 90.0) { arot -= 90.0; std::swap(ax, ay); }
+            while (brot >= 90.0) { brot -= 90.0; std::swap(bx, by); }
+            if (std::abs(arot - brot) > 0.75 && std::abs(std::abs(arot - brot) - 90.0) > 0.75) return false;
+            if (std::abs(std::abs(arot - brot) - 90.0) <= 0.75) {
+                std::swap(bx, by);
+                brot = arot;
+            }
+        } else {
+            if (angDiff180(arot, brot) > 0.75) return false;
+        }
+        double const ang = arot * kPiD / 180.0;
+        double const skewRad = a.skew * kPiD / 180.0;
+        Pt const u{std::cos(ang), std::sin(ang)};
+        Pt const v{-std::sin(ang + skewRad), std::cos(ang + skewRad)};
+        double const det = ptCross(u, v);
+        if (std::abs(det) < 0.2) return false;
+        Pt const delta{static_cast<double>(b.x) - a.x, static_cast<double>(b.y) - a.y};
+        double const du = ptCross(delta, v) / det;
+        double const dv = ptCross(u, delta) / det;
+
+        // Try aligning along U axis (shared V span) or along V axis (shared U span).
+        bool aligned = false;
+        double cu = 0.0, cv = 0.0, mw = 0.0, mh = 0.0;
+        if (std::abs(dv) <= 0.15 && std::abs(ay - by) <= 0.20) {
+            double const minU = std::min(-ax * 0.5, du - bx * 0.5);
+            double const maxU = std::max(ax * 0.5, du + bx * 0.5);
+            double const gap = std::max(du - bx * 0.5 - ax * 0.5, -ax * 0.5 - (du + bx * 0.5));
+            if (gap <= 0.15) {
+                cu = 0.5 * (minU + maxU);
+                cv = 0.5 * dv;
+                mw = maxU - minU;
+                mh = std::max(ay, by);
+                aligned = true;
+            }
+        }
+        if (!aligned && std::abs(du) <= 0.15 && std::abs(ax - bx) <= 0.20) {
+            double const minV = std::min(-ay * 0.5, dv - by * 0.5);
+            double const maxV = std::max(ay * 0.5, dv + by * 0.5);
+            double const gap = std::max(dv - by * 0.5 - ay * 0.5, -ay * 0.5 - (dv + by * 0.5));
+            if (gap <= 0.15) {
+                cu = 0.5 * du;
+                cv = 0.5 * (minV + maxV);
+                mw = std::max(ax, bx);
+                mh = maxV - minV;
+                aligned = true;
+            }
+        }
+        if (!aligned) return false;
+        Pt const ctr = Pt{a.x, a.y} + u * cu + v * cv;
+        mergedOut = Primitive{
+            static_cast<float>(ctr.x),
+            static_cast<float>(ctr.y),
+            static_cast<float>(mw),
+            static_cast<float>(mh),
+            static_cast<float>(arot),
+            a.color,
+            PrimitiveKind::Block,
+            a.layer,
+            0
+        };
+        mergedOut.skew = a.skew;
+        return true;
+    };
+
+    auto primPoints = [](Primitive const& p) -> std::vector<Pt> {
+        auto const xf = xformOf(p);
+        float const hw = p.width * 0.5f;
+        float const hh = p.height * 0.5f;
+        std::vector<Pt> pts;
+        auto add = [&](float lx, float ly) {
+            pts.push_back({
+                static_cast<double>(xf.x + lx * xf.cosine - ly * xf.ySine),
+                static_cast<double>(xf.y + lx * xf.sine + ly * xf.yCosine)
+            });
+        };
+        if (p.kind == PrimitiveKind::Circle) {
+            for (int k = 0; k < 8; ++k) {
+                double const a = 2.0 * kPiD * k / 8.0;
+                add(static_cast<float>(std::cos(a)) * hw, static_cast<float>(std::sin(a)) * hh);
+            }
+        } else if (p.kind == PrimitiveKind::Triangle || p.kind == PrimitiveKind::WideTriangle) {
+            add(-hw, -hh);
+            add(hw, -hh);
+            add(-hw, hh);
+        } else {
+            add(-hw, -hh);
+            add(hw, -hh);
+            add(hw, hh);
+            add(-hw, hh);
+        }
+        return pts;
+    };
+
+    auto primArea = [](Primitive const& p) -> double {
+        if (p.kind == PrimitiveKind::Circle) return kPiD * 0.25 * p.width * p.height;
+        if (p.kind == PrimitiveKind::Triangle || p.kind == PrimitiveKind::WideTriangle) {
+            return 0.5 * p.width * p.height;
+        }
+        return static_cast<double>(p.width) * p.height * std::abs(std::cos(p.skew * kPiD / 180.0));
+    };
+
+    // Group live indices by color.
+    std::vector<std::vector<std::size_t>> byColor(plan.palette.size());
+    for (std::size_t i = startIdx; i < n; ++i) {
+        if (visCount[i] <= 0) { dead[i] = 1; continue; }
+        if (objs[i].color < byColor.size()) byColor[objs[i].color].push_back(i);
+    }
+
+    bool anyMerged = false;
+
+    // Sub-pass A: Collinear / touching same-color Block fusion.
+    for (auto& group : byColor) {
+        if (group.size() < 2) continue;
+        std::sort(group.begin(), group.end(), [&](std::size_t a, std::size_t b) {
+            return boxes[a][0] < boxes[b][0];
+        });
+        bool changed = true;
+        for (int round = 0; round < 4 && changed; ++round) {
+            changed = false;
+            for (std::size_t ai = 0; ai < group.size(); ++ai) {
+                std::size_t const aIdx = group[ai];
+                if (dead[aIdx] || objs[aIdx].kind != PrimitiveKind::Block) continue;
+                for (std::size_t bi = ai + 1; bi < group.size(); ++bi) {
+                    std::size_t const bIdx = group[bi];
+                    if (dead[bIdx] || objs[bIdx].kind != PrimitiveKind::Block) continue;
+                    if (boxes[bIdx][0] > boxes[aIdx][2] + 2) break;
+                    if (boxes[bIdx][1] > boxes[aIdx][3] + 2 || boxes[bIdx][3] < boxes[aIdx][1] - 2) continue;
+                    std::size_t const i = std::min(aIdx, bIdx);
+                    std::size_t const j = std::max(aIdx, bIdx);
+                    Primitive merged{};
+                    if (!tryFuseBlocks(objs[i], objs[j], merged)) continue;
+                    bool accepted = false;
+                    if (checkCandidateSafe(merged, i, j, j, objs[i].color)) {
+                        commitMerge(merged, i, j, j);
+                        accepted = true;
+                    } else if (!interveningColorConflict(i, j, objs[i].color) &&
+                               checkCandidateSafe(merged, i, j, i, objs[i].color)) {
+                        commitMerge(merged, i, j, i);
+                        accepted = true;
+                    }
+                    if (accepted) {
+                        ++stats.parallelogramsMerged;
+                        anyMerged = true;
+                        changed = true;
+                        if (dead[aIdx]) break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Sub-pass B: Nearby / overlapping same-color 2->1 lossless collapse (1 Block or 1 Triangle).
+    for (auto& group : byColor) {
+        if (group.size() < 2) continue;
+        std::sort(group.begin(), group.end(), [&](std::size_t a, std::size_t b) {
+            return boxes[a][0] < boxes[b][0];
+        });
+        int evals = 0;
+        constexpr int kMaxEvalsPerColor = 4000;
+        for (std::size_t ai = 0; ai < group.size() && evals < kMaxEvalsPerColor; ++ai) {
+            std::size_t const aIdx = group[ai];
+            if (dead[aIdx]) continue;
+            int triesForA = 0;
+            for (std::size_t bi = ai + 1; bi < group.size() && triesForA < 24 && evals < kMaxEvalsPerColor; ++bi) {
+                std::size_t const bIdx = group[bi];
+                if (dead[bIdx]) continue;
+                if (boxes[bIdx][0] > boxes[aIdx][2] + 2) break;
+                if (boxes[bIdx][1] > boxes[aIdx][3] + 2 || boxes[bIdx][3] < boxes[aIdx][1] - 2) continue;
+                ++triesForA;
+                ++evals;
+                std::size_t const i = std::min(aIdx, bIdx);
+                std::size_t const j = std::max(aIdx, bIdx);
+                std::vector<Pt> pts = primPoints(objs[i]);
+                auto ptsB = primPoints(objs[j]);
+                pts.insert(pts.end(), ptsB.begin(), ptsB.end());
+                auto hull = convexHullCCW(std::move(pts));
+                if (hull.size() < 3) continue;
+                double const refArea = primArea(objs[i]) + primArea(objs[j]);
+                std::uint16_t const col = objs[i].color;
+
+                // Try placing at targetIdx = j first, then targetIdx = i if no intervening conflict.
+                Primitive bestPrim{};
+                std::size_t chosenTarget = j;
+                bool ok = fitSingleConvexPrimitive(
+                    hull, refArea, true, 0.0, 1.0, col, objs[j].layer,
+                    [&](std::vector<Pt> const& corners) {
+                        Primitive probe{};
+                        if (corners.size() == 3) {
+                            std::vector<Primitive> tmp;
+                            emitSingleTriangle(tmp, corners[0], corners[1], corners[2], 1.0, col, objs[j].layer);
+                            if (tmp.size() != 1) return false;
+                            probe = tmp.front();
+                        } else if (corners.size() == 4) {
+                            std::vector<Primitive> tmp;
+                            if (!tryEmitParallelogram(tmp, corners[0], corners[1], corners[2], corners[3],
+                                                      1.5, 1.0, col, objs[j].layer)) {
+                                return false;
+                            }
+                            probe = tmp.front();
+                        } else {
+                            return false;
+                        }
+                        return checkCandidateSafe(probe, i, j, j, col);
+                    },
+                    bestPrim);
+                if (ok && !checkCandidateSafe(bestPrim, i, j, j, col)) ok = false;
+
+                if (!ok && !interveningColorConflict(i, j, col)) {
+                    chosenTarget = i;
+                    ok = fitSingleConvexPrimitive(
+                        hull, refArea, true, 0.0, 1.0, col, objs[i].layer,
+                        [&](std::vector<Pt> const& corners) {
+                            Primitive probe{};
+                            if (corners.size() == 3) {
+                                std::vector<Primitive> tmp;
+                                emitSingleTriangle(tmp, corners[0], corners[1], corners[2], 1.0, col, objs[i].layer);
+                                if (tmp.size() != 1) return false;
+                                probe = tmp.front();
+                            } else if (corners.size() == 4) {
+                                std::vector<Primitive> tmp;
+                                if (!tryEmitParallelogram(tmp, corners[0], corners[1], corners[2], corners[3],
+                                                          1.5, 1.0, col, objs[i].layer)) {
+                                    return false;
+                                }
+                                probe = tmp.front();
+                            } else {
+                                return false;
+                            }
+                            return checkCandidateSafe(probe, i, j, i, col);
+                        },
+                        bestPrim);
+                    if (ok && !checkCandidateSafe(bestPrim, i, j, i, col)) ok = false;
+                }
+
+                if (ok) {
+                    commitMerge(bestPrim, i, j, chosenTarget);
+                    if (bestPrim.kind == PrimitiveKind::Block) ++stats.parallelogramsMerged;
+                    else ++stats.triPairsCollapsed;
+                    anyMerged = true;
+                    if (dead[aIdx]) break;
+                }
+            }
+        }
+    }
+
+    if (anyMerged) {
+        std::vector<Primitive> kept;
+        kept.reserve(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!dead[i] && visCount[i] > 0) kept.push_back(objs[i]);
+            else if (!dead[i] && visCount[i] <= 0) ++stats.occludedPruned;
+        }
+        objs = std::move(kept);
+    }
+}
+
 void mergeEmitStats(SvgStats& dst, SvgStats const& src) {
     dst.ellipsesFitted += src.ellipsesFitted;
     dst.parallelogramsMerged += src.parallelogramsMerged;
@@ -5916,9 +6359,18 @@ struct PreparedSvgDoc {
     bool isPlanar = false;
     std::vector<std::unordered_map<int, double>> adjLen;
     LayerCoverGrid layeredCoverGrid;
+    std::vector<std::int16_t> layeredZ;
+    std::vector<BBox> shapeBoxes;
+    std::vector<std::uint32_t> shapeVisPx;
+    std::vector<std::uint8_t> shapeOccluded;
+    std::vector<float> shapeMaxContrast;
 };
 
-PreparedSvgDoc prepareSvgDoc(ParsedSvgDoc const& rawDoc, SvgOptions const& options) {
+PreparedSvgDoc prepareSvgDoc(
+    ParsedSvgDoc const& rawDoc,
+    SvgOptions const& options,
+    std::vector<Color> const* forcedPalette = nullptr
+) {
     PreparedSvgDoc prep;
     if (rawDoc.shapes.empty() || rawDoc.vbW <= 0.0 || rawDoc.vbH <= 0.0) return prep;
 
@@ -5962,8 +6414,8 @@ PreparedSvgDoc prepareSvgDoc(ParsedSvgDoc const& rawDoc, SvgOptions const& optio
         for (std::size_t i = 0; i < prep.shapes.size(); ++i) normalizeOne(i);
     }
 
-    // Quantize palette in OkLab.
-    prep.quant = quantizeShapeColors(prep.shapes, prep.shapeAreas, options);
+    // Quantize palette in OkLab (or map straight onto a caller-supplied global palette).
+    prep.quant = quantizeShapeColors(prep.shapes, prep.shapeAreas, options, forcedPalette);
     prep.paletteLab.resize(prep.quant.palette.size());
     for (std::size_t i = 0; i < prep.quant.palette.size(); ++i) {
         prep.paletteLab[i] = rgbToOkLab(prep.quant.palette[i]);
@@ -6002,15 +6454,19 @@ PreparedSvgDoc prepareSvgDoc(ParsedSvgDoc const& rawDoc, SvgOptions const& optio
                 prep.adjLen[static_cast<std::size_t>(owners[1])][owners[0]] += len;
             }
         }
-    } else if (prep.shapes.size() >= 2) {
-        // Pre-build Z-layer cover grid from explicit SVG paint order once (reused across budget retries).
-        prep.layeredCoverGrid.init(prep.normW, prep.normH, 1024, -1);
+    } else if (!prep.shapes.empty()) {
+        std::size_t const nShapes = prep.shapes.size();
+        prep.shapeBoxes.resize(nShapes);
+        prep.layeredZ.assign(nShapes, 1);
+
         struct LayeredPolys {
             std::vector<std::vector<Pt>> outers;
             std::vector<std::vector<Pt>> holes;
+            BBox box{};
+            bool hasBox = false;
         };
-        std::vector<LayeredPolys> shapePolys(prep.shapes.size());
-        parallelFor(prep.shapes.size(), [&](std::size_t i) {
+        std::vector<LayeredPolys> shapePolys(nShapes);
+        parallelFor(nShapes, [&](std::size_t i) {
             auto const& sh = prep.shapes[i];
             auto& out = shapePolys[i];
             if (sh.isDirectEllipse) {
@@ -6021,32 +6477,120 @@ PreparedSvgDoc prepareSvgDoc(ParsedSvgDoc const& rawDoc, SvgOptions const& optio
                     ring.push_back({sh.ellipseCenter.x + sh.ellipseRx * std::cos(a),
                                     sh.ellipseCenter.y + sh.ellipseRy * std::sin(a)});
                 }
+                out.box = polyBBox(ring);
+                out.hasBox = true;
                 out.outers.push_back(std::move(ring));
             } else if (sh.isDirectRect) {
-                out.outers.emplace_back(sh.rectCorners.begin(), sh.rectCorners.end());
+                std::vector<Pt> ring(sh.rectCorners.begin(), sh.rectCorners.end());
+                out.box = polyBBox(ring);
+                out.hasBox = true;
+                out.outers.push_back(std::move(ring));
             } else {
                 for (auto const& r : sh.rings) {
                     auto flat = flattenRing(r, 1.5);
                     double a = polygonSignedArea(flat);
                     if (std::abs(a) < 0.5) continue;
-                    if (a > 0.0) out.outers.push_back(std::move(flat));
-                    else out.holes.push_back(std::move(flat));
+                    if (a > 0.0) {
+                        BBox bb = polyBBox(flat);
+                        if (!out.hasBox) { out.box = bb; out.hasBox = true; }
+                        else {
+                            out.box.minX = std::min(out.box.minX, bb.minX);
+                            out.box.minY = std::min(out.box.minY, bb.minY);
+                            out.box.maxX = std::max(out.box.maxX, bb.maxX);
+                            out.box.maxY = std::max(out.box.maxY, bb.maxY);
+                        }
+                        out.outers.push_back(std::move(flat));
+                    } else {
+                        out.holes.push_back(std::move(flat));
+                    }
                 }
             }
+            prep.shapeBoxes[i] = out.box;
         });
-        std::vector<LayerCoverGrid::RasterItem> items;
-        items.reserve(prep.shapes.size());
-        for (std::size_t i = 0; i < prep.shapes.size(); ++i) {
-            std::int16_t const z = static_cast<std::int16_t>(std::min<std::size_t>(i + 1, 950));
-            std::int32_t const id = static_cast<std::int32_t>(i);
-            auto const& lp = shapePolys[i];
-            auto const* hPtr = lp.holes.empty() ? nullptr : &lp.holes;
-            for (auto const& o : lp.outers) {
-                auto item = prep.layeredCoverGrid.makeRasterItem(&o, hPtr, z, id);
-                if (item.y0 <= item.y1) items.push_back(item);
+
+        // Compact Z-layers from exact SVG paint order + bbox overlap graph so complex
+        // SVGs (>950 shapes) keep compact Z depths (typically 1..40) instead of saturating at 950.
+        for (std::size_t i = 0; i < nShapes; ++i) {
+            if (!shapePolys[i].hasBox) continue;
+            BBox const& bi = prep.shapeBoxes[i];
+            int maxBelow = 0;
+            for (std::size_t j = 0; j < i; ++j) {
+                if (!shapePolys[j].hasBox) continue;
+                BBox const& bj = prep.shapeBoxes[j];
+                if (bj.maxX + 1.0 < bi.minX || bj.minX - 1.0 > bi.maxX ||
+                    bj.maxY + 1.0 < bi.minY || bj.minY - 1.0 > bi.maxY) {
+                    continue;
+                }
+                if (prep.layeredZ[j] > maxBelow) maxBelow = prep.layeredZ[j];
+            }
+            prep.layeredZ[i] = static_cast<std::int16_t>(std::min(maxBelow + 1, 940));
+        }
+
+        if (nShapes >= 2) {
+            prep.layeredCoverGrid.init(prep.normW, prep.normH, 1024, -1);
+            std::vector<LayerCoverGrid::RasterItem> items;
+            items.reserve(nShapes);
+            for (std::size_t i = 0; i < nShapes; ++i) {
+                std::int16_t const z = prep.layeredZ[i];
+                std::int32_t const id = static_cast<std::int32_t>(i);
+                auto const& lp = shapePolys[i];
+                auto const* hPtr = lp.holes.empty() ? nullptr : &lp.holes;
+                for (auto const& o : lp.outers) {
+                    auto item = prep.layeredCoverGrid.makeRasterItem(&o, hPtr, z, id);
+                    if (item.y0 <= item.y1) items.push_back(item);
+                }
+            }
+            prep.layeredCoverGrid.rasterizeBatchParallel(items);
+
+            // Count visible pixels per shape & per-shape max boundary OkLab contrast in one sweep.
+            prep.shapeVisPx.assign(nShapes, 0);
+            prep.shapeOccluded.assign(nShapes, 0);
+            prep.shapeMaxContrast.assign(nShapes, 0.35f);
+            std::size_t const gw = static_cast<std::size_t>(prep.layeredCoverGrid.w);
+            std::size_t const gh = static_cast<std::size_t>(prep.layeredCoverGrid.h);
+            auto const& rawId = prep.layeredCoverGrid.rawId;
+            std::vector<float> maxDelta(nShapes, 0.f);
+            for (std::size_t y = 0; y < gh; ++y) {
+                std::size_t const row = y * gw;
+                for (std::size_t x = 0; x < gw; ++x) {
+                    std::int32_t const id = rawId[row + x];
+                    if (id < 0 || static_cast<std::size_t>(id) >= nShapes) continue;
+                    ++prep.shapeVisPx[static_cast<std::size_t>(id)];
+                    int const colA = prep.quant.shapeColor[static_cast<std::size_t>(id)];
+                    if (x + 1 < gw) {
+                        std::int32_t const idB = rawId[row + x + 1];
+                        if (idB >= 0 && idB != id && static_cast<std::size_t>(idB) < nShapes) {
+                            int const colB = prep.quant.shapeColor[static_cast<std::size_t>(idB)];
+                            float const d = oklabDistance(
+                                prep.paletteLab[static_cast<std::size_t>(colA)],
+                                prep.paletteLab[static_cast<std::size_t>(colB)]);
+                            if (d > maxDelta[static_cast<std::size_t>(id)]) maxDelta[static_cast<std::size_t>(id)] = d;
+                            if (d > maxDelta[static_cast<std::size_t>(idB)]) maxDelta[static_cast<std::size_t>(idB)] = d;
+                        }
+                    }
+                    if (y + 1 < gh) {
+                        std::int32_t const idB = rawId[row + gw + x];
+                        if (idB >= 0 && idB != id && static_cast<std::size_t>(idB) < nShapes) {
+                            int const colB = prep.quant.shapeColor[static_cast<std::size_t>(idB)];
+                            float const d = oklabDistance(
+                                prep.paletteLab[static_cast<std::size_t>(colA)],
+                                prep.paletteLab[static_cast<std::size_t>(colB)]);
+                            if (d > maxDelta[static_cast<std::size_t>(id)]) maxDelta[static_cast<std::size_t>(id)] = d;
+                            if (d > maxDelta[static_cast<std::size_t>(idB)]) maxDelta[static_cast<std::size_t>(idB)] = d;
+                        }
+                    }
+                }
+            }
+            for (std::size_t i = 0; i < nShapes; ++i) {
+                if (maxDelta[i] > 0.f) prep.shapeMaxContrast[i] = maxDelta[i];
+                double const bw = prep.shapeBoxes[i].maxX - prep.shapeBoxes[i].minX;
+                double const bh = prep.shapeBoxes[i].maxY - prep.shapeBoxes[i].minY;
+                // Only skip genuinely sizable shapes that are 100% occluded (never skip hairline strokes).
+                if (prep.shapeVisPx[i] == 0 && prep.shapeAreas[i] >= 120.0 && bw >= 4.0 && bh >= 4.0) {
+                    prep.shapeOccluded[i] = 1;
+                }
             }
         }
-        prep.layeredCoverGrid.rasterizeBatchParallel(items);
     }
 
     return prep;
@@ -6791,16 +7335,93 @@ SvgBuildResult buildSvgPlanOnce(PreparedSvgDoc const& prep, SvgOptions const& op
         // ---- General Layered SVG Path (Figma / Illustrator / Icons / OpenVector Stacked) ----
         res.stats.mergedRegions = static_cast<int>(shapes.size());
         LayerCoverGrid const* cgPtr = prep.layeredCoverGrid.valid() ? &prep.layeredCoverGrid : nullptr;
+        bool const hasZInfo = prep.layeredZ.size() == shapes.size();
+        bool const hasOccInfo = prep.shapeOccluded.size() == shapes.size();
+        bool const hasContrastInfo = prep.shapeMaxContrast.size() == shapes.size();
+
+        // Detect full-canvas backdrop shape at bottom Z-layer (layeredZ == 1).
+        std::vector<std::uint8_t> skipShape(shapes.size(), 0);
+        int backdropShape = -1;
+        if (hasZInfo && prep.shapeBoxes.size() == shapes.size()) {
+            double const canvasArea = normW * normH;
+            for (std::size_t i = 0; i < shapes.size(); ++i) {
+                if (prep.layeredZ[i] != 1) continue;
+                auto const& bb = prep.shapeBoxes[i];
+                bool const spansCanvas =
+                    bb.minX <= 2.0 && bb.minY <= 2.0 &&
+                    bb.maxX >= normW - 2.0 && bb.maxY >= normH - 2.0 &&
+                    shapeAreas[i] >= canvasArea * 0.96;
+                if (spansCanvas) {
+                    backdropShape = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        if (backdropShape >= 0) {
+            if (options.background == BackgroundMode::AutoBorder) {
+                skipShape[static_cast<std::size_t>(backdropShape)] = 1;
+                ++res.stats.skippedBackdropRegions;
+            } else if (options.useCanvasBackdrop) {
+                hasBackdrop = true;
+                skipShape[static_cast<std::size_t>(backdropShape)] = 1;
+                plan.staticObjects.push_back({
+                    static_cast<float>(normW * 0.5 * toGrid),
+                    static_cast<float>(normH * 0.5 * toGrid),
+                    static_cast<float>(normW * toGrid),
+                    static_cast<float>(normH * toGrid),
+                    0.f,
+                    static_cast<std::uint16_t>(quant.shapeColor[static_cast<std::size_t>(backdropShape)]),
+                    PrimitiveKind::Block,
+                    0,
+                    0
+                });
+            }
+        }
+
+        auto isHoleStrictlyCovered = [&](std::vector<Pt> const& hole, std::int16_t coverZ) -> bool {
+            if (!cgPtr || !cgPtr->valid() || hole.size() < 3) return false;
+            BBox const hb = polyBBox(hole);
+            int const x0 = std::clamp(static_cast<int>(std::floor(hb.minX * cgPtr->toGridX)), 0, cgPtr->w - 1);
+            int const x1 = std::clamp(static_cast<int>(std::ceil(hb.maxX * cgPtr->toGridX)), 0, cgPtr->w - 1);
+            int const y0 = std::clamp(static_cast<int>(std::floor(hb.minY * cgPtr->toGridY)), 0, cgPtr->h - 1);
+            int const y1 = std::clamp(static_cast<int>(std::ceil(hb.maxY * cgPtr->toGridY)), 0, cgPtr->h - 1);
+            bool anySample = false;
+            for (int gy = y0; gy <= y1; ++gy) {
+                double const py = (static_cast<double>(gy) + 0.5) / cgPtr->toGridY;
+                std::size_t const row = static_cast<std::size_t>(gy) * static_cast<std::size_t>(cgPtr->w);
+                for (int gx = x0; gx <= x1; ++gx) {
+                    Pt const p{(static_cast<double>(gx) + 0.5) / cgPtr->toGridX, py};
+                    if (!pointInPolygon(p, hole)) continue;
+                    anySample = true;
+                    if (cgPtr->rawZ[row + static_cast<std::size_t>(gx)] <= coverZ) return false;
+                }
+            }
+            if (!anySample) {
+                Pt const s = interiorSamplePoint(hole);
+                int const gx = std::clamp(static_cast<int>(std::floor(s.x * cgPtr->toGridX)), 0, cgPtr->w - 1);
+                int const gy = std::clamp(static_cast<int>(std::floor(s.y * cgPtr->toGridY)), 0, cgPtr->h - 1);
+                return cgPtr->rawZ[static_cast<std::size_t>(gy) * static_cast<std::size_t>(cgPtr->w) + gx] > coverZ;
+            }
+            return true;
+        };
 
         std::vector<std::vector<Primitive>> perShapePrims(shapes.size());
         std::vector<SvgStats> perShapeStats(shapes.size());
+        std::vector<int> perShapeOccluded(shapes.size(), 0);
         parallelFor(shapes.size(), [&](std::size_t i) {
+            if (skipShape[i]) return;
+            if (hasOccInfo && prep.shapeOccluded[i]) {
+                perShapeOccluded[i] = 1;
+                return;
+            }
             auto const& sh = shapes[i];
             auto& out = perShapePrims[i];
             auto& st = perShapeStats[i];
             std::uint16_t const col = static_cast<std::uint16_t>(quant.shapeColor[i]);
-            std::int16_t const layer = static_cast<std::int16_t>(std::min<std::size_t>(i, 950));
-            std::int16_t const coverZ = static_cast<std::int16_t>(std::min<std::size_t>(i + 1, 950));
+            std::int16_t const layer = hasZInfo
+                ? prep.layeredZ[i]
+                : static_cast<std::int16_t>(std::min<std::size_t>(i + 1, 940));
+            std::int16_t const coverZ = layer;
             std::int32_t const coverId = static_cast<std::int32_t>(i);
             if (sh.isDirectEllipse) {
                 out.push_back({
@@ -6822,16 +7443,24 @@ SvgBuildResult buildSvgPlanOnce(PreparedSvgDoc const& prep, SvgOptions const& op
                 return;
             }
 
-            // Classify subpaths into outer rings & holes.
+            // Gentle contrast-adaptive simplification (tight on lineart/high-contrast, mild savings on soft shading).
+            float const delta = hasContrastInfo ? prep.shapeMaxContrast[i] : 0.35f;
+            double const tSoft = std::clamp((0.30 - static_cast<double>(delta)) / 0.18, 0.0, 1.0);
+            double const devTol = options.simplifyTolerance * (0.82 + 0.46 * tSoft);
+            double const areaTol = options.minTriangleArea * (0.78 + 0.90 * tSoft);
+
+            // Classify subpaths into outer rings & holes, dropping holes 100% covered by higher Z.
             std::vector<std::vector<Pt>> outers, outersHi, holes;
             for (auto const& r : sh.rings) {
                 auto flat = flattenRing(r, options.curveTolerance);
-                auto simp = simplifyClosedLoopVW(flat, options.simplifyTolerance, options.minTriangleArea);
+                auto simp = simplifyClosedLoopVW(flat, devTol, areaTol);
                 double a = polygonSignedArea(simp);
                 if (std::abs(a) < 0.5) continue;
                 if (a > 0.0) {
                     outers.push_back(std::move(simp));
                     outersHi.push_back(std::move(flat));
+                } else if (options.eliminateCoveredHoles && isHoleStrictlyCovered(simp, coverZ)) {
+                    ++st.eliminatedHoles;
                 } else {
                     holes.push_back(std::move(simp));
                 }
@@ -6874,6 +7503,8 @@ SvgBuildResult buildSvgPlanOnce(PreparedSvgDoc const& prep, SvgOptions const& op
         for (auto const& vec : perShapePrims) totalOut += vec.size();
         plan.staticObjects.reserve(totalOut);
         for (std::size_t i = 0; i < shapes.size(); ++i) {
+            res.stats.occludedPruned += perShapeOccluded[i];
+            res.stats.eliminatedHoles += perShapeStats[i].eliminatedHoles;
             auto& vec = perShapePrims[i];
             plan.staticObjects.insert(
                 plan.staticObjects.end(),
@@ -6885,6 +7516,8 @@ SvgBuildResult buildSvgPlanOnce(PreparedSvgDoc const& prep, SvgOptions const& op
 
     // Post-conversion visibility & perceptual impact pruning (0 occluded, 0 useless micro-objects!).
     pruneLowImpactPrimitives(plan, options, res.stats, hasBackdrop);
+    // Post-emission lossless 2->1 primitive consolidation (pixel-verified 0.00 dB loss!).
+    consolidatePlanPrimitives(plan, options, res.stats, hasBackdrop);
     finalizePlanCounts(plan);
 
     auto const tEnd = std::chrono::steady_clock::now();
@@ -7118,153 +7751,70 @@ SvgBuildResult buildSvgPlan(std::string_view svgContent, SvgOptions const& optio
     return best;
 }
 
-SvgBuildResult buildAnimatedSvgPlan(
-    std::vector<SvgFrame> const& svgFrames,
+namespace {
+
+constexpr std::size_t kAnimPlaybackTriggerLimit = 512;
+
+SvgBuildResult buildPreparedSvgPlanWithBudget(PreparedSvgDoc const& prep, SvgOptions cur) {
+    auto best = buildSvgPlanOnce(prep, cur);
+    if (!best || cur.objectBudget <= 0 ||
+        static_cast<int>(best.plan.totalObjects) <= cur.objectBudget) {
+        return best;
+    }
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        double const ratio = static_cast<double>(best.plan.totalObjects) /
+                             static_cast<double>(std::max(cur.objectBudget, 100));
+        float const factor = static_cast<float>(std::clamp(std::sqrt(ratio) * 1.08, 1.12, 1.65));
+        cur.curveTolerance = std::min(cur.curveTolerance * factor, 2.2f);
+        cur.simplifyTolerance = std::min(cur.simplifyTolerance * factor, 2.4f);
+        cur.minTriangleArea *= factor * 1.45f;
+        cur.quadTolerance = std::min(cur.quadTolerance * std::min(factor, 1.2f), 0.95f);
+        cur.minRegionArea *= factor * 1.45f;
+        cur.minVisibleArea *= std::min(factor, 1.35f);
+        cur.minVisualImpact *= factor * 1.25f;
+        best = buildSvgPlanOnce(prep, cur);
+        if (!best || static_cast<int>(best.plan.totalObjects) <= cur.objectBudget) break;
+    }
+    return best;
+}
+
+std::vector<Color> buildUnifiedSvgPalette(
+    std::vector<ParsedSvgDoc> const& docs,
+    std::vector<int> const& refCounts,
     SvgOptions const& options,
-    bool loop,
-    int sourceFrameCount,
-    SvgAnimProgressCallback progress,
-    std::atomic<bool> const* cancelled
+    int& uniqueInputColorsOut
 ) {
-    auto const tTotalStart = std::chrono::steady_clock::now();
-    SvgBuildResult res;
-    if (svgFrames.empty()) {
-        res.error = tx("No hay frames SVG para convertir.", "No SVG frames to convert.");
-        return res;
-    }
-
-    if (svgFrames.size() == 1) {
-        res = buildSvgPlan(svgFrames.front().svgContent, options);
-        if (res) {
-            if (res.plan.frames.empty()) res.plan.frames.resize(1);
-            res.plan.frames.front().delayMs = std::max(svgFrames.front().delayMs, 10);
-            res.plan.sourceFrames = std::max(sourceFrameCount, 1);
-            res.plan.sampledFrames = 1;
-        }
-        if (progress) progress(1, 1);
-        return res;
-    }
-
-    std::size_t const frameCount = svgFrames.size();
-    std::vector<std::string const*> uniqueSvgs;
-    std::vector<int> uniqueRefCount;
-    std::vector<std::size_t> frameToUnique(frameCount, 0);
-    std::unordered_map<std::string_view, std::size_t> dedupMap;
-    dedupMap.reserve(frameCount);
-
-    for (std::size_t f = 0; f < frameCount; ++f) {
-        std::string_view sv(svgFrames[f].svgContent);
-        auto it = dedupMap.find(sv);
-        if (it != dedupMap.end()) {
-            frameToUnique[f] = it->second;
-            ++uniqueRefCount[it->second];
-        } else {
-            std::size_t const u = uniqueSvgs.size();
-            dedupMap.emplace(sv, u);
-            uniqueSvgs.push_back(&svgFrames[f].svgContent);
-            uniqueRefCount.push_back(1);
-            frameToUnique[f] = u;
-        }
-    }
-
-    std::size_t const uniqueCount = uniqueSvgs.size();
-    SvgOptions frameOpts = options;
-    if (options.objectBudget > 0) {
-        int const estTriggers = static_cast<int>(frameCount * 3 + uniqueCount + 2);
-        int const visualBudget = std::max(
-            static_cast<int>(uniqueCount) * 16,
-            options.objectBudget - estTriggers);
-        frameOpts.objectBudget = std::max(16, visualBudget / static_cast<int>(uniqueCount));
-    }
-
-    std::vector<SvgBuildResult> perUnique(uniqueCount);
-    std::atomic<int> doneFrames{0};
-    std::atomic<bool> aborted{false};
-    std::mutex progressMutex;
-    if (progress) progress(0, static_cast<int>(frameCount));
-
-    parallelFor(uniqueCount, [&](std::size_t u) {
-        if (aborted.load(std::memory_order_relaxed)) return;
-        if (cancelled && cancelled->load(std::memory_order_relaxed)) {
-            aborted.store(true, std::memory_order_relaxed);
-            return;
-        }
-        perUnique[u] = buildSvgPlan(*uniqueSvgs[u], frameOpts);
-        if (cancelled && cancelled->load(std::memory_order_relaxed)) {
-            aborted.store(true, std::memory_order_relaxed);
-            return;
-        }
-        int const done = doneFrames.fetch_add(
-            uniqueRefCount[u], std::memory_order_relaxed) + uniqueRefCount[u];
-        if (progress) {
-            std::lock_guard lock(progressMutex);
-            progress(std::min(done, static_cast<int>(frameCount)), static_cast<int>(frameCount));
-        }
-    });
-
-    if (aborted.load(std::memory_order_relaxed) ||
-        (cancelled && cancelled->load(std::memory_order_relaxed))) {
-        res.error = tx("Conversion SVG cancelada.", "SVG conversion cancelled.");
-        return res;
-    }
-
-    for (std::size_t u = 0; u < uniqueCount; ++u) {
-        if (!perUnique[u]) {
-            res.error = perUnique[u].error.empty()
-                ? tx("Un frame SVG no contiene geometria valida.",
-                     "An SVG frame contains no valid geometry.")
-                : perUnique[u].error;
-            return res;
-        }
-    }
-
-    int const planW = perUnique.front().plan.width;
-    int const planH = perUnique.front().plan.height;
-    int const dim = std::clamp(options.dimension, 16, 1024);
-
-    // Normalize any frame whose viewBox rounded to a slightly different grid size.
-    for (std::size_t u = 1; u < uniqueCount; ++u) {
-        auto& fp = perUnique[u].plan;
-        if (fp.width == planW && fp.height == planH) continue;
-        if (fp.width <= 0 || fp.height <= 0) continue;
-        float const sx = static_cast<float>(planW) / static_cast<float>(fp.width);
-        float const sy = static_cast<float>(planH) / static_cast<float>(fp.height);
-        for (auto& obj : fp.staticObjects) {
-            obj.x *= sx;
-            obj.y *= sy;
-            obj.width *= sx;
-            obj.height *= sy;
-        }
-    }
-
-    // Unify palettes across all unique frames in perceptual OkLab space (<= maxColors).
     struct PaletteCluster {
         OkLab lab{};
         double weight = 0.0;
     };
     std::unordered_map<std::uint32_t, double> rgbWeights;
-    for (std::size_t u = 0; u < uniqueCount; ++u) {
-        auto const& fp = perUnique[u].plan;
-        std::vector<double> localWeights(fp.palette.size(), 0.0);
-        for (auto const& obj : fp.staticObjects) {
-            if (obj.color < localWeights.size()) {
-                localWeights[obj.color] += std::max(
-                    0.25, static_cast<double>(obj.width) * static_cast<double>(obj.height));
+    for (std::size_t u = 0; u < docs.size(); ++u) {
+        auto const& doc = docs[u];
+        double const maxVb = std::max(doc.vbW, doc.vbH);
+        double const toNorm = maxVb > 0.0 ? (1000.0 / maxVb) : 1.0;
+        double const areaScale = toNorm * toNorm * static_cast<double>(std::max(refCounts[u], 1));
+        for (auto const& sh : doc.shapes) {
+            double area = 0.0;
+            if (sh.isDirectEllipse) {
+                area = kPiD * sh.ellipseRx * sh.ellipseRy;
+            } else if (sh.isDirectRect) {
+                area = std::abs(polygonSignedArea(
+                    std::vector<Pt>(sh.rectCorners.begin(), sh.rectCorners.end())));
+            } else {
+                for (auto const& r : sh.rings) {
+                    area += std::abs(polygonSignedArea(flattenRing(r, 2.0)));
+                }
             }
-        }
-        double const refMul = static_cast<double>(uniqueRefCount[u]);
-        for (std::size_t ci = 0; ci < fp.palette.size(); ++ci) {
-            if (localWeights[ci] <= 0.0) continue;
-            auto const c = fp.palette[ci];
             std::uint32_t const key =
-                (static_cast<std::uint32_t>(c.r) << 16) |
-                (static_cast<std::uint32_t>(c.g) << 8) |
-                static_cast<std::uint32_t>(c.b);
-            rgbWeights[key] += localWeights[ci] * refMul;
+                (static_cast<std::uint32_t>(sh.color.r) << 16) |
+                (static_cast<std::uint32_t>(sh.color.g) << 8) |
+                static_cast<std::uint32_t>(sh.color.b);
+            rgbWeights[key] += std::max(1.0, area * areaScale);
         }
     }
 
-    int const uniqueInputColors = static_cast<int>(rgbWeights.size());
+    uniqueInputColorsOut = static_cast<int>(rgbWeights.size());
     std::vector<PaletteCluster> clusters;
     clusters.reserve(rgbWeights.size());
     for (auto const& [key, w] : rgbWeights) {
@@ -7275,30 +7825,12 @@ SvgBuildResult buildAnimatedSvgPlan(
         };
         clusters.push_back({rgbToOkLab(c), w});
     }
-    if (clusters.empty()) {
-        res.error = tx("Los frames SVG no generaron objetos visibles.",
-                       "SVG frames generated no visible objects.");
-        return res;
-    }
+    if (clusters.empty()) return {};
 
-    // Sort by weight descending so dominant colors act as stable cluster seeds.
     std::sort(clusters.begin(), clusters.end(), [](auto const& a, auto const& b) {
         return a.weight > b.weight;
     });
 
-    auto mergeClusterPair = [](std::vector<PaletteCluster>& list, std::size_t a, std::size_t b) {
-        double const total = list[a].weight + list[b].weight;
-        double const ratio = total > 0.0 ? (list[b].weight / total) : 0.5;
-        list[a].lab = {
-            static_cast<float>(list[a].lab.L * (1.0 - ratio) + list[b].lab.L * ratio),
-            static_cast<float>(list[a].lab.a * (1.0 - ratio) + list[b].lab.a * ratio),
-            static_cast<float>(list[a].lab.b * (1.0 - ratio) + list[b].lab.b * ratio)
-        };
-        list[a].weight = total;
-        list.erase(list.begin() + static_cast<std::ptrdiff_t>(b));
-    };
-
-    // Fast greedy merge for near-identical colors below minColorDistance.
     std::vector<PaletteCluster> compact;
     compact.reserve(clusters.size());
     float const mergeThresh = std::max(options.minColorDistance, 0.015f);
@@ -7343,164 +7875,796 @@ SvgBuildResult buildAnimatedSvgPlan(
                 }
             }
         }
-        mergeClusterPair(clusters, bestA, bestB);
+        double const total = clusters[bestA].weight + clusters[bestB].weight;
+        double const ratio = total > 0.0 ? (clusters[bestB].weight / total) : 0.5;
+        clusters[bestA].lab = {
+            static_cast<float>(clusters[bestA].lab.L * (1.0 - ratio) + clusters[bestB].lab.L * ratio),
+            static_cast<float>(clusters[bestA].lab.a * (1.0 - ratio) + clusters[bestB].lab.a * ratio),
+            static_cast<float>(clusters[bestA].lab.b * (1.0 - ratio) + clusters[bestB].lab.b * ratio)
+        };
+        clusters[bestA].weight = total;
+        clusters.erase(clusters.begin() + static_cast<std::ptrdiff_t>(bestB));
     }
 
-    ImportPlan& plan = res.plan;
+    std::vector<Color> palette;
+    palette.reserve(clusters.size());
+    for (auto const& cl : clusters) palette.push_back(oklabToRgb(cl.lab));
+    return palette;
+}
+
+float wrapAngleDeg(float deg, float period) {
+    float r = std::fmod(deg, period);
+    if (r < 0.f) r += period;
+    if (r >= period - 1e-4f || r < 1e-4f) r = 0.f;
+    return r;
+}
+
+float angleDiffPeriodic(float a, float b, float period) {
+    float d = std::fmod(std::abs(a - b), period);
+    return std::min(d, period - d);
+}
+
+Primitive canonicalizePrimitive(Primitive p) {
+    p.rotation = wrapAngleDeg(p.rotation, 360.f);
+    if (p.kind == PrimitiveKind::Block && std::abs(p.skew) < 0.1f) {
+        while (p.rotation >= 90.f - 1e-3f) {
+            p.rotation -= 90.f;
+            std::swap(p.width, p.height);
+        }
+        p.rotation = wrapAngleDeg(p.rotation, 90.f);
+        p.skew = 0.f;
+    } else if (p.kind == PrimitiveKind::Circle) {
+        if (std::abs(p.width - p.height) < 0.15f) {
+            p.rotation = 0.f;
+        } else {
+            p.rotation = wrapAngleDeg(p.rotation, 180.f);
+        }
+    }
+    return p;
+}
+
+bool primitivesMatchTolerant(
+    Primitive const& a,
+    Primitive const& b,
+    float posTol = 0.35f,
+    float sizeTol = 0.45f,
+    float angTol = 1.5f
+) {
+    if (a.kind != b.kind || a.color != b.color) return false;
+    if (std::abs(a.x - b.x) > posTol || std::abs(a.y - b.y) > posTol) return false;
+    if (std::abs(a.width - b.width) > sizeTol || std::abs(a.height - b.height) > sizeTol) return false;
+    if (std::abs(a.skew - b.skew) > angTol) return false;
+    float const period = (a.kind == PrimitiveKind::Block && std::abs(a.skew) < 0.1f &&
+                          std::abs(a.width - a.height) < sizeTol)
+        ? 90.f
+        : (a.kind == PrimitiveKind::Circle ? 180.f : 360.f);
+    return angleDiffPeriodic(a.rotation, b.rotation, period) <= angTol;
+}
+
+bool primitivesMatchForMotion(Primitive const& a, Primitive const& b) {
+    if (a.kind != b.kind || a.color != b.color) return false;
+    if (std::abs(a.width - b.width) > 0.55f || std::abs(a.height - b.height) > 0.55f) return false;
+    if (std::abs(a.skew - b.skew) > 2.0f) return false;
+    float const period = (a.kind == PrimitiveKind::Block && std::abs(a.skew) < 0.1f &&
+                          std::abs(a.width - a.height) < 0.55f)
+        ? 90.f
+        : (a.kind == PrimitiveKind::Circle ? 180.f : 360.f);
+    return angleDiffPeriodic(a.rotation, b.rotation, period) <= 2.0f;
+}
+
+struct AnimTimelineEntry {
+    int delayMs = 100;
+    std::size_t uniqueIdx = 0;
+};
+
+int maskPopcount(std::vector<std::uint64_t> const& mask) {
+    int count = 0;
+    for (std::uint64_t word : mask) {
+        while (word) {
+            word &= (word - 1);
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool maskAllSet(std::vector<std::uint64_t> const& mask, int frameCount) {
+    return maskPopcount(mask) >= frameCount;
+}
+
+std::size_t trackAlphaTransitionCount(
+    std::vector<std::uint64_t> const& mask,
+    int frameCount,
+    bool loop
+) {
+    if (frameCount <= 1) return 0;
+    std::size_t count = 0;
+    if (!visibleAt(mask, 0)) ++count;
+    std::size_t const first = loop ? 0 : 1;
+    for (int f = static_cast<int>(first); f < frameCount; ++f) {
+        int const prev = f == 0 ? frameCount - 1 : f - 1;
+        if (visibleAt(mask, f) != visibleAt(mask, prev)) ++count;
+    }
+    return count;
+}
+
+void setMaskBit(std::vector<std::uint64_t>& mask, int frame) {
+    std::size_t const w = static_cast<std::size_t>(frame / 64);
+    if (w < mask.size()) mask[w] |= (std::uint64_t{1} << (frame % 64));
+}
+
+void clearMaskBit(std::vector<std::uint64_t>& mask, int frame) {
+    std::size_t const w = static_cast<std::size_t>(frame / 64);
+    if (w < mask.size()) mask[w] &= ~(std::uint64_t{1} << (frame % 64));
+}
+
+// 5-Stage Cross-Frame Object Reuse Engine:
+//   A) Canonicalization & tolerant layer-independent matching
+//   B) Occlusion-aware static & temporal persistence lifting
+//   C) Rigid-body & global-pan motion track discovery (snap=true)
+//   D) Multi-frame VisibilityTrack sharing + trigger-aware coalescing
+//   E) Exact trigger & primitive accounting matching GifObjectEmitter::prepareImport
+ImportPlan assembleAnimatedSvgPlan(
+    std::vector<SvgBuildResult> const& perUnique,
+    std::vector<AnimTimelineEntry> const& timeline,
+    std::vector<Color> const& globalPalette,
+    int planW,
+    int planH,
+    int dim,
+    int sourceFrameCount,
+    int uniqueInputColors,
+    bool loop,
+    bool enableMotion
+) {
+    std::size_t const uniqueCount = perUnique.size();
+    std::size_t const frameCount = timeline.size();
+    int const frameCountI = static_cast<int>(frameCount);
+    std::size_t const words = (frameCount + 63) / 64;
+
+    ImportPlan plan;
     plan.width = planW;
     plan.height = planH;
-    plan.sourceFrames = std::max(sourceFrameCount, static_cast<int>(frameCount));
-    plan.sampledFrames = static_cast<int>(frameCount);
+    plan.sourceFrames = std::max(sourceFrameCount, frameCountI);
+    plan.sampledFrames = frameCountI;
     plan.requestedDimension = dim;
     plan.actualDimension = dim;
     plan.sourceColorCount = uniqueInputColors;
     plan.mode = ImportMode::Paint;
-    plan.strategy = "svg-anim";
-    plan.palette.reserve(clusters.size());
-    std::vector<OkLab> globalLabs;
-    globalLabs.reserve(clusters.size());
-    for (auto const& cl : clusters) {
-        plan.palette.push_back(oklabToRgb(cl.lab));
-        globalLabs.push_back(rgbToOkLab(plan.palette.back()));
-    }
-
-    // Remap every unique frame's primitives to the unified global palette.
-    for (std::size_t u = 0; u < uniqueCount; ++u) {
-        auto& fp = perUnique[u].plan;
-        std::vector<std::uint16_t> remap(fp.palette.size(), 0);
-        for (std::size_t ci = 0; ci < fp.palette.size(); ++ci) {
-            OkLab const lab = rgbToOkLab(fp.palette[ci]);
-            std::size_t best = 0;
-            float bestD = std::numeric_limits<float>::max();
-            for (std::size_t gi = 0; gi < globalLabs.size(); ++gi) {
-                float const d = oklabDistance(lab, globalLabs[gi]);
-                if (d < bestD) {
-                    bestD = d;
-                    best = gi;
-                }
-            }
-            remap[ci] = static_cast<std::uint16_t>(best);
-        }
-        for (auto& obj : fp.staticObjects) {
-            if (obj.color < remap.size()) obj.color = remap[obj.color];
-        }
-        res.stats.parsedShapes += perUnique[u].stats.parsedShapes;
-        res.stats.mergedRegions += perUnique[u].stats.mergedRegions;
-        res.stats.occludedPruned += perUnique[u].stats.occludedPruned;
-        res.stats.microPruned += perUnique[u].stats.microPruned;
-        mergeEmitStats(res.stats, perUnique[u].stats);
-    }
-    res.stats.uniqueInputColors = uniqueInputColors;
-
+    plan.palette = globalPalette;
     plan.frames.resize(frameCount);
     for (std::size_t f = 0; f < frameCount; ++f) {
-        plan.frames[f].delayMs = std::max(svgFrames[f].delayMs, 10);
+        plan.frames[f].delayMs = timeline[f].delayMs;
     }
 
-    if (uniqueCount == 1) {
-        // Every sampled frame is identical: emit all objects statically with 0 animation triggers.
-        plan.staticObjects = std::move(perUnique.front().plan.staticObjects);
-    } else {
-        // Lift primitives identical across ALL unique frames into plan.staticObjects.
-        struct PrimKey {
-            int kind = 0;
-            std::uint16_t color = 0;
-            std::int16_t layer = 0;
-            int x = 0;
-            int y = 0;
-            int w = 0;
-            int h = 0;
-            int rot = 0;
-            int skew = 0;
-            bool operator==(PrimKey const&) const = default;
-        };
-        struct PrimKeyHash {
-            std::size_t operator()(PrimKey const& k) const noexcept {
-                std::size_t h = static_cast<std::size_t>(k.kind) * 2654435761u;
-                auto mix = [&](std::size_t v) {
-                    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-                };
-                mix(k.color);
-                mix(static_cast<std::size_t>(k.layer));
-                mix(static_cast<std::size_t>(k.x));
-                mix(static_cast<std::size_t>(k.y));
-                mix(static_cast<std::size_t>(k.w));
-                mix(static_cast<std::size_t>(k.h));
-                mix(static_cast<std::size_t>(k.rot));
-                mix(static_cast<std::size_t>(k.skew));
-                return h;
-            }
-        };
-        auto keyOf = [](Primitive const& o) -> PrimKey {
-            return {
-                static_cast<int>(o.kind),
-                o.color,
-                o.layer,
-                static_cast<int>(std::lround(o.x * 4.f)),
-                static_cast<int>(std::lround(o.y * 4.f)),
-                static_cast<int>(std::lround(o.width * 4.f)),
-                static_cast<int>(std::lround(o.height * 4.f)),
-                static_cast<int>(std::lround(o.rotation * 2.f)),
-                static_cast<int>(std::lround(o.skew * 2.f))
-            };
-        };
-
-        std::unordered_map<PrimKey, int, PrimKeyHash> sharedMinCount;
-        for (auto const& obj : perUnique[0].plan.staticObjects) {
-            ++sharedMinCount[keyOf(obj)];
+    // Canonicalize & normalize each unique frame's primitives (sorted by layer).
+    std::vector<std::vector<Primitive>> uPrims(uniqueCount);
+    std::vector<std::vector<std::array<int, 4>>> uBoxes(uniqueCount);
+    for (std::size_t u = 0; u < uniqueCount; ++u) {
+        auto const& src = perUnique[u].plan.staticObjects;
+        uPrims[u].reserve(src.size());
+        for (auto const& o : src) uPrims[u].push_back(canonicalizePrimitive(o));
+        std::stable_sort(uPrims[u].begin(), uPrims[u].end(),
+            [](Primitive const& a, Primitive const& b) { return a.layer < b.layer; });
+        uBoxes[u].resize(uPrims[u].size());
+        for (std::size_t i = 0; i < uPrims[u].size(); ++i) {
+            uBoxes[u][i] = xformBox(xformOf(uPrims[u][i]), planW, planH);
         }
-        for (std::size_t u = 1; u < uniqueCount && !sharedMinCount.empty(); ++u) {
-            std::unordered_map<PrimKey, int, PrimKeyHash> curCounts;
-            for (auto const& obj : perUnique[u].plan.staticObjects) {
-                auto const k = keyOf(obj);
-                if (sharedMinCount.find(k) != sharedMinCount.end()) ++curCounts[k];
+    }
+
+    // Rasterize each unique frame once for exact Z-order & occlusion safety checks.
+    int evalScale = std::clamp(
+        static_cast<int>(std::ceil(256.0 / static_cast<double>(std::max(planW, planH)))), 1, 4);
+    while (evalScale > 1 &&
+           static_cast<std::size_t>(planW) * evalScale * planH * evalScale > 512u * 512u) {
+        --evalScale;
+    }
+    int const evalW = planW * evalScale;
+    int const evalH = planH * evalScale;
+    std::size_t const evalPx = static_cast<std::size_t>(evalW) * static_cast<std::size_t>(evalH);
+    bool const canEvalRaster = evalPx > 0 && evalPx <= 512u * 512u;
+
+    struct FrameRaster {
+        std::vector<std::int16_t> topColor;
+        std::vector<std::int16_t> topLayer;
+    };
+    std::vector<FrameRaster> uRaster(uniqueCount);
+    if (canEvalRaster) {
+        parallelFor(uniqueCount, [&](std::size_t u) {
+            auto& fr = uRaster[u];
+            fr.topColor.assign(evalPx, -1);
+            fr.topLayer.assign(evalPx, -32768);
+            for (auto const& o : uPrims[u]) {
+                auto const xf = xformOf(o);
+                std::int16_t const col = static_cast<std::int16_t>(o.color);
+                forEachSample(xf, planW, planH, evalScale, [&](int x, int y) {
+                    std::size_t const idx = static_cast<std::size_t>(y) * evalW + static_cast<std::size_t>(x);
+                    fr.topColor[idx] = col;
+                    fr.topLayer[idx] = o.layer;
+                    return false;
+                });
             }
-            for (auto it = sharedMinCount.begin(); it != sharedMinCount.end();) {
-                auto cit = curCounts.find(it->first);
-                if (cit == curCounts.end()) {
-                    it = sharedMinCount.erase(it);
-                } else {
-                    it->second = std::min(it->second, cit->second);
-                    ++it;
+        });
+    }
+
+    // Returns true iff there is no overlapping different-color primitive in unique frame u
+    // whose layer lies strictly between min(oldL, newL) and max(oldL, newL).
+    auto layerChangeSafe = [&](
+        std::size_t u,
+        std::size_t idx,
+        std::int16_t oldL,
+        std::int16_t newL
+    ) -> bool {
+        if (oldL == newL) return true;
+        std::int16_t const lo = std::min(oldL, newL);
+        std::int16_t const hi = std::max(oldL, newL);
+        auto const& b = uBoxes[u][idx];
+        std::uint16_t const col = uPrims[u][idx].color;
+        for (std::size_t k = 0; k < uPrims[u].size(); ++k) {
+            if (k == idx) continue;
+            auto const& other = uPrims[u][k];
+            if (other.color == col) continue;
+            if (other.layer < lo || other.layer > hi) continue;
+            auto const& bk = uBoxes[u][k];
+            if (bk[2] < b[0] || bk[0] > b[2] || bk[3] < b[1] || bk[1] > b[3]) continue;
+            return false;
+        }
+        return true;
+    };
+
+    // ---- Stage A: Canonicalization & Tolerant Layer-Independent Matching ----
+    struct SpatialKey {
+        int kind = 0;
+        std::uint16_t color = 0;
+        int gx = 0;
+        int gy = 0;
+        bool operator==(SpatialKey const&) const = default;
+    };
+    struct SpatialKeyHash {
+        std::size_t operator()(SpatialKey const& k) const noexcept {
+            std::size_t h = static_cast<std::size_t>(k.kind) * 2654435761u;
+            h ^= static_cast<std::size_t>(k.color) * 40503u + (h << 6) + (h >> 2);
+            h ^= static_cast<std::size_t>(k.gx) * 73856093u;
+            h ^= static_cast<std::size_t>(k.gy) * 19349663u;
+            return h;
+        }
+    };
+
+    std::vector<std::unordered_map<SpatialKey, std::vector<std::size_t>, SpatialKeyHash>> uGrid(uniqueCount);
+    for (std::size_t u = 0; u < uniqueCount; ++u) {
+        uGrid[u].reserve(uPrims[u].size());
+        for (std::size_t i = 0; i < uPrims[u].size(); ++i) {
+            auto const& p = uPrims[u][i];
+            uGrid[u][{static_cast<int>(p.kind), p.color,
+                      static_cast<int>(std::floor(p.x)),
+                      static_cast<int>(std::floor(p.y))}].push_back(i);
+        }
+    }
+
+    struct ReuseGroup {
+        Primitive rep{};
+        std::vector<std::pair<std::size_t, std::size_t>> members; // (u, idx)
+        std::vector<std::uint8_t> presentUnique;
+        std::vector<std::uint64_t> frameMask;
+        bool isStatic = false;
+    };
+
+    std::vector<std::vector<std::uint8_t>> matched(uniqueCount);
+    for (std::size_t u = 0; u < uniqueCount; ++u) matched[u].assign(uPrims[u].size(), 0);
+    std::vector<ReuseGroup> groups;
+
+    for (std::size_t seedU = 0; seedU < uniqueCount; ++seedU) {
+        for (std::size_t si = 0; si < uPrims[seedU].size(); ++si) {
+            if (matched[seedU][si]) continue;
+            matched[seedU][si] = 1;
+            ReuseGroup g;
+            g.rep = uPrims[seedU][si];
+            g.members.push_back({seedU, si});
+            g.presentUnique.assign(uniqueCount, 0);
+            g.presentUnique[seedU] = 1;
+
+            int const gx = static_cast<int>(std::floor(g.rep.x));
+            int const gy = static_cast<int>(std::floor(g.rep.y));
+            for (std::size_t u = seedU + 1; u < uniqueCount; ++u) {
+                std::size_t bestIdx = uPrims[u].size();
+                float bestScore = std::numeric_limits<float>::max();
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        auto it = uGrid[u].find({static_cast<int>(g.rep.kind), g.rep.color, gx + dx, gy + dy});
+                        if (it == uGrid[u].end()) continue;
+                        for (std::size_t ci : it->second) {
+                            if (matched[u][ci]) continue;
+                            auto const& cand = uPrims[u][ci];
+                            if (!primitivesMatchTolerant(g.rep, cand)) continue;
+                            float const score =
+                                std::abs(g.rep.x - cand.x) + std::abs(g.rep.y - cand.y) +
+                                std::abs(g.rep.width - cand.width) + std::abs(g.rep.height - cand.height) +
+                                (g.rep.layer != cand.layer ? 0.5f : 0.f);
+                            if (score < bestScore) {
+                                bestScore = score;
+                                bestIdx = ci;
+                            }
+                        }
+                    }
+                }
+                if (bestIdx < uPrims[u].size()) {
+                    // Verify assigning g.rep.layer is Z-order safe on frame u.
+                    if (uPrims[u][bestIdx].layer == g.rep.layer ||
+                        layerChangeSafe(u, bestIdx, uPrims[u][bestIdx].layer, g.rep.layer)) {
+                        matched[u][bestIdx] = 1;
+                        g.members.push_back({u, bestIdx});
+                        g.presentUnique[u] = 1;
+                    }
                 }
             }
+            groups.push_back(std::move(g));
         }
+    }
 
-        std::size_t const words = (frameCount + 63) / 64;
-        std::unordered_map<PrimKey, int, PrimKeyHash> emittedStatic = sharedMinCount;
-        for (auto const& obj : perUnique[0].plan.staticObjects) {
-            auto it = emittedStatic.find(keyOf(obj));
-            if (it != emittedStatic.end() && it->second > 0) {
-                plan.staticObjects.push_back(obj);
-                --it->second;
+    // ---- Stage B: Occlusion-Aware Static & Temporal Lifting ----
+    // Returns -32768 if NOT safely occluded; otherwise returns the maximum safe layer
+    // (either p.layer if already strictly covered, or minCoverLayer - 1 if lowering
+    // p.layer keeps it strictly underneath the occluder).
+    auto occludedSafeLayerInUnique = [&](Primitive const& p, std::size_t u) -> std::int16_t {
+        if (!canEvalRaster) return -32768;
+        auto const& fr = uRaster[u];
+        auto const xf = xformOf(p);
+        std::int16_t const col = static_cast<std::int16_t>(p.color);
+        bool anyCovered = false;
+        std::int16_t minCoverLayer = 32767;
+        bool safe = true;
+        forEachSample(xf, planW, planH, evalScale, [&](int x, int y) {
+            anyCovered = true;
+            std::size_t const idx = static_cast<std::size_t>(y) * evalW + static_cast<std::size_t>(x);
+            if (fr.topColor[idx] == col) return false;
+            if (fr.topColor[idx] < 0) {
+                safe = false;
+                return true;
             }
-        }
+            if (fr.topLayer[idx] < minCoverLayer) minCoverLayer = fr.topLayer[idx];
+            return false;
+        });
+        if (!anyCovered || !safe) return -32768;
+        if (minCoverLayer == 32767) return p.layer; // 100% covered by same color
+        if (minCoverLayer > p.layer) return p.layer;
+        return static_cast<std::int16_t>(minCoverLayer - 1);
+    };
 
-        plan.tracks.reserve(uniqueCount);
+    for (auto& g : groups) {
+        std::int16_t requiredMaxLayer = g.rep.layer;
+        std::vector<std::size_t> candidateOccluded;
         for (std::size_t u = 0; u < uniqueCount; ++u) {
-            auto remainingStatic = sharedMinCount;
-            VisibilityTrack track;
-            track.objects.reserve(perUnique[u].plan.staticObjects.size());
-            for (auto const& obj : perUnique[u].plan.staticObjects) {
-                auto it = remainingStatic.find(keyOf(obj));
-                if (it != remainingStatic.end() && it->second > 0) {
-                    --it->second;
-                    continue;
+            if (g.presentUnique[u]) continue;
+            std::int16_t const safeL = occludedSafeLayerInUnique(g.rep, u);
+            if (safeL == -32768) continue;
+            if (safeL < requiredMaxLayer) requiredMaxLayer = safeL;
+            candidateOccluded.push_back(u);
+        }
+        if (!candidateOccluded.empty()) {
+            std::int16_t const newLayer = std::min(g.rep.layer, requiredMaxLayer);
+            bool canLower = (newLayer == g.rep.layer);
+            if (!canLower && newLayer >= 1) {
+                canLower = true;
+                for (auto const& [mu, midx] : g.members) {
+                    if (!layerChangeSafe(mu, midx, uPrims[mu][midx].layer, newLayer)) {
+                        canLower = false;
+                        break;
+                    }
                 }
-                track.objects.push_back(obj);
             }
-            if (track.objects.empty()) continue;
-            track.mask.assign(words, 0);
-            for (std::size_t f = 0; f < frameCount; ++f) {
-                if (frameToUnique[f] == u) {
-                    track.mask[f / 64] |= (std::uint64_t{1} << (f % 64));
+            if (canLower) {
+                g.rep.layer = newLayer;
+                for (std::size_t u : candidateOccluded) g.presentUnique[u] = 1;
+            } else {
+                // Fall back to keeping only frames strictly occluded at the original layer.
+                for (std::size_t u : candidateOccluded) {
+                    if (occludedSafeLayerInUnique(g.rep, u) >= g.rep.layer) g.presentUnique[u] = 1;
                 }
             }
-            plan.tracks.push_back(std::move(track));
+        }
+        g.frameMask.assign(words, 0);
+        for (std::size_t f = 0; f < frameCount; ++f) {
+            if (g.presentUnique[timeline[f].uniqueIdx]) setMaskBit(g.frameMask, static_cast<int>(f));
+        }
+        if (maskAllSet(g.frameMask, frameCountI)) {
+            g.isStatic = true;
+            plan.staticObjects.push_back(g.rep);
         }
     }
 
-    // Count all visual objects across staticObjects + tracks.
+    // ---- Stage C: Rigid-Body & Global-Pan Motion Track Discovery ----
+    // Map each non-static group's occurrences onto timeline frames so motion tracks
+    // can claim exact (frame, groupIdx) instances without double-drawing anything.
+    struct FrameInst {
+        std::size_t groupIdx = 0;
+        Primitive prim{};
+        bool claimed = false;
+    };
+    std::vector<std::vector<FrameInst>> fInsts(frameCount);
+    for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+        auto const& g = groups[gi];
+        if (g.isStatic) continue;
+        for (std::size_t f = 0; f < frameCount; ++f) {
+            if (visibleAt(g.frameMask, static_cast<int>(f))) {
+                fInsts[f].push_back({gi, g.rep, false});
+            }
+        }
+    }
+
+    if (enableMotion && frameCount >= 3 && uniqueCount >= 2) {
+        float const maxDisp = static_cast<float>(std::max(planW, planH)) * 0.45f;
+        auto findPairMatch = [&](
+            std::size_t fNext,
+            Primitive const& a,
+            float predX,
+            float predY,
+            float tol,
+            std::vector<std::uint8_t> const& tempUsed
+        ) -> std::size_t {
+            std::size_t best = fInsts[fNext].size();
+            float bestD = tol * tol;
+            for (std::size_t bi = 0; bi < fInsts[fNext].size(); ++bi) {
+                if (fInsts[fNext][bi].claimed || tempUsed[bi]) continue;
+                auto const& b = fInsts[fNext][bi].prim;
+                if (!primitivesMatchForMotion(a, b)) continue;
+                float const dx = b.x - predX;
+                float const dy = b.y - predY;
+                float const d2 = dx * dx + dy * dy;
+                if (d2 <= bestD) {
+                    bestD = d2;
+                    best = bi;
+                }
+            }
+            return best;
+        };
+
+        struct MotionCand {
+            int fStart = 0;
+            int fEnd = 0;
+            std::vector<std::vector<std::size_t>> memberInstAtStep; // [step][member] -> index in fInsts[fStart+step]
+            std::vector<std::pair<float, float>> offsets;           // relative to fStart
+            std::int64_t netSavings = 0;
+            std::size_t triggerCost = 0;
+            MotionTrack track;
+        };
+        std::vector<MotionCand> cands;
+
+        // Discover coherent translation vectors between consecutive frames.
+        for (std::size_t f = 0; f + 2 < frameCount; ++f) {
+            if (timeline[f].uniqueIdx == timeline[f + 1].uniqueIdx) continue;
+            auto const& cur = fInsts[f];
+            auto const& nxt = fInsts[f + 1];
+            if (cur.empty() || nxt.empty()) continue;
+
+            // Vote (dx, dy) in 0.5-unit quantized bins.
+            std::unordered_map<std::uint64_t, int> bins;
+            auto binKey = [](int bx, int by) -> std::uint64_t {
+                return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(bx)) << 32) |
+                       static_cast<std::uint32_t>(by);
+            };
+            for (std::size_t ai = 0; ai < cur.size(); ++ai) {
+                auto const& a = cur[ai].prim;
+                for (std::size_t bi = 0; bi < nxt.size(); ++bi) {
+                    auto const& b = nxt[bi].prim;
+                    if (!primitivesMatchForMotion(a, b)) continue;
+                    float const dx = b.x - a.x;
+                    float const dy = b.y - a.y;
+                    float const dist = std::hypot(dx, dy);
+                    if (dist < 0.4f || dist > maxDisp) continue;
+                    int const bx = static_cast<int>(std::lround(dx * 2.f));
+                    int const by = static_cast<int>(std::lround(dy * 2.f));
+                    for (int oy = -1; oy <= 1; ++oy) {
+                        for (int ox = -1; ox <= 1; ++ox) {
+                            ++bins[binKey(bx + ox, by + oy)];
+                        }
+                    }
+                }
+            }
+            if (bins.empty()) continue;
+            std::vector<std::pair<int, std::pair<float, float>>> topVecs;
+            for (auto const& [k, votes] : bins) {
+                if (votes < 2) continue;
+                int const bx = static_cast<int>(static_cast<std::uint32_t>(k >> 32));
+                int const by = static_cast<int>(static_cast<std::uint32_t>(k & 0xffffffffu));
+                topVecs.push_back({votes, {bx * 0.5f, by * 0.5f}});
+            }
+            if (topVecs.empty()) continue;
+            std::sort(topVecs.begin(), topVecs.end(),
+                [](auto const& a, auto const& b) { return a.first > b.first; });
+            if (topVecs.size() > 6) topVecs.resize(6);
+
+            for (auto const& [votes, vec] : topVecs) {
+                // Gather members in frame f that match frame f+1 at translation vec.
+                std::vector<std::uint8_t> usedNext(nxt.size(), 0);
+                std::vector<std::size_t> step0, step1;
+                std::vector<float> dxs, dys;
+                for (std::size_t ai = 0; ai < cur.size(); ++ai) {
+                    auto const& a = cur[ai].prim;
+                    std::size_t const bi = findPairMatch(f + 1, a, a.x + vec.first, a.y + vec.second, 0.60f, usedNext);
+                    if (bi >= nxt.size()) continue;
+                    usedNext[bi] = 1;
+                    step0.push_back(ai);
+                    step1.push_back(bi);
+                    dxs.push_back(nxt[bi].prim.x - a.x);
+                    dys.push_back(nxt[bi].prim.y - a.y);
+                }
+                if (step0.size() < 2) continue;
+                std::nth_element(dxs.begin(), dxs.begin() + dxs.size() / 2, dxs.end());
+                std::nth_element(dys.begin(), dys.begin() + dys.size() / 2, dys.end());
+                float const medDx = dxs[dxs.size() / 2];
+                float const medDy = dys[dys.size() / 2];
+                if (std::hypot(medDx, medDy) < 0.4f) continue;
+
+                // Filter to members tightly agreeing with median displacement.
+                std::vector<std::size_t> active0, active1;
+                for (std::size_t m = 0; m < step0.size(); ++m) {
+                    float const dx = nxt[step1[m]].prim.x - cur[step0[m]].prim.x;
+                    float const dy = nxt[step1[m]].prim.y - cur[step0[m]].prim.y;
+                    if (std::hypot(dx - medDx, dy - medDy) <= 0.55f) {
+                        active0.push_back(step0[m]);
+                        active1.push_back(step1[m]);
+                    }
+                }
+                if (active0.size() < 2) continue;
+
+                MotionCand mc;
+                mc.fStart = static_cast<int>(f);
+                mc.fEnd = static_cast<int>(f + 1);
+                mc.memberInstAtStep.push_back(active0);
+                mc.memberInstAtStep.push_back(active1);
+                mc.offsets.push_back({0.f, 0.f});
+                mc.offsets.push_back({medDx, medDy});
+
+                // Chain forward through f+2, f+3, ...
+                float lastDx = medDx, lastDy = medDy;
+                float cumX = medDx, cumY = medDy;
+                for (std::size_t nf = f + 2; nf < frameCount; ++nf) {
+                    std::size_t const prevF = nf - 1;
+                    auto const& prevMembers = mc.memberInstAtStep.back();
+                    std::size_t const mCount = prevMembers.size();
+                    std::vector<std::uint8_t> usedNf(fInsts[nf].size(), 0);
+                    float stepDx = 0.f, stepDy = 0.f;
+                    bool foundVec = false;
+
+                    // Try predicted velocity first, then stationary (held frame), then local search via anchor.
+                    std::vector<std::pair<float, float>> trialVecs{{lastDx, lastDy}, {0.f, 0.f}};
+                    auto const& anchor = fInsts[prevF][prevMembers.front()].prim;
+                    for (std::size_t bi = 0; bi < fInsts[nf].size() && trialVecs.size() < 8; ++bi) {
+                        auto const& b = fInsts[nf][bi].prim;
+                        if (!primitivesMatchForMotion(anchor, b)) continue;
+                        float const tx = b.x - anchor.x;
+                        float const ty = b.y - anchor.y;
+                        if (std::hypot(tx, ty) <= maxDisp) trialVecs.push_back({tx, ty});
+                    }
+
+                    std::vector<std::size_t> bestSurviveIdx;
+                    std::vector<std::size_t> bestNext;
+                    float bestMedDx = 0.f, bestMedDy = 0.f;
+                    for (auto const& tv : trialVecs) {
+                        std::fill(usedNf.begin(), usedNf.end(), 0);
+                        std::vector<std::size_t> sIdx, nIdx;
+                        std::vector<float> cdx, cdy;
+                        for (std::size_t m = 0; m < mCount; ++m) {
+                            auto const& ap = fInsts[prevF][prevMembers[m]].prim;
+                            std::size_t const bi = findPairMatch(nf, ap, ap.x + tv.first, ap.y + tv.second, 0.60f, usedNf);
+                            if (bi >= fInsts[nf].size()) continue;
+                            usedNf[bi] = 1;
+                            sIdx.push_back(m);
+                            nIdx.push_back(bi);
+                            cdx.push_back(fInsts[nf][bi].prim.x - ap.x);
+                            cdy.push_back(fInsts[nf][bi].prim.y - ap.y);
+                        }
+                        if (sIdx.size() <= bestSurviveIdx.size() || sIdx.size() < 2) continue;
+                        if (sIdx.size() * 4 < mCount * 3) continue; // require >= 75% survival
+                        std::nth_element(cdx.begin(), cdx.begin() + cdx.size() / 2, cdx.end());
+                        std::nth_element(cdy.begin(), cdy.begin() + cdy.size() / 2, cdy.end());
+                        float const mdx = cdx[cdx.size() / 2];
+                        float const mdy = cdy[cdy.size() / 2];
+                        std::vector<std::size_t> filtS, filtN;
+                        for (std::size_t k = 0; k < sIdx.size(); ++k) {
+                            auto const& ap = fInsts[prevF][prevMembers[sIdx[k]]].prim;
+                            auto const& bp = fInsts[nf][nIdx[k]].prim;
+                            if (std::hypot((bp.x - ap.x) - mdx, (bp.y - ap.y) - mdy) <= 0.55f) {
+                                filtS.push_back(sIdx[k]);
+                                filtN.push_back(nIdx[k]);
+                            }
+                        }
+                        if (filtS.size() > bestSurviveIdx.size() && filtS.size() >= 2 &&
+                            filtS.size() * 4 >= mCount * 3) {
+                            bestSurviveIdx = std::move(filtS);
+                            bestNext = std::move(filtN);
+                            bestMedDx = mdx;
+                            bestMedDy = mdy;
+                            stepDx = mdx;
+                            stepDy = mdy;
+                            foundVec = true;
+                        }
+                    }
+                    if (!foundVec) break;
+
+                    // Keep only surviving members across all previous steps so there are no missing parts.
+                    if (bestSurviveIdx.size() < mCount) {
+                        for (auto& prevRow : mc.memberInstAtStep) {
+                            std::vector<std::size_t> trimmed;
+                            trimmed.reserve(bestSurviveIdx.size());
+                            for (std::size_t s : bestSurviveIdx) trimmed.push_back(prevRow[s]);
+                            prevRow = std::move(trimmed);
+                        }
+                    }
+                    mc.memberInstAtStep.push_back(std::move(bestNext));
+                    cumX += stepDx;
+                    cumY += stepDy;
+                    mc.offsets.push_back({cumX, cumY});
+                    if (std::hypot(stepDx, stepDy) >= 0.25f) {
+                        lastDx = stepDx;
+                        lastDy = stepDy;
+                    }
+                    mc.fEnd = static_cast<int>(nf);
+                    (void)bestMedDx;
+                    (void)bestMedDy;
+                }
+
+                int const spanLen = mc.fEnd - mc.fStart + 1;
+                std::size_t const kObjs = mc.memberInstAtStep.front().size();
+                if (spanLen < 3 || kObjs < 2) continue;
+
+                // Build candidate MotionTrack (snap = true, normalized at fStart offset 0,0).
+                MotionTrack tr;
+                tr.snap = true;
+                tr.mask.assign(words, 0);
+                tr.objects.reserve(kObjs);
+                for (std::size_t idx0 : mc.memberInstAtStep.front()) {
+                    tr.objects.push_back(cur[idx0].prim);
+                }
+                tr.keys.reserve(static_cast<std::size_t>(spanLen));
+                for (int s = 0; s < spanLen; ++s) {
+                    int const ff = mc.fStart + s;
+                    setMaskBit(tr.mask, ff);
+                    tr.keys.push_back({ff, mc.offsets[static_cast<std::size_t>(s)].first,
+                                           mc.offsets[static_cast<std::size_t>(s)].second});
+                }
+                std::size_t const mCost = motionMoveCount({tr}, frameCountI, loop);
+                std::size_t const aCost = trackAlphaTransitionCount(tr.mask, frameCountI, loop);
+                std::size_t const tCost = mCost + aCost;
+                std::int64_t const saved = static_cast<std::int64_t>(kObjs) * (spanLen - 1);
+                if (saved <= static_cast<std::int64_t>(tCost) + 2) continue;
+
+                mc.netSavings = saved - static_cast<std::int64_t>(tCost);
+                mc.triggerCost = tCost;
+                mc.track = std::move(tr);
+                cands.push_back(std::move(mc));
+            }
+        }
+
+        // Accept best non-overlapping MotionTracks within trigger & group limits.
+        std::sort(cands.begin(), cands.end(), [](auto const& a, auto const& b) {
+            if (a.netSavings != b.netSavings) return a.netSavings > b.netSavings;
+            return a.triggerCost < b.triggerCost;
+        });
+
+        std::size_t const baseSpawns = 1 + (loop ? frameCount : (frameCount - 1));
+        std::size_t usedTriggers = baseSpawns;
+        for (auto& mc : cands) {
+            if (plan.motionTracks.size() >= 32) break;
+            if (usedTriggers + mc.triggerCost > kAnimPlaybackTriggerLimit) continue;
+            bool overlap = false;
+            int const spanLen = mc.fEnd - mc.fStart + 1;
+            for (int s = 0; s < spanLen && !overlap; ++s) {
+                std::size_t const ff = static_cast<std::size_t>(mc.fStart + s);
+                for (std::size_t instIdx : mc.memberInstAtStep[static_cast<std::size_t>(s)]) {
+                    if (fInsts[ff][instIdx].claimed) { overlap = true; break; }
+                }
+            }
+            if (overlap) continue;
+            for (int s = 0; s < spanLen; ++s) {
+                std::size_t const ff = static_cast<std::size_t>(mc.fStart + s);
+                for (std::size_t instIdx : mc.memberInstAtStep[static_cast<std::size_t>(s)]) {
+                    fInsts[ff][instIdx].claimed = true;
+                }
+            }
+            usedTriggers += mc.triggerCost;
+            plan.motionTracks.push_back(std::move(mc.track));
+        }
+    }
+
+    // ---- Stage D: Multi-Frame VisibilityTrack Sharing + Trigger-Aware Coalescing ----
+    // Rebuild remaining frame masks per ReuseGroup excluding instances claimed by motionTracks.
+    std::vector<std::vector<std::uint64_t>> remMask(groups.size(), std::vector<std::uint64_t>(words, 0));
+    std::vector<std::uint8_t> hasRem(groups.size(), 0);
+    for (std::size_t f = 0; f < frameCount; ++f) {
+        for (auto const& inst : fInsts[f]) {
+            if (inst.claimed) continue;
+            setMaskBit(remMask[inst.groupIdx], static_cast<int>(f));
+            hasRem[inst.groupIdx] = 1;
+        }
+    }
+
+    std::map<std::vector<std::uint64_t>, std::vector<Primitive>> byMask;
+    for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+        if (!hasRem[gi]) continue;
+        byMask[remMask[gi]].push_back(groups[gi].rep);
+    }
+
+    // Precompute canonical unique-frame masks (frames sharing the same uniqueIdx).
+    std::vector<std::vector<std::uint64_t>> uniqueMasks(uniqueCount, std::vector<std::uint64_t>(words, 0));
+    for (std::size_t f = 0; f < frameCount; ++f) {
+        setMaskBit(uniqueMasks[timeline[f].uniqueIdx], static_cast<int>(f));
+    }
+
+    auto distinctUniqueCount = [&](std::vector<std::uint64_t> const& mask) -> int {
+        std::vector<std::uint8_t> seen(uniqueCount, 0);
+        int cnt = 0;
+        for (std::size_t f = 0; f < frameCount; ++f) {
+            if (!visibleAt(mask, static_cast<int>(f))) continue;
+            std::size_t const u = timeline[f].uniqueIdx;
+            if (!seen[u]) { seen[u] = 1; ++cnt; }
+        }
+        return cnt;
+    };
+
+    struct SharedCand {
+        std::vector<std::uint64_t> mask;
+        std::vector<Primitive> objects;
+        std::size_t alphaCost = 0;
+        std::int64_t netSavings = 0;
+    };
+    std::map<std::vector<std::uint64_t>, std::vector<Primitive>> baseTracks;
+    std::vector<SharedCand> sharedCands;
+    for (auto& [mask, objs] : byMask) {
+        if (objs.empty()) continue;
+        int const uSpan = distinctUniqueCount(mask);
+        if (uSpan <= 1) {
+            auto& dst = baseTracks[mask];
+            dst.insert(dst.end(), objs.begin(), objs.end());
+        } else {
+            std::size_t const aCost = trackAlphaTransitionCount(mask, frameCountI, loop);
+            std::int64_t const visSaved =
+                static_cast<std::int64_t>(uSpan - 1) * static_cast<std::int64_t>(objs.size());
+            sharedCands.push_back({mask, std::move(objs), aCost, visSaved - static_cast<std::int64_t>(aCost)});
+        }
+    }
+
+    // Reserve triggers for base spawns, motion tracks, and base unique-frame tracks.
+    std::size_t usedTriggers = 1 + (loop ? frameCount : (frameCount - 1)) +
+        motionTriggerCount(plan.motionTracks, frameCountI, loop);
+    for (auto const& [mask, objs] : baseTracks) {
+        usedTriggers += trackAlphaTransitionCount(mask, frameCountI, loop);
+    }
+
+    std::sort(sharedCands.begin(), sharedCands.end(), [](auto const& a, auto const& b) {
+        double const ra = static_cast<double>(a.netSavings) / static_cast<double>(std::max<std::size_t>(a.alphaCost, 1));
+        double const rb = static_cast<double>(b.netSavings) / static_cast<double>(std::max<std::size_t>(b.alphaCost, 1));
+        if (std::abs(ra - rb) > 1e-6) return ra > rb;
+        return a.netSavings > b.netSavings;
+    });
+
+    for (auto& sc : sharedCands) {
+        // Keep shared multi-frame track when it pays off (tie-break favors fewer visual objects)
+        // and fits comfortably within GD's playback trigger limit.
+        bool const fits = usedTriggers + sc.alphaCost <= kAnimPlaybackTriggerLimit;
+        if (sc.netSavings >= 0 && fits) {
+            usedTriggers += sc.alphaCost;
+            plan.tracks.push_back({std::move(sc.mask), std::move(sc.objects)});
+        } else {
+            // Demote into per-unique-frame base tracks.
+            for (std::size_t u = 0; u < uniqueCount; ++u) {
+                bool anyOnU = false;
+                for (std::size_t f = 0; f < frameCount; ++f) {
+                    if (timeline[f].uniqueIdx == u && visibleAt(sc.mask, static_cast<int>(f))) {
+                        anyOnU = true;
+                        break;
+                    }
+                }
+                if (!anyOnU) continue;
+                auto& dst = baseTracks[uniqueMasks[u]];
+                dst.insert(dst.end(), sc.objects.begin(), sc.objects.end());
+            }
+        }
+    }
+    for (auto& [mask, objs] : baseTracks) {
+        if (!objs.empty()) plan.tracks.push_back({mask, std::move(objs)});
+    }
+
+    // ---- Stage E: Exact Trigger & Primitive Accounting ----
     auto tally = [&](std::vector<Primitive> const& objs) {
         for (auto const& o : objs) {
             switch (o.kind) {
@@ -7524,11 +8688,15 @@ SvgBuildResult buildAnimatedSvgPlan(
     plan.visualObjects = 0;
     tally(plan.staticObjects);
     for (auto const& track : plan.tracks) tally(track.objects);
+    for (auto const& track : plan.motionTracks) tally(track.objects);
 
-    // Exact trigger count matching GifObjectEmitter::prepareImport.
+    plan.moveTriggers = motionMoveCount(plan.motionTracks, frameCountI, loop);
     std::size_t triggers = 0;
-    if (plan.frames.size() > 1 && !plan.tracks.empty()) {
+    if (plan.frames.size() > 1 && (!plan.tracks.empty() || !plan.motionTracks.empty())) {
         for (auto const& track : plan.tracks) {
+            if (!visibleAt(track.mask, 0)) ++triggers;
+        }
+        for (auto const& track : plan.motionTracks) {
             if (!visibleAt(track.mask, 0)) ++triggers;
         }
         ++triggers;
@@ -7541,16 +8709,250 @@ SvgBuildResult buildAnimatedSvgPlan(
                     ++triggers;
                 }
             }
+            for (auto const& track : plan.motionTracks) {
+                if (visibleAt(track.mask, static_cast<int>(f)) !=
+                    visibleAt(track.mask, static_cast<int>(prev))) {
+                    ++triggers;
+                }
+            }
             bool const hasNext = f + 1 < plan.frames.size();
             if (hasNext || loop) ++triggers;
         }
+        triggers += plan.moveTriggers;
     }
     plan.triggerObjects = triggers;
     plan.totalObjects = plan.visualObjects + plan.triggerObjects;
+    plan.strategy = plan.motionTracks.empty() ? "svg-anim" : "svg-anim+move";
+    return plan;
+}
 
-    res.stats.elapsedMs = std::chrono::duration<double, std::milli>(
+} // namespace
+
+SvgBuildResult buildAnimatedSvgPlan(
+    std::vector<SvgFrame> const& svgFrames,
+    SvgOptions const& options,
+    bool loop,
+    int sourceFrameCount,
+    SvgAnimProgressCallback progress,
+    std::atomic<bool> const* cancelled,
+    bool enableMotion
+) {
+    auto const tTotalStart = std::chrono::steady_clock::now();
+    SvgBuildResult res;
+    if (svgFrames.empty()) {
+        res.error = tx("No hay frames SVG para convertir.", "No SVG frames to convert.");
+        return res;
+    }
+
+    // 1. Exact SVG string deduplication + consecutive duplicate frame coalescing.
+    std::vector<std::string const*> uniqueSvgs;
+    std::vector<std::size_t> rawFrameToUnique(svgFrames.size(), 0);
+    std::unordered_map<std::string_view, std::size_t> dedupMap;
+    dedupMap.reserve(svgFrames.size());
+    for (std::size_t f = 0; f < svgFrames.size(); ++f) {
+        std::string_view sv(svgFrames[f].svgContent);
+        auto it = dedupMap.find(sv);
+        if (it != dedupMap.end()) {
+            rawFrameToUnique[f] = it->second;
+        } else {
+            std::size_t const u = uniqueSvgs.size();
+            dedupMap.emplace(sv, u);
+            uniqueSvgs.push_back(&svgFrames[f].svgContent);
+            rawFrameToUnique[f] = u;
+        }
+    }
+
+    std::vector<AnimTimelineEntry> timeline;
+    timeline.reserve(svgFrames.size());
+    for (std::size_t f = 0; f < svgFrames.size(); ++f) {
+        int const d = std::max(svgFrames[f].delayMs, 10);
+        std::size_t const u = rawFrameToUnique[f];
+        if (!timeline.empty() && timeline.back().uniqueIdx == u) {
+            long long const sum = static_cast<long long>(timeline.back().delayMs) + d;
+            timeline.back().delayMs = static_cast<int>(
+                std::min<long long>(sum, std::numeric_limits<int>::max()));
+        } else {
+            timeline.push_back({d, u});
+        }
+    }
+
+    std::size_t const frameCount = timeline.size();
+    std::size_t const uniqueCount = uniqueSvgs.size();
+    if (frameCount == 1 || uniqueCount == 1) {
+        res = buildSvgPlan(*uniqueSvgs.front(), options);
+        if (res) {
+            if (res.plan.frames.empty()) res.plan.frames.resize(1);
+            long long totalMs = 0;
+            for (auto const& tf : timeline) totalMs += tf.delayMs;
+            res.plan.frames.front().delayMs = static_cast<int>(
+                std::min<long long>(std::max<long long>(totalMs, 10), std::numeric_limits<int>::max()));
+            res.plan.sourceFrames = std::max(sourceFrameCount, static_cast<int>(svgFrames.size()));
+            res.plan.sampledFrames = 1;
+        }
+        if (progress) progress(static_cast<int>(svgFrames.size()), static_cast<int>(svgFrames.size()));
+        res.stats.elapsedMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - tTotalStart).count();
+        return res;
+    }
+
+    std::vector<int> uniqueRefCount(uniqueCount, 0);
+    for (auto const& tf : timeline) ++uniqueRefCount[tf.uniqueIdx];
+
+    if (progress) progress(0, static_cast<int>(frameCount));
+
+    // 2. Parse all unique SVG documents in parallel.
+    std::vector<ParsedSvgDoc> parsedDocs(uniqueCount);
+    std::atomic<bool> aborted{false};
+    parallelFor(uniqueCount, [&](std::size_t u) {
+        if (aborted.load(std::memory_order_relaxed)) return;
+        if (cancelled && cancelled->load(std::memory_order_relaxed)) {
+            aborted.store(true, std::memory_order_relaxed);
+            return;
+        }
+        parsedDocs[u] = parseSvgDocument(*uniqueSvgs[u]);
+    });
+    if (aborted.load(std::memory_order_relaxed) ||
+        (cancelled && cancelled->load(std::memory_order_relaxed))) {
+        res.error = tx("Conversion SVG cancelada.", "SVG conversion cancelled.");
+        return res;
+    }
+    for (std::size_t u = 0; u < uniqueCount; ++u) {
+        if (parsedDocs[u].shapes.empty() || parsedDocs[u].vbW <= 0.0 || parsedDocs[u].vbH <= 0.0) {
+            res.error = tx("Un frame SVG no contiene geometria valida.",
+                           "An SVG frame contains no valid geometry.");
+            return res;
+        }
+    }
+
+    // 3. Build ONE global unified OkLab palette BEFORE per-frame geometry simplification.
+    int uniqueInputColors = 0;
+    auto globalPalette = buildUnifiedSvgPalette(parsedDocs, uniqueRefCount, options, uniqueInputColors);
+    if (globalPalette.empty()) {
+        res.error = tx("Los frames SVG no generaron colores validos.",
+                       "SVG frames generated no valid colors.");
+        return res;
+    }
+
+    // 4. Prepare every unique document once against the shared global palette.
+    std::vector<PreparedSvgDoc> prepDocs(uniqueCount);
+    parallelFor(uniqueCount, [&](std::size_t u) {
+        if (aborted.load(std::memory_order_relaxed)) return;
+        if (cancelled && cancelled->load(std::memory_order_relaxed)) {
+            aborted.store(true, std::memory_order_relaxed);
+            return;
+        }
+        prepDocs[u] = prepareSvgDoc(parsedDocs[u], options, &globalPalette);
+    });
+    if (aborted.load(std::memory_order_relaxed) ||
+        (cancelled && cancelled->load(std::memory_order_relaxed))) {
+        res.error = tx("Conversion SVG cancelada.", "SVG conversion cancelled.");
+        return res;
+    }
+
+    // 5. Optimistic per-frame build + 5-stage reuse + post-reuse tightening retries.
+    int const dim = std::clamp(options.dimension, 16, 1024);
+    SvgOptions frameOpts = options;
+    if (options.objectBudget > 0) {
+        int const initBudget = std::clamp(
+            static_cast<int>(std::lround(
+                static_cast<double>(options.objectBudget) /
+                std::max(1.0, std::sqrt(static_cast<double>(uniqueCount))))),
+            64, options.objectBudget);
+        frameOpts.objectBudget = initBudget;
+    }
+
+    SvgBuildResult bestRes;
+    bool hasBest = false;
+    for (int retry = 0; retry < 4; ++retry) {
+        std::vector<SvgBuildResult> perUnique(uniqueCount);
+        std::atomic<int> doneFrames{0};
+        std::mutex progressMutex;
+
+        parallelFor(uniqueCount, [&](std::size_t u) {
+            if (aborted.load(std::memory_order_relaxed)) return;
+            if (cancelled && cancelled->load(std::memory_order_relaxed)) {
+                aborted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            perUnique[u] = buildPreparedSvgPlanWithBudget(prepDocs[u], frameOpts);
+            if (cancelled && cancelled->load(std::memory_order_relaxed)) {
+                aborted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            if (retry == 0 && progress) {
+                int const done = doneFrames.fetch_add(
+                    uniqueRefCount[u], std::memory_order_relaxed) + uniqueRefCount[u];
+                std::lock_guard lock(progressMutex);
+                progress(std::min(done, static_cast<int>(frameCount)), static_cast<int>(frameCount));
+            }
+        });
+        if (aborted.load(std::memory_order_relaxed) ||
+            (cancelled && cancelled->load(std::memory_order_relaxed))) {
+            res.error = tx("Conversion SVG cancelada.", "SVG conversion cancelled.");
+            return res;
+        }
+        for (std::size_t u = 0; u < uniqueCount; ++u) {
+            if (!perUnique[u]) {
+                res.error = perUnique[u].error.empty()
+                    ? tx("Un frame SVG no contiene geometria valida.",
+                         "An SVG frame contains no valid geometry.")
+                    : perUnique[u].error;
+                return res;
+            }
+        }
+
+        int const planW = perUnique.front().plan.width;
+        int const planH = perUnique.front().plan.height;
+        for (std::size_t u = 1; u < uniqueCount; ++u) {
+            auto& fp = perUnique[u].plan;
+            if (fp.width == planW && fp.height == planH) continue;
+            if (fp.width <= 0 || fp.height <= 0) continue;
+            float const sx = static_cast<float>(planW) / static_cast<float>(fp.width);
+            float const sy = static_cast<float>(planH) / static_cast<float>(fp.height);
+            for (auto& obj : fp.staticObjects) {
+                obj.x *= sx;
+                obj.y *= sy;
+                obj.width *= sx;
+                obj.height *= sy;
+            }
+        }
+
+        SvgBuildResult candidate;
+        candidate.plan = assembleAnimatedSvgPlan(
+            perUnique, timeline, globalPalette, planW, planH, dim,
+            std::max(sourceFrameCount, static_cast<int>(svgFrames.size())),
+            uniqueInputColors, loop, enableMotion);
+        for (std::size_t u = 0; u < uniqueCount; ++u) {
+            candidate.stats.parsedShapes += perUnique[u].stats.parsedShapes;
+            candidate.stats.mergedRegions += perUnique[u].stats.mergedRegions;
+            candidate.stats.occludedPruned += perUnique[u].stats.occludedPruned;
+            candidate.stats.microPruned += perUnique[u].stats.microPruned;
+            candidate.stats.eliminatedHoles += perUnique[u].stats.eliminatedHoles;
+            mergeEmitStats(candidate.stats, perUnique[u].stats);
+        }
+        candidate.stats.uniqueInputColors = uniqueInputColors;
+
+        bool const fitsBudget = options.objectBudget <= 0 ||
+            candidate.plan.totalObjects <= static_cast<std::size_t>(options.objectBudget);
+        bool const fitsTriggers = candidate.plan.triggerObjects <= kAnimPlaybackTriggerLimit;
+        if (!hasBest || candidate.plan.totalObjects < bestRes.plan.totalObjects) {
+            bestRes = std::move(candidate);
+            hasBest = true;
+        }
+        if ((fitsBudget && fitsTriggers) || options.objectBudget <= 0) break;
+
+        double const ratio = static_cast<double>(options.objectBudget) /
+            static_cast<double>(std::max<std::size_t>(bestRes.plan.totalObjects, 1));
+        float const shrink = static_cast<float>(std::clamp(std::sqrt(ratio) * 0.90, 0.45, 0.85));
+        frameOpts.objectBudget = std::max(24, static_cast<int>(std::floor(frameOpts.objectBudget * shrink)));
+        frameOpts.minTriangleArea *= 1.35f;
+        frameOpts.minRegionArea *= 1.35f;
+        frameOpts.minVisualImpact *= 1.25f;
+    }
+
+    bestRes.stats.elapsedMs = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - tTotalStart).count();
-    return res;
+    return bestRes;
 }
 
 SvgBuildResult buildSvgPlanFromFile(

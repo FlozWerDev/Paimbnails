@@ -5,6 +5,7 @@
 #include "services/GradientImage.hpp"
 
 #include "../../utils/GLSLLoader.hpp"
+#include "../../utils/SafeNodeHandle.hpp"
 
 #include <algorithm>
 #include <array>
@@ -130,7 +131,15 @@ float lineThreshold() {
     static constexpr float levels[] = {-10.f, -1.25f, -2.5f};
     int quality = GameManager::get()->m_texQuality;
     float threshold = (quality >= 0 && quality <= 2) ? levels[quality] : -10.f;
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_ANDROID)
+    if (auto* dir = CCDirector::get()) {
+        switch (dir->getLoadedTextureQuality()) {
+            case cocos2d::kTextureQualityLow:    threshold = -1.25f; break;
+            case cocos2d::kTextureQualityMedium: threshold = -2.5f;  break;
+            case cocos2d::kTextureQualityHigh:   threshold = -10.f;  break;
+        }
+    }
+#elif defined(GEODE_IS_MOBILE)
     if (!Loader::get()->isModLoaded("weebify.high-graphics-android")) threshold = -2.5f;
 #endif
     return threshold;
@@ -196,10 +205,10 @@ void collectIconBounds(CCNode* node, SimplePlayer* icon, IconBounds& bounds) {
         }
     }
 
-    if (auto children = node->getChildren()) {
-        for (auto child : CCArrayExt<CCNode*>(children)) {
+    if (paimon::hasValidChildren(node)) {
+        paimon::forEachChild(node, [&](CCNode* child) {
             collectIconBounds(child, icon, bounds);
-        }
+        });
     }
 }
 
@@ -233,26 +242,30 @@ void collectMechTargets(GJRobotSprite* mech, ColorType color, bool lineVisible,
         case ColorType::Main: {
             int id = 100;
             if (mech->m_headSprite && mech->m_headSprite->getParent()) {
-                for (auto* part : mech->m_headSprite->getParent()->getChildrenExt<CCSpritePart*>())
-                    if (part) out.push_back({part, ++id});
+                paimon::forEachChild(mech->m_headSprite->getParent(), [&](CCNode* node) {
+                    if (auto* part = typeinfo_cast<CCSpritePart*>(node)) {
+                        out.push_back({part, ++id});
+                    }
+                });
             }
             break;
         }
         case ColorType::Secondary: {
             int id = 200;
-            if (mech->m_secondArray) {
-                for (auto* spr : CCArrayExt<CCSprite*>(mech->m_secondArray)) {
-                    if (!spr || spr == mech->m_headSprite) continue;
-                    out.push_back({spr, ++id});
-                }
-            }
+            paimon::forEachArrayObject<CCSprite>(mech->m_secondArray, [&](CCSprite* spr) {
+                if (spr == mech->m_headSprite) return;
+                out.push_back({spr, ++id});
+            });
             break;
         }
         case ColorType::Glow: {
             int id = 300;
             if (mech->m_glowSprite) {
-                for (auto* spr : mech->m_glowSprite->getChildrenExt<CCSprite*>())
-                    if (spr) out.push_back({spr, ++id});
+                paimon::forEachChild(mech->m_glowSprite, [&](CCNode* node) {
+                    if (auto* spr = typeinfo_cast<CCSprite*>(node)) {
+                        out.push_back({spr, ++id});
+                    }
+                });
             }
             break;
         }
@@ -265,23 +278,23 @@ void collectMechTargets(GJRobotSprite* mech, ColorType color, bool lineVisible,
         case ColorType::Line: {
             int id = 500;
             if (mech->m_headSprite && mech->m_headSprite->getParent()) {
-                for (auto* part : mech->m_headSprite->getParent()->getChildrenExt<CCSpritePart*>()) {
-                    if (auto* overlay = lineOverlay(part, "gradient-line"_spr, false)) {
-                        overlay->setVisible(lineVisible);
-                        out.push_back({overlay, ++id});
+                paimon::forEachChild(mech->m_headSprite->getParent(), [&](CCNode* node) {
+                    if (auto* part = typeinfo_cast<CCSpritePart*>(node)) {
+                        if (auto* overlay = lineOverlay(part, "gradient-line"_spr, false)) {
+                            overlay->setVisible(lineVisible);
+                            out.push_back({overlay, ++id});
+                        }
                     }
-                }
+                });
             }
             id = 600;
-            if (mech->m_secondArray) {
-                for (auto* spr : CCArrayExt<CCSprite*>(mech->m_secondArray)) {
-                    if (!spr || spr == mech->m_headSprite) continue;
-                    if (auto* overlay = lineOverlay(spr, "gradient-line2"_spr, false)) {
-                        overlay->setVisible(lineVisible);
-                        out.push_back({overlay, ++id});
-                    }
+            paimon::forEachArrayObject<CCSprite>(mech->m_secondArray, [&](CCSprite* spr) {
+                if (spr == mech->m_headSprite) return;
+                if (auto* overlay = lineOverlay(spr, "gradient-line2"_spr, false)) {
+                    overlay->setVisible(lineVisible);
+                    out.push_back({overlay, ++id});
                 }
-            }
+            });
             if (auto* extra = lineOverlay(mech->m_extraSprite, "gradient-line"_spr, false)) {
                 extra->setVisible(lineVisible);
                 out.push_back({extra, 700});
@@ -626,6 +639,7 @@ void GradientUtils::migrateLegacyStorage() {
 }
 
 IconType GradientUtils::getIconType(SimplePlayer* icon) {
+    if (!icon) return IconType::Cube;
     return static_cast<GradientSimplePlayer*>(icon)->m_fields->m_type;
 }
 
@@ -637,6 +651,7 @@ std::vector<GradientConfig> GradientUtils::getSavedGradients() {
 }
 
 void GradientUtils::applyGradient(SimplePlayer* icon, Gradient gradient, bool blend, bool secondPlayer, int extra) {
+    if (!icon) return;
     applyGradient(icon, gradient.main, ColorType::Main, blend, secondPlayer, extra);
     applyGradient(icon, gradient.secondary, ColorType::Secondary, blend, secondPlayer, extra);
     applyGradient(icon, gradient.glow, ColorType::Glow, blend, secondPlayer, extra);
@@ -645,10 +660,12 @@ void GradientUtils::applyGradient(SimplePlayer* icon, Gradient gradient, bool bl
 }
 
 void GradientUtils::paintMenuIcon(SimplePlayer* icon, bool secondPlayer, int extra) {
+    if (!icon) return;
     applyGradient(icon, getGradient(getIconType(icon), secondPlayer), false, secondPlayer, extra);
 }
 
 void GradientUtils::applyGradient(SimplePlayer* icon, GradientConfig config, ColorType colorType, bool blend, bool secondPlayer, int extra) {
+    if (!icon) return;
     IconType kind = getIconType(icon);
     bool lineVisible = colorType != ColorType::Line
         || !config.isEmpty(ColorType::Line, secondPlayer);

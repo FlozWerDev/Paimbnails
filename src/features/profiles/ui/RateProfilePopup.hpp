@@ -1,9 +1,10 @@
-﻿#pragma once
+#pragma once
 #include "../../../ui/PaimonPopup.hpp"
 #include <Geode/Geode.hpp>
 
 class PaimonLoadingOverlay;
 #include "../../../utils/HttpClient.hpp"
+#include "../../../utils/SafeNodeHandle.hpp"
 
 class RateProfilePopup : public PaimonPopup {
 protected:
@@ -18,7 +19,7 @@ protected:
     cocos2d::CCLabelBMFont* m_averageLabel = nullptr;
     cocos2d::CCLabelBMFont* m_countLabel = nullptr;
     cocos2d::CCLabelBMFont* m_selectedLabel = nullptr;
-    PaimonLoadingOverlay* m_loadingSpinner = nullptr;
+    paimon::SafeNodeHandle<PaimonLoadingOverlay> m_loadingSpinner;
 
     bool init(int accountID, std::string const& targetUsername);
     void onStar(cocos2d::CCObject* sender);

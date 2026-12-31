@@ -37,6 +37,8 @@
 #include "../features/rtx/services/RTXManager.hpp"
 #include "../features/snow/SnowManager.hpp"
 #include "../features/frame-interp/services/FrameInterpolator.hpp"
+#include "../features/engine-optimizer/EngineOptimizer.hpp"
+#include "../features/android-graphics/AndroidGraphicsManager.hpp"
 #include "../utils/ThreadTracker.hpp"
 #include <thread>
 #include <chrono>
@@ -90,7 +92,9 @@ void bootstrap() {
     paimon::beat_shaders::BeatShaderManager::get().init();
     paimon::rtx::RTXManager::get().init();
     paimon::snow::SnowManager::get().init();
+    paimon::engineopt::EngineOptimizer::get().init();
     paimon::frameinterp::FrameInterpolator::get().init();
+    paimon::android_graphics::AndroidGraphicsManager::get().init();
 
     paimon::blur::BlurDiskCache::get().init();
     paimon::gd::GDRobTopCache::get().init();
@@ -175,6 +179,15 @@ void bootstrap() {
                 paimon::snow::SnowManager::get().syncFromModSetting();
             });
         });
+
+#if defined(GEODE_IS_ANDROID)
+        paimon::platform::activeBackend().observeSetting("android-graphics-quality", +[](std::string_view) {
+            paimon::platform::activeBackend().queueInMainThread([]() {
+                if (paimon::isRuntimeShuttingDown()) return;
+                paimon::android_graphics::AndroidGraphicsManager::get().onSettingChanged();
+            });
+        });
+#endif
 
         // settings panel bypasses setenabled: invalidate the settings cache.
         paimon::platform::activeBackend().observeAll(

@@ -11,6 +11,7 @@
 #include "../../../utils/SafeUnzip.hpp"
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../core/Settings.hpp"
 #include "../../../core/modules/ModuleRegistry.hpp"
 #include <Geode/binding/PlatformToolbox.hpp>

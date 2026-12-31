@@ -28,6 +28,7 @@
 #include "../../../core/RuntimeLifecycle.hpp"
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <filesystem>
+#include <fstream>
 #include <new>
 #include <chrono>
 #include <iomanip>

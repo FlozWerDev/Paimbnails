@@ -23,6 +23,7 @@
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 #include <Geode/utils/random.hpp>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <thread>

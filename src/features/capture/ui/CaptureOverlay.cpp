@@ -14,6 +14,7 @@
 #include <Geode/ui/OverlayManager.hpp>
 #include <Geode/ui/PopupManager.hpp>
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <chrono>
 #include <new>

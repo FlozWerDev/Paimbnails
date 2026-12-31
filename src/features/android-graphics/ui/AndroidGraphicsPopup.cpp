@@ -6,6 +6,7 @@
 #include "../../../utils/Localization.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
+#include <cmath>
 
 using namespace geode::prelude;
 using namespace cocos2d;

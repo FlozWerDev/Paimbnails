@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <mutex>
 #include <vector>
 
 namespace paimon::video {

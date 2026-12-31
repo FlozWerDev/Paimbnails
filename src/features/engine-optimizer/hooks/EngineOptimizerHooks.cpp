@@ -495,7 +495,7 @@ class $modify(PaimonEngineGameObject, GameObject) {
 
 // HyperCore Delta-Range + VBO Orphan Streaming for dirty CCTextureAtlas uploads.
 // Verified in Cocos2d.bro & Geode/modify/CCTextureAtlas.hpp across platforms.
-class $modify(PaimonEngineTextureAtlas, cocos2d::CCTextureAtlas) {
+class $modify(PaimonEngineTextureAtlas, CCTextureAtlas) {
     static void onModify(auto& self) {
         (void)self.setHookPriorityPre("cocos2d::CCTextureAtlas::drawNumberOfQuads", geode::Priority::Early);
         (void)self.setHookPriorityPre("cocos2d::CCTextureAtlas::resizeCapacity", geode::Priority::Early);

@@ -39,9 +39,6 @@ inline std::string const& nodeSentinelKey() {
 // weak references track the same CCNode across features.
 template <class T>
 class SafeNodeHandle final {
-    static_assert(std::is_base_of_v<cocos2d::CCNode, T>,
-        "SafeNodeHandle requires a CCNode-derived type");
-
     T* m_ptr = nullptr;
     std::shared_ptr<std::atomic<bool>> m_alive;
 
@@ -53,7 +50,18 @@ public:
         reset(node);
     }
 
-    void reset(T* node = nullptr) {
+    void reset() {
+        m_ptr = nullptr;
+        m_alive.reset();
+    }
+
+    void reset(std::nullptr_t) {
+        reset();
+    }
+
+    void reset(T* node) {
+        static_assert(std::is_base_of_v<cocos2d::CCNode, T>,
+            "SafeNodeHandle requires a CCNode-derived type");
         m_ptr = nullptr;
         m_alive.reset();
         if (!node) return;
@@ -71,6 +79,11 @@ public:
         sentinel->release();
         m_ptr = node;
         m_alive = sentinel->alive;
+    }
+
+    SafeNodeHandle& operator=(std::nullptr_t) {
+        reset();
+        return *this;
     }
 
     SafeNodeHandle& operator=(T* node) {
@@ -154,7 +167,8 @@ inline bool isNodeInSubtree(
 // Reads node ID without triggering GeodeNodeMetadata::set(node) when m_pUserObject is null.
 inline std::string peekNodeID(cocos2d::CCNode* node) {
     if (!node || !node->m_pUserObject) return {};
-    return std::string(node->getID());
+    auto const id = node->getID();
+    return std::string(id.data(), id.size());
 }
 
 // Reads a user object without triggering GeodeNodeMetadata::set(node) when m_pUserObject is null.

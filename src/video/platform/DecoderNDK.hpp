@@ -10,7 +10,9 @@
 #include <media/NdkImage.h>
 #include <media/NdkImageReader.h>
 #include <android/native_window.h>
+#include <atomic>
 #include <memory>
+#include <thread>
 
 namespace paimon {
 

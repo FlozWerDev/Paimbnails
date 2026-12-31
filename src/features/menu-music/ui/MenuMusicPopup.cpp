@@ -28,6 +28,7 @@
 #include "../../../utils/Localization.hpp"
 #include "../../../utils/PaimonNotification.hpp"
 #include "../../../utils/SpriteHelper.hpp"
+#include <cmath>
 #include "../../../utils/TextureBudget.hpp"
 #include "../../../utils/PaimonDrawNode.hpp"
 #include "../../../ui/PaimonUI.hpp"

@@ -1,6 +1,7 @@
 #include "LevelEntryEffects.hpp"
 #include "../../gameplay-performance/GameplayPerformance.hpp"
 #include "../../../utils/Localization.hpp"
+#include "../../../core/RuntimeLifecycle.hpp"
 #include "../../../utils/SafeNodeHandle.hpp"
 
 #include <Geode/utils/cocos.hpp>

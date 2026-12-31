@@ -28,6 +28,7 @@
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
+#include <cstdio>
 #include <Geode/binding/GJGarageLayer.hpp>
 #include <Geode/binding/LevelSearchLayer.hpp>
 #include <Geode/binding/LevelInfoLayer.hpp>

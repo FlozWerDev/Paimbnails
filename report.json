@@ -1,9 +1,10 @@
 {
   "head_sha": "ab3e3522bb8095e18c8cbc0da2094c7018d86791",
-  "run_id": "52959300303",
+  "run_id": "52959294109",
   "run_attempt": "1",
   "stage": "Win64",
-  "status": "in_progress",
-  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/52959300303",
-  "updated_at": "2026-12-31T11:49:57.843378+00:00"
+  "status": "failure",
+  "run_url": "https://github.com/FlozWerDev/Paimbnails/actions/runs/52959294109",
+  "updated_at": "2026-12-31T11:52:44.094843+00:00",
+  "diagnostics": "[0/2] Re-checking globbed directories...\n[1/965] Building CXX object bindings/CMakeFiles/GeodeBindings.dir/Unity/unity_17_cxx.cxx.obj\nFAILED: [code=1] bindings/CMakeFiles/GeodeBindings.dir/Unity/unity_17_cxx.cxx.obj \nC:\\Users\\runneradmin\\.cargo\\bin\\sccache \"C:\\Program Files\\LLVM\\bin\\clang++.exe\" -DARC_FEATURE_TIME=1 -DGEODE_COMP_GD_VERSION=22091 -DNOMINMAX -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_HAS_ITERATOR_DEBUGGING=0 -isystem D:/a/Paimbnails/Paimbnails/build/bindings/bindings -isystem D:/a/Paimbnails/Paimbnails/build/_deps/bindings-src/bindings/include -isystem D:/a/Paimbnails/Paimbnails/geode-sdk-clone/loader/include -isystem D:/a/Paimbnails/Paimbnails/geode-sdk-clone/loader/include/Geode/cocos/include -isystem D:/a/Paimbnails/Paimbnails/geode-sdk-clone/loader/include/Geode/cocos/extensions -isystem D:/a/Paimbnails/Paimbnails/geode-sdk-clone/loader/include/Geode/fmod -isystem D:/a/Paimbnails/Paimbnails/cpm-cache/fmt/73a722f8f578c3e3b457c0bc68c23aaa9e9e7516/include -isystem D:/a/Paimbnails/Paimbnails/cpm-cache/tuliphook/7dbf768ea0fd9e91cdb8329818f7e32f8cc28d53/include -isystem D:/a/Paimbnails/Paimbnails/cpm-cache/result/99837fc62e1761b2f8e1dfaa7e98e1c72cf8dd12/include -isystem D:/a/Paimbnails/Paimbnails/cpm-cache/json/f358d901f39aacd304e149c182bba52bd02493ce/include -isystem D:/a/Paimbnails/Paimbnails/cpm-cache/nontype_functional/aaa01f1d812fb35eca6df4d9efe41b51e3ba0179/include -isystem D:/a/Paimbnails/Paimbnails/cpm-cache/asp2/997297f51cfa44010a1b7097e95124808679e0bb/include -isystem D:/a/Paimbnails/Paimbnails/cpm-cache/arc/e5fc57b5ecc156baa319fdf023652941067b03e1/include -O3 -DNDEBUG -std=gnu++23 -D_DLL -D_MT -Xclang --dependent-lib=msvcrt --target=x86_64-pc-windows-msvc -MD -MT bindings/CMakeFiles/GeodeBindings.dir/Unity/unity_17_cxx.cxx.obj -MF bindings\\CMakeFiles\\GeodeBindings.dir\\Unity\\unity_17_cxx.cxx.obj.d -o bindings/CMakeFiles/GeodeBindings.dir/Unity/unity_17_cxx.cxx.obj -c D:/a/Paimbnails/Paimbnails/build/bindings/CMakeFiles/GeodeBindings.dir/Unity/unity_17_cxx.cxx\nIn file included from D:/a/Paimbnails/Paimbnails/build/bindings/CMakeFiles/GeodeBindings.dir/Unity/unity_17_cxx.cxx:4:\nD:/a/Paimbnails/Paimbnails/build/bindings/bindings/Geode/source/TOSPopup.cpp:3:10: fatal error: 'Geode/modify/Source.hpp' file not found\n    3 | #include <Geode/modify/Source.hpp>\n      |          ^~~~~~~~~~~~~~~~~~~~~~~~~\n1 error generated.\nninja: build stopped: subcommand failed.\n"
 }

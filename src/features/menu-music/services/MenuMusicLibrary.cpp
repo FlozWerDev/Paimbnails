@@ -43,7 +43,7 @@ constexpr std::uintmax_t kMaxLibraryFileBytes = 16ull * 1024 * 1024;
 // read GD objects only on the main thread; workers receive independent values.
 std::vector<MusicTrack> downloadedSongCandidates(MusicDownloadManager* manager, CCDictionary* songs) {
     std::vector<MusicTrack> candidates;
-    if (!manager || !songs || songs->count() == 0 || songs->m_eDictType != cocos2d::kCCDictStr) {
+    if (!manager || !songs || songs->count() == 0 || songs->m_eDictType != cocos2d::CCDictionary::kCCDictStr) {
         return candidates;
     }
     candidates.reserve(songs->count());
@@ -461,7 +461,7 @@ void MenuMusicLibrary::captureDownloadedSongBatch(std::shared_ptr<DownloadedSong
         finishDownloadedSongCapture(snapshot);
         return;
     }
-    if (!songs->m_pElements || songs->m_eDictType != cocos2d::kCCDictStr) {
+    if (!songs->m_pElements || songs->m_eDictType != cocos2d::CCDictionary::kCCDictStr) {
         m_downloadSyncPending = false;
         notifyChanged();
         return;
@@ -502,7 +502,7 @@ void MenuMusicLibrary::captureDownloadedSongBatch(std::shared_ptr<DownloadedSong
         // a yield or reentrant mutation. Hash lookup is O(1) on average.
         if (manager->m_songObjects != songs || songs->count() != snapshot->count ||
             snapshot->generation != m_downloadSyncGeneration.load(std::memory_order_relaxed) ||
-            songs->m_eDictType != cocos2d::kCCDictStr || !songs->m_pElements) {
+            songs->m_eDictType != cocos2d::CCDictionary::kCCDictStr || !songs->m_pElements) {
             restartDownloadedSongSync();
             return;
         }

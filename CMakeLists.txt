@@ -377,6 +377,11 @@ if (NOT GEODE_BINDINGS_REPO_PATH AND NOT DEFINED ENV{GEODE_BINDINGS_REPO_PATH})
         NO_CACHE YES
     )
     set(GEODE_BINDINGS_REPO_PATH "${bindings_SOURCE_DIR}")
+    # Build Codegen from the pinned bindings revision instead of downloading
+    # the floating upstream release binary (which may target a newer Geode SDK).
+    if (NOT DEFINED SKIP_BUILDING_CODEGEN)
+        set(SKIP_BUILDING_CODEGEN OFF CACHE BOOL "Build Codegen from the pinned bindings revision")
+    endif()
 endif()
 
 # Cached SDK dependencies must match the loader's async ABI.
